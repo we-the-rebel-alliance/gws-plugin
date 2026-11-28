@@ -57,6 +57,25 @@ describe("capabilities", () => {
     expect(manifest.events).toEqual({ changed: {} })
   })
 
+  it("follows the tool that answers a Gmail thread, not read", () => {
+    const raw = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      capabilities: { "x-jelly"?: { views?: Array<Record<string, unknown>> } }
+    }
+    const views = raw.capabilities["x-jelly"]?.views ?? []
+    expect(views).toEqual([
+      {
+        v: 1,
+        id: "gmail-thread",
+        place: "tool-result",
+        title: "Gmail thread",
+        tools: ["gws*get_thread"],
+      },
+    ])
+    // The pattern names the pass-through tool for every alias; read no longer declares the operation.
+    expect(manifest.methods["mcp:get_thread"]?.class).toBe("read")
+    expect(manifest.methods.read?.operations).not.toContain("gmail.users.threads.get")
+  })
+
   it("names no tool that is not declared, and keeps every skill description within 300 characters", () => {
     const declared = new Set(Object.keys(manifest.methods))
     for (const file of readdirSync(join(root, "skills"))) {

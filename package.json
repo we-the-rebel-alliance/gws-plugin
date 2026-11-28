@@ -2151,6 +2151,19 @@
     "actions": [],
     "events": {
       "changed": {}
+    },
+    "x-jelly": {
+      "views": [
+        {
+          "v": 1,
+          "id": "gmail-thread",
+          "place": "tool-result",
+          "title": "Gmail thread",
+          "tools": [
+            "gws*get_thread"
+          ]
+        }
+      ]
     }
   },
   "engines": {
