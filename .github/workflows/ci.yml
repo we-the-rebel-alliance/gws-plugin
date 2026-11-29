@@ -1,11 +1,12 @@
 name: CI
 
-# One job, named ci: the org ruleset requires a check with that name. It runs the whole gate, so the required check
-# covers lint, typecheck, bundle, tests, the pack check, conformance, docs drift and the forbidden scan.
+# Two jobs. `docs` builds the MkDocs site strictly; `ci` needs it, so a site that does not build fails the required
+# check too. `ci` runs the whole gate, so the required check covers lint, typecheck, bundle, tests, the pack check,
+# conformance, docs drift and the forbidden scan.
 #
-# It runs locally too: npm ci --ignore-scripts && npm run check
+# They run locally too: npm ci --ignore-scripts && npm run check, and the docs job's mkdocs build --strict.
 #
-# Public repository: the job runs on the org's `boxd-public` runner, named directly. A pull request from a fork waits
+# Public repository: both jobs run on the org's `boxd-public` runner, named directly. A pull request from a fork waits
 # for approval before it runs.
 
 on:
@@ -23,8 +24,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  docs:
+    name: docs
+    runs-on: boxd-public
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the site strictly
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mkdocs"
+          "$RUNNER_TEMP/mkdocs/bin/pip" install -r docs/requirements.txt
+          "$RUNNER_TEMP/mkdocs/bin/python" -m mkdocs build --strict
+
   ci:
     name: ci
+    needs: docs
     runs-on: boxd-public
     timeout-minutes: 45
     steps:

@@ -28,6 +28,8 @@ MCP sign-in.
 
 The other Google services stay on the pinned gws executable. Google publishes one MCP server per product, and the
 contract registers one server per alias; registering nine would leave eight outside the generated permission rules.
+The research behind the endpoint, the tool classes and the client settings is in
+[Gmail's MCP server](../reference/gmail-mcp-server.md).
 
 ## The provider client
 
