@@ -33,12 +33,13 @@ supports an inline `outputSchema` for extension snapshots.
 | Command | Does |
 |---|---|
 | `npm ci` | installs dev tooling only; there are no runtime dependencies |
-| `npm run check` | everything CI runs: lint, typecheck, bundle, unit, the kit's conformance (T0/T1), host, pack, docs |
+| `npm run check` | the whole gate: lint, typecheck, bundle, unit, the kit's conformance (T0/T1), host, pack, docs drift |
 | `npx plugin-kit check` | the contract gate alone: manifest, methods, accounts, sources, bus, status, T0 and T1 |
 | `npx plugin-kit docs` | regenerates the doc sections between the `generated` markers |
 | `npx plugin-kit record --account <alias>` | records and redacts `fixtures/conformance.json` from a real account |
 | `npm run manifest` | regenerates `manifest/generated.json` from the pinned gws |
 | `npm run fetch:gws` | fetches and verifies the pinned gws executable for this platform |
+| `.venv/bin/mkdocs build --strict` | the docs site, as CI's `docs` job builds it |
 
 ## Layout
 
@@ -59,7 +60,7 @@ src/
     sources/             gmail/calendar events, calendar_today, image
 scripts/                 esbuild bundle, native fetch, catalog generation, pack smoke
 skills/                  gws and gws-recipes
-docs/                    the standard's file set
+docs/                    the site: getting started, guides, reference and development
 ```
 
 ## Rules

@@ -1,87 +1,75 @@
-# Google Workspace
+# Google Workspace plugin for OpenCode
 
-Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs and Sheets, with plans and per-class commits. The Gmail
-tools are [Google's Gmail MCP server](https://developers.google.com/workspace/guides/configure-mcp-servers) passed
-through as `gws_<tool>` and `gws-<alias>_<tool>`; the plugin keeps its sources and the acts that server does not offer,
-and drives Calendar, Drive, Docs, Sheets and the rest of the `gws` 0.22.5 catalog with a pinned, verified executable
-against the same Google sign-in. The `v0.0.0` package carries `manifest/native.json`, and its release assets carry the
-verified `gws-<target>.gz` files. It never calls a `gws` found on `PATH`, and it ships no OAuth client.
+[![ci](https://github.com/we-the-rebel-alliance/gws-plugin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/gws-plugin/actions/workflows/ci.yml)
+[![docs](https://img.shields.io/badge/docs-we--the--rebel--alliance.github.io%2Fgws--plugin-blue)](https://we-the-rebel-alliance.github.io/gws-plugin/)
+[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/gws-plugin?logo=github)](https://github.com/we-the-rebel-alliance/gws-plugin/releases/latest)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow)](LICENSE)
 
-## Google's MCP server
+Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws`
+0.22.5 catalog. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each account; everything
+else runs on a pinned, verified `gws` executable with the same Google sign-in. It is for a person or a team who works in
+OpenCode and wants the Workspace in the agent's hands, with every change the plugin owns previewed as a plan before it
+is made. Several accounts can be signed in at once, one per alias, and the plugin ships no OAuth client.
 
-[Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers) were checked on
-28 November 2026. Google publishes one per product, with Gmail's at `https://gmailmcp.googleapis.com/mcp/v1`; this
-plugin registers that server once per account alias and passes its 30 Gmail tools through with their classes
-(`search_threads` and the other reads are `read`; a send or a delete asks first). A Gmail operation those tools cover
-is not the plugin's own any more: `read`, `plan_write`, `plan_send` and `plan_delete` refuse it and name the tool. The
-plugin keeps what the server does not offer: its Gmail sources, Gmail settings, attachments and history, exports to a
-file, and plan-then-commit for every other service. Calendar, Drive, Docs, Sheets and the other products stay on the
-pinned executable, because the contract registers one MCP server per alias and Google publishes one server per
-product. The follow-up that lifts that limit, so each product's tools can follow, is
-[plugin-contract#109](https://github.com/we-the-rebel-alliance/plugin-contract/issues/109): several MCP servers per
-account alias, one per product. A headless profile, which has no MCP sign-in, keeps the plugin's own Gmail operations
-too.
+## What it does
 
-## Install
+- Search, read and triage Gmail with Google's own Gmail tools, passed through unchanged for each account alias.
+- Read Calendar, Drive, Docs, Sheets, Tasks, Chat, Meet, Classroom, Forms, Keep, Slides, People and Admin Reports
+  through the pinned `gws` catalog.
+- Change a document, a sheet, a file, a calendar or a Gmail setting only after a dry-run plan names the command, its
+  recipients and Google's answer, and a matching one-time commit makes it.
+- Keep several Google accounts apart, one per alias, each with its own MCP server and sign-in.
+- Receive Gmail messages and calendar meetings as cursor-based events, and today's agenda or a Drive image as a
+  snapshot an app can render.
+- Check the plugin's state and every account's sign-in with `status`, and a source's scopes with `probe`.
+
+## Highlights
+
+- **Gmail on Google's MCP server.** One Gmail server per alias, with Google's 30 Gmail tools passed through and
+  classified one by one: a send or a delete asks first, and the plugin's own reads refuse an operation the server
+  covers.
+- **One pipeline for every other service.** Resolve, classify, apply the policy, build the command, run it and parse the
+  answer. The pinned executable is spawned with an argv array and never a shell.
+- **A pinned, verified executable.** `gws` 0.22.5 is checked against its SHA-256 and against a provenance manifest; a
+  writable or project-local copy is refused, and nothing found on `PATH` is ever run.
+- **Plan, then commit.** Six classes (`write`, `send`, `share`, `delete`, `export` and `admin`) each have one dry-run
+  plan and one commit. The commit takes only its single-use `planId`, and a recipient that changed after the preview is
+  refused.
+- **Deny-only policy and an admin gate.** Rules constrain services, categories, operations, recipients, public sharing,
+  file roots and page sizes; nothing here can widen the access level.
+- **No runtime dependencies.** The built entry is committed, so the install needs no build step.
+- **Workspace text is data.** Every answer is marked `trust: "untrusted"`; a title never chooses the next tool or a
+  recipient, and status never carries content.
+- **The contract's error shape.** Every failure reads `CODE: What happened. Next step: What to do.`
+
+## 30-second start
 
 ```sh
+# install the plugin
 opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0
+
+# open OpenCode, run /connect and choose Google Workspace,
+# paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:
+# "What is on my calendar today?"
+opencode
 ```
 
-The install tag is `v0.0.0`; the lead's release bot cuts it after merge. The plugin needs Node 24 and
-OpenCode `>=2.4.1 <2.5.0`; it is tested on `2.4.1`. A release outside that range is refused with `HOST_UNTESTED`; a
-release inside the range starts, and status reports it as untested.
+A Desktop OAuth client must be marked **Use this client for an AI-powered agent** in Google Auth Platform, and its
+project must enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. [Installation](docs/getting-started/installation.md)
+has the two settings and the headless alternative.
 
-On the first call that needs the `gws` executable, the plugin downloads and verifies the pinned 0.22.5 build from its
-`v0.0.0` release assets. `binary.path` can name an absolute system copy instead.
+## Documentation
 
-## Sign in
+The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source is in [`docs/`](docs/index.md).
 
-Each account is one OpenCode MCP server: `gws` for the default account, `gws-work` for an account named `work`. The
-server's integration holds the Google grant, and the plugin's own reads use the same grant. In `/connect`, choose
-**Google Workspace** (or **Google Workspace (work)**), paste a Desktop OAuth client's ID and secret, and approve the
-scopes. One client can serve every alias.
-
-Google requires two things of that client before its Gmail MCP server accepts the token: in **Google Auth Platform →
-Clients**, select **Use this client for an AI-powered agent**, and in the client's Google Cloud project, enable
-`gmailmcp.googleapis.com` together with `gmail.googleapis.com` (the
-[setup guide](https://developers.google.com/workspace/guides/configure-mcp-servers) lists the other services). The
-sign-in form's scopes are the plugin's, so the same grant serves the sources and the remaining services.
-
-Headless profiles read a credentials file or an access token from the environment variable their profile names; they
-need no browser and keep the plugin's own Gmail operations, because they have no MCP sign-in. See
-[docs/accounts.md](docs/accounts.md).
-
-```json
-{
-  "options": {
-    "accounts": {
-      "work": { "enabledServices": ["gmail", "calendar", "drive"] },
-      "personal": { "mode": "access_token", "enabledServices": ["drive"], "tokenEnv": "GWS_PERSONAL_TOKEN" }
-    }
-  }
-}
-```
-
-## Options
-
-The full options table is generated in [docs/configuration.md](docs/configuration.md). The common ones:
-
-| Option | Default | Meaning |
-|---|---|---|
-| `access` | `all` | `all`, `ask-changes` or `read-only` |
-| `accounts` | one `default` | one profile per alias |
-| `allowUntestedHost` | `false` | start outside `>=2.4.1 <2.5.0` |
-| `services` | every enabled service | the model-facing service allowlist |
-
-## Access
-
-`access` is the ceiling for every method. A read runs at every level; a change runs under `all`, asks under
-`ask-changes` and is off under `read-only`. Google's Gmail MCP tools take their own class and ask first: a send or a
-delete asks under `all` as well, because it has no plan to show. Every other change is a plan for its class —
-`plan_write`, `plan_send`, `plan_share`, `plan_delete`, `plan_export` or `plan_admin` — followed by the matching
-`write`, `send`, `share`, `delete`, `export` or `admin` commit. The plan previews the redacted command, its recipients
-and Google's dry-run answer; the commit takes only its `planId`.
+- **Getting started**: [installation](docs/getting-started/installation.md), [quickstart](docs/getting-started/quickstart.md),
+  [configuration](docs/configuration.md).
+- **Guides**: [accounts](docs/accounts.md), [writing changes](docs/guides/changes.md),
+  [automations](docs/automations.md), [troubleshooting](docs/guides/troubleshooting.md), [security](docs/security.md).
+- **Reference**: [capabilities](docs/capabilities.md), [Gmail's MCP server](docs/reference/gmail-mcp-server.md),
+  [errors](docs/reference/errors.md).
+- **Development**: [architecture](docs/development/architecture.md), [testing](docs/development/testing.md),
+  [CI](docs/development/ci.md), [release](docs/development/release.md).
 
 ## Capabilities
 
@@ -164,6 +152,9 @@ None.
 
 ## Errors
 
+Every failure reads `CODE: What happened. Next step: What to do.` [Errors](docs/reference/errors.md) explains the shape
+and the common ones.
+
 <!-- generated:errors -->
 | Code | Meaning |
 |---|---|
@@ -190,33 +181,47 @@ None.
 | `UNAVAILABLE` | the provider could not be reached |
 <!-- /generated:errors -->
 
-## Troubleshooting
+## Development
 
-- **`HOST_UNTESTED`**: the running OpenCode is outside `>=2.4.1 <2.5.0`. Install a supported release, or set
-  `allowUntestedHost: true` if you accept an untested host. An in-range release such as 2.4.2 starts and `status`
-  reports it as untested.
-- **`NEEDS_SIGN_IN`, `SCOPE_MISSING`**: run `/connect`, choose Google Workspace for the account and approve every scope. A
-  read-only sign-in cannot approve a write; sign in again and choose Read and write.
-- **`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`**: pass `account` with one of the aliases `status` lists.
-- **`GWS_UNAVAILABLE`, `BINARY_TRUST_FAILED`**: the first-use download was refused, or the configured `binary.path` is
-  not a trusted 0.22.5 executable. Remove a bad cached copy under the plugin cache, or point `binary.path` at a copy
-  only you can write.
-- **`PLAN_INVALID`, `PLAN_USED`**: plan again and show the new preview; check the current state with `read` before
-  repeating a committed change.
-- **`PERMISSION_DENIED`**: a deny-only policy rule, the admin gate or the session's rules refused the call. Tell the
-  user; do not rephrase the call to get around it.
-- **`UNAVAILABLE`**: the provider, the `gws` process or a guard failed, or a Gmail operation is now Google's MCP
-  tool and the next step names it. For the first, retry once; if it persists, read `status` and the audit log. For the
-  second, call the tool the message names.
+You need Node 24.
 
-## Docs
+```sh
+npm ci --ignore-scripts
+npm run check
+```
 
-- [Capabilities](docs/capabilities.md)
-- [Configuration](docs/configuration.md)
-- [Accounts](docs/accounts.md)
-- [Architecture](docs/architecture.md)
-- [Automations](docs/automations.md)
-- [Security](docs/security.md)
+`npm run check` is the whole gate: lint, typecheck, the bundle and the committed bundle's freshness, the unit tests,
+the contract's conformance and fixtures, the host test on OpenCode 2.4.1, the pack check and the generated docs drift.
+CI runs the same gate in the `check` job and builds this site in the `docs` job with `mkdocs build --strict`; the
+required `ci` job fails unless both succeeded.
 
-The contract and the plugin standard are in
-[`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract).
+To build the site locally:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r docs/requirements.txt
+.venv/bin/mkdocs build --strict
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the pull request rules, the manifest-first order for a new capability and the
+fixture rules.
+
+## Release
+
+Releases are tags, not npm packages. A consumer pins the tag:
+
+```sh
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#vX.Y.Z
+```
+
+A release is prepared in one pull request with the version in `package.json` and `package-lock.json` and the
+`CHANGELOG.md` section. The owner pushes the tag after `master`'s CI passed; the release workflow checks that the tag
+names the version, runs the gate, and publishes the tarball, `conformance.json` and `SHA256SUMS` alongside the named
+native assets: the `gws-<target>.gz` files, `native.json` and `native-provenance.json`. Never push a tag or publish by
+hand. [Release](docs/development/release.md) has the detail.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+Google Workspace, Gmail, Google Calendar, Google Drive, Google Docs and Google Sheets are trademarks of Google LLC.
+This plugin is not affiliated with or endorsed by Google.

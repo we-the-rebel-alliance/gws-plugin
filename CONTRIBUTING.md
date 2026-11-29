@@ -22,7 +22,7 @@ Read `AGENTS.md` first; it lists the layout, the rules and the contract wiring.
 | `npm run test:host` | the built bundle on the real OpenCode 2.4.1 host |
 | `npm run test:pack` | the packed tarball installs and starts |
 | `npm run docs` | regenerates the generated doc sections |
-| `npm run test:pack` | the packed tarball installs and starts |
+| `.venv/bin/mkdocs build --strict` | the docs site builds as CI's `docs` job does |
 
 Set `OPENCODE_BIN_2_4_1` to a stock OpenCode 2.4.1 binary to run the pack test against it.
 
@@ -36,7 +36,5 @@ credentials, emails, phone numbers and home directories before it writes.
 ## Release
 
 The lead cuts releases after a pull request merges. `plugin-kit release <version>` creates the local tag; CI publishes
-the GitHub release from it. Never push a tag or publish by hand. The release names the native files explicitly: the
-`v<version>` `gws-<target>.gz` assets, `manifest/native.json` and `native/provenance.json`. They are separate from the
-package tarball; `manifest/native.json` downloads the gzips, so a directory glob would upload a directory instead of
-the named assets.
+the GitHub release from it. Never push a tag or publish by hand. [docs/development/release.md](docs/development/release.md)
+has the steps, the files and the version line.

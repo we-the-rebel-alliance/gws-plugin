@@ -5,6 +5,10 @@ node_modules/
 .cache/
 # gws binaries come from the platform packages, never from git.
 native/*/
+# The MkDocs build output, and the virtual environment the docs job uses.
+site/
+.venv/
+
 # Test temporary directories created inside the repository.
 .fake-gws-*/
 .tools-test-*/
