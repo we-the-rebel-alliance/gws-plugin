@@ -1,12 +1,13 @@
 name: CI
 
-# Two jobs. `docs` builds the MkDocs site strictly; `ci` needs it, so a site that does not build fails the required
-# check too. `ci` runs the whole gate, so the required check covers lint, typecheck, bundle, tests, the pack check,
-# conformance, docs drift and the forbidden scan.
+# Three jobs. `docs` builds the MkDocs site strictly, and `check` runs the whole gate: lint, typecheck, bundle, tests,
+# the pack check, conformance, docs drift and the forbidden scan. `ci` is the required check: it needs both, runs even
+# when one of them fails (`if: always()`), and fails unless both succeeded. A skipped required check would report a
+# pass, so the aggregate must run and test the results itself.
 #
 # They run locally too: npm ci --ignore-scripts && npm run check, and the docs job's mkdocs build --strict.
 #
-# Public repository: both jobs run on the org's `boxd-public` runner, named directly. A pull request from a fork waits
+# Public repository: every job runs on the org's `boxd-public` runner, named directly. A pull request from a fork waits
 # for approval before it runs.
 
 on:
@@ -38,9 +39,8 @@ jobs:
           "$RUNNER_TEMP/mkdocs/bin/pip" install -r docs/requirements.txt
           "$RUNNER_TEMP/mkdocs/bin/python" -m mkdocs build --strict
 
-  ci:
-    name: ci
-    needs: docs
+  check:
+    name: check
     runs-on: boxd-public
     timeout-minutes: 45
     steps:
@@ -58,3 +58,17 @@ jobs:
       - name: The committed bundle is current
         run: npm run bundle && git diff --exit-code dist/
       - run: npm run check
+
+  ci:
+    name: ci
+    if: always()
+    needs:
+      - check
+      - docs
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - name: The gate and the site both passed
+        run: |
+          test "${{ needs.check.result }}" = "success"
+          test "${{ needs.docs.result }}" = "success"
