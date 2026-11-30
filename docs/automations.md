@@ -29,3 +29,26 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
   named capability through RPC, or wait for the timer; the event carries no content.
 - A page with `failed[]` holds the cursor back: the next run reads the same window again. A page with `refused[]` moved
   past those items for good.
+
+## Gmail: one search, and the newest matches
+
+`gws.gmail` takes a `scope` with two keys:
+
+- `query` is one Gmail search, such as `"in:inbox"` or `"label:work is:unread"`. The plugin adds its noise filter
+  (`-in:drafts -category:promotions -category:social`) and, when `since` is given, its `after:` bound.
+- `order` is `"oldest"` (the default: the feed, every match from `since` forwards) or `"newest"` (the newest matches
+  of the window, then what arrives).
+
+```js
+// the newest 20 inbox mail, with no guessed time window
+const page = await tools.gws.events_list({ source: "gmail", account: "work", limit: 20, scope: { query: "in:inbox", order: "newest" } })
+// page.events is oldest first, as every page is; render it reversed
+```
+
+- A newest read carries the newest events that fit its page. When `since` names a window the page did not carry whole,
+  it says `gap: { reason: "window-truncated", since }`; without `since`, its window has no lower bound, so the newest
+  mail in the mailbox is listed.
+- Gmail's history cannot run a search, so a narrowed listing reads the search again on the next call instead of
+  following history. A newest read resumes after the newest event it listed. Pass the cursor as usual.
+- A cursor is bound to the scope it was issued under: one from another query or order is `CURSOR_INVALID`, and the
+  reader starts again without one.

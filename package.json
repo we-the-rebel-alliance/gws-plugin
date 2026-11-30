@@ -2034,6 +2034,13 @@
           "gmail.users.messages.list",
           "gmail.users.messages.get"
         ],
+        "scope": {
+          "keys": [
+            "query",
+            "order"
+          ],
+          "describe": "Which messages to read: a Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches in the window or \"oldest\" for the feed."
+        },
         "cadence": {
           "providerMinMinutes": 1,
           "suggestMinutes": 2

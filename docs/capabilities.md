@@ -11,7 +11,7 @@ person needs to know to each one; the tables are generated.
   catalog and calls no Google API.
 - `read` runs one read-only operation, or a read helper, through the account's sign-in, the policy and the audit. A Gmail operation Google's Gmail MCP server covers is refused with the tool that replaces it.
 - `plan_write`, `plan_send`, `plan_share`, `plan_delete`, `plan_export` and `plan_admin` are `gws --dry-run` reads for one class each: they write nothing and preview the redacted command, its recipients and its dry-run answer. Each returns the private plan id its matching commit uses; the contract mints the public `planId`. An operation of another class is refused with the plan to use.
-- `events_list` lists Gmail messages or primary-calendar meetings as contract events, oldest first, with a cursor.
+- `events_list` lists Gmail messages or primary-calendar meetings as contract events, oldest first, with a cursor. Gmail's `scope` narrows the listing to one search (`query`, such as `in:inbox`) and reads a window's newest matches first (`order: "newest"`); the cursor is bound to that scope.
 - `calendar_today` and `images_read` are snapshots an app can render.
 - `probe` names the signed-in owner and the scopes for a source, without reading content.
 - `write`, `send`, `share`, `delete`, `export` and `admin` commit one plan of their class. Each takes only `planId`.
