@@ -23,6 +23,27 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
   snapshot an app can render.
 - Check the plugin's state and every account's sign-in with `status`, and a source's scopes with `probe`.
 
+## Contract
+
+- **For:** Google Workspace in OpenCode, for a person or a team who works there and for the OpenCode host we run. The
+  plugin gives the agent Gmail, Calendar, Drive, Docs, Sheets, Tasks and the rest of the pinned `gws` 0.22.5 catalog,
+  with every change it owns previewed as a plan and committed once.
+- **Not for:** the OpenCode host's own code, the plugin contract or our managed deployment. OpenCode holds the host,
+  its sessions and its permission boundary; `plugin-contract` holds the contract language and its conformance kit;
+  `deploy` holds our deployment.
+- **Publishes:** GitHub Releases on the `v0.0.0` line, never npm. Each release carries the packed
+  `@we-the-rebel-alliance/gws-plugin` tarball, the plugin-contract v0 `conformance.json`, `SHA256SUMS`, the `gws`
+  0.22.5 executable for `darwin-arm64`, `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gws-<target>.gz`,
+  `native.json` (schema 1) and `native-provenance.json` (the `gws` provenance record, with its SLSA provenance v1
+  attestation).
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0`, pinned to commit
+  `f7f0e011f6c036766e721ead9d4d902587e04c44`; OpenCode `>=2.4.1 <2.5.0` through `@opencode/plugin` 2.4.1; Google's
+  Gmail MCP server at `https://gmailmcp.googleapis.com/mcp/v1` (API `v1`); and the `gws` 0.22.5 executable from
+  `googleworkspace/cli`, pinned by version and the SHA-256 digests in `native/provenance.json` and
+  `manifest/native.json`.
+- **Run by:** today a person's own OpenCode installs it from the release tag. The managed service's host holds its
+  curated pin until it moves to this repository's `v0.0.0` line (app#8745); `deploy` does not run it.
+
 ## Highlights
 
 - **Gmail on Google's MCP server.** One Gmail server per alias, with Google's 30 Gmail tools passed through and
@@ -66,8 +87,8 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
   [configuration](docs/configuration.md).
 - **Guides**: [accounts](docs/accounts.md), [writing changes](docs/guides/changes.md),
   [automations](docs/automations.md), [troubleshooting](docs/guides/troubleshooting.md), [security](docs/security.md).
-- **Reference**: [capabilities](docs/capabilities.md), [Gmail's MCP server](docs/reference/gmail-mcp-server.md),
-  [errors](docs/reference/errors.md).
+- **Reference**: [contract](docs/reference/contract.md), [capabilities](docs/capabilities.md),
+  [Gmail's MCP server](docs/reference/gmail-mcp-server.md), [errors](docs/reference/errors.md).
 - **Development**: [architecture](docs/development/architecture.md), [testing](docs/development/testing.md),
   [CI](docs/development/ci.md), [release](docs/development/release.md).
 

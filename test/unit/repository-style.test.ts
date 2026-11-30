@@ -10,7 +10,16 @@ type Workflow = { jobs?: Record<string, Job> }
 
 const workflow = (path: string): Workflow => parse(read(path)) as Workflow
 
-const SECTIONS = ["What it does", "Highlights", "30-second start", "Documentation", "Development", "Release", "Licence"]
+const SECTIONS = ["What it does", "Contract", "Highlights", "30-second start", "Documentation", "Development", "Release", "Licence"]
+const CONTRACT = ["For", "Not for", "Publishes", "Consumes", "Run by"]
+
+type NavEntry = Record<string, unknown>
+
+/** The five contract lines in a README, keyed by their label. */
+function contractLines(text: string): Map<string, string> {
+  const section = /^##\s+Contract\s*$([\s\S]*?)(?=^##\s)/mu.exec(text)?.[1] ?? ""
+  return new Map([...section.matchAll(/^[-*]\s+\*\*(.+?):\*\*(.*)$/gmu)].map((match) => [match[1].trim(), match[2].trim()]))
+}
 
 describe("the repository's style", () => {
   it("has the standard's README sections, in the standard's order", () => {
@@ -20,6 +29,19 @@ describe("the repository's style", () => {
       return section === undefined ? [] : [section]
     })
     expect(found).toEqual(SECTIONS)
+  })
+
+  it("states its contract in the README, with the full page under Reference", () => {
+    const lines = contractLines(read("../../README.md"))
+    expect([...lines.keys()]).toEqual(CONTRACT)
+    for (const [label, text] of lines) expect(text, label).not.toBe("")
+
+    const page = read("../../docs/reference/contract.md")
+    for (const label of CONTRACT) expect(page).toMatch(new RegExp(`^##\\s+${label}\\s*$`, "mu"))
+
+    const nav = (parse(read("../../mkdocs.yml")) as { nav?: unknown[] }).nav ?? []
+    const reference = nav.find((entry): entry is NavEntry => typeof entry === "object" && entry !== null && "Reference" in entry)?.Reference
+    expect(JSON.stringify(reference)).toContain("reference/contract.md")
   })
 
   it("fails the required check closed: ci always runs and tests the gate and the site", () => {

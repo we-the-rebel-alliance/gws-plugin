@@ -109,6 +109,7 @@ nav:
       - Troubleshooting: guides/troubleshooting.md
       - Security: security.md
   - Reference:
+      - Contract: reference/contract.md
       - Capabilities: capabilities.md
       - Gmail's MCP server: reference/gmail-mcp-server.md
       - Errors: reference/errors.md
