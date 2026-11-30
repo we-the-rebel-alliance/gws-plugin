@@ -3,7 +3,7 @@ import { GwsError } from "../domain/errors.js"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { CALENDAR_FOLLOW, CALENDAR_READS, CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, calendarEvents } from "./calendar-events.js"
-import { GMAIL_FOLLOW, GMAIL_READS, GMAIL_SOURCE, gmailEvents } from "./gmail-events.js"
+import { GMAIL_FOLLOW, GMAIL_READS, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, gmailEvents } from "./gmail-events.js"
 
 /**
  * The sources `events_list` serves, one module each: Gmail's messages and Calendar's events, as `package.json`
@@ -28,7 +28,7 @@ export interface EventSource {
 }
 
 const SOURCES: readonly EventSource[] = [
-  { id: GMAIL_SOURCE, reads: GMAIL_READS, follow: GMAIL_FOLLOW, scopeKeys: [], run: gmailEvents },
+  { id: GMAIL_SOURCE, reads: GMAIL_READS, follow: GMAIL_FOLLOW, scopeKeys: GMAIL_SCOPE_KEYS, run: gmailEvents },
   { id: CALENDAR_SOURCE, reads: CALENDAR_READS, follow: CALENDAR_FOLLOW, scopeKeys: CALENDAR_SCOPE_KEYS, run: calendarEvents },
 ]
 

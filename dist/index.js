@@ -30675,6 +30675,7 @@ function splitAddresses(value) {
 
 // src/provider/sources/gmail-events.ts
 var GMAIL_SOURCE = "gmail";
+var GMAIL_SCOPE_KEYS = ["query", "order"];
 var GMAIL_READS = ["gmail.users.getProfile", "gmail.users.history.list", "gmail.users.messages.list", "gmail.users.messages.get"];
 var GMAIL_FOLLOW = "gmail.users.history.list";
 var PAGE_SIZE3 = 500;
@@ -30682,6 +30683,7 @@ var SEARCH_PAGES = 20;
 var HISTORY_PAGES = 5;
 var FETCHES = 4;
 var METADATA_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(headers(name,value))";
+var ORDERS = ["oldest", "newest"];
 var record6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 var list3 = (value) => Array.isArray(value) ? value.map(record6) : [];
 var strings = (value) => Array.isArray(value) ? value.filter((item2) => typeof item2 === "string") : [];
@@ -30691,11 +30693,11 @@ var step = (id, by) => {
   return (value < 0n ? 0n : value).toString();
 };
 var before = (a, b) => BigInt(a) < BigInt(b);
-var binding2 = (account) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: {} });
-function stateOf2(cursor, account, mailbox) {
-  const decoded = decodeBoundCursor(binding2(account), cursor);
+var binding2 = (account, scope2) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: scope2 ?? {} });
+function stateOf2(cursor, account, mailbox, scope2) {
+  const decoded = decodeBoundCursor(binding2(account, scope2), cursor);
   const state = decoded.ok ? decoded.state : void 0;
-  const refuse3 = () => new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}' and its mailbox`);
+  const refuse3 = () => new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', this scope and its mailbox`);
   if (!state || state["a"] !== account || state["o"] !== mailbox) throw refuse3();
   const { p, t } = state;
   if (typeof t !== "number" || !Number.isSafeInteger(t) || t < 0) throw refuse3();
@@ -30705,10 +30707,31 @@ function stateOf2(cursor, account, mailbox) {
     if (!h0 || l !== void 0 && typeof l !== "string") throw refuse3();
     return { p, h0, t, ...typeof l === "string" ? { l } : {} };
   }
+  if (p === "n") {
+    const h2 = historyId(state["h"]);
+    if (!h2) throw refuse3();
+    return { p, h: h2, t };
+  }
   const h = historyId(state["h"]);
   const n = state["n"];
   if (p !== "h" || !h || typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw refuse3();
   return { p, h, n, t };
+}
+function readScope(request) {
+  const named = request.scope ?? {};
+  const query = named["query"];
+  if (query !== void 0 && (typeof query !== "string" || query.trim() === "")) {
+    throw new GwsError("INPUT_INVALID", 'scope.query must be one Gmail search, such as "in:inbox"', {
+      next: 'Pass one string under scope.query, such as "in:inbox", or leave it out.'
+    });
+  }
+  const order = named["order"];
+  if (order !== void 0 && (typeof order !== "string" || !ORDERS.includes(order))) {
+    throw new GwsError("INPUT_INVALID", 'scope.order must be "oldest" or "newest"', {
+      next: `Pass "oldest" for the feed, "newest" for a window's newest matches, or leave it out.`
+    });
+  }
+  return { ...typeof query === "string" ? { query } : {}, order: order ?? "oldest" };
 }
 async function each(items, limit, work) {
   const results = new Array(items.length);
@@ -30747,6 +30770,7 @@ function retryable(error3) {
 async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = async (operation, params, fields) => record6((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data);
   const status = (error3) => GwsError.from(error3)?.status;
+  const scope2 = readScope(request);
   const profile = await read("gmail.users.getProfile", {}, "emailAddress,historyId");
   const address = typeof profile["emailAddress"] === "string" ? profile["emailAddress"].trim().toLowerCase() : "";
   const head = historyId(profile["historyId"]);
@@ -30754,23 +30778,33 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const owner = { id: `mailto:${address}`, label: address };
   const mailbox = createHash8("sha256").update(address).digest("hex").slice(0, 16);
   const searched = /* @__PURE__ */ new Map();
-  const search = async (t) => {
+  const search = async (t, want) => {
     const known = searched.get(t);
     if (known) return known;
     const ids = [];
     let pageToken;
+    let complete = false;
     for (let page2 = 0; page2 < SEARCH_PAGES; page2++) {
-      const q = `after:${Math.max(0, Math.floor(t / 1e3) - 1)} ${NOISE_QUERY}`;
-      const data = await read("gmail.users.messages.list", { q, maxResults: PAGE_SIZE3, ...pageToken ? { pageToken } : {} }, "messages(id),nextPageToken");
+      const after = t > 0 ? `after:${Math.max(0, Math.floor(t / 1e3) - 1)} ` : "";
+      const query = scope2.query === void 0 ? "" : `${scope2.query} `;
+      const q = `${after}${query}${NOISE_QUERY}`;
+      const data = await read("gmail.users.messages.list", { q, maxResults: want === void 0 ? PAGE_SIZE3 : Math.min(PAGE_SIZE3, want), ...pageToken ? { pageToken } : {} }, "messages(id),nextPageToken");
       ids.push(...list3(data["messages"]).flatMap((message2) => typeof message2["id"] === "string" ? [message2["id"]] : []));
       pageToken = typeof data["nextPageToken"] === "string" ? data["nextPageToken"] : void 0;
       if (!pageToken) {
-        const found = [...new Set(ids)].reverse();
-        searched.set(t, found);
-        return found;
+        complete = true;
+        break;
       }
+      if (want !== void 0 && ids.length >= want) break;
     }
-    throw new GwsError("GWS_VALIDATION_ERROR", `more than ${SEARCH_PAGES * PAGE_SIZE3} messages arrived after since`, { next: "Call events_list again with a later since." });
+    if (!complete && want === void 0) {
+      throw new GwsError("GWS_VALIDATION_ERROR", `more than ${SEARCH_PAGES * PAGE_SIZE3} messages matched after since`, {
+        next: "Call events_list again with a later since, or narrow scope.query."
+      });
+    }
+    const found = { ids: [...new Set(ids)].reverse(), complete };
+    searched.set(t, found);
+    return found;
   };
   const follow = async (from, room) => {
     const added = [];
@@ -30806,16 +30840,25 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     }
     return { added, state: state2, more: true };
   };
-  const started = request.cursor === void 0 ? { p: "s", h0: head, t: startTime(request, now) } : stateOf2(request.cursor, account, mailbox);
+  const started = request.cursor === void 0 ? scope2.order === "newest" ? { p: "n", h: head, t: request.since ?? 0 } : { p: "s", h0: head, t: startTime(request, now) } : stateOf2(request.cursor, account, mailbox, request.scope);
   let state = started;
+  const newest = started.p === "n" ? started : void 0;
   const candidates = [];
   let more = false;
+  let omitted = false;
   let fellBack = false;
   let gap;
   while (candidates.length < request.limit) {
     throwIfCancelled(ctx.signal);
+    if (state.p === "n") {
+      const found = await search(state.t, request.limit);
+      const selected = found.ids.slice(-request.limit);
+      omitted = !found.complete || found.ids.length > selected.length;
+      for (const id of selected) candidates.push({ id, after: state });
+      break;
+    }
     if (state.p === "s") {
-      const ids = await search(state.t);
+      const { ids } = await search(state.t);
       const from = state.l === void 0 ? 0 : ids.indexOf(state.l) + 1;
       const take = ids.slice(from, from + request.limit - candidates.length);
       for (const id of take) {
@@ -30826,6 +30869,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
         more = true;
         break;
       }
+      if (scope2.query !== void 0) break;
       state = { p: "h", h: step(state.h0, 1n), n: 0, t: state.t };
       continue;
     }
@@ -30861,32 +30905,44 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   for (const [index2, message2] of fetched.entries()) {
     const candidate = candidates[index2];
     const facts = message2 && !isNoise(message2.labelIds) ? messageFacts(message2) : void 0;
-    if (!facts || candidate.after.p === "s" && facts.time < candidate.after.t) continue;
+    if (!facts || candidate.after.p !== "h" && facts.time < candidate.after.t) continue;
     listed.push({ event: toEvent2(facts, account), after: candidate.after });
   }
   const screened = screenEvents(listed.map((item2) => item2.event));
   const refusedIds = new Set(screened.refused.map((entry) => entry.external_id));
   const delivered = listed.filter((item2) => !refusedIds.has(item2.event.external_id));
   const kept = fitPage(
-    delivered.map((item2) => item2.event),
+    newest === void 0 ? delivered.map((item2) => item2.event) : [...delivered].reverse().map((item2) => item2.event),
     request.limit,
     PAGE_MAX_BYTES
   );
-  if (kept < delivered.length) {
+  const carried = newest === void 0 ? delivered.slice(0, kept) : delivered.slice(delivered.length - kept);
+  if (newest !== void 0) {
+    if ((omitted || kept < delivered.length) && request.since !== void 0) gap = { reason: "window-truncated", since: new Date(newest.t).toISOString() };
+    const selected = candidates.at(-1)?.id;
+    const last = carried.at(-1);
+    state = scope2.query === void 0 ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t } : {
+      p: "s",
+      h0: newest.h,
+      t: last === void 0 ? newest.t : Math.max(newest.t, Date.parse(last.event.occurred_at)),
+      ...selected === void 0 ? {} : { l: selected }
+    };
+  } else if (kept < delivered.length) {
     more = true;
     state = delivered[kept - 1].after;
   }
-  const events2 = delivered.slice(0, kept).map((item2) => item2.event);
+  const events2 = carried.map((item2) => item2.event);
   const lastKept = kept < delivered.length ? listed.indexOf(delivered[kept - 1]) : listed.length - 1;
-  const refused2 = screened.refused.filter((entry) => listed.findIndex((item2) => item2.event.external_id === entry.external_id) <= lastKept);
+  const refused2 = newest === void 0 ? screened.refused.filter((entry) => listed.findIndex((item2) => item2.event.external_id === entry.external_id) <= lastKept) : screened.refused;
   if (state.p === "h") {
     const last = Math.max(state.t, ...events2.map((event) => Date.parse(event.occurred_at)));
     state = { ...state, t: last };
   }
-  const cursor = failed.length > 0 ? request.cursor ?? encodeBoundCursor(binding2(account), { a: account, o: mailbox, ...started }) : encodeBoundCursor(binding2(account), { a: account, o: mailbox, ...state });
+  const cursor = failed.length > 0 ? request.cursor ?? encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...started }) : encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...state });
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, oldestFirst(events2), cursor, more, {
     plugin: PLUGIN_PACKAGE,
     asOf: new Date(now).toISOString(),
+    ...request.scope === void 0 ? {} : { scope: request.scope },
     refused: refused2,
     failed,
     ...gap === void 0 ? {} : { gap }
@@ -30895,7 +30951,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
 
 // src/provider/sources/event-sources.ts
 var SOURCES = [
-  { id: GMAIL_SOURCE, reads: GMAIL_READS, follow: GMAIL_FOLLOW, scopeKeys: [], run: gmailEvents },
+  { id: GMAIL_SOURCE, reads: GMAIL_READS, follow: GMAIL_FOLLOW, scopeKeys: GMAIL_SCOPE_KEYS, run: gmailEvents },
   { id: CALENDAR_SOURCE, reads: CALENDAR_READS, follow: CALENDAR_FOLLOW, scopeKeys: CALENDAR_SCOPE_KEYS, run: calendarEvents }
 ];
 var EVENT_SOURCES = SOURCES.map((source2) => source2.id);

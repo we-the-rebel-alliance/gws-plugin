@@ -31,6 +31,16 @@ import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
  *   after `since`, oldest first, after noting the mailbox's history id.
  *   Then it follows history.list from that id, so a message that arrives
  *   meanwhile is listed too (at worst twice; the consumer drops the repeat).
+ * - `scope.query` narrows the listing to one Gmail search, such as
+ *   `in:inbox` or `label:work`. History cannot run a search, so a narrowed
+ *   listing keeps reading the search after `since` rather than following
+ *   history; a new match arrives on the next call.
+ * - `scope.order` is `oldest` (the feed, the default) or `newest`. A newest
+ *   read lists the newest matches of the window, oldest first as a page
+ *   always is, and then follows what arrives. Without `since` its window has
+ *   no lower bound, so "the newest 20 in my inbox" needs no guessed time
+ *   window. A window read only in part says so with
+ *   `gap: { reason: "window-truncated", since }`.
  * - A history id Gmail no longer keeps (it answers 404) falls back to the
  *   search, from the last event listed, and the page says so with
  *   `gap: { reason: "expired", since }`.
@@ -40,14 +50,17 @@ import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
  *   `secret`, by the contract's screening); a message Google failed to
  *   answer this time (a 5xx or a rate limit) is `failed[]`, and the page
  *   answers the cursor it was called with, so the next call reads it again.
- * - The cursor is the contract's version 2, bound to (gws, gmail, account),
- *   and names a digest of the mailbox's address, so a cursor from another
- *   account or a changed sign-in is refused; any other cursor is
- *   `CURSOR_INVALID`.
+ * - The cursor is the contract's version 2, bound to (gws, gmail, account,
+ *   scope), and names a digest of the mailbox's address, so a cursor from
+ *   another account, another scope or a changed sign-in is refused; any
+ *   other cursor is `CURSOR_INVALID`.
  */
 
 /** The `source` of Gmail events. */
 export const GMAIL_SOURCE = "gmail"
+
+/** The scope keys this source declares: the Gmail search a read narrows to, and the order it reads in. */
+export const GMAIL_SCOPE_KEYS: readonly string[] = ["query", "order"]
 
 /** Every read events_list makes for Gmail. The tool asserts gws.read on `<account>:<operation>` for each before it runs any. */
 export const GMAIL_READS = ["gmail.users.getProfile", "gmail.users.history.list", "gmail.users.messages.list", "gmail.users.messages.get"] as const
@@ -67,6 +80,16 @@ const FETCHES = 4
 /** The headers and snippet only, for a message whose full body is over gws's output cap. */
 const METADATA_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(headers(name,value))"
 
+/** The orders a read names: the feed's own oldest first, or a window's newest matches. */
+const ORDERS = ["oldest", "newest"] as const
+type Order = (typeof ORDERS)[number]
+
+/** What a call narrows the source to: a Gmail search, and the order. */
+interface ReadScope {
+  readonly query?: string
+  readonly order: Order
+}
+
 /** Searching messages after `t` (epoch ms), the mailbox's history at `h0` when the search began; `l` is the last message listed. */
 interface Search {
   readonly p: "s"
@@ -83,7 +106,14 @@ interface Follow {
   readonly t: number
 }
 
-type State = Search | Follow
+/** The newest page of a window, read again until it lists without a failed message; `h` is the mailbox's history id when it began. */
+interface Newest {
+  readonly p: "n"
+  readonly h: string
+  readonly t: number
+}
+
+type State = Search | Follow | Newest
 
 /** A message to fetch, and where the listing stands once it is listed. */
 interface Candidate {
@@ -105,14 +135,14 @@ const step = (id: string, by: bigint) => {
 }
 const before = (a: string, b: string) => BigInt(a) < BigInt(b)
 
-/** The cursor's binding: the plugin, the source and the account; Gmail declares no scope. */
-const binding = (account: string) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: {} })
+/** The cursor's binding: the plugin, the source, the account and the scope the call named. */
+const binding = (account: string, scope: EventsListRequest["scope"]) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: scope ?? {} })
 
 /** The state a cursor holds, when this account's mailbox issued it. */
-function stateOf(cursor: string, account: string, mailbox: string): State {
-  const decoded = decodeBoundCursor(binding(account), cursor)
+function stateOf(cursor: string, account: string, mailbox: string, scope: EventsListRequest["scope"]): State {
+  const decoded = decodeBoundCursor(binding(account, scope), cursor)
   const state = decoded.ok ? decoded.state : undefined
-  const refuse = () => new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}' and its mailbox`)
+  const refuse = () => new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', this scope and its mailbox`)
   if (!state || state["a"] !== account || state["o"] !== mailbox) throw refuse()
   const { p, t } = state
   if (typeof t !== "number" || !Number.isSafeInteger(t) || t < 0) throw refuse()
@@ -122,10 +152,33 @@ function stateOf(cursor: string, account: string, mailbox: string): State {
     if (!h0 || (l !== undefined && typeof l !== "string")) throw refuse()
     return { p, h0, t, ...(typeof l === "string" ? { l } : {}) }
   }
+  if (p === "n") {
+    const h = historyId(state["h"])
+    if (!h) throw refuse()
+    return { p, h, t }
+  }
   const h = historyId(state["h"])
   const n = state["n"]
   if (p !== "h" || !h || typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw refuse()
   return { p, h, n, t }
+}
+
+/** The search and the order a call names, checked; a call without them reads every message, oldest first. */
+function readScope(request: EventsListRequest): ReadScope {
+  const named = request.scope ?? {}
+  const query = named["query"]
+  if (query !== undefined && (typeof query !== "string" || query.trim() === "")) {
+    throw new GwsError("INPUT_INVALID", 'scope.query must be one Gmail search, such as "in:inbox"', {
+      next: 'Pass one string under scope.query, such as "in:inbox", or leave it out.',
+    })
+  }
+  const order = named["order"]
+  if (order !== undefined && (typeof order !== "string" || !ORDERS.includes(order as Order))) {
+    throw new GwsError("INPUT_INVALID", 'scope.order must be "oldest" or "newest"', {
+      next: 'Pass "oldest" for the feed, "newest" for a window\'s newest matches, or leave it out.',
+    })
+  }
+  return { ...(typeof query === "string" ? { query } : {}), order: (order as Order | undefined) ?? "oldest" }
 }
 
 /** `work` over each item, at most `limit` at once, the results in the items' order. */
@@ -177,6 +230,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     record((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data)
   /** The status of a Google API error, such as 404 for a history id Gmail no longer keeps or a message deleted since. */
   const status = (error: unknown) => GwsError.from(error)?.status
+  const scope = readScope(request)
 
   const profile = await read("gmail.users.getProfile", {}, "emailAddress,historyId")
   const address = typeof profile["emailAddress"] === "string" ? profile["emailAddress"].trim().toLowerCase() : ""
@@ -185,27 +239,37 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
   const owner = { id: `mailto:${address}`, label: address }
   const mailbox = createHash("sha256").update(address).digest("hex").slice(0, 16)
 
-  /** Every message after `t` the search finds, oldest first. */
-  const searched = new Map<number, string[]>()
-  const search = async (t: number): Promise<string[]> => {
+  /** Every message after `t` that `query` matches, oldest first; `want` stops at that many for the newest page. */
+  const searched = new Map<number, { ids: string[]; complete: boolean }>()
+  const search = async (t: number, want?: number): Promise<{ ids: string[]; complete: boolean }> => {
     const known = searched.get(t)
     if (known) return known
     const ids: string[] = []
     let pageToken: string | undefined
+    let complete = false
     for (let page = 0; page < SEARCH_PAGES; page++) {
       // Gmail's after: takes whole seconds; events before `t` are dropped below.
-      const q = `after:${Math.max(0, Math.floor(t / 1000) - 1)} ${NOISE_QUERY}`
-      const data = await read("gmail.users.messages.list", { q, maxResults: PAGE_SIZE, ...(pageToken ? { pageToken } : {}) }, "messages(id),nextPageToken")
+      const after = t > 0 ? `after:${Math.max(0, Math.floor(t / 1000) - 1)} ` : ""
+      const query = scope.query === undefined ? "" : `${scope.query} `
+      const q = `${after}${query}${NOISE_QUERY}`
+      const data = await read("gmail.users.messages.list", { q, maxResults: want === undefined ? PAGE_SIZE : Math.min(PAGE_SIZE, want), ...(pageToken ? { pageToken } : {}) }, "messages(id),nextPageToken")
       ids.push(...list(data["messages"]).flatMap((message) => (typeof message["id"] === "string" ? [message["id"]] : [])))
       pageToken = typeof data["nextPageToken"] === "string" ? data["nextPageToken"] : undefined
       if (!pageToken) {
-        // messages.list answers newest first.
-        const found = [...new Set(ids)].reverse()
-        searched.set(t, found)
-        return found
+        complete = true
+        break
       }
+      if (want !== undefined && ids.length >= want) break
     }
-    throw new GwsError("GWS_VALIDATION_ERROR", `more than ${SEARCH_PAGES * PAGE_SIZE} messages arrived after since`, { next: "Call events_list again with a later since." })
+    if (!complete && want === undefined) {
+      throw new GwsError("GWS_VALIDATION_ERROR", `more than ${SEARCH_PAGES * PAGE_SIZE} messages matched after since`, {
+        next: "Call events_list again with a later since, or narrow scope.query.",
+      })
+    }
+    // messages.list answers newest first; a page reads oldest first.
+    const found = { ids: [...new Set(ids)].reverse(), complete }
+    searched.set(t, found)
+    return found
   }
 
   /** History records from `from`: the added messages that are not noise, up to `room`, and where that leaves the listing. */
@@ -246,16 +310,31 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     return { added, state, more: true }
   }
 
-  const started: State = request.cursor === undefined ? { p: "s", h0: head, t: startTime(request, now) } : stateOf(request.cursor, account, mailbox)
+  const started: State =
+    request.cursor === undefined
+      ? scope.order === "newest"
+        ? { p: "n", h: head, t: request.since ?? 0 }
+        : { p: "s", h0: head, t: startTime(request, now) }
+      : stateOf(request.cursor, account, mailbox, request.scope)
   let state = started
+  const newest: Newest | undefined = started.p === "n" ? started : undefined
   const candidates: Candidate[] = []
   let more = false
+  let omitted = false
   let fellBack = false
   let gap: EventsGap | undefined
   while (candidates.length < request.limit) {
     throwIfCancelled(ctx.signal)
+    if (state.p === "n") {
+      // A newest read is one page: the newest matches of the window, older matches left behind.
+      const found = await search(state.t, request.limit)
+      const selected = found.ids.slice(-request.limit)
+      omitted = !found.complete || found.ids.length > selected.length
+      for (const id of selected) candidates.push({ id, after: state })
+      break
+    }
     if (state.p === "s") {
-      const ids = await search(state.t)
+      const { ids } = await search(state.t)
       // A last-listed message that is gone starts the search over; the consumer drops the repeats.
       const from = state.l === undefined ? 0 : ids.indexOf(state.l) + 1
       const take = ids.slice(from, from + request.limit - candidates.length)
@@ -267,6 +346,8 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
         more = true
         break
       }
+      // History cannot run a search: a narrowed listing reads the search again on the next call.
+      if (scope.query !== undefined) break
       state = { p: "h", h: step(state.h0, 1n), n: 0, t: state.t }
       continue
     }
@@ -305,35 +386,57 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     const candidate = candidates[index]!
     const facts = message && !isNoise(message.labelIds) ? messageFacts(message) : undefined
     // The search reaches back to the second before `since`; history has no lower bound.
-    if (!facts || (candidate.after.p === "s" && facts.time < candidate.after.t)) continue
+    if (!facts || (candidate.after.p !== "h" && facts.time < candidate.after.t)) continue
     listed.push({ event: toEvent(facts, account), after: candidate.after })
   }
   // A message holding a secret is refused for good; the cursor moves past it.
   const screened = screenEvents(listed.map((item) => item.event))
   const refusedIds = new Set(screened.refused.map((entry) => entry.external_id))
   const delivered = listed.filter((item) => !refusedIds.has(item.event.external_id))
+  // A newest page keeps the newest events that fit; every other page keeps the oldest.
   const kept = fitPage(
-    delivered.map((item) => item.event),
+    newest === undefined ? delivered.map((item) => item.event) : [...delivered].reverse().map((item) => item.event),
     request.limit,
     PAGE_MAX_BYTES,
   )
-  if (kept < delivered.length) {
+  const carried = newest === undefined ? delivered.slice(0, kept) : delivered.slice(delivered.length - kept)
+  if (newest !== undefined) {
+    // A window this page did not carry whole is a window read only in part.
+    if ((omitted || kept < delivered.length) && request.since !== undefined) gap = { reason: "window-truncated", since: new Date(newest.t).toISOString() }
+    const selected = candidates.at(-1)?.id
+    const last = carried.at(-1)
+    // A search reads again after the newest match; without one the listing follows history.
+    state =
+      scope.query === undefined
+        ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t }
+        : {
+            p: "s",
+            h0: newest.h,
+            t: last === undefined ? newest.t : Math.max(newest.t, Date.parse(last.event.occurred_at)),
+            ...(selected === undefined ? {} : { l: selected }),
+          }
+  } else if (kept < delivered.length) {
     more = true
     state = delivered[kept - 1]!.after
   }
-  const events = delivered.slice(0, kept).map((item) => item.event)
+  const events = carried.map((item) => item.event)
   // A refused message after the last one this page carries is not refused yet: the next page reaches it again.
   const lastKept = kept < delivered.length ? listed.indexOf(delivered[kept - 1]!) : listed.length - 1
-  const refused = screened.refused.filter((entry) => listed.findIndex((item) => item.event.external_id === entry.external_id) <= lastKept)
+  const refused =
+    newest === undefined ? screened.refused.filter((entry) => listed.findIndex((item) => item.event.external_id === entry.external_id) <= lastKept) : screened.refused
   if (state.p === "h") {
     const last = Math.max(state.t, ...events.map((event) => Date.parse(event.occurred_at)))
     state = { ...state, t: last }
   }
   // A failed message holds the cursor back: the page answers the cursor it was called with, or its own start.
-  const cursor = failed.length > 0 ? (request.cursor ?? encodeBoundCursor(binding(account), { a: account, o: mailbox, ...started })) : encodeBoundCursor(binding(account), { a: account, o: mailbox, ...state })
+  const cursor =
+    failed.length > 0
+      ? (request.cursor ?? encodeBoundCursor(binding(account, request.scope), { a: account, o: mailbox, ...started }))
+      : encodeBoundCursor(binding(account, request.scope), { a: account, o: mailbox, ...state })
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, oldestFirst(events), cursor, more, {
     plugin: PLUGIN_PACKAGE,
     asOf: new Date(now).toISOString(),
+    ...(request.scope === undefined ? {} : { scope: request.scope }),
     refused,
     failed,
     ...(gap === undefined ? {} : { gap }),
