@@ -57,16 +57,27 @@ export class Stage {
   }
 
   /**
+   * Write bytes gws answered with instead of a file, at the output's staged
+   * path, so `deliver` publishes them like any other download.
+   */
+  async writeOutput(output: OutputFile, bytes: Buffer): Promise<void> {
+    throwIfCancelled(this.signal)
+    const path = join(this.dir, output.rel)
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, bytes, { mode: 0o600 })
+  }
+
+  /**
    * Move the staged output to its destination: size cap, then the same
    * destination checks as planning, then an atomic replace (overwrite) or an
    * atomic no-clobber link. Across filesystems the bytes are copied to a
    * temporary file beside the destination, fsynced, and renamed or linked.
    */
-  async deliver(output: OutputFile, limits: FileLimits): Promise<DeliveredFile> {
+  async deliver(output: OutputFile, limits: FileLimits, noFile: () => GwsError): Promise<DeliveredFile> {
     throwIfCancelled(this.signal)
     const staged = join(this.dir, output.rel)
     const info = await lstat(staged).catch(() => undefined)
-    if (!info?.isFile()) throw new GwsError("DOWNLOAD_INVALID", "gws did not write the output file", { next: "Report it; the plan is used up." })
+    if (!info?.isFile()) throw noFile()
     if (info.size > limits.maxDownloadBytes) {
       throw new GwsError("DOWNLOAD_LIMIT", `the download is ${info.size} bytes; execution.maxDownloadBytes is ${limits.maxDownloadBytes}. Nothing was written to '${output.destination}'`)
     }

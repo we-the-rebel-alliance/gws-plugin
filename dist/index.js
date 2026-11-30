@@ -27049,6 +27049,32 @@ function parseResult(result, options) {
     diagnostics: { exitCode: result.exitCode, durationMs: result.durationMs, bytes: bytes2 }
   };
 }
+function gmailAttachment(operation, data) {
+  if (operation !== "gmail.users.messages.attachments.get") return void 0;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return void 0;
+  const record7 = data;
+  const encoded = record7["data"];
+  const size = record7["size"];
+  const answer = { ...record7 };
+  delete answer["data"];
+  if (size === 0 && (encoded === void 0 || encoded === "")) return { bytes: Buffer.alloc(0), answer };
+  if (typeof encoded !== "string" || !/^[A-Za-z0-9_+/-]+={0,2}$/.test(encoded)) return void 0;
+  const bytes2 = Buffer.from(encoded, "base64url");
+  const canonical = encoded.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  if (bytes2.length === 0 || bytes2.toString("base64url") !== canonical) return void 0;
+  if (size !== void 0 && (typeof size !== "number" || !Number.isInteger(size) || size !== bytes2.length)) return void 0;
+  return { bytes: bytes2, answer };
+}
+function noOutputFileError(result, parsed) {
+  const status = result.exitCode === null ? `no exit code${result.signal ? `, signal ${result.signal}` : ""}` : `exit code ${result.exitCode}`;
+  const printed = stderrText(result) || printedAnswer(parsed);
+  const detail2 = printed ? `: ${printed.slice(0, 500)}` : "";
+  return new GwsError("DOWNLOAD_INVALID", `the gws program wrote no output file (${status})${detail2}`, { next: "Report it; the plan is used up." });
+}
+function printedAnswer(parsed) {
+  if (parsed.data === void 0) return parsed.raw?.trim() ?? "";
+  return JSON.stringify(parsed.data, (key, value) => /^(data|raw|content)$/i.test(key) ? "[redacted]" : value) ?? "";
+}
 function withoutSavedBody(data, next) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const record7 = data;
@@ -32988,16 +33014,26 @@ var Stage = class _Stage {
     await mkdir3(dirname5(join8(this.dir, output.rel)), { recursive: true, mode: 448 });
   }
   /**
+   * Write bytes gws answered with instead of a file, at the output's staged
+   * path, so `deliver` publishes them like any other download.
+   */
+  async writeOutput(output, bytes2) {
+    throwIfCancelled(this.signal);
+    const path = join8(this.dir, output.rel);
+    await mkdir3(dirname5(path), { recursive: true, mode: 448 });
+    await writeFile2(path, bytes2, { mode: 384 });
+  }
+  /**
    * Move the staged output to its destination: size cap, then the same
    * destination checks as planning, then an atomic replace (overwrite) or an
    * atomic no-clobber link. Across filesystems the bytes are copied to a
    * temporary file beside the destination, fsynced, and renamed or linked.
    */
-  async deliver(output, limits) {
+  async deliver(output, limits, noFile) {
     throwIfCancelled(this.signal);
     const staged = join8(this.dir, output.rel);
     const info = await lstat(staged).catch(() => void 0);
-    if (!info?.isFile()) throw new GwsError("DOWNLOAD_INVALID", "gws did not write the output file", { next: "Report it; the plan is used up." });
+    if (!info?.isFile()) throw noFile();
     if (info.size > limits.maxDownloadBytes) {
       throw new GwsError("DOWNLOAD_LIMIT", `the download is ${info.size} bytes; execution.maxDownloadBytes is ${limits.maxDownloadBytes}. Nothing was written to '${output.destination}'`);
     }
@@ -33545,7 +33581,9 @@ var Operations = class {
       report(ctx, { status: "parsing", operation: plan2.operation });
       const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes });
       if (!parsed.ok) throw processError(result, parsed, plan2.service, this.accounts.remediation(plan2.account, scopes, plan2.service));
-      const delivered = stage && plan2.files?.output ? await stage.deliver(plan2.files.output, plan2.files.limits) : void 0;
+      const attachment = plan2.files?.output ? gmailAttachment(plan2.operation, parsed.data) : void 0;
+      if (stage && plan2.files?.output && attachment) await stage.writeOutput(plan2.files.output, attachment.bytes);
+      const delivered = stage && plan2.files?.output ? await stage.deliver(plan2.files.output, plan2.files.limits, () => noOutputFileError(result, parsed)) : void 0;
       const file2 = delivered ? { path: delivered.path, bytes: delivered.bytes, sha256: delivered.sha256 } : void 0;
       this.runtime.plans.complete(plan2.id);
       this.runtime.audit.emit({
@@ -33557,7 +33595,7 @@ var Operations = class {
         durationMs: Date.now() - started,
         caller: ctx.caller
       });
-      const answer = plan2.files?.output ? parsed.data : withoutSavedBody(parsed.data);
+      const answer = plan2.files?.output ? attachment ? attachment.answer : parsed.data : withoutSavedBody(parsed.data);
       receipt = { ok: true, planId: plan2.id, category, operation: plan2.operation, result: answer ?? parsed.raw, trust: "untrusted", file: file2, ...delivered?.cleanupDegraded ? { cleanupDegraded: true } : {} };
       return receipt;
     } catch (error3) {
