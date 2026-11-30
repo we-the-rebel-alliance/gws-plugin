@@ -62,5 +62,6 @@ carries the gzip digest and the executable digest for each release target.
 
 ## Run by
 
-The OpenCode hosts that install a release tag: the host we run and a person's OpenCode. A host loads the committed
-`dist/` and needs no build step. `deploy` does not run this plugin.
+Today a person's own OpenCode installs it from the release tag. The managed service's host holds its curated pin until
+it moves to this repository's `v0.0.0` line (app#8745). A host loads the committed `dist/` and needs no build step.
+`deploy` does not run this plugin.

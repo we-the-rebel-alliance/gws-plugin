@@ -41,7 +41,8 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
   Gmail MCP server at `https://gmailmcp.googleapis.com/mcp/v1` (API `v1`); and the `gws` 0.22.5 executable from
   `googleworkspace/cli`, pinned by version and the SHA-256 digests in `native/provenance.json` and
   `manifest/native.json`.
-- **Run by:** the OpenCode hosts that install its release tag: the host we run and a person's OpenCode, not `deploy`.
+- **Run by:** today a person's own OpenCode installs it from the release tag. The managed service's host holds its
+  curated pin until it moves to this repository's `v0.0.0` line (app#8745); `deploy` does not run it.
 
 ## Highlights
 
