@@ -11,7 +11,7 @@ import { commandIndex, HELPER_ALTERNATIVES, helperInput, resolveOperation } from
 import type { PlanStore } from "./domain/plans.js"
 import { evaluatePolicy, needsAccountDomains, type PolicyDecision, type PolicyFacts } from "./domain/policy.js"
 import { ACCOUNT_ADDRESS_READS, domainOf, recipientLabels, recipientPlan, withLookup, type RecipientLookup, type RecipientPlan, type Recipients } from "./domain/recipients.js"
-import { adminServiceStep, capPageItems, inlineCap, isAdminService, isApiError, outputLimitError, parseResult, processError, redactDryRun, withoutSavedBody, type NativeErrorMode } from "./domain/result.js"
+import { adminServiceStep, capPageItems, gmailAttachment, inlineCap, isAdminService, isApiError, noOutputFileError, outputLimitError, parseResult, processError, redactDryRun, withoutSavedBody, type NativeErrorMode } from "./domain/result.js"
 import type { BuiltCommand, Category, CommitCategory, HelperEntry, MethodEntry, Plan, PluginConfig, Request } from "./domain/types.js"
 import type { SchemaClient } from "./process/schema.js"
 import { Stage, checkDestination } from "./process/staging.js"
@@ -492,9 +492,13 @@ export class Operations {
       report(ctx, { status: "parsing", operation: plan.operation })
       const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
       if (!parsed.ok) throw processError(result, parsed, plan.service, this.accounts.remediation(plan.account, scopes, plan.service))
+      // Gmail's attachment endpoint answers JSON, which gws prints instead of saving to --output: the plugin writes
+      // those bytes into the stage itself, then delivery is the same as for a binary body.
+      const attachment = plan.files?.output ? gmailAttachment(plan.operation, parsed.data) : undefined
+      if (stage && plan.files?.output && attachment) await stage.writeOutput(plan.files.output, attachment.bytes)
       // The change is applied once gws succeeds; a delivery failure after
       // that is reported but cannot be retried with the same plan.
-      const delivered = stage && plan.files?.output ? await stage.deliver(plan.files.output, plan.files.limits) : undefined
+      const delivered = stage && plan.files?.output ? await stage.deliver(plan.files.output, plan.files.limits, () => noOutputFileError(result, parsed)) : undefined
       const file = delivered ? { path: delivered.path, bytes: delivered.bytes, sha256: delivered.sha256 } : undefined
       this.runtime.plans.complete(plan.id)
       this.runtime.audit.emit({
@@ -506,7 +510,7 @@ export class Operations {
         durationMs: Date.now() - started,
         caller: ctx.caller,
       })
-      const answer = plan.files?.output ? parsed.data : withoutSavedBody(parsed.data)
+      const answer = plan.files?.output ? (attachment ? attachment.answer : parsed.data) : withoutSavedBody(parsed.data)
       receipt = { ok: true, planId: plan.id, category, operation: plan.operation, result: answer ?? parsed.raw, trust: "untrusted", file, ...(delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}) }
       return receipt
     } catch (error) {

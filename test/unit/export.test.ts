@@ -187,8 +187,8 @@ describe("export delivery", () => {
     if (mode === "cleanup failure") vi.spyOn(Stage.prototype, "dispose").mockRejectedValueOnce(new Error("synthetic cleanup failure"))
     else {
       const deliver = Stage.prototype.deliver
-      vi.spyOn(Stage.prototype, "deliver").mockImplementation(async function (this: Stage, output, limits) {
-        const receipt = await deliver.call(this, output, limits)
+      vi.spyOn(Stage.prototype, "deliver").mockImplementation(async function (this: Stage, output, limits, noFile) {
+        const receipt = await deliver.call(this, output, limits, noFile)
         void f.runtime.close()
         return receipt
       })
@@ -203,9 +203,9 @@ describe("export delivery", () => {
   it("does not publish an export after runtime revocation", async () => {
     const f = await fixture()
     const deliver = Stage.prototype.deliver
-    vi.spyOn(Stage.prototype, "deliver").mockImplementation(async function (this: Stage, output, limits) {
+    vi.spyOn(Stage.prototype, "deliver").mockImplementation(async function (this: Stage, output, limits, noFile) {
       void f.runtime.close()
-      return deliver.call(this, output, limits)
+      return deliver.call(this, output, limits, noFile)
     })
     await expect(f.runtime.commit("export", { planId: f.plan.planId }, call)).rejects.toThrow(/^CANCELLED:/)
     expect(existsSync(f.destination)).toBe(false)

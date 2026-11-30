@@ -14,6 +14,8 @@ let dir: string
 let binary: string
 let log: string
 let control: string
+let attachment: string
+let noFile: string
 let blocked: string
 
 const ctx = { sessionId: "ses_1", agentId: "build" }
@@ -23,12 +25,15 @@ beforeAll(() => {
   binary = join(dir, "gws")
   log = join(dir, "calls.log")
   control = join(dir, "download.bin")
+  attachment = join(dir, "attachment.json")
+  noFile = join(dir, "no-file")
   blocked = join(dir, "block")
   writeFileSync(
     binary,
     `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "gws 0.22.5"; exit 0; fi
 echo "cwd=$(pwd -P) argv=$*" >> '${log}'
+method="$1 $2 $3 $4 $5"
 dry=0; out=""
 for arg in "$@"; do [ "$arg" = "--dry-run" ] && dry=1; done
 while [ $# -gt 0 ]; do
@@ -47,6 +52,9 @@ while [ $# -gt 0 ]; do
 done
 if [ -f '${blocked}' ]; then echo "blocked" >> '${log}'; exec sleep 30; fi
 if [ $dry = 1 ]; then printf '{"dry_run":true}'; exit 0; fi
+# Gmail attachment bodies are JSON, which gws prints and never saves to --output.
+if [ "$method" = "gmail users messages attachments get" ]; then cat '${attachment}'; exit 0; fi
+if [ -f '${noFile}' ]; then printf '{"message":"nothing to save"}'; exit 0; fi
 if [ -n "$out" ]; then cp '${control}' "$out"; printf '{"status":"success","saved_file":"%s"}' "$out"; exit 0; fi
 printf '{"id":"file-1"}'
 `,
@@ -62,6 +70,8 @@ let runtime: Runtime | undefined
 beforeEach(() => {
   writeFileSync(log, "")
   writeFileSync(control, "downloaded bytes")
+  writeFileSync(attachment, JSON.stringify({ attachmentId: "att-1", data: Buffer.from("attachment bytes").toString("base64url"), size: 16 }))
+  rmSync(noFile, { force: true })
   rmSync(blocked, { force: true })
   const base = mkdtempSync(join(dir, "roots-"))
   roots = { read: join(base, "read"), write: join(base, "write"), outside: join(base, "outside") }
@@ -89,6 +99,10 @@ function upload(path: string): Request {
 
 function download(path: string, overwrite?: boolean): Request {
   return request("drive.files.get", { params: { fileId: "file-1", alt: "media" }, download: { path, overwrite } })
+}
+
+function attachmentDownload(path: string): Request {
+  return request("gmail.users.messages.attachments.get", { params: { userId: "me", messageId: "message-1", id: "att-1" }, download: { path } })
 }
 
 function calls(): string[] {
@@ -188,6 +202,32 @@ describe("download delivery", () => {
     expect(readFileSync(destination, "utf8")).toBe("downloaded bytes")
     expect(result.file).toEqual({ path: destination, bytes: 16, sha256: sha("downloaded bytes") })
     for (const line of calls()) expect(line).toContain("--output out/out.bin")
+    expect(stages(rt)).toEqual([])
+  })
+
+  it("saves a Gmail attachment that gws prints as JSON instead of writing to --output", async () => {
+    const rt = await setup()
+    const destination = join(roots.write, "photo.png")
+    const plan = await rt.plan(attachmentDownload(destination), ctx)
+    expect(plan.category).toBe("export")
+    const result = await rt.commit("export", { planId: plan.planId }, ctx)
+    expect(readFileSync(destination, "utf8")).toBe("attachment bytes")
+    expect(result.file).toEqual({ path: destination, bytes: 16, sha256: sha("attachment bytes") })
+    // The base64 body is not repeated in the answer; the file is the delivery.
+    expect(result.result).toEqual({ attachmentId: "att-1", size: 16 })
+    for (const line of calls()) expect(line).toContain("--output out/photo.png")
+    expect(stages(rt)).toEqual([])
+  })
+
+  it("names gws's exit code and message when it writes no output file", async () => {
+    const rt = await setup()
+    writeFileSync(noFile, "")
+    const destination = join(roots.write, "out.bin")
+    const plan = await rt.plan(download(destination), ctx)
+    await expect(rt.commit("export", { planId: plan.planId }, ctx)).rejects.toThrow(
+      /^DOWNLOAD_INVALID: The gws program wrote no output file \(exit code 0\): .*nothing to save/,
+    )
+    expect(existsSync(destination)).toBe(false)
     expect(stages(rt)).toEqual([])
   })
 

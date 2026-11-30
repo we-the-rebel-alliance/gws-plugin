@@ -78,6 +78,52 @@ export function parseResult(
 }
 
 /**
+ * A Gmail attachment gws answered with as JSON. `gmail.users.messages.attachments.get` returns a
+ * `MessagePartBody` whose `data` is base64url, never a binary response, so gws prints it and ignores
+ * `--output`: the plugin saves the bytes itself. `answer` is the body without the encoded data.
+ */
+export interface GmailAttachment {
+  bytes: Buffer
+  answer: unknown
+}
+
+/** The attachment body in a gws answer, for the one operation that returns JSON instead of a file. */
+export function gmailAttachment(operation: string, data: unknown): GmailAttachment | undefined {
+  if (operation !== "gmail.users.messages.attachments.get") return undefined
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined
+  const record = data as Record<string, unknown>
+  const encoded = record["data"]
+  const size = record["size"]
+  const answer: Record<string, unknown> = { ...record }
+  delete answer["data"]
+  if (size === 0 && (encoded === undefined || encoded === "")) return { bytes: Buffer.alloc(0), answer }
+  if (typeof encoded !== "string" || !/^[A-Za-z0-9_+/-]+={0,2}$/.test(encoded)) return undefined
+  const bytes = Buffer.from(encoded, "base64url")
+  const canonical = encoded.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  if (bytes.length === 0 || bytes.toString("base64url") !== canonical) return undefined
+  if (size !== undefined && (typeof size !== "number" || !Number.isInteger(size) || size !== bytes.length)) return undefined
+  return { bytes, answer }
+}
+
+/**
+ * The DOWNLOAD_INVALID error for a gws run that wrote no output file. It
+ * carries gws's exit code and what gws printed, so an answer the program
+ * printed instead of saving can be told apart from a silent failure.
+ */
+export function noOutputFileError(result: ProcessResult, parsed: ParsedResult): GwsError {
+  const status = result.exitCode === null ? `no exit code${result.signal ? `, signal ${result.signal}` : ""}` : `exit code ${result.exitCode}`
+  const printed = stderrText(result) || printedAnswer(parsed)
+  const detail = printed ? `: ${printed.slice(0, 500)}` : ""
+  return new GwsError("DOWNLOAD_INVALID", `the gws program wrote no output file (${status})${detail}`, { next: "Report it; the plan is used up." })
+}
+
+/** What gws printed, with byte bodies kept out of the message. */
+function printedAnswer(parsed: ParsedResult): string {
+  if (parsed.data === undefined) return parsed.raw?.trim() ?? ""
+  return JSON.stringify(parsed.data, (key, value) => (/^(data|raw|content)$/i.test(key) ? "[redacted]" : value)) ?? ""
+}
+
+/**
  * gws's answer for a 2xx body that is not JSON, when no --output names a
  * file: it saves the body as `download.<ext>` in its working directory and
  * prints `{bytes, mimeType, saved_file, status}`. The runtime removes that
