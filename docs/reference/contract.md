@@ -22,7 +22,7 @@ The OpenCode host's own code, the plugin contract or our managed deployment.
   `plugin-contract` holds the manifest language, the permission model and the conformance kit. This repository
   implements that contract and does not change it.
 - **Our managed deployment** is [`deploy`](https://github.com/we-the-rebel-alliance/deploy)'s. This repository
-  publishes release artefacts; `deploy` holds our deployment and pins them.
+  publishes release artefacts; the OpenCode host that installs a release tag pins it.
 
 ## Publishes
 
