@@ -28,6 +28,8 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 
 - In OpenCode, run `/connect` and choose **Google Workspace** (or **Google Workspace (work)**). Paste a Desktop OAuth
   client's ID and secret, choose read-only or read and write, and approve the scopes.
+- A sign-in's credential is labelled with the verified email Google returned, so `opencode auth list` shows
+  `ada@example.com`; the alias stays the integration's name (`gws-work`).
 - From a terminal, `opencode auth login gws-work` starts the same flow.
 - Google's Gmail MCP server accepts the token only when the OAuth client is marked **Use this client for an
   AI-powered agent** in Google Auth Platform, and the client's project enables `gmailmcp.googleapis.com` with
