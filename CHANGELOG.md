@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.1 (2026-12-01)
+
+The first patch release: Gmail moves onto Google's Gmail MCP server, and a read narrows to one search.
+
+- Gmail mailbox tools come from Google's Gmail MCP server, one server per account alias with the plugin's Google sign-in.
+- A `gws.gmail` read takes one Gmail search and an order: oldest for the feed, newest for the newest matches of the
+  window.
+- The Gmail thread view is declared on `gws_get_thread`.
+- An exported Gmail attachment that gws prints as JSON is decoded and saved.
+- `NOTICE` carries every licence the committed bundle inlines.
+
 ## 0.0.0 (2026-11-25)
 
 The first release of `gws` on plugin-contract v0.
