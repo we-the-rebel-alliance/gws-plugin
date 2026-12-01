@@ -3,6 +3,7 @@ import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/ma
 import { renderGeneratedDocs } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { MAIL_ARCHIVE_INPUT, MAIL_ARCHIVE_OUTPUT, MAIL_REPLY_INPUT, MAIL_REPLY_OUTPUT } from "../../src/handlers/schemas.js"
 
 const root = new URL("../../", import.meta.url).pathname
 
@@ -18,10 +19,10 @@ describe("capabilities", () => {
     expect(manifest.plugin.host).toEqual({ opencode: ">=2.4.1 <2.5.0", tested: ["2.4.1"] })
   })
 
-  it("declares the 20 register methods and Google's 30 Gmail MCP tools", () => {
-    const register = ["status", "catalog", "schema", "read", "events_list", "calendar_today", "images_read", "probe",
-      "plan_write", "plan_send", "plan_share", "plan_delete", "plan_export", "plan_admin",
-      "write", "send", "share", "delete", "export", "admin"]
+  it("declares the 25 register methods and Google's 30 Gmail MCP tools", () => {
+    const register = ["status", "catalog", "schema", "read", "events_list", "calendar_today", "gmail_attention", "images_read", "probe",
+      "plan_write", "plan_send", "plan_share", "plan_delete", "plan_export", "plan_admin", "plan_reply_mail", "plan_archive_mail",
+      "write", "send", "share", "delete", "export", "admin", "reply_mail", "archive_mail"]
     const tools = ["apply_sensitive_message_label", "apply_sensitive_thread_label", "create_draft", "create_filter",
       "create_label", "forward", "get_draft", "get_message", "get_thread", "label_message", "label_thread",
       "list_drafts", "list_filters", "list_labels", "mark_message_spam", "mark_thread_spam", "reply",
@@ -48,9 +49,44 @@ describe("capabilities", () => {
     expect(manifest.methods["mcp:search_threads"]?.class).toBe("read")
   })
 
+  it("declares the attention feed and the two mail actions, with one preview and one commit each", () => {
+    const feed = manifest.sources.find((source) => source.id === "gws.gmail.attention")
+    expect(feed).toMatchObject({
+      kind: "snapshot",
+      output: "inbox",
+      method: "gmail_attention",
+      input: { source: "gmail-attention" },
+      service: { id: "gws.gmail", label: "Gmail" },
+      operations: ["gmail.users.messages.list", "gmail.users.messages.get"],
+      private: true,
+      cost: { class: "free" },
+      urlHosts: ["mail.google.com"],
+    })
+    expect(manifest.methods["gmail_attention"]).toMatchObject({ class: "read", accounts: "optional" })
+
+    expect(manifest.actions.map((action) => action.id)).toEqual(["gws.mail.reply", "gws.mail.archive"])
+    const reply = manifest.actions.find((action) => action.id === "gws.mail.reply")
+    expect(reply).toMatchObject({ effect: "notify", preview: "plan_reply_mail", commit: "reply_mail", input: MAIL_REPLY_INPUT, output: MAIL_REPLY_OUTPUT })
+    const archive = manifest.actions.find((action) => action.id === "gws.mail.archive")
+    expect(archive).toMatchObject({ effect: "local", preview: "plan_archive_mail", commit: "archive_mail", input: MAIL_ARCHIVE_INPUT, output: MAIL_ARCHIVE_OUTPUT })
+
+    for (const [plan, commit, operations] of [
+      ["plan_reply_mail", "reply_mail", ["gmail.users.getProfile", "gmail.users.threads.get", "gmail.reply", "gmail.users.messages.get"]],
+      ["plan_archive_mail", "archive_mail", ["gmail.users.threads.get", "gmail.users.threads.modify"]],
+    ] as const) {
+      expect(manifest.methods[plan]).toMatchObject({ class: "read", plans: true, accounts: "optional", operations })
+      expect(manifest.methods[commit]?.commits).toBe(plan)
+      expect(manifest.methods[commit]?.class).toBe(commit === "reply_mail" ? "send" : "write")
+      // The action route's pair is not the agent's: Google's Gmail MCP tools are.
+      expect(manifest.methods[plan]?.effect).toBe("deny")
+      expect(manifest.methods[commit]?.effect).toBe("deny")
+    }
+  })
+
   it("declares one service per Google service and at least changed", () => {
     const services = Object.fromEntries(manifest.sources.map((source) => [source.id, source.service]))
     expect(services["gws.gmail"]).toEqual({ id: "gws.gmail", label: "Gmail" })
+    expect(services["gws.gmail.attention"]).toEqual({ id: "gws.gmail", label: "Gmail" })
     expect(services["gws.calendar"]).toEqual({ id: "gws.calendar", label: "Calendar" })
     expect(services["gws.calendar.today"]).toEqual({ id: "gws.calendar", label: "Calendar" })
     expect(services["gws.image"]).toEqual({ id: "gws.drive", label: "Drive" })

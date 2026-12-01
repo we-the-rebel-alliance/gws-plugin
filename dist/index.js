@@ -1007,14 +1007,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text7, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text8, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text7;
+        return text8;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text7.length <= endStep)
-        return text7;
+      if (text8.length <= endStep)
+        return text8;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1031,14 +1031,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text7, i, indent.length);
+        i = consumeMoreIndentedLines(text8, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text7[i += 1]; ) {
+      for (let ch; ch = text8[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text7[i + 1]) {
+          switch (text8[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1055,12 +1055,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text7, i, indent.length);
+            i = consumeMoreIndentedLines(text8, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text7[i + 1];
+            const next = text8[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1072,12 +1072,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text7[i += 1];
+                ch = text8[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text7;
+                return text8;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1092,39 +1092,39 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text7;
+        return text8;
       if (onFold)
         onFold();
-      let res = text7.slice(0, folds[0]);
+      let res = text8.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text7.length;
+        const end2 = folds[i2 + 1] || text8.length;
         if (fold === 0)
           res = `
-${indent}${text7.slice(0, end2)}`;
+${indent}${text8.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text7[fold]}\\`;
+            res += `${text8[fold]}\\`;
           res += `
-${indent}${text7.slice(fold + 1, end2)}`;
+${indent}${text8.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
-    function consumeMoreIndentedLines(text7, i, indent) {
+    function consumeMoreIndentedLines(text8, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text7[start];
+      let ch = text8[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text7[++i];
+          ch = text8[++i];
         } else {
           do {
-            ch = text7[++i];
+            ch = text8[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text7[start];
+          ch = text8[start];
         }
       }
       return end;
@@ -5345,15 +5345,15 @@ var require_cst_scalar = __commonJS({
       }
       return null;
     }
-    function createScalarToken(value, context) {
-      const { implicitKey = false, indent, inFlow = false, offset: offset2 = -1, type = "PLAIN" } = context;
+    function createScalarToken(value, context2) {
+      const { implicitKey = false, indent, inFlow = false, offset: offset2 = -1, type = "PLAIN" } = context2;
       const source2 = stringifyString.stringifyString({ type, value }, {
         implicitKey,
         indent: indent > 0 ? " ".repeat(indent) : "",
         inFlow,
         options: { blockQuote: true, lineWidth: -1 }
       });
-      const end = context.end ?? [
+      const end = context2.end ?? [
         { type: "newline", offset: -1, indent, source: "\n" }
       ];
       switch (source2[0]) {
@@ -5377,8 +5377,8 @@ var require_cst_scalar = __commonJS({
           return { type: "scalar", offset: offset2, indent, source: source2, end };
       }
     }
-    function setScalarValue(token, value, context = {}) {
-      let { afterKey = false, implicitKey = false, inFlow = false, type } = context;
+    function setScalarValue(token, value, context2 = {}) {
+      let { afterKey = false, implicitKey = false, inFlow = false, type } = context2;
       let indent = "indent" in token ? token.indent : null;
       if (afterKey && typeof indent === "number")
         indent += 2;
@@ -6354,15 +6354,15 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list4, type) {
-      for (let i = 0; i < list4.length; ++i)
-        if (list4[i].type === type)
+    function includesToken(list6, type) {
+      for (let i = 0; i < list6.length; ++i)
+        if (list6[i].type === type)
           return true;
       return false;
     }
-    function findNonEmptyIndex(list4) {
-      for (let i = 0; i < list4.length; ++i) {
-        switch (list4[i].type) {
+    function findNonEmptyIndex(list6) {
+      for (let i = 0; i < list6.length; ++i) {
+        switch (list6[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -13770,8 +13770,8 @@ var contributors = {
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list4 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list4)
+  const list6 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list6)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -16863,8 +16863,8 @@ function credentialValue(value, quoted, key, query) {
   if (v.length < (loose ? 8 : 6)) return false;
   return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
 }
-function secretFindings(text7) {
-  const value = String(text7 ?? "");
+function secretFindings(text8) {
+  const value = String(text8 ?? "");
   const findings = [];
   const add = (kind, index2, assignment) => {
     findings.push(assignment === void 0 ? { kind, index: index2 } : { kind, index: index2, assignment });
@@ -16902,8 +16902,8 @@ function secretFindings(text7) {
   }
   return findings;
 }
-function secretKinds(text7) {
-  return [...new Set(secretFindings(text7).map((finding) => finding.kind))];
+function secretKinds(text8) {
+  return [...new Set(secretFindings(text8).map((finding) => finding.kind))];
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KCJCSVUC.js
@@ -17393,8 +17393,8 @@ var HTML_ESCAPES = {
   '"': "&quot;",
   "'": "&#39;"
 };
-function escapeHtml(text7) {
-  return text7.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
+function escapeHtml(text8) {
+  return text8.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
 }
 function markHtml(mark, brand, ground) {
   return `<span class="mark mark-${ground}" role="img" alt="${escapeHtml(brand.name)}" aria-label="${escapeHtml(brand.name)}">${mark}</span>`;
@@ -17534,7 +17534,7 @@ function accountsOf(manifest2, options = {}) {
   return problems.length === 0 ? { ok: true, value: { plugin: manifest2.plugin.name, mechanism: declared2.via, accounts: profiles } } : { ok: false, problems };
 }
 var message = (error3) => error3 instanceof Error ? error3.message : String(error3);
-async function registerAccounts(context, request) {
+async function registerAccounts(context2, request) {
   const plan2 = accountsOf(request.manifest, request.options ?? {});
   if (!plan2.ok) return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan2.problems };
   const { mechanism, accounts } = plan2.value;
@@ -17547,7 +17547,7 @@ async function registerAccounts(context, request) {
       return { mechanism, accounts: registered, problems: ["accounts: the integration mechanism needs auth methods for each alias"] };
     }
     try {
-      await context.integration.transform((raw) => {
+      await context2.integration.transform((raw) => {
         const editor = raw;
         for (const account of accounts) {
           const id = accountName(plan2.value.plugin, account.alias);
@@ -17572,7 +17572,7 @@ async function registerAccounts(context, request) {
     return { mechanism, accounts: registered, problems: ["accounts: the mcp mechanism needs a server config for each alias"] };
   }
   try {
-    await context.mcp.transform((raw) => {
+    await context2.mcp.transform((raw) => {
       const editor = raw;
       for (const account of accounts) {
         const name = accountName(plan2.value.plugin, account.alias);
@@ -17616,15 +17616,15 @@ var IDENTITY_MAX = 320;
 var REASON_MAX = 160;
 function redactReason(reason) {
   if (typeof reason !== "string" || reason.length === 0) return "No reason was given.";
-  let text7 = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
-  if (text7.length === 0) text7 = "No reason was given.";
-  if (text7.length > REASON_MAX) {
+  let text8 = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
+  if (text8.length === 0) text8 = "No reason was given.";
+  if (text8.length > REASON_MAX) {
     let end = REASON_MAX - 1;
-    const code2 = text7.charCodeAt(end - 1);
+    const code2 = text8.charCodeAt(end - 1);
     if (end > 0 && code2 >= 55296 && code2 <= 56319) end--;
-    text7 = `${text7.slice(0, end)}\u2026`;
+    text8 = `${text8.slice(0, end)}\u2026`;
   }
-  return text7;
+  return text8;
 }
 function accountStatus(alias2, signal) {
   if (signal === void 0) return { alias: alias2, state: "needs_sign_in", reason: "Not signed in yet." };
@@ -17725,14 +17725,14 @@ function defaultEventLogPath(name) {
   return join(data, "opencode", "plugin-data", name, "events.jsonl");
 }
 function pseudonym(kind, value) {
-  const text7 = value.trim() === "" ? "unknown" : value;
-  return `${kind}_${createHash("sha256").update(`${kind}\0${text7}`).digest("hex").slice(0, 32)}`;
+  const text8 = value.trim() === "" ? "unknown" : value;
+  return `${kind}_${createHash("sha256").update(`${kind}\0${text8}`).digest("hex").slice(0, 32)}`;
 }
 var SAFE_TEXT_MAX = 128;
 function safeText(value, fallback) {
-  const text7 = value.trim() === "" ? fallback : value;
-  if (secretKinds(text7).length > 0) return "redacted";
-  const plain23 = text7.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const text8 = value.trim() === "" ? fallback : value;
+  if (secretKinds(text8).length > 0) return "redacted";
+  const plain23 = text8.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   if (plain23 === "") return fallback;
   return plain23.length > SAFE_TEXT_MAX ? plain23.slice(0, SAFE_TEXT_MAX) : plain23;
 }
@@ -17818,8 +17818,8 @@ function serialise(value) {
     return void 0;
   }
 }
-function holdsSecret(text7) {
-  return secretKinds(text7).length > 0;
+function holdsSecret(text8) {
+  return secretKinds(text8).length > 0;
 }
 var ACCOUNT = ALIAS_PATTERN;
 var ONE_LINE_RE = /^[^\r\n]+$/;
@@ -17893,11 +17893,11 @@ function isPlainObject2(value) {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
-function surrogateProblem(text7) {
-  for (let index2 = 0; index2 < text7.length; index2++) {
-    const unit = text7.charCodeAt(index2);
+function surrogateProblem(text8) {
+  for (let index2 = 0; index2 < text8.length; index2++) {
+    const unit = text8.charCodeAt(index2);
     if (unit >= 55296 && unit <= 56319) {
-      const next = text7.charCodeAt(index2 + 1);
+      const next = text8.charCodeAt(index2 + 1);
       if (!(next >= 56320 && next <= 57343)) return "holds a lone surrogate";
       index2++;
     } else if (unit >= 56320 && unit <= 57343) {
@@ -17916,18 +17916,18 @@ function textProblem(value, what, max = 200) {
   return void 0;
 }
 function accountProblem(value) {
-  const text7 = textProblem(value, "the account", 32);
-  if (text7 !== void 0) return text7;
+  const text8 = textProblem(value, "the account", 32);
+  if (text8 !== void 0) return text8;
   return ACCOUNT_ALIAS.test(value) ? void 0 : "the account is not an alias: lowercase letters, digits and underscores, starting with a letter";
 }
 function kidProblem(value) {
-  const text7 = textProblem(value, "the key id", 64);
-  if (text7 !== void 0) return text7;
+  const text8 = textProblem(value, "the key id", 64);
+  if (text8 !== void 0) return text8;
   return KID.test(value) ? void 0 : "the key id holds a character other than letters, digits, dot, underscore, colon or hyphen";
 }
 function jtiProblem(value) {
-  const text7 = textProblem(value, "the grant id", 128);
-  if (text7 !== void 0) return text7;
+  const text8 = textProblem(value, "the grant id", 128);
+  if (text8 !== void 0) return text8;
   return JTI.test(value) ? void 0 : "the grant id holds a character other than letters, digits, dot, underscore, colon or hyphen";
 }
 function hashProblem(value, what) {
@@ -17942,15 +17942,15 @@ var GrantInputError = class extends Error {
 var INDEX = /^(?:0|[1-9]\d*)$/;
 var MAX_SCOPE_TEXT = 200;
 var CONTROL2 = /[\u0000-\u001f\u007f-\u009f]/;
-function emit(sink, text7) {
-  sink.bytes += Buffer.byteLength(text7, "utf8");
+function emit(sink, text8) {
+  sink.bytes += Buffer.byteLength(text8, "utf8");
   if (sink.bytes > MAX_INPUT_BYTES) throw new GrantInputError(`the canonical JSON is over ${MAX_INPUT_BYTES} bytes`);
-  sink.parts.push(text7);
+  sink.parts.push(text8);
 }
-function emitString(sink, text7) {
-  const surrogate = surrogateProblem(text7);
+function emitString(sink, text8) {
+  const surrogate = surrogateProblem(text8);
   if (surrogate !== void 0) throw new GrantInputError(`a string ${surrogate}`);
-  emit(sink, JSON.stringify(text7));
+  emit(sink, JSON.stringify(text8));
 }
 function dataProperty(value, key, what) {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -18074,7 +18074,7 @@ var StrictJsonError = class extends Error {
   }
 };
 var NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
-function strictJson(text7, what) {
+function strictJson(text8, what) {
   let index2 = 0;
   const fail2 = (detail2) => {
     throw new StrictJsonError(`${what} ${detail2}`);
@@ -18083,22 +18083,22 @@ function strictJson(text7, what) {
     throw new StrictJsonError(`${what} holds a duplicate key`);
   };
   const skip = () => {
-    while (index2 < text7.length) {
-      const character = text7[index2];
+    while (index2 < text8.length) {
+      const character = text8[index2];
       if (character === " " || character === "	" || character === "\n" || character === "\r") index2++;
       else break;
     }
   };
   const parseString = () => {
-    if (text7[index2] !== '"') fail2("is not JSON");
+    if (text8[index2] !== '"') fail2("is not JSON");
     const start = index2;
     index2++;
-    while (index2 < text7.length) {
-      const code2 = text7.charCodeAt(index2);
+    while (index2 < text8.length) {
+      const code2 = text8.charCodeAt(index2);
       if (code2 === 34) {
         index2++;
         try {
-          return JSON.parse(text7.slice(start, index2));
+          return JSON.parse(text8.slice(start, index2));
         } catch {
           return fail2("is not JSON");
         }
@@ -18113,13 +18113,13 @@ function strictJson(text7, what) {
     return fail2("is not JSON");
   };
   const parseNumber = () => {
-    const match = NUMBER.exec(text7.slice(index2));
+    const match = NUMBER.exec(text8.slice(index2));
     if (match === null) return fail2("is not JSON");
     index2 += match[0].length;
     return Number(match[0]);
   };
   const literal3 = (word, value) => {
-    if (!text7.startsWith(word, index2)) fail2("is not JSON");
+    if (!text8.startsWith(word, index2)) fail2("is not JSON");
     index2 += word.length;
     return value;
   };
@@ -18128,18 +18128,18 @@ function strictJson(text7, what) {
     index2++;
     const out = [];
     skip();
-    if (text7[index2] === "]") {
+    if (text8[index2] === "]") {
       index2++;
       return out;
     }
     while (true) {
       out.push(parseValue(depth + 1));
       skip();
-      if (text7[index2] === ",") {
+      if (text8[index2] === ",") {
         index2++;
         continue;
       }
-      if (text7[index2] === "]") {
+      if (text8[index2] === "]") {
         index2++;
         return out;
       }
@@ -18152,7 +18152,7 @@ function strictJson(text7, what) {
     const out = /* @__PURE__ */ Object.create(null);
     const keys = /* @__PURE__ */ new Set();
     skip();
-    if (text7[index2] === "}") {
+    if (text8[index2] === "}") {
       index2++;
       return out;
     }
@@ -18162,15 +18162,15 @@ function strictJson(text7, what) {
       if (keys.has(key)) duplicate();
       keys.add(key);
       skip();
-      if (text7[index2] !== ":") fail2("is not JSON");
+      if (text8[index2] !== ":") fail2("is not JSON");
       index2++;
       out[key] = parseValue(depth + 1);
       skip();
-      if (text7[index2] === ",") {
+      if (text8[index2] === ",") {
         index2++;
         continue;
       }
-      if (text7[index2] === "}") {
+      if (text8[index2] === "}") {
         index2++;
         return out;
       }
@@ -18179,7 +18179,7 @@ function strictJson(text7, what) {
   };
   const parseValue = (depth) => {
     skip();
-    const character = text7[index2];
+    const character = text8[index2];
     if (character === "{") return parseObject(depth + 1);
     if (character === "[") return parseArray(depth + 1);
     if (character === '"') return parseString();
@@ -18193,7 +18193,7 @@ function strictJson(text7, what) {
     skip();
     const value = parseValue(1);
     skip();
-    if (index2 !== text7.length) fail2("is not JSON");
+    if (index2 !== text8.length) fail2("is not JSON");
     return { ok: true, value };
   } catch (error3) {
     if (error3 instanceof StrictJsonError) return { ok: false, reason: error3.message };
@@ -18360,48 +18360,48 @@ function requestInvalid(reason) {
 }
 function normalizeRequest(request) {
   if (!isPlainObject2(request)) return requestInvalid("the request is not an object");
-  const record7 = request;
-  const actProblem = textProblem(record7["act"], "the requested action");
+  const record9 = request;
+  const actProblem = textProblem(record9["act"], "the requested action");
   if (actProblem !== void 0) return requestInvalid(actProblem);
-  const act = record7["act"];
-  const actions = record7["actions"];
+  const act = record9["act"];
+  const actions = record9["actions"];
   if (!isPlainObject2(actions)) return requestInvalid("the request has no actions map");
   if (!Object.hasOwn(actions, act)) return { ok: false, code: "GRANT_ACTION_DISALLOWED", reason: "the requested action is not one this verifier accepts" };
   const rule = actions[act];
   if (rule !== "required" && rule !== "optional") return requestInvalid("an action's confirmation rule is neither required nor optional");
-  const keysValue = record7["keys"];
+  const keysValue = record9["keys"];
   if (!isPlainObject2(keysValue)) return requestInvalid("the request has no trusted keys");
   if (!isPlainObject2(keysValue["keys"])) return requestInvalid("the trusted keys are not a map of key id to key");
   const revoked = keysValue["revoked"];
   if (revoked !== void 0 && (!Array.isArray(revoked) || revoked.some((kid) => typeof kid !== "string"))) {
     return requestInvalid("the revoked key ids are not a list of strings");
   }
-  const audience = textProblem(record7["audience"], "the expected audience");
+  const audience = textProblem(record9["audience"], "the expected audience");
   if (audience !== void 0) return requestInvalid(audience);
-  const consumer = textProblem(record7["consumer"], "the expected consumer");
+  const consumer = textProblem(record9["consumer"], "the expected consumer");
   if (consumer !== void 0) return requestInvalid(consumer);
-  const capability = textProblem(record7["capability"], "the expected capability");
+  const capability = textProblem(record9["capability"], "the expected capability");
   if (capability !== void 0) return requestInvalid(capability);
-  const account = accountProblem(record7["account"]);
+  const account = accountProblem(record9["account"]);
   if (account !== void 0) return requestInvalid(account);
-  const manifest2 = hashProblem(record7["manifest"], "the expected manifest hash");
+  const manifest2 = hashProblem(record9["manifest"], "the expected manifest hash");
   if (manifest2 !== void 0) return requestInvalid(manifest2);
   let scope2;
   try {
-    scope2 = canonicalScope(record7["scope"]);
+    scope2 = canonicalScope(record9["scope"]);
   } catch (error3) {
     return requestInvalid(error3 instanceof Error ? error3.message : "the expected scope cannot be read");
   }
-  const now = record7["now"];
+  const now = record9["now"];
   if (typeof now !== "number" || !Number.isFinite(now) || now < 0) return requestInvalid("the current time is not a number of seconds");
-  const store = record7["store"];
+  const store = record9["store"];
   if (typeof store !== "object" || store === null || typeof store.consume !== "function") return requestInvalid("the request has no store");
-  const skew = record7["clockSkewSec"];
+  const skew = record9["clockSkewSec"];
   const clockSkewSec = skew === void 0 ? DEFAULT_CLOCK_SKEW_SEC : skew;
   if (typeof clockSkewSec !== "number" || !Number.isFinite(clockSkewSec) || clockSkewSec < 0 || clockSkewSec > MAX_CLOCK_SKEW_SEC) {
     return requestInvalid(`the clock skew is not between 0 and ${MAX_CLOCK_SKEW_SEC} seconds`);
   }
-  const lifetime = record7["maxLifetimeSec"];
+  const lifetime = record9["maxLifetimeSec"];
   const maxLifetimeSec = lifetime === void 0 ? DEFAULT_MAX_LIFETIME_SEC : lifetime;
   if (typeof maxLifetimeSec !== "number" || !Number.isFinite(maxLifetimeSec) || maxLifetimeSec < 1 || maxLifetimeSec > MAX_LIFETIME_SEC) {
     return requestInvalid(`the maximum lifetime is not between 1 and ${MAX_LIFETIME_SEC} seconds`);
@@ -18409,17 +18409,17 @@ function normalizeRequest(request) {
   return {
     ok: true,
     value: {
-      grant: record7["grant"],
-      input: record7["input"],
+      grant: record9["grant"],
+      input: record9["input"],
       act,
       rule,
       keys: keysValue,
-      audience: record7["audience"],
-      consumer: record7["consumer"],
-      capability: record7["capability"],
-      account: record7["account"],
+      audience: record9["audience"],
+      consumer: record9["consumer"],
+      capability: record9["capability"],
+      account: record9["account"],
       scope: scope2,
-      manifest: record7["manifest"],
+      manifest: record9["manifest"],
       now,
       store,
       clockSkewSec,
@@ -19156,9 +19156,9 @@ var icon = strictObject({
 var host = strictObject({
   opencode: literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
   tested: array(string2().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran. It includes ${TESTED_OPENCODE}.`)
-}).superRefine((value, context) => {
-  if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` });
-  if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
+}).superRefine((value, context2) => {
+  if (!value.tested.includes(TESTED_OPENCODE)) context2.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` });
+  if (new Set(value.tested).size !== value.tested.length) context2.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
 }).describe("The OpenCode range, and the releases the plugin was tested on.");
 var plugin = strictObject({
   name: string2().regex(PLUGIN_NAME2, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
@@ -19186,13 +19186,13 @@ var methodItem = strictObject({
   commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
   effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
   pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default.")
-}).superRefine((value, context) => {
-  if (value.plans === true && value.commits !== void 0) context.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" });
+}).superRefine((value, context2) => {
+  if (value.plans === true && value.commits !== void 0) context2.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" });
   if (value.commits !== void 0 && !METHOD_NAME.test(value.commits)) {
-    context.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" });
+    context2.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" });
   }
   if (value.operations !== void 0 && new Set(value.operations).size !== value.operations.length) {
-    context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
+    context2.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
   }
 }).describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.");
 var service = strictObject({
@@ -19206,16 +19206,16 @@ var price = strictObject({
 var cost = strictObject({
   class: _enum(COST_CLASSES),
   units: array(price).min(1).optional()
-}).superRefine((value, context) => {
-  if (value.class === "free" && value.units !== void 0) context.addIssue({ code: "custom", path: ["units"], message: "a free source states no price units" });
-  if (value.class !== "free" && value.units === void 0) context.addIssue({ code: "custom", path: ["units"], message: `a ${value.class} source must state its price units` });
+}).superRefine((value, context2) => {
+  if (value.class === "free" && value.units !== void 0) context2.addIssue({ code: "custom", path: ["units"], message: "a free source states no price units" });
+  if (value.class !== "free" && value.units === void 0) context2.addIssue({ code: "custom", path: ["units"], message: `a ${value.class} source must state its price units` });
 }).describe("What one read costs. A billed or metered source states its price units.");
 var scope = strictObject({
   keys: array(string2().regex(SCOPE_KEY, { error: "must be a lowercase scope key such as channels" })).min(1).describe("The keys a person confirms: labels, channels, repositories."),
   describe: string2().min(1).max(200),
   suggest: strictObject({ method: methodName, operations: array(string2().regex(OPERATION)).min(1).optional() }).describe("The read-only method that lists the values a person may pick.").optional()
-}).superRefine((value, context) => {
-  if (new Set(value.keys).size !== value.keys.length) context.addIssue({ code: "custom", path: ["keys"], message: "must not repeat a key" });
+}).superRefine((value, context2) => {
+  if (new Set(value.keys).size !== value.keys.length) context2.addIssue({ code: "custom", path: ["keys"], message: "must not repeat a key" });
 }).describe("What a person confirms at consent.");
 var cadence = strictObject({
   providerMinMinutes: number2().int().positive().optional(),
@@ -19248,10 +19248,10 @@ var eventsSource = strictObject({
   kind: literal("events"),
   reads: string2().describe("A core event kind, or x-<name>/<kind>."),
   thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts.")
-}).superRefine((value, context) => {
-  if (value.thumbnails === true && value.urlHosts === void 0) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" });
-  if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
-  if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
+}).superRefine((value, context2) => {
+  if (value.thumbnails === true && value.urlHosts === void 0) context2.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" });
+  if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context2.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
+  if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context2.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
 }).describe("An events source: append-only items read with a cursor.");
 var paramSpec = looseObject({
   relative: boolean2().optional().describe("The param resolves a relative time or a window at read time."),
@@ -19264,11 +19264,11 @@ var snapshotSource = strictObject({
   kind: literal("snapshot"),
   output: string2().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
   params: record(string2().min(1), paramSpec).optional().describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.")
-}).superRefine((value, context) => {
+}).superRefine((value, context2) => {
   const output = value.output;
-  if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` });
-  if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
-  if (value.details !== void 0) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" });
+  if (!isOutputName(output) && !isExtensionOutput(output)) context2.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` });
+  if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context2.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
+  if (value.details !== void 0) context2.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" });
 }).describe("A snapshot source: the latest state, read on demand.");
 var source = discriminatedUnion("kind", [eventsSource, snapshotSource]).describe("A source: an events feed or a snapshot.");
 var action = strictObject({
@@ -19288,10 +19288,10 @@ var errorItem = strictObject({
   surface: _enum(ERROR_SURFACES),
   meaning: string2().min(1).max(200).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), { error: "must be one line of plain text" })
 }).describe("One error code the plugin declares beyond the contract's table.");
-var errorsField = record(string2(), errorItem).superRefine((codes, context) => {
+var errorsField = record(string2(), errorItem).superRefine((codes, context2) => {
   for (const name of Object.keys(codes)) {
-    if (!ERROR_CODE.test(name) || name.length > 40) context.addIssue({ code: "custom", path: [name], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" });
-    else if (ERROR_CODES.includes(name)) context.addIssue({ code: "custom", path: [name], message: "is in the contract's error table already, so the plugin does not declare it" });
+    if (!ERROR_CODE.test(name) || name.length > 40) context2.addIssue({ code: "custom", path: [name], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" });
+    else if (ERROR_CODES.includes(name)) context2.addIssue({ code: "custom", path: [name], message: "is in the contract's error table already, so the plugin does not declare it" });
   }
 }).describe("The plugin's own error codes, beyond the contract's table (\xA712). Absent: the plugin uses only the contract's.");
 function jsonSchemaProblems(schema, what) {
@@ -19329,11 +19329,11 @@ var versionField = literal(MANIFEST_VERSION);
 var optionsField = record(string2(), unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.");
 var normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCase();
 var guestToolsField = array(string2().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
-var methodsField = record(methodName, methodItem).superRefine((methods, context) => {
+var methodsField = record(methodName, methodItem).superRefine((methods, context2) => {
   const wildcard3 = methods["mcp:*"];
   for (const field3 of ["description", "input"]) {
     if (wildcard3?.[field3] === void 0) continue;
-    context.addIssue({
+    context2.addIssue({
       code: "custom",
       path: ["mcp:*", field3],
       message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field3 === "description" ? "description" : "input schema"}; put it on an mcp:<tool> row`
@@ -19351,7 +19351,7 @@ var methodsField = record(methodName, methodItem).superRefine((methods, context)
   for (const [effective, names] of groups) {
     if (names.length < 2) continue;
     for (const name of names) {
-      context.addIssue({
+      context2.addIssue({
         code: "custom",
         path: [name],
         message: `collides with ${names.filter((other) => other !== name).join(", ")}: OpenCode's tool action is ${effective} (punctuation becomes _, and Windows matches case-insensitively)`
@@ -19642,7 +19642,7 @@ function aliasesOf(manifest2, options) {
   const aliases = plan2.value.accounts.map((account) => account.alias);
   return { ok: true, value: aliases.length === 0 ? aliasesFrom(options) : aliases };
 }
-async function applyAccess(context, request) {
+async function applyAccess(context2, request) {
   const options = request.options ?? {};
   const level = accessLevel(options);
   const aliases = aliasesOf(request.manifest, options);
@@ -19656,7 +19656,7 @@ async function applyAccess(context, request) {
   const rules = rulesFor(request.manifest, level.value, aliases.value);
   let registration;
   try {
-    registration = await context.agent.transform((editor) => {
+    registration = await context2.agent.transform((editor) => {
       for (const agent of editor.list()) {
         const updated = withRules(agent.permissions, rules);
         if (updated.length !== agent.permissions.length) editor.update(agent.id, (target) => void (target.permissions = updated));
@@ -19698,16 +19698,16 @@ var plain4 = (value) => typeof value === "object" && value !== null && !Array.is
 function refusalOf(error3) {
   if (error3 instanceof RegisterError) return error3.refusal;
   if (!plain4(error3) && !(error3 instanceof Error)) return void 0;
-  const record7 = error3;
-  const data = plain4(record7["data"]) ? record7["data"] : {};
-  const message2 = typeof record7["message"] === "string" ? record7["message"] : String(error3);
-  const raw = [record7["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message2)?.[1]].find((code22) => typeof code22 === "string");
+  const record9 = error3;
+  const data = plain4(record9["data"]) ? record9["data"] : {};
+  const message2 = typeof record9["message"] === "string" ? record9["message"] : String(error3);
+  const raw = [record9["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message2)?.[1]].find((code22) => typeof code22 === "string");
   if (raw === void 0) return void 0;
   const code2 = errorCodeOf(raw);
   if (code2 === void 0) return void 0;
-  const next = typeof record7["next"] === "string" ? record7["next"] : typeof data["next"] === "string" ? data["next"] : void 0;
+  const next = typeof record9["next"] === "string" ? record9["next"] : typeof data["next"] === "string" ? data["next"] : void 0;
   const fromMessage = /^[A-Z][A-Z0-9_]*:\s*([^]*?)(?:\.\s*Next step:\s*([^]*))?$/.exec(message2.split(/\r?\n/, 1)[0] ?? "");
-  const what = typeof record7["what"] === "string" ? record7["what"] : fromMessage?.[1] ?? message2.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
+  const what = typeof record9["what"] === "string" ? record9["what"] : fromMessage?.[1] ?? message2.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
   const step2 = next ?? fromMessage?.[2];
   if (step2 === void 0 || step2.trim() === "") return void 0;
   return refusal(code2, redactReason(what), redactReason(step2));
@@ -19721,12 +19721,12 @@ function permissionRefusal(error3, what) {
 function reasonOf2(error3) {
   return redactReason(error3 instanceof Error ? error3.message : String(error3));
 }
-async function rejectPendingAsk(context, call) {
-  const list4 = context.permission.list;
-  const reply = context.permission.reply;
-  if (list4 === void 0 || reply === void 0) return;
+async function rejectPendingAsk(context2, call) {
+  const list6 = context2.permission.list;
+  const reply = context2.permission.reply;
+  if (list6 === void 0 || reply === void 0) return;
   try {
-    const pending = await list4({ sessionID: call.sessionID });
+    const pending = await list6({ sessionID: call.sessionID });
     const ask = pending.find((request) => request.source?.id === call.id);
     if (ask !== void 0) await reply({ sessionID: call.sessionID, requestID: ask.id, decision: "reject", message: "The call was cancelled." });
   } catch {
@@ -19746,11 +19746,11 @@ function callEffect(name, entry, account, rules) {
   }
   return effect;
 }
-async function gate(context, name, entry, call, account, options) {
+async function gate(context2, name, entry, call, account, options) {
   const cancelled = () => new RegisterError(refusal("UNAVAILABLE", "the call was cancelled while its permission ask was pending", "Retry the call."));
   const signal = call.signal;
   if (signal?.aborted) throw cancelled();
-  const pending = context.permission.assert({
+  const pending = context2.permission.assert({
     sessionID: call.sessionID,
     ...call.agent === void 0 ? {} : { agent: call.agent },
     action: methodAction(name, entry.name),
@@ -19774,7 +19774,7 @@ async function gate(context, name, entry, call, account, options) {
       })
     ]);
   } catch (error3) {
-    if (signal.aborted) await rejectPendingAsk(context, call);
+    if (signal.aborted) await rejectPendingAsk(context2, call);
     throw error3;
   } finally {
     if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
@@ -19800,15 +19800,15 @@ function planStore(options = {}) {
     record(answer, account, method) {
       prune();
       let stored;
-      let text7;
+      let text8;
       try {
         stored = structuredClone(answer);
-        text7 = JSON.stringify(stored);
+        text8 = JSON.stringify(stored);
       } catch {
         return { ok: false, code: "PLAN_INVALID", problems: ["the plan holds a value a copy cannot carry; a plan answer is plain JSON"] };
       }
-      if (text7 === void 0) return { ok: false, code: "PLAN_INVALID", problems: ["the plan is not JSON; a plan answer is a JSON object"] };
-      const bytes2 = Buffer.byteLength(text7);
+      if (text8 === void 0) return { ok: false, code: "PLAN_INVALID", problems: ["the plan is not JSON; a plan answer is a JSON object"] };
+      const bytes2 = Buffer.byteLength(text8);
       if (bytes2 > PLAN_MAX_BYTES) {
         return { ok: false, code: "PLAN_INVALID", problems: [`the plan is ${bytes2} bytes of JSON, over the ${PLAN_MAX_BYTES}-byte limit`] };
       }
@@ -20092,8 +20092,8 @@ async function execute(environment, entry, prepared, call, bus) {
     throw new RegisterError(failureOf(entry, error3));
   }
 }
-function toolCall(context, door) {
-  return { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id, signal: context.signal, progress: context.progress, door };
+function toolCall(context2, door) {
+  return { sessionID: context2.sessionID, agent: context2.agent, messageID: context2.messageID, id: context2.id, signal: context2.signal, progress: context2.progress, door };
 }
 var FAILED = {
   type: "object",
@@ -20135,10 +20135,10 @@ function grantActions(environment) {
   for (const entry of environment.entries) if (entry.item.class !== "read") actions[grantAct(environment, entry)] = "required";
   return actions;
 }
-async function rulesOf(context, sessionID) {
+async function rulesOf(context2, sessionID) {
   let info;
   try {
-    info = await context.session.get({ sessionID });
+    info = await context2.session.get({ sessionID });
   } catch {
     throw new RegisterError(refusal("UNAVAILABLE", `there is no session '${sessionID}' in this location`, "Pass a session that exists, or create one first."));
   }
@@ -20147,7 +20147,7 @@ async function rulesOf(context, sessionID) {
   }
   let agent;
   try {
-    agent = await context.agent.get({ agentID: info.agent });
+    agent = await context2.agent.get({ agentID: info.agent });
   } catch {
     throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."));
   }
@@ -20175,7 +20175,7 @@ async function verify(environment, wiring, request, entry, account) {
   });
   return checked.ok ? { ok: true, account: checked.claims.account } : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code };
 }
-async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, bus) {
+async function invoke(context2, environment, level, entry, wiring, raw, rpc, freshAsks, bus) {
   let prepared;
   const trace = {
     sessionID: "unknown",
@@ -20192,7 +20192,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     trace.sessionID = sessionID;
     const input = raw["input"];
     if (!plain42(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."));
-    const resolved = await rulesOf(context, sessionID);
+    const resolved = await rulesOf(context2, sessionID);
     trace.agent = resolved.agent;
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
     const nonRead = entry.item.class !== "read";
@@ -20226,7 +20226,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         trace.account = prepared.account;
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         if (effect === "allow") {
-          await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
+          await gate(context2, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
           gated = true;
           throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`, "A non-read method over RPC needs a permission ask or a host-signed action grant."));
         }
@@ -20242,7 +20242,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       const source2 = { type: "tool", messageID: "msg_rpc", id: callID };
       if (fresh) freshAsks.add(callID);
       try {
-        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source: source2 });
+        await gate(context2, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source: source2 });
         trace.allowedBy = nonRead ? "ask" : readAllowedBy;
       } catch (error3) {
         throw new RegisterError(permissionRefusal(error3, `${environment.name}.${entry.name}`));
@@ -20265,22 +20265,22 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     return rpc.error("failed", failure4.message, { code: failure4.code, next: failure4.next });
   }
 }
-async function installRpc(context, environment, level, wiring, bus) {
+async function installRpc(context2, environment, level, wiring, bus) {
   const methods = {};
   const handlers = {};
   for (const entry of environment.entries) {
     methods[entry.name] = { input: strictEnvelope(entry.input), output: entry.output, errors: { failed: FAILED } };
-    handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, bus);
+    handlers[entry.name] = (raw, call) => invoke(context2, environment, level, entry, wiring, raw, call, freshAsks, bus);
   }
   const events2 = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)));
   const definition = { id: environment.name, methods, events: events2 };
   const freshAsks = /* @__PURE__ */ new Set();
-  const hook = await context.permission.hook("evaluate", (event) => {
+  const hook = await context2.permission.hook("evaluate", (event) => {
     if (event.source !== void 0 && freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask";
   });
   let registration;
   try {
-    registration = await context.rpc.register(definition, handlers);
+    registration = await context2.rpc.register(definition, handlers);
   } catch (error3) {
     await hook.dispose().catch(() => void 0);
     throw error3;
@@ -20304,7 +20304,7 @@ function textOf(value) {
 function codemodeFor(entry) {
   return entry.item.pinned === true ? { pinned: true } : true;
 }
-function toolRegistrations(environment, context, bus) {
+function toolRegistrations(environment, context2, bus) {
   return environment.entries.map((entry) => ({
     name: entry.name,
     description: entry.handler.description,
@@ -20327,11 +20327,11 @@ function toolRegistrations(environment, context, bus) {
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
         trace.account = prepared.account;
         try {
-          const resolved = await rulesOf(context, callContext.sessionID);
+          const resolved = await rulesOf(context2, callContext.sessionID);
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         } catch {
         }
-        await gate(context, environment.name, entry, callContext, prepared.account, {
+        await gate(context2, environment.name, entry, callContext, prepared.account, {
           save: true,
           source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
         });
@@ -20348,9 +20348,9 @@ function toolRegistrations(environment, context, bus) {
     }
   }));
 }
-async function installTools(context, environment, bus) {
-  const tools = toolRegistrations(environment, context, bus);
-  return await context.tool.transform((raw) => {
+async function installTools(context2, environment, bus) {
+  const tools = toolRegistrations(environment, context2, bus);
+  return await context2.tool.transform((raw) => {
     const editor = raw;
     editor.namespace({ name: environment.name, description: environment.manifest.plugin.summary });
     for (const tool of tools) editor.add(tool);
@@ -20359,9 +20359,9 @@ async function installTools(context, environment, bus) {
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX2 = 128;
 function safeText2(value, fallback) {
-  const text7 = value.trim() === "" ? fallback : value;
-  if (secretKinds(text7).length > 0) return "redacted";
-  const plainText = text7.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const text8 = value.trim() === "" ? fallback : value;
+  if (secretKinds(text8).length > 0) return "redacted";
+  const plainText = text8.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   if (plainText === "") return fallback;
   return plainText.length > SAFE_TEXT_MAX2 ? plainText.slice(0, SAFE_TEXT_MAX2) : plainText;
 }
@@ -20430,11 +20430,11 @@ function createBus(name, registration) {
       if (!BUS_EVENTS.includes(event)) {
         return { ok: false, reason: "invalid", problems: ["event: must be one of changed, status, account"] };
       }
-      const text7 = serialise(data);
-      if (text7 !== void 0 && holdsSecret(text7)) return { ok: false, reason: "secret" };
+      const text8 = serialise(data);
+      if (text8 !== void 0 && holdsSecret(text8)) return { ok: false, reason: "secret" };
       const checked = checkBusData(name, event, data);
       if (!checked.ok) return { ok: false, reason: "invalid", problems: checked.problems };
-      if (text7 === void 0) return { ok: false, reason: "invalid", problems: ["data: must be JSON"] };
+      if (text8 === void 0) return { ok: false, reason: "invalid", problems: ["data: must be JSON"] };
       try {
         await registration.events.emit(event, checked.value);
       } catch {
@@ -20459,25 +20459,25 @@ async function withCleanup(cleanup, action2) {
     throw error3;
   }
 }
-async function register(context, manifest2, handlers, wiring = {}) {
+async function register(context2, manifest2, handlers, wiring = {}) {
   const name = manifest2.plugin.name;
   assertPluginName(name);
-  const options = context.options ?? {};
+  const options = context2.options ?? {};
   const accounts = accountsFor(manifest2, options);
-  const access = await applyAccess(context, { manifest: manifest2, options });
+  const access = await applyAccess(context2, { manifest: manifest2, options });
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest2, wiring.telemetry);
-    const environment = prepare(manifest2, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry);
+    const environment = prepare(manifest2, handlers, accounts, access, async () => (await context2.agent.list()).data, telemetry);
     let bus;
     const writer = () => bus;
-    const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
+    const rpc = await installRpc(context2, environment, access.level, wiring.grant, writer);
     bus = createBus(name, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context, environment, writer);
+      const tools = await installTools(context2, environment, writer);
       return {
         name,
         bus,
@@ -20490,10 +20490,10 @@ async function register(context, manifest2, handlers, wiring = {}) {
     });
   });
 }
-function assertHost(context, manifest2) {
-  if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return;
+function assertHost(context2, manifest2) {
+  if (hostInRange(context2.app.version) || context2.options?.["allowUntestedHost"] === true) return;
   throw new Error(
-    `HOST_UNTESTED: ${manifest2.plugin.name} supports ${manifest2.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.1, or set allowUntestedHost.`
+    `HOST_UNTESTED: ${manifest2.plugin.name} supports ${manifest2.plugin.host.opencode}, and OpenCode ${context2.app.version} is outside it. Next step: install OpenCode 2.4.1, or set allowUntestedHost.`
   );
 }
 
@@ -25373,8 +25373,8 @@ var contributors2 = {
 function aggregateChecks2(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list4 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list4)
+  const list6 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list6)
     contributors2[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -25821,8 +25821,8 @@ function rewriteKeyNames2(ctx) {
       bySchema.set(entry.schema, entry);
   }
   const rewrites = /* @__PURE__ */ new Map();
-  for (const record7 of pendingRecords2.get(ctx) ?? []) {
-    const seen = ctx.seen.get(record7);
+  for (const record9 of pendingRecords2.get(ctx) ?? []) {
+    const seen = ctx.seen.get(record9);
     const names = (seen?.def ?? seen?.schema)?.propertyNames;
     if (!names || names === true || rewrites.has(names))
       continue;
@@ -27088,7 +27088,7 @@ var ErrorCode = {
   },
   SOURCE_UNKNOWN: {
     meaning: "A source read was asked for a source this plugin does not declare: events_list for one it does not list, or probe for one it does not know. Nothing ran.",
-    next: "Pass a source the plugin declares: gmail or calendar for events_list, and also calendar-today or image for probe."
+    next: "Pass a source the plugin declares: gmail or calendar for events_list, and also gmail-attention, calendar-today or image for probe."
   },
   TOO_LARGE: {
     meaning: "A source read's answer exceeds its size limit: 1 MiB for the Sheets snapshot, or 1 MiB less 4 KiB for a picture's data URI. Nothing is cut short.",
@@ -27321,8 +27321,8 @@ var GwsError = class _GwsError extends Error {
     return stated ? new _GwsError(code2, stated[1], { next: stated[2] }) : new _GwsError(code2, match[2]);
   }
 };
-function sentence(text7) {
-  const trimmed = text7.trim();
+function sentence(text8) {
+  const trimmed = text8.trim();
   const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
@@ -27825,11 +27825,11 @@ function helperAdapter(id) {
 function isApiError(value) {
   if (Array.isArray(value)) return value.some(isApiError);
   if (!value || typeof value !== "object") return false;
-  const record7 = value;
-  return "error" in record7 && record7.error !== null && typeof record7.error === "object";
+  const record9 = value;
+  return "error" in record9 && record9.error !== null && typeof record9.error === "object";
 }
-function parseJson(text7) {
-  const lines = text7.split("\n");
+function parseJson(text8) {
+  const lines = text8.split("\n");
   const start = lines.findIndex((line) => /^[[{]/.test(line.trim()));
   if (start < 0) return void 0;
   const candidate = lines.slice(start).join("\n").trim();
@@ -27853,19 +27853,19 @@ function inlineCap(maxInlineBytes, mode, requested) {
   return requested === void 0 ? base : Math.min(base, requested);
 }
 function parseResult(result, options) {
-  const text7 = result.stdout.toString("utf8");
-  const parsed = parseJson(text7);
-  const serialized = parsed === void 0 ? text7 : JSON.stringify(parsed);
+  const text8 = result.stdout.toString("utf8");
+  const parsed = parseJson(text8);
+  const serialized = parsed === void 0 ? text8 : JSON.stringify(parsed);
   const bytes2 = Buffer.byteLength(serialized);
   const cap = inlineCap(options.maxInlineBytes, options.mode, options.requestedInlineBytes);
   const truncated = bytes2 > cap;
-  const empty = text7.trim().length === 0;
+  const empty = text8.trim().length === 0;
   return {
     // A successful DELETE commonly returns 204 with no body. Empty output
     // with exit 0 is success; non-JSON text is not a JSON result.
     ok: result.exitCode === 0 && (empty || parsed !== void 0 && !isApiError(parsed)),
     data: parsed,
-    raw: parsed === void 0 ? text7.slice(0, cap) : void 0,
+    raw: parsed === void 0 ? text8.slice(0, cap) : void 0,
     truncated,
     diagnostics: { exitCode: result.exitCode, durationMs: result.durationMs, bytes: bytes2 }
   };
@@ -27873,10 +27873,10 @@ function parseResult(result, options) {
 function gmailAttachment(operation, data) {
   if (operation !== "gmail.users.messages.attachments.get") return void 0;
   if (!data || typeof data !== "object" || Array.isArray(data)) return void 0;
-  const record7 = data;
-  const encoded = record7["data"];
-  const size = record7["size"];
-  const answer = { ...record7 };
+  const record9 = data;
+  const encoded = record9["data"];
+  const size = record9["size"];
+  const answer = { ...record9 };
   delete answer["data"];
   if (size === 0 && (encoded === void 0 || encoded === "")) return { bytes: Buffer.alloc(0), answer };
   if (typeof encoded !== "string" || !/^[A-Za-z0-9_+/-]+={0,2}$/.test(encoded)) return void 0;
@@ -27898,23 +27898,23 @@ function printedAnswer(parsed) {
 }
 function withoutSavedBody(data, next) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
-  const record7 = data;
-  const keys = Object.keys(record7);
-  if (typeof record7["saved_file"] !== "string" || typeof record7["bytes"] !== "number" || record7["status"] !== "success") return data;
+  const record9 = data;
+  const keys = Object.keys(record9);
+  if (typeof record9["saved_file"] !== "string" || typeof record9["bytes"] !== "number" || record9["status"] !== "success") return data;
   if (!keys.every((key) => ["bytes", "mimeType", "saved_file", "status"].includes(key))) return data;
-  if (record7["bytes"] === 0) return "";
+  if (record9["bytes"] === 0) return "";
   return {
-    ...typeof record7["mimeType"] === "string" ? { mimeType: record7["mimeType"] } : {},
-    bytes: record7["bytes"],
+    ...typeof record9["mimeType"] === "string" ? { mimeType: record9["mimeType"] } : {},
+    bytes: record9["bytes"],
     saved: false,
     ...next ? { next } : {}
   };
 }
 function itemKey(page) {
   if (!page || typeof page !== "object" || Array.isArray(page)) return void 0;
-  const record7 = page;
-  if (Array.isArray(record7["items"])) return "items";
-  const arrays = Object.keys(record7).filter((key) => Array.isArray(record7[key]));
+  const record9 = page;
+  if (Array.isArray(record9["items"])) return "items";
+  const arrays = Object.keys(record9).filter((key) => Array.isArray(record9[key]));
   return arrays.length === 1 ? arrays[0] : void 0;
 }
 function capPageItems(data, maxItems) {
@@ -27934,18 +27934,18 @@ function capPageItems(data, maxItems) {
       kept.push(page);
       continue;
     }
-    const record7 = page;
-    const list4 = record7[key];
+    const record9 = page;
+    const list6 = record9[key];
     const room = maxItems - items;
-    if (list4.length > room) {
-      const { ["nextPageToken"]: _dropped, ...rest } = record7;
-      kept.push({ ...rest, [key]: list4.slice(0, room) });
+    if (list6.length > room) {
+      const { ["nextPageToken"]: _dropped, ...rest } = record9;
+      kept.push({ ...rest, [key]: list6.slice(0, room) });
       items += room;
       capped = true;
       break;
     }
     kept.push(page);
-    items += list4.length;
+    items += list6.length;
   }
   return { data: kept, pages: kept.length, items, capped };
 }
@@ -28015,8 +28015,8 @@ function privilegeRefused(result, service2, parsed) {
   if (result.timedOut || result.outputCapped || result.exitCode === 0 || result.exitCode === EXIT.auth) return false;
   const error3 = apiErrorOf(result, parsed);
   if (error3?.code !== void 0 && error3.code !== 401 && error3.code !== 403) return false;
-  const text7 = [error3?.message, stderrText(result)].filter(Boolean).join("\n");
-  return !/invalid_grant/i.test(text7) && PRIVILEGE_REFUSALS.test(text7);
+  const text8 = [error3?.message, stderrText(result)].filter(Boolean).join("\n");
+  return !/invalid_grant/i.test(text8) && PRIVILEGE_REFUSALS.test(text8);
 }
 function isAdminService(service2) {
   return service2.startsWith("admin-");
@@ -28042,11 +28042,11 @@ function authProblem(result, service2, parsed, mode = "detailed") {
   }
   if (privilegeRefused(result, service2, parsed)) return void 0;
   const reasons = apiReasons(error3);
-  const text7 = [error3?.message, error3?.status, stderrText(result)].filter(Boolean).join("\n");
-  if (reasons.some((reason) => reason !== void 0 && SCOPE_REASONS.has(reason)) || /insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(text7)) {
+  const text8 = [error3?.message, error3?.status, stderrText(result)].filter(Boolean).join("\n");
+  if (reasons.some((reason) => reason !== void 0 && SCOPE_REASONS.has(reason)) || /insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(text8)) {
     return "AUTH_SCOPE_MISSING";
   }
-  if (error3?.code === 401 || error3?.status === "UNAUTHENTICATED" || reasons.includes("authError") || /invalid_grant|\bUNAUTHENTICATED\b|^error\[auth\]/im.test(text7)) {
+  if (error3?.code === 401 || error3?.status === "UNAUTHENTICATED" || reasons.includes("authError") || /invalid_grant|\bUNAUTHENTICATED\b|^error\[auth\]/im.test(text8)) {
     return "AUTH_REQUIRED";
   }
   return void 0;
@@ -28060,12 +28060,12 @@ var CONSOLE_URL = /https:\/\/console\.(?:developers|cloud)\.google\.com\/[^\s"'<
 function disabledApi(result, parsed) {
   const error3 = apiErrorOf(result, parsed);
   const reasons = apiReasons(error3);
-  const text7 = [error3?.message, stderrText(result)].filter(Boolean).join("\n");
-  if (!reasons.some((reason) => reason !== void 0 && DISABLED_REASONS.has(reason)) && !/accessnotconfigured|has not been used|is disabled/i.test(text7)) {
+  const text8 = [error3?.message, stderrText(result)].filter(Boolean).join("\n");
+  if (!reasons.some((reason) => reason !== void 0 && DISABLED_REASONS.has(reason)) && !/accessnotconfigured|has not been used|is disabled/i.test(text8)) {
     return void 0;
   }
-  const enableUrl = (typeof error3?.enable_url === "string" && CONSOLE_URL.test(error3.enable_url) ? error3.enable_url : CONSOLE_URL.exec(text7)?.[0])?.replace(/[.,;]+$/, "");
-  const project = (enableUrl ? /[?&]project=([\w.:-]+)/.exec(enableUrl)?.[1] : void 0) ?? /\bin project ([\w.:-]+)/.exec(text7)?.[1];
+  const enableUrl = (typeof error3?.enable_url === "string" && CONSOLE_URL.test(error3.enable_url) ? error3.enable_url : CONSOLE_URL.exec(text8)?.[0])?.replace(/[.,;]+$/, "");
+  const project = (enableUrl ? /[?&]project=([\w.:-]+)/.exec(enableUrl)?.[1] : void 0) ?? /\bin project ([\w.:-]+)/.exec(text8)?.[1];
   return { ...enableUrl ? { enableUrl } : {}, ...project ? { project } : {} };
 }
 function outputLimitError() {
@@ -28217,9 +28217,9 @@ function commitTool(category) {
 function words(query) {
   return (query ?? "").toLowerCase().split(/\s+/).filter((word) => word && !STOP_WORDS.has(word));
 }
-function startsWord(text7, word) {
-  for (let index2 = text7.indexOf(word); index2 !== -1; index2 = text7.indexOf(word, index2 + 1)) {
-    if (index2 === 0 || !/[a-z0-9]/.test(text7[index2 - 1])) return true;
+function startsWord(text8, word) {
+  for (let index2 = text8.indexOf(word); index2 !== -1; index2 = text8.indexOf(word, index2 + 1)) {
+    if (index2 === 0 || !/[a-z0-9]/.test(text8[index2 - 1])) return true;
   }
   return false;
 }
@@ -29024,10 +29024,10 @@ function idTokenIdentity(token, expected) {
     return void 0;
   }
   if (typeof claims !== "object" || claims === null || Array.isArray(claims)) return void 0;
-  const record7 = claims;
-  if (!issuedFor(record7, expected)) return void 0;
-  const email4 = record7["email_verified"] === true && typeof record7["email"] === "string" && EMAIL.test(record7["email"]) ? record7["email"].toLowerCase() : void 0;
-  const domain2 = typeof record7["hd"] === "string" && DOMAIN2.test(record7["hd"]) ? record7["hd"].toLowerCase() : void 0;
+  const record9 = claims;
+  if (!issuedFor(record9, expected)) return void 0;
+  const email4 = record9["email_verified"] === true && typeof record9["email"] === "string" && EMAIL.test(record9["email"]) ? record9["email"].toLowerCase() : void 0;
+  const domain2 = typeof record9["hd"] === "string" && DOMAIN2.test(record9["hd"]) ? record9["hd"].toLowerCase() : void 0;
   if (email4 === void 0 && domain2 === void 0) return void 0;
   return { ...email4 === void 0 ? {} : { email: email4 }, ...domain2 === void 0 ? {} : { domain: domain2 } };
 }
@@ -29104,8 +29104,8 @@ function tokenError(status, json3, secrets) {
   message2 = scrubSecrets(message2, secrets);
   return new Error(message2);
 }
-function scrubSecrets(text7, secrets) {
-  let out = text7;
+function scrubSecrets(text8, secrets) {
+  let out = text8;
   for (const secret of secrets) {
     if (secret) out = out.split(secret).join("[redacted]");
   }
@@ -29127,15 +29127,15 @@ async function postToken(endpoint, body, fetchImpl, secrets, expected) {
   } catch {
     throw new Error("Google token request failed: could not reach the token endpoint.");
   }
-  let text7 = "";
+  let text8 = "";
   try {
-    text7 = await response.text();
+    text8 = await response.text();
   } catch {
   }
   let json3 = {};
-  if (text7.trim()) {
+  if (text8.trim()) {
     try {
-      const parsed = JSON.parse(text7);
+      const parsed = JSON.parse(text8);
       if (isRecord(parsed)) json3 = parsed;
     } catch {
       if (response.ok) throw new Error("Google token endpoint returned an invalid response.");
@@ -29785,6 +29785,20 @@ function stableEventId(id, max) {
   return id.length <= max ? id : `sha256:${createHash7("sha256").update(id).digest("hex")}`;
 }
 
+// src/provider/domain/text.ts
+function clip(value, max) {
+  if (typeof value !== "string") return void 0;
+  const text8 = value.replace(/\s+/gu, " ").trim();
+  if (text8 === "") return void 0;
+  if (text8.length <= max) return text8;
+  let kept = "";
+  for (const char of text8) {
+    if (kept.length + char.length > max - 1) break;
+    kept += char;
+  }
+  return `${kept}\u2026`;
+}
+
 // src/provider/domain/calendar.ts
 var CALENDAR_MAX_EVENTS = 50;
 var ID_MAX = 128;
@@ -29862,18 +29876,6 @@ function iso(instant) {
   return `${new Date(instant).toISOString().slice(0, 19)}Z`;
 }
 var isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function clip(value, max) {
-  if (typeof value !== "string") return void 0;
-  const text7 = value.replace(/\s+/gu, " ").trim();
-  if (text7 === "") return void 0;
-  if (text7.length <= max) return text7;
-  let kept = "";
-  for (const char of text7) {
-    if (kept.length + char.length > max - 1) break;
-    kept += char;
-  }
-  return `${kept}\u2026`;
-}
 function httpsLink(value) {
   if (typeof value !== "string" || value.length > URL_MAX) return void 0;
   try {
@@ -29991,7 +29993,7 @@ function calendarToday(runtime, now = Date.now) {
     if (!knownZone(zone)) throw new GwsError("CALENDAR_UNAVAILABLE", `Google's answer for the primary calendar of '${account}' names no time zone this runtime knows`);
     const at = now();
     const { start, end } = todayBounds(at, zone);
-    const list4 = await runtime.read(
+    const list6 = await runtime.read(
       {
         account,
         operation: "calendar.events.list",
@@ -30000,8 +30002,8 @@ function calendarToday(runtime, now = Date.now) {
       },
       ctx
     );
-    if (list4.truncated) throw new GwsError("OUTPUT_LIMIT", `today's events for '${account}' did not fit in one answer`);
-    const items = list4.data?.items;
+    if (list6.truncated) throw new GwsError("OUTPUT_LIMIT", `today's events for '${account}' did not fit in one answer`);
+    const items = list6.data?.items;
     return { account, zone, day: dayKey(at, zone), at, events: todayEvents(items ?? [], zone, at) };
   };
   const answer = (entry, state) => {
@@ -30290,6 +30292,531 @@ var CommitOutput = object2({
   cleanupDegraded: boolean4().optional().describe("The change succeeded, but private staging cleanup failed; do not retry the mutation")
 });
 
+// src/provider/domain/recipients.ts
+function addressesIn(text8) {
+  const addresses = [];
+  const unreadable = [];
+  for (const match of text8.matchAll(/([A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]*)@(\[[^\]]*\]?|[^\s<>()[\]\\,;:"@]*)/g)) {
+    const local = match[1].replace(/^\.+/, "");
+    const domain2 = match[2].toLowerCase().replace(/\.+$/, "");
+    if (!local && !domain2) continue;
+    if (!local || !/^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u.test(domain2)) {
+      unreadable.push(match[0]);
+      continue;
+    }
+    addresses.push(`${local.toLowerCase()}@${domain2}`);
+  }
+  return { addresses, unreadable };
+}
+function domainOf(address) {
+  return address.slice(address.lastIndexOf("@") + 1);
+}
+var Collector = class {
+  addresses = /* @__PURE__ */ new Set();
+  domains = /* @__PURE__ */ new Set();
+  unknown;
+  public;
+  text(value) {
+    if (typeof value === "string") {
+      const found = addressesIn(value);
+      for (const address of found.addresses) this.addresses.add(address);
+      if (found.unreadable.length > 0) this.fail(`an address could not be read: ${found.unreadable[0]}`);
+      return;
+    }
+    if (Array.isArray(value)) for (const item2 of value) this.text(item2);
+  }
+  domain(value) {
+    if (typeof value === "string" && /^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u.test(value.trim())) this.domains.add(value.trim().toLowerCase());
+    else this.fail("the domain it shares with could not be read");
+  }
+  add(set2) {
+    for (const address of set2.addresses) this.addresses.add(address);
+    for (const domain2 of set2.domains) this.domains.add(domain2);
+  }
+  fail(reason) {
+    this.unknown ??= reason;
+  }
+  result() {
+    return {
+      addresses: [...this.addresses],
+      domains: [...this.domains],
+      ...this.unknown ? { unknown: this.unknown } : {},
+      ...this.public ? { public: true } : {}
+    };
+  }
+};
+var RECIPIENT_KEYS = /* @__PURE__ */ new Set(["to", "cc", "bcc", "email", "emailaddress", "address", "recipient", "recipients", "attendees", "delegateemail", "forwardingemail"]);
+function scanRecipients(request) {
+  const out = new Collector();
+  const visit = (value, collecting) => {
+    if (typeof value === "string") {
+      if (collecting) out.text(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item2 of value) visit(item2, collecting);
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) visit(child, collecting || RECIPIENT_KEYS.has(key.toLowerCase()));
+    }
+  };
+  visit(request.params, false);
+  visit(request.body, false);
+  visit(request.input, false);
+  return out.result();
+}
+function record4(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function text6(value) {
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function mimeRecipients(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || !/^[A-Za-z0-9+/_=\s-]+$/.test(raw)) return void 0;
+  const message2 = Buffer.from(raw.replace(/\s+/g, ""), "base64").toString("utf8");
+  const end = /\r?\n\r?\n/.exec(message2);
+  const head = (end ? message2.slice(0, end.index) : message2).replace(/\r?\n[ \t]+/g, " ");
+  const lines = head.split(/\r?\n/);
+  if (!lines.every((line) => line === "" || /^[!-9;-~]+[ \t]*:/.test(line))) return void 0;
+  return lines.filter((line) => /^(?:to|cc|bcc)[ \t]*:/i.test(line)).map((line) => line.slice(line.indexOf(":") + 1));
+}
+function headers(message2) {
+  const list6 = record4(record4(message2)["payload"])["headers"];
+  if (!Array.isArray(list6)) return void 0;
+  const out = /* @__PURE__ */ new Map();
+  for (const header of list6) {
+    const name = text6(record4(header)["name"])?.toLowerCase();
+    const value = record4(header)["value"];
+    if (name && typeof value === "string") out.set(name, [...out.get(name) ?? [], value]);
+  }
+  return out;
+}
+function setOf(values) {
+  const out = new Collector();
+  out.text(values);
+  return out.unknown ? void 0 : { addresses: [...out.addresses], domains: [] };
+}
+function plan(out, lookups = [], needsSelf = false) {
+  return { known: out.result(), lookups, ...needsSelf ? { needsSelf: true } : {} };
+}
+function helperSend(fields) {
+  return (request, category) => {
+    if (category !== "send") return plan(new Collector());
+    const input = record4(request.input);
+    const out = new Collector();
+    for (const field3 of fields) out.text(input[field3]);
+    if (out.addresses.size === 0) out.fail("no recipient address was found");
+    return plan(out);
+  };
+}
+function replySpec(all) {
+  return (request, category) => {
+    if (category !== "send") return plan(new Collector());
+    const input = record4(request.input);
+    const out = new Collector();
+    for (const field3 of ["to", "cc", "bcc"]) out.text(input[field3]);
+    const removed = new Set(addressesIn([input["remove"]].flat().filter((item2) => typeof item2 === "string").join(",")).addresses);
+    const messageId = text6(input["messageId"]);
+    if (!messageId) {
+      out.fail("the message being replied to is not named");
+      return plan(out);
+    }
+    const lookup = {
+      operation: "gmail.users.messages.get",
+      params: { userId: "me", id: messageId, format: "metadata", fields: "payload/headers" },
+      what: "the message being replied to",
+      extract(data, self) {
+        const found = headers(data);
+        if (!found) return void 0;
+        const sender = found.get("reply-to") ?? found.get("from") ?? [];
+        const senderSet = setOf(sender);
+        if (!senderSet) return void 0;
+        const values = [...sender];
+        if (all || self !== void 0 && senderSet.addresses.includes(self)) values.push(...found.get("to") ?? []);
+        if (all) values.push(...found.get("cc") ?? []);
+        const set2 = setOf(values);
+        if (!set2) return void 0;
+        const kept = all ? set2.addresses.filter((address) => address !== self && !removed.has(address)) : set2.addresses;
+        return { addresses: kept, domains: [] };
+      }
+    };
+    return plan(out, [lookup], true);
+  };
+}
+function rawInto(out, raw) {
+  const values = mimeRecipients(raw);
+  if (values) out.text(values);
+  else out.fail("the raw message has no readable header block");
+}
+var messagesSend = (request) => {
+  const out = new Collector();
+  if (request.upload) out.fail("the message is in an uploaded file");
+  else if (record4(request.body)["raw"] === void 0) out.fail("the message has no raw field");
+  else rawInto(out, record4(request.body)["raw"]);
+  if (!out.unknown && out.addresses.size === 0) out.fail("the raw message has no To, Cc or Bcc header");
+  return plan(out);
+};
+var draftsSend = (request) => {
+  const out = new Collector();
+  const body = record4(request.body);
+  const raw = record4(body["message"])["raw"];
+  if (raw !== void 0) rawInto(out, raw);
+  const id = text6(body["id"]);
+  if (!id) {
+    out.fail("the draft is not named (body.id)");
+    return plan(out);
+  }
+  const userId = text6(record4(request.params)["userId"]) ?? "me";
+  const lookup = {
+    operation: "gmail.users.drafts.get",
+    params: { userId, id, format: "metadata", fields: "message/payload/headers" },
+    what: "the draft",
+    none: "the draft could not be read or names no recipient",
+    extract(data) {
+      const found = headers(record4(data)["message"]);
+      return found ? setOf([...found.get("to") ?? [], ...found.get("cc") ?? [], ...found.get("bcc") ?? []]) : void 0;
+    }
+  };
+  return plan(out, [lookup]);
+};
+function attendeesInto(out, body) {
+  const attendees = record4(body)["attendees"];
+  if (attendees === void 0) return;
+  if (!Array.isArray(attendees)) {
+    out.fail("the attendees could not be read");
+    return;
+  }
+  for (const attendee of attendees) {
+    const email4 = record4(attendee)["email"];
+    if (typeof email4 === "string") out.text(email4);
+    else out.fail("an attendee has no email");
+  }
+}
+var eventInsert = (request) => {
+  const out = new Collector();
+  attendeesInto(out, request.body);
+  return plan(out);
+};
+var eventChange = (request, category) => {
+  const out = new Collector();
+  attendeesInto(out, request.body);
+  if (category !== "send") return plan(out);
+  const params = record4(request.params);
+  const calendarId = text6(params["calendarId"]);
+  const eventId2 = text6(params["eventId"]);
+  if (!calendarId || !eventId2) {
+    out.fail("the event is not named (calendarId and eventId)");
+    return plan(out);
+  }
+  const lookup = {
+    operation: "calendar.events.get",
+    params: { calendarId, eventId: eventId2, fields: "attendees(email)" },
+    what: "the event's guests",
+    extract(data) {
+      const attendees = record4(data)["attendees"] ?? [];
+      if (!Array.isArray(attendees)) return void 0;
+      const emails2 = attendees.map((attendee) => record4(attendee)["email"]);
+      return emails2.every((email4) => typeof email4 === "string") ? setOf(emails2) : void 0;
+    }
+  };
+  return plan(out, [lookup]);
+};
+var quickAdd = () => {
+  const out = new Collector();
+  out.fail("Google reads the guests from the text");
+  return plan(out);
+};
+function drivePermissionInto(out, permission) {
+  const type = text6(permission["type"]);
+  if (type === "anyone") return;
+  if (type === "domain") out.domain(permission["domain"]);
+  else if (typeof permission["emailAddress"] === "string") out.text(permission["emailAddress"]);
+  else out.fail("the permission names no emailAddress");
+}
+var drivePermissionCreate = (request) => {
+  const out = new Collector();
+  drivePermissionInto(out, record4(request.body));
+  return plan(out);
+};
+var drivePermissionUpdate = (request) => {
+  const out = new Collector();
+  const params = record4(request.params);
+  const fileId = text6(params["fileId"]);
+  const permissionId = text6(params["permissionId"]);
+  if (!fileId || !permissionId) {
+    out.fail("the permission is not named (fileId and permissionId)");
+    return plan(out);
+  }
+  const lookup = {
+    operation: "drive.permissions.get",
+    // The request's own parameters, so a shared-drive flag it carries applies to the read too.
+    params: { ...params, fields: "type,emailAddress,domain" },
+    what: "the permission",
+    extract(data) {
+      const found = new Collector();
+      drivePermissionInto(found, record4(data));
+      return found.unknown ? void 0 : found.result();
+    }
+  };
+  return plan(out, [lookup]);
+};
+function aclScopeInto(out, type, value) {
+  if (type === "default") out.public = true;
+  else if (type === "domain") out.domain(value);
+  else if ((type === "user" || type === "group") && typeof value === "string") out.text(value);
+  else out.fail("the ACL scope could not be read");
+}
+var aclChange = (request) => {
+  const out = new Collector();
+  const scope2 = record4(record4(request.body)["scope"]);
+  if (Object.keys(scope2).length > 0) aclScopeInto(out, text6(scope2["type"]), scope2["value"]);
+  const ruleId = text6(record4(request.params)["ruleId"]);
+  if (ruleId) {
+    const colon = ruleId.indexOf(":");
+    aclScopeInto(out, colon < 0 ? ruleId : ruleId.slice(0, colon), colon < 0 ? void 0 : ruleId.slice(colon + 1));
+  }
+  if (Object.keys(scope2).length === 0 && !ruleId) out.fail("the ACL scope could not be read");
+  return plan(out);
+};
+function bodyAddress(field3, optional3) {
+  return (request) => {
+    const out = new Collector();
+    const body = record4(request.body);
+    if (optional3?.(body)) return plan(out);
+    const value = body[field3];
+    if (typeof value === "string" && value.includes("@")) out.text(value);
+    else out.fail(`body.${field3} is not an email address`);
+    return plan(out);
+  };
+}
+var chatMember = (request) => {
+  const out = new Collector();
+  const name = text6(record4(record4(request.body)["member"])["name"]);
+  if (name?.startsWith("users/") && name.includes("@")) out.text(name.slice("users/".length));
+  else out.fail("the member is not named by email (users/<email>)");
+  return plan(out);
+};
+var keepPermissions = (request) => {
+  const out = new Collector();
+  const requests = record4(request.body)["requests"];
+  if (!Array.isArray(requests) || requests.length === 0) out.fail("the permission requests could not be read");
+  else {
+    for (const item2 of requests) {
+      const email4 = record4(record4(item2)["permission"])["email"];
+      if (typeof email4 === "string") out.text(email4);
+      else out.fail("a permission names no email");
+    }
+  }
+  return plan(out);
+};
+var revoke = () => plan(new Collector());
+var SPECS = {
+  "gmail.send": helperSend(["to", "cc", "bcc"]),
+  "gmail.forward": helperSend(["to", "cc", "bcc"]),
+  "gmail.reply": replySpec(false),
+  "gmail.reply-all": replySpec(true),
+  "gmail.users.messages.send": messagesSend,
+  "gmail.users.drafts.send": draftsSend,
+  "gmail.users.settings.delegates.create": bodyAddress("delegateEmail"),
+  "gmail.users.settings.forwardingAddresses.create": bodyAddress("forwardingEmail"),
+  "gmail.users.settings.updateAutoForwarding": bodyAddress("emailAddress", (body) => body["enabled"] === false),
+  "gmail.users.settings.delegates.delete": revoke,
+  "gmail.users.settings.forwardingAddresses.delete": revoke,
+  "calendar.events.insert": eventInsert,
+  "calendar.events.import": eventInsert,
+  "calendar.events.quickAdd": quickAdd,
+  "calendar.events.update": eventChange,
+  "calendar.events.patch": eventChange,
+  "calendar.events.delete": eventChange,
+  "calendar.events.move": eventChange,
+  "calendar.acl.insert": aclChange,
+  "calendar.acl.update": aclChange,
+  "calendar.acl.patch": aclChange,
+  "calendar.acl.delete": revoke,
+  "drive.permissions.create": drivePermissionCreate,
+  "drive.permissions.update": drivePermissionUpdate,
+  "drive.permissions.delete": revoke,
+  "chat.spaces.members.create": chatMember,
+  "chat.spaces.members.delete": revoke,
+  "classroom.invitations.create": bodyAddress("userId"),
+  "classroom.invitations.delete": revoke,
+  "classroom.courses.studentGroups.studentGroupMembers.create": bodyAddress("userId"),
+  "meet.spaces.members.create": bodyAddress("email"),
+  "keep.notes.permissions.batchCreate": keepPermissions,
+  "keep.notes.permissions.batchDelete": revoke
+};
+function recipientPlan(operation, category, request) {
+  const spec = SPECS[operation];
+  if (spec) return spec(request, category);
+  const scanned = scanRecipients(request);
+  if (category === "send" || category === "share") {
+    return { known: { ...scanned, unknown: scanned.unknown ?? `the plugin cannot tell who ${operation} reaches` }, lookups: [] };
+  }
+  return { known: scanned, lookups: [] };
+}
+function withLookup(recipients, found, lookup) {
+  if (!found) return { ...recipients, unknown: recipients.unknown ?? `${lookup.what} could not be read` };
+  const merged = {
+    ...recipients,
+    addresses: [.../* @__PURE__ */ new Set([...recipients.addresses, ...found.addresses])],
+    domains: [.../* @__PURE__ */ new Set([...recipients.domains, ...found.domains])]
+  };
+  if (lookup.none && merged.addresses.length === 0 && merged.domains.length === 0) merged.unknown ??= lookup.none;
+  return merged;
+}
+function recipientLabels(recipients) {
+  return [...recipients.addresses, ...recipients.domains.map((domain2) => `*@${domain2}`)];
+}
+var ACCOUNT_ADDRESS_READS = {
+  gmail: { operation: "gmail.users.getProfile", params: { userId: "me", fields: "emailAddress" }, extract: (data) => ownAddress(record4(data)["emailAddress"]) },
+  drive: { operation: "drive.about.get", params: { fields: "user(emailAddress)" }, extract: (data) => ownAddress(record4(record4(data)["user"])["emailAddress"]) },
+  calendar: { operation: "calendar.calendars.get", params: { calendarId: "primary", fields: "id" }, extract: (data) => ownAddress(record4(data)["id"]) }
+};
+function ownAddress(value) {
+  if (typeof value !== "string") return void 0;
+  const found = addressesIn(value);
+  return found.addresses.length === 1 && found.unreadable.length === 0 ? found.addresses[0] : void 0;
+}
+
+// src/provider/domain/gmail.ts
+var NOISE_LABELS = /* @__PURE__ */ new Set(["SPAM", "TRASH", "DRAFT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]);
+var NOISE_QUERY = "-in:drafts -category:promotions -category:social";
+var MESSAGE_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers(name,value),body/data,parts(mimeType,body/data,parts(mimeType,body/data,parts(mimeType,body/data))))";
+var LABELS = {
+  INBOX: "inbox",
+  SENT: "sent",
+  IMPORTANT: "important",
+  STARRED: "starred",
+  UNREAD: "unread",
+  CATEGORY_PERSONAL: "personal",
+  CATEGORY_UPDATES: "updates",
+  CATEGORY_FORUMS: "forums"
+};
+var PEOPLE = [
+  ["from", "from"],
+  ["to", "to"],
+  ["cc", "cc"],
+  ["bcc", "bcc"]
+];
+function isNoise(labelIds) {
+  return (labelIds ?? []).some((label) => NOISE_LABELS.has(label));
+}
+function messageFacts(message2) {
+  const time4 = Number(message2.internalDate);
+  if (typeof message2.id !== "string" || message2.id === "" || !Number.isSafeInteger(time4) || time4 <= 0) return void 0;
+  const headers3 = message2.payload?.headers ?? [];
+  const header = (name) => headers3.find((entry) => entry.name?.toLowerCase() === name)?.value ?? "";
+  const people = PEOPLE.flatMap(([name, role]) => addressList(header(name)).map((person) => ({ role, ...person })));
+  return {
+    id: message2.id,
+    ...message2.threadId ? { threadId: message2.threadId } : {},
+    time: time4,
+    subject: header("subject"),
+    people,
+    labels: [...new Set((message2.labelIds ?? []).flatMap((label) => LABELS[label] ?? []))],
+    text: messageText(message2)
+  };
+}
+function messageText(message2) {
+  const plain7 = findPart(message2.payload, "text/plain");
+  const html = plain7 === void 0 ? findPart(message2.payload, "text/html") : void 0;
+  const body = plain7 !== void 0 ? decodeBody(plain7) : html !== void 0 ? htmlText(decodeBody(html)) : "";
+  const text8 = stripQuoted(body);
+  return text8 || decodeEntities(message2.snippet ?? "").trim();
+}
+function findPart(part, mimeType) {
+  if (!part) return void 0;
+  if (part.mimeType?.toLowerCase() === mimeType && typeof part.body?.data === "string" && part.body.data !== "") return part.body.data;
+  for (const child of part.parts ?? []) {
+    const found = findPart(child, mimeType);
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+function decodeBody(data) {
+  return Buffer.from(data.replace(/\+/g, "-").replace(/\//g, "_"), "base64url").toString("utf8");
+}
+function htmlText(html) {
+  return decodeEntities(
+    html.replace(/<(head|style|script)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<div[^>]*\bclass=["']?[^"'>]*\bgmail_quote\b[\s\S]*$/i, "").replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n").replace(/<[^>]*>/g, "")
+  );
+}
+function decodeEntities(text8) {
+  const NAMED = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
+  return text8.replace(/&(nbsp|lt|gt|quot|apos|#39);/gi, (_match, name) => NAMED[name.toLowerCase()] ?? "").replace(/&#(\d{1,7});/g, (match, code2) => codePoint(Number(code2)) ?? match).replace(/&#x([0-9a-f]{1,6});/gi, (match, code2) => codePoint(Number.parseInt(code2, 16)) ?? match).replace(/&amp;/gi, "&");
+}
+function codePoint(code2) {
+  return code2 > 0 && code2 <= 1114111 && (code2 < 55296 || code2 > 57343) ? String.fromCodePoint(code2) : void 0;
+}
+function stripQuoted(text8) {
+  const lines = text8.replace(/\r\n?/g, "\n").split("\n");
+  const kept = [];
+  for (const [index2, line] of lines.entries()) {
+    const trimmed = line.trim();
+    const next = (lines[index2 + 1] ?? "").trim();
+    if (line === "-- " || line === "--") break;
+    if (/^(?:Sent from my |Get Outlook for )/i.test(trimmed)) break;
+    if (/^On\b/.test(trimmed) && (/\bwrote:$/i.test(trimmed) || /\bwrote:$/i.test(`${trimmed} ${next}`))) break;
+    if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(trimmed)) break;
+    if (/^_{8,}$/.test(trimmed) && /^From:\s/i.test(next)) break;
+    if (/^From:\s/i.test(trimmed) && /^(?:Sent|Date):\s/i.test(next)) break;
+    if (trimmed.startsWith(">")) continue;
+    kept.push(line.trimEnd());
+  }
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function addressList(value) {
+  const people = [];
+  for (const item2 of splitAddresses(value)) {
+    const addresses = [...new Set(addressesIn(item2).addresses)];
+    const angle = item2.indexOf("<");
+    const name = addresses.length === 1 && angle > 0 ? item2.slice(0, angle).trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\\(.)/g, "$1").trim() : "";
+    for (const address of addresses) people.push(name && name.toLowerCase() !== address ? { address, name } : { address });
+  }
+  return people;
+}
+function splitAddresses(value) {
+  const items = [];
+  let current = "";
+  let quoted = false;
+  let angle = 0;
+  for (const char of value) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === "<") angle++;
+    else if (!quoted && char === ">") angle = Math.max(0, angle - 1);
+    if (!quoted && angle === 0 && (char === "," || char === ";")) {
+      items.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  items.push(current);
+  return items.map((item2) => item2.trim()).filter((item2) => item2 !== "");
+}
+
+// src/provider/domain/mail.ts
+var NO_SUBJECT = "(no subject)";
+var UNKNOWN_SENDER = "(unknown sender)";
+var ATTENTION_TITLE_MAX = 120;
+var ATTENTION_FROM_MAX = 60;
+var MAIL_FROM_MAX = 120;
+var REPLY_SUBJECT_MAX = 200;
+var REPLY_TO_MAX = 20;
+function threadUrl(threadId) {
+  return `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(threadId)}`;
+}
+function replySubject(subject) {
+  const text8 = clip(subject, REPLY_SUBJECT_MAX) ?? NO_SUBJECT;
+  return /^re:\s/i.test(text8) ? text8 : clip(`Re: ${text8}`, REPLY_SUBJECT_MAX) ?? NO_SUBJECT;
+}
+function senderOf(value, max = MAIL_FROM_MAX) {
+  const person = addressList(value)[0];
+  if (person === void 0) return void 0;
+  return clip(person.name ?? person.address, max);
+}
+
 // src/handlers/schemas.ts
 function json2(schema) {
   const { $schema: _schema, ...rest } = toJSONSchema2(schema, { io: "input", target: "draft-2020-12" });
@@ -30308,12 +30835,17 @@ var PLAN_INPUT = json2(RequestInput.omit({ account: true }));
 var EVENTS_INPUT = EVENTS_LIST_INPUT_SCHEMA;
 var PROBE_INPUT = {
   type: "object",
-  properties: { source: { type: "string", description: "A declared source name: gmail, calendar, calendar-today or image." } },
+  properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today or image." } },
   additionalProperties: false
 };
 var CALENDAR_TODAY_INPUT = {
   type: "object",
   properties: { source: { const: "calendar-today" } },
+  additionalProperties: false
+};
+var GMAIL_ATTENTION_INPUT = {
+  type: "object",
+  properties: { source: { const: "gmail-attention" } },
   additionalProperties: false
 };
 var IMAGES_READ_INPUT = {
@@ -30338,6 +30870,59 @@ var ENVELOPE = {
 };
 var SNAPSHOT_OUTPUT = ENVELOPE;
 var PLAN_OUTPUT2 = { type: "object", additionalProperties: true };
+var COMMIT_INPUT2 = {
+  type: "object",
+  properties: { planId: { type: "string", minLength: 1 } },
+  required: ["planId"],
+  additionalProperties: false
+};
+var MAIL_REPLY_INPUT = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
+    body: { type: "string", minLength: 1, maxLength: 2e4, description: "The reply's plain text." }
+  },
+  required: ["threadId", "body"],
+  additionalProperties: false
+};
+var MAIL_REPLY_OUTPUT = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128 },
+    subject: { type: "string", minLength: 1, maxLength: 200 },
+    to: { type: "array", minItems: 1, maxItems: REPLY_TO_MAX, items: { type: "string", minLength: 3, maxLength: 320 } },
+    body: { type: "string", minLength: 1, maxLength: 2e4 }
+  },
+  required: ["threadId", "subject", "to", "body"],
+  additionalProperties: false
+};
+var MAIL_ARCHIVE_INPUT = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." }
+  },
+  required: ["threadId"],
+  additionalProperties: false
+};
+var MAIL_ARCHIVE_OUTPUT = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128 },
+    subject: { type: "string", minLength: 1, maxLength: 200 },
+    from: { type: "string", minLength: 1, maxLength: 120 },
+    url: { type: "string", minLength: 1, maxLength: 2048 }
+  },
+  required: ["threadId", "subject", "from", "url"],
+  additionalProperties: false
+};
+function actionCommitOutput(output) {
+  return {
+    type: "object",
+    properties: { output, trust: { const: "untrusted" } },
+    required: ["output", "trust"],
+    additionalProperties: false
+  };
+}
 var FileInfo2 = object2({ path: string4(), bytes: number4(), sha256: string4() });
 var COMMIT_OUTPUT = json2(
   object2({
@@ -30538,8 +31123,8 @@ var MAX_WINDOW_PAGES = 500;
 var PAGE_TOKEN_MAX = 700;
 var TIME_MAX = 864e13;
 var EVENT_FIELDS2 = "nextPageToken,items(id,status,summary,description,location,start,end,updated,htmlLink,recurringEventId,originalStartTime(dateTime,date),organizer(email,displayName),attendees(email,displayName,self))";
-var record4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-var list2 = (value) => Array.isArray(value) ? value.map(record4) : [];
+var record5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var list2 = (value) => Array.isArray(value) ? value.map(record5) : [];
 var digest = (calendar) => createHash8("sha256").update(calendar).digest("hex").slice(0, 16);
 var binding = (account, named) => ({ plugin: CURSOR_PLUGIN, source: CALENDAR_SOURCE, account, scope: { calendars: [named] } });
 function stateOf(cursor, account, named, calendar) {
@@ -30678,7 +31263,7 @@ function toEvent(item2, account, id, zone) {
   if (status === "cancelled") {
     return makeEvent({ source: CALENDAR_SOURCE, account, external_id: id, kind: "meeting", occurred_at: time4, thread: null, actors: [], title, text: "", url: url2, labels: ["cancelled"] });
   }
-  const organizer = record4(item2["organizer"]);
+  const organizer = record5(item2["organizer"]);
   const organizerEmail = typeof organizer["email"] === "string" ? organizer["email"] : void 0;
   const actors = [
     ...organizerEmail ? [{ role: "organizer", id: `mailto:${organizerEmail}`, ...typeof organizer["displayName"] === "string" ? { name: organizer["displayName"] } : {} }] : [],
@@ -30688,8 +31273,8 @@ function toEvent(item2, account, id, zone) {
       return [{ role: "attendee", id: `mailto:${email4}`, ...typeof attendee["displayName"] === "string" ? { name: attendee["displayName"] } : {} }];
     })
   ];
-  const text7 = [typeof item2["description"] === "string" ? item2["description"] : "", typeof item2["location"] === "string" ? item2["location"] : ""].filter((part) => part.length > 0).join("\n\n");
-  return makeEvent({ source: CALENDAR_SOURCE, account, external_id: id, kind: "meeting", occurred_at: time4, thread: null, actors, title, text: text7, url: url2, labels: [status] });
+  const text8 = [typeof item2["description"] === "string" ? item2["description"] : "", typeof item2["location"] === "string" ? item2["location"] : ""].filter((part) => part.length > 0).join("\n\n");
+  return makeEvent({ source: CALENDAR_SOURCE, account, external_id: id, kind: "meeting", occurred_at: time4, thread: null, actors, title, text: text8, url: url2, labels: [status] });
 }
 function pageEntries(items, account, bound, opened, asOf, zone) {
   const entries = [];
@@ -30733,7 +31318,7 @@ function pageEntries(items, account, bound, opened, asOf, zone) {
   return { entries, fingerprint };
 }
 async function calendarEvents(runtime, account, request, ctx, now = Date.now()) {
-  const read = async (operation, params, fields) => record4((await runtime.read({ account, operation, params, fields }, ctx)).data);
+  const read = async (operation, params, fields) => record5((await runtime.read({ account, operation, params, fields }, ctx)).data);
   const primary = await read("calendar.calendarList.get", { calendarId: "primary" }, "id,summary,timeZone");
   const calendar = typeof primary["id"] === "string" ? primary["id"].trim() : "";
   if (!calendar) throw new GwsError("GWS_API_ERROR", "the primary calendar answered without an id");
@@ -30970,508 +31555,18 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
 // src/provider/sources/gmail-events.ts
 import { createHash as createHash9 } from "node:crypto";
 
-// src/provider/domain/recipients.ts
-function addressesIn(text7) {
-  const addresses = [];
-  const unreadable = [];
-  for (const match of text7.matchAll(/([A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]*)@(\[[^\]]*\]?|[^\s<>()[\]\\,;:"@]*)/g)) {
-    const local = match[1].replace(/^\.+/, "");
-    const domain2 = match[2].toLowerCase().replace(/\.+$/, "");
-    if (!local && !domain2) continue;
-    if (!local || !/^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u.test(domain2)) {
-      unreadable.push(match[0]);
-      continue;
-    }
-    addresses.push(`${local.toLowerCase()}@${domain2}`);
-  }
-  return { addresses, unreadable };
-}
-function domainOf(address) {
-  return address.slice(address.lastIndexOf("@") + 1);
-}
-var Collector = class {
-  addresses = /* @__PURE__ */ new Set();
-  domains = /* @__PURE__ */ new Set();
-  unknown;
-  public;
-  text(value) {
-    if (typeof value === "string") {
-      const found = addressesIn(value);
-      for (const address of found.addresses) this.addresses.add(address);
-      if (found.unreadable.length > 0) this.fail(`an address could not be read: ${found.unreadable[0]}`);
-      return;
-    }
-    if (Array.isArray(value)) for (const item2 of value) this.text(item2);
-  }
-  domain(value) {
-    if (typeof value === "string" && /^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u.test(value.trim())) this.domains.add(value.trim().toLowerCase());
-    else this.fail("the domain it shares with could not be read");
-  }
-  add(set2) {
-    for (const address of set2.addresses) this.addresses.add(address);
-    for (const domain2 of set2.domains) this.domains.add(domain2);
-  }
-  fail(reason) {
-    this.unknown ??= reason;
-  }
-  result() {
-    return {
-      addresses: [...this.addresses],
-      domains: [...this.domains],
-      ...this.unknown ? { unknown: this.unknown } : {},
-      ...this.public ? { public: true } : {}
-    };
-  }
-};
-var RECIPIENT_KEYS = /* @__PURE__ */ new Set(["to", "cc", "bcc", "email", "emailaddress", "address", "recipient", "recipients", "attendees", "delegateemail", "forwardingemail"]);
-function scanRecipients(request) {
-  const out = new Collector();
-  const visit = (value, collecting) => {
-    if (typeof value === "string") {
-      if (collecting) out.text(value);
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item2 of value) visit(item2, collecting);
-      return;
-    }
-    if (value && typeof value === "object") {
-      for (const [key, child] of Object.entries(value)) visit(child, collecting || RECIPIENT_KEYS.has(key.toLowerCase()));
+// src/provider/sources/each.ts
+async function each(items, limit, work) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index2 = next++;
+      results[index2] = await work(items[index2]);
     }
   };
-  visit(request.params, false);
-  visit(request.body, false);
-  visit(request.input, false);
-  return out.result();
-}
-function record5(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-function text6(value) {
-  return typeof value === "string" && value.length > 0 ? value : void 0;
-}
-function mimeRecipients(raw) {
-  if (typeof raw !== "string" || raw.length === 0 || !/^[A-Za-z0-9+/_=\s-]+$/.test(raw)) return void 0;
-  const message2 = Buffer.from(raw.replace(/\s+/g, ""), "base64").toString("utf8");
-  const end = /\r?\n\r?\n/.exec(message2);
-  const head = (end ? message2.slice(0, end.index) : message2).replace(/\r?\n[ \t]+/g, " ");
-  const lines = head.split(/\r?\n/);
-  if (!lines.every((line) => line === "" || /^[!-9;-~]+[ \t]*:/.test(line))) return void 0;
-  return lines.filter((line) => /^(?:to|cc|bcc)[ \t]*:/i.test(line)).map((line) => line.slice(line.indexOf(":") + 1));
-}
-function headers(message2) {
-  const list4 = record5(record5(message2)["payload"])["headers"];
-  if (!Array.isArray(list4)) return void 0;
-  const out = /* @__PURE__ */ new Map();
-  for (const header of list4) {
-    const name = text6(record5(header)["name"])?.toLowerCase();
-    const value = record5(header)["value"];
-    if (name && typeof value === "string") out.set(name, [...out.get(name) ?? [], value]);
-  }
-  return out;
-}
-function setOf(values) {
-  const out = new Collector();
-  out.text(values);
-  return out.unknown ? void 0 : { addresses: [...out.addresses], domains: [] };
-}
-function plan(out, lookups = [], needsSelf = false) {
-  return { known: out.result(), lookups, ...needsSelf ? { needsSelf: true } : {} };
-}
-function helperSend(fields) {
-  return (request, category) => {
-    if (category !== "send") return plan(new Collector());
-    const input = record5(request.input);
-    const out = new Collector();
-    for (const field3 of fields) out.text(input[field3]);
-    if (out.addresses.size === 0) out.fail("no recipient address was found");
-    return plan(out);
-  };
-}
-function replySpec(all) {
-  return (request, category) => {
-    if (category !== "send") return plan(new Collector());
-    const input = record5(request.input);
-    const out = new Collector();
-    for (const field3 of ["to", "cc", "bcc"]) out.text(input[field3]);
-    const removed = new Set(addressesIn([input["remove"]].flat().filter((item2) => typeof item2 === "string").join(",")).addresses);
-    const messageId = text6(input["messageId"]);
-    if (!messageId) {
-      out.fail("the message being replied to is not named");
-      return plan(out);
-    }
-    const lookup = {
-      operation: "gmail.users.messages.get",
-      params: { userId: "me", id: messageId, format: "metadata", fields: "payload/headers" },
-      what: "the message being replied to",
-      extract(data, self) {
-        const found = headers(data);
-        if (!found) return void 0;
-        const sender = found.get("reply-to") ?? found.get("from") ?? [];
-        const senderSet = setOf(sender);
-        if (!senderSet) return void 0;
-        const values = [...sender];
-        if (all || self !== void 0 && senderSet.addresses.includes(self)) values.push(...found.get("to") ?? []);
-        if (all) values.push(...found.get("cc") ?? []);
-        const set2 = setOf(values);
-        if (!set2) return void 0;
-        const kept = all ? set2.addresses.filter((address) => address !== self && !removed.has(address)) : set2.addresses;
-        return { addresses: kept, domains: [] };
-      }
-    };
-    return plan(out, [lookup], true);
-  };
-}
-function rawInto(out, raw) {
-  const values = mimeRecipients(raw);
-  if (values) out.text(values);
-  else out.fail("the raw message has no readable header block");
-}
-var messagesSend = (request) => {
-  const out = new Collector();
-  if (request.upload) out.fail("the message is in an uploaded file");
-  else if (record5(request.body)["raw"] === void 0) out.fail("the message has no raw field");
-  else rawInto(out, record5(request.body)["raw"]);
-  if (!out.unknown && out.addresses.size === 0) out.fail("the raw message has no To, Cc or Bcc header");
-  return plan(out);
-};
-var draftsSend = (request) => {
-  const out = new Collector();
-  const body = record5(request.body);
-  const raw = record5(body["message"])["raw"];
-  if (raw !== void 0) rawInto(out, raw);
-  const id = text6(body["id"]);
-  if (!id) {
-    out.fail("the draft is not named (body.id)");
-    return plan(out);
-  }
-  const userId = text6(record5(request.params)["userId"]) ?? "me";
-  const lookup = {
-    operation: "gmail.users.drafts.get",
-    params: { userId, id, format: "metadata", fields: "message/payload/headers" },
-    what: "the draft",
-    none: "the draft could not be read or names no recipient",
-    extract(data) {
-      const found = headers(record5(data)["message"]);
-      return found ? setOf([...found.get("to") ?? [], ...found.get("cc") ?? [], ...found.get("bcc") ?? []]) : void 0;
-    }
-  };
-  return plan(out, [lookup]);
-};
-function attendeesInto(out, body) {
-  const attendees = record5(body)["attendees"];
-  if (attendees === void 0) return;
-  if (!Array.isArray(attendees)) {
-    out.fail("the attendees could not be read");
-    return;
-  }
-  for (const attendee of attendees) {
-    const email4 = record5(attendee)["email"];
-    if (typeof email4 === "string") out.text(email4);
-    else out.fail("an attendee has no email");
-  }
-}
-var eventInsert = (request) => {
-  const out = new Collector();
-  attendeesInto(out, request.body);
-  return plan(out);
-};
-var eventChange = (request, category) => {
-  const out = new Collector();
-  attendeesInto(out, request.body);
-  if (category !== "send") return plan(out);
-  const params = record5(request.params);
-  const calendarId = text6(params["calendarId"]);
-  const eventId2 = text6(params["eventId"]);
-  if (!calendarId || !eventId2) {
-    out.fail("the event is not named (calendarId and eventId)");
-    return plan(out);
-  }
-  const lookup = {
-    operation: "calendar.events.get",
-    params: { calendarId, eventId: eventId2, fields: "attendees(email)" },
-    what: "the event's guests",
-    extract(data) {
-      const attendees = record5(data)["attendees"] ?? [];
-      if (!Array.isArray(attendees)) return void 0;
-      const emails2 = attendees.map((attendee) => record5(attendee)["email"]);
-      return emails2.every((email4) => typeof email4 === "string") ? setOf(emails2) : void 0;
-    }
-  };
-  return plan(out, [lookup]);
-};
-var quickAdd = () => {
-  const out = new Collector();
-  out.fail("Google reads the guests from the text");
-  return plan(out);
-};
-function drivePermissionInto(out, permission) {
-  const type = text6(permission["type"]);
-  if (type === "anyone") return;
-  if (type === "domain") out.domain(permission["domain"]);
-  else if (typeof permission["emailAddress"] === "string") out.text(permission["emailAddress"]);
-  else out.fail("the permission names no emailAddress");
-}
-var drivePermissionCreate = (request) => {
-  const out = new Collector();
-  drivePermissionInto(out, record5(request.body));
-  return plan(out);
-};
-var drivePermissionUpdate = (request) => {
-  const out = new Collector();
-  const params = record5(request.params);
-  const fileId = text6(params["fileId"]);
-  const permissionId = text6(params["permissionId"]);
-  if (!fileId || !permissionId) {
-    out.fail("the permission is not named (fileId and permissionId)");
-    return plan(out);
-  }
-  const lookup = {
-    operation: "drive.permissions.get",
-    // The request's own parameters, so a shared-drive flag it carries applies to the read too.
-    params: { ...params, fields: "type,emailAddress,domain" },
-    what: "the permission",
-    extract(data) {
-      const found = new Collector();
-      drivePermissionInto(found, record5(data));
-      return found.unknown ? void 0 : found.result();
-    }
-  };
-  return plan(out, [lookup]);
-};
-function aclScopeInto(out, type, value) {
-  if (type === "default") out.public = true;
-  else if (type === "domain") out.domain(value);
-  else if ((type === "user" || type === "group") && typeof value === "string") out.text(value);
-  else out.fail("the ACL scope could not be read");
-}
-var aclChange = (request) => {
-  const out = new Collector();
-  const scope2 = record5(record5(request.body)["scope"]);
-  if (Object.keys(scope2).length > 0) aclScopeInto(out, text6(scope2["type"]), scope2["value"]);
-  const ruleId = text6(record5(request.params)["ruleId"]);
-  if (ruleId) {
-    const colon = ruleId.indexOf(":");
-    aclScopeInto(out, colon < 0 ? ruleId : ruleId.slice(0, colon), colon < 0 ? void 0 : ruleId.slice(colon + 1));
-  }
-  if (Object.keys(scope2).length === 0 && !ruleId) out.fail("the ACL scope could not be read");
-  return plan(out);
-};
-function bodyAddress(field3, optional3) {
-  return (request) => {
-    const out = new Collector();
-    const body = record5(request.body);
-    if (optional3?.(body)) return plan(out);
-    const value = body[field3];
-    if (typeof value === "string" && value.includes("@")) out.text(value);
-    else out.fail(`body.${field3} is not an email address`);
-    return plan(out);
-  };
-}
-var chatMember = (request) => {
-  const out = new Collector();
-  const name = text6(record5(record5(request.body)["member"])["name"]);
-  if (name?.startsWith("users/") && name.includes("@")) out.text(name.slice("users/".length));
-  else out.fail("the member is not named by email (users/<email>)");
-  return plan(out);
-};
-var keepPermissions = (request) => {
-  const out = new Collector();
-  const requests = record5(request.body)["requests"];
-  if (!Array.isArray(requests) || requests.length === 0) out.fail("the permission requests could not be read");
-  else {
-    for (const item2 of requests) {
-      const email4 = record5(record5(item2)["permission"])["email"];
-      if (typeof email4 === "string") out.text(email4);
-      else out.fail("a permission names no email");
-    }
-  }
-  return plan(out);
-};
-var revoke = () => plan(new Collector());
-var SPECS = {
-  "gmail.send": helperSend(["to", "cc", "bcc"]),
-  "gmail.forward": helperSend(["to", "cc", "bcc"]),
-  "gmail.reply": replySpec(false),
-  "gmail.reply-all": replySpec(true),
-  "gmail.users.messages.send": messagesSend,
-  "gmail.users.drafts.send": draftsSend,
-  "gmail.users.settings.delegates.create": bodyAddress("delegateEmail"),
-  "gmail.users.settings.forwardingAddresses.create": bodyAddress("forwardingEmail"),
-  "gmail.users.settings.updateAutoForwarding": bodyAddress("emailAddress", (body) => body["enabled"] === false),
-  "gmail.users.settings.delegates.delete": revoke,
-  "gmail.users.settings.forwardingAddresses.delete": revoke,
-  "calendar.events.insert": eventInsert,
-  "calendar.events.import": eventInsert,
-  "calendar.events.quickAdd": quickAdd,
-  "calendar.events.update": eventChange,
-  "calendar.events.patch": eventChange,
-  "calendar.events.delete": eventChange,
-  "calendar.events.move": eventChange,
-  "calendar.acl.insert": aclChange,
-  "calendar.acl.update": aclChange,
-  "calendar.acl.patch": aclChange,
-  "calendar.acl.delete": revoke,
-  "drive.permissions.create": drivePermissionCreate,
-  "drive.permissions.update": drivePermissionUpdate,
-  "drive.permissions.delete": revoke,
-  "chat.spaces.members.create": chatMember,
-  "chat.spaces.members.delete": revoke,
-  "classroom.invitations.create": bodyAddress("userId"),
-  "classroom.invitations.delete": revoke,
-  "classroom.courses.studentGroups.studentGroupMembers.create": bodyAddress("userId"),
-  "meet.spaces.members.create": bodyAddress("email"),
-  "keep.notes.permissions.batchCreate": keepPermissions,
-  "keep.notes.permissions.batchDelete": revoke
-};
-function recipientPlan(operation, category, request) {
-  const spec = SPECS[operation];
-  if (spec) return spec(request, category);
-  const scanned = scanRecipients(request);
-  if (category === "send" || category === "share") {
-    return { known: { ...scanned, unknown: scanned.unknown ?? `the plugin cannot tell who ${operation} reaches` }, lookups: [] };
-  }
-  return { known: scanned, lookups: [] };
-}
-function withLookup(recipients, found, lookup) {
-  if (!found) return { ...recipients, unknown: recipients.unknown ?? `${lookup.what} could not be read` };
-  const merged = {
-    ...recipients,
-    addresses: [.../* @__PURE__ */ new Set([...recipients.addresses, ...found.addresses])],
-    domains: [.../* @__PURE__ */ new Set([...recipients.domains, ...found.domains])]
-  };
-  if (lookup.none && merged.addresses.length === 0 && merged.domains.length === 0) merged.unknown ??= lookup.none;
-  return merged;
-}
-function recipientLabels(recipients) {
-  return [...recipients.addresses, ...recipients.domains.map((domain2) => `*@${domain2}`)];
-}
-var ACCOUNT_ADDRESS_READS = {
-  gmail: { operation: "gmail.users.getProfile", params: { userId: "me", fields: "emailAddress" }, extract: (data) => ownAddress(record5(data)["emailAddress"]) },
-  drive: { operation: "drive.about.get", params: { fields: "user(emailAddress)" }, extract: (data) => ownAddress(record5(record5(data)["user"])["emailAddress"]) },
-  calendar: { operation: "calendar.calendars.get", params: { calendarId: "primary", fields: "id" }, extract: (data) => ownAddress(record5(data)["id"]) }
-};
-function ownAddress(value) {
-  if (typeof value !== "string") return void 0;
-  const found = addressesIn(value);
-  return found.addresses.length === 1 && found.unreadable.length === 0 ? found.addresses[0] : void 0;
-}
-
-// src/provider/domain/gmail.ts
-var NOISE_LABELS = /* @__PURE__ */ new Set(["SPAM", "TRASH", "DRAFT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]);
-var NOISE_QUERY = "-in:drafts -category:promotions -category:social";
-var MESSAGE_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers(name,value),body/data,parts(mimeType,body/data,parts(mimeType,body/data,parts(mimeType,body/data))))";
-var LABELS = {
-  INBOX: "inbox",
-  SENT: "sent",
-  IMPORTANT: "important",
-  STARRED: "starred",
-  UNREAD: "unread",
-  CATEGORY_PERSONAL: "personal",
-  CATEGORY_UPDATES: "updates",
-  CATEGORY_FORUMS: "forums"
-};
-var PEOPLE = [
-  ["from", "from"],
-  ["to", "to"],
-  ["cc", "cc"],
-  ["bcc", "bcc"]
-];
-function isNoise(labelIds) {
-  return (labelIds ?? []).some((label) => NOISE_LABELS.has(label));
-}
-function messageFacts(message2) {
-  const time4 = Number(message2.internalDate);
-  if (typeof message2.id !== "string" || message2.id === "" || !Number.isSafeInteger(time4) || time4 <= 0) return void 0;
-  const headers2 = message2.payload?.headers ?? [];
-  const header = (name) => headers2.find((entry) => entry.name?.toLowerCase() === name)?.value ?? "";
-  const people = PEOPLE.flatMap(([name, role]) => addressList(header(name)).map((person) => ({ role, ...person })));
-  return {
-    id: message2.id,
-    ...message2.threadId ? { threadId: message2.threadId } : {},
-    time: time4,
-    subject: header("subject"),
-    people,
-    labels: [...new Set((message2.labelIds ?? []).flatMap((label) => LABELS[label] ?? []))],
-    text: messageText(message2)
-  };
-}
-function messageText(message2) {
-  const plain7 = findPart(message2.payload, "text/plain");
-  const html = plain7 === void 0 ? findPart(message2.payload, "text/html") : void 0;
-  const body = plain7 !== void 0 ? decodeBody(plain7) : html !== void 0 ? htmlText(decodeBody(html)) : "";
-  const text7 = stripQuoted(body);
-  return text7 || decodeEntities(message2.snippet ?? "").trim();
-}
-function findPart(part, mimeType) {
-  if (!part) return void 0;
-  if (part.mimeType?.toLowerCase() === mimeType && typeof part.body?.data === "string" && part.body.data !== "") return part.body.data;
-  for (const child of part.parts ?? []) {
-    const found = findPart(child, mimeType);
-    if (found !== void 0) return found;
-  }
-  return void 0;
-}
-function decodeBody(data) {
-  return Buffer.from(data.replace(/\+/g, "-").replace(/\//g, "_"), "base64url").toString("utf8");
-}
-function htmlText(html) {
-  return decodeEntities(
-    html.replace(/<(head|style|script)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<div[^>]*\bclass=["']?[^"'>]*\bgmail_quote\b[\s\S]*$/i, "").replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n").replace(/<[^>]*>/g, "")
-  );
-}
-function decodeEntities(text7) {
-  const NAMED = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
-  return text7.replace(/&(nbsp|lt|gt|quot|apos|#39);/gi, (_match, name) => NAMED[name.toLowerCase()] ?? "").replace(/&#(\d{1,7});/g, (match, code2) => codePoint(Number(code2)) ?? match).replace(/&#x([0-9a-f]{1,6});/gi, (match, code2) => codePoint(Number.parseInt(code2, 16)) ?? match).replace(/&amp;/gi, "&");
-}
-function codePoint(code2) {
-  return code2 > 0 && code2 <= 1114111 && (code2 < 55296 || code2 > 57343) ? String.fromCodePoint(code2) : void 0;
-}
-function stripQuoted(text7) {
-  const lines = text7.replace(/\r\n?/g, "\n").split("\n");
-  const kept = [];
-  for (const [index2, line] of lines.entries()) {
-    const trimmed = line.trim();
-    const next = (lines[index2 + 1] ?? "").trim();
-    if (line === "-- " || line === "--") break;
-    if (/^(?:Sent from my |Get Outlook for )/i.test(trimmed)) break;
-    if (/^On\b/.test(trimmed) && (/\bwrote:$/i.test(trimmed) || /\bwrote:$/i.test(`${trimmed} ${next}`))) break;
-    if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(trimmed)) break;
-    if (/^_{8,}$/.test(trimmed) && /^From:\s/i.test(next)) break;
-    if (/^From:\s/i.test(trimmed) && /^(?:Sent|Date):\s/i.test(next)) break;
-    if (trimmed.startsWith(">")) continue;
-    kept.push(line.trimEnd());
-  }
-  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-function addressList(value) {
-  const people = [];
-  for (const item2 of splitAddresses(value)) {
-    const addresses = [...new Set(addressesIn(item2).addresses)];
-    const angle = item2.indexOf("<");
-    const name = addresses.length === 1 && angle > 0 ? item2.slice(0, angle).trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\\(.)/g, "$1").trim() : "";
-    for (const address of addresses) people.push(name && name.toLowerCase() !== address ? { address, name } : { address });
-  }
-  return people;
-}
-function splitAddresses(value) {
-  const items = [];
-  let current = "";
-  let quoted = false;
-  let angle = 0;
-  for (const char of value) {
-    if (char === '"') quoted = !quoted;
-    else if (!quoted && char === "<") angle++;
-    else if (!quoted && char === ">") angle = Math.max(0, angle - 1);
-    if (!quoted && angle === 0 && (char === "," || char === ";")) {
-      items.push(current);
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-  items.push(current);
-  return items.map((item2) => item2.trim()).filter((item2) => item2 !== "");
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 // src/provider/sources/gmail-events.ts
@@ -31533,18 +31628,6 @@ function readScope(request) {
     });
   }
   return { ...typeof query === "string" ? { query } : {}, order: order ?? "oldest" };
-}
-async function each(items, limit, work) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index2 = next++;
-      results[index2] = await work(items[index2]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 function toEvent2(facts, account) {
   const thread2 = facts.threadId ? encodeURIComponent(facts.threadId) : void 0;
@@ -31792,6 +31875,91 @@ function eventsListHandler(runtime) {
   };
 }
 
+// src/provider/sources/gmail-attention.ts
+var GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates";
+var MAX_ITEMS = 30;
+var FETCHES2 = 4;
+var MESSAGE_FIELDS2 = "id,threadId,internalDate,payload(headers(name,value))";
+var record7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var list4 = (value) => Array.isArray(value) ? value.map(record7) : [];
+function headers2(message2) {
+  const found = /* @__PURE__ */ new Map();
+  for (const header of list4(record7(message2["payload"])["headers"])) {
+    const name = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
+    const value = typeof header["value"] === "string" ? header["value"] : "";
+    if (name !== "" && value !== "" && !found.has(name)) found.set(name, value);
+  }
+  return found;
+}
+function itemOf(message2) {
+  const id = typeof message2["threadId"] === "string" ? message2["threadId"].trim() : "";
+  const at = Number(message2["internalDate"]);
+  if (id === "" || id.length > 128 || !Number.isSafeInteger(at) || at <= 0) return void 0;
+  const fields = headers2(message2);
+  const from = senderOf(fields.get("reply-to") ?? fields.get("from") ?? "", ATTENTION_FROM_MAX);
+  return {
+    id,
+    url: threadUrl(id),
+    title: clip(fields.get("subject"), ATTENTION_TITLE_MAX) ?? NO_SUBJECT,
+    ...from === void 0 ? {} : { from },
+    at: new Date(at).toISOString()
+  };
+}
+function gmailAttention(runtime, now = Date.now) {
+  return async (account, ctx) => {
+    const read = async (operation, params, fields) => record7((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data);
+    const listed = await read("gmail.users.messages.list", { q: GMAIL_ATTENTION_QUERY, maxResults: MAX_ITEMS }, "messages(id,threadId),nextPageToken");
+    const threads = /* @__PURE__ */ new Set();
+    const messages = [];
+    for (const message2 of list4(listed["messages"])) {
+      const id = typeof message2["id"] === "string" ? message2["id"] : "";
+      const threadId = typeof message2["threadId"] === "string" ? message2["threadId"] : "";
+      if (id === "" || threadId === "" || threads.has(threadId)) continue;
+      threads.add(threadId);
+      messages.push({ id, threadId });
+      if (messages.length >= MAX_ITEMS) break;
+    }
+    const got = await each(messages, FETCHES2, async (message2) => {
+      try {
+        return await read("gmail.users.messages.get", { id: message2.id, format: "metadata" }, MESSAGE_FIELDS2);
+      } catch (error3) {
+        if (GwsError.from(error3)?.status === 404) return void 0;
+        throw error3;
+      }
+    });
+    const items = [];
+    for (const message2 of got) {
+      const item2 = message2 === void 0 ? void 0 : itemOf(message2);
+      if (item2 !== void 0) items.push(item2);
+    }
+    return { at: new Date(now()).toISOString(), data: { unread: null, items } };
+  };
+}
+
+// src/handlers/gmail-attention.ts
+function gmailAttentionHandler(runtime) {
+  const attention = gmailAttention(runtime);
+  return {
+    description: "Read the unread inbox mail that needs the person's reply, one item per thread, with its sender, thread id and Gmail permalink and never its body, as an inbox snapshot. Untrusted Workspace content.",
+    input: GMAIL_ATTENTION_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(_input, call) {
+      try {
+        const answer = await attention(call.account, {
+          sessionId: call.sessionID,
+          agentId: call.agent,
+          signal: call.signal,
+          progress: (update) => void call.progress(update),
+          ...call.door === "rpc" ? { caller: "rpc" } : {}
+        });
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "gmail_attention");
+      }
+    }
+  };
+}
+
 // src/provider/domain/images.ts
 var DRIVE = "drive.google.com";
 var PICTURE_SERVERS = [
@@ -31844,7 +32012,7 @@ function driveFileId(url2) {
 }
 var PNG = [137, 80, 78, 71, 13, 10, 26, 10];
 var starts = (bytes2, head, at = 0) => bytes2.length >= at + head.length && head.every((byte, index2) => bytes2[at + index2] === byte);
-var ascii = (text7) => [...text7].map((char) => char.charCodeAt(0));
+var ascii = (text8) => [...text8].map((char) => char.charCodeAt(0));
 var RIFF = [82, 73, 70, 70];
 var WEBP = [87, 69, 66, 80];
 function sniffImage(bytes2) {
@@ -31942,14 +32110,14 @@ async function fetchImage(address, options = {}) {
   const url2 = imageUrl(address);
   const max = options.maxBytes ?? IMAGE_MAX_BYTES;
   if (!tokenHost(url2.hostname)) throw new GwsError("IMAGE_HOST_REFUSED", "only Google's image servers are fetched");
-  const headers2 = { accept: ACCEPT };
-  if (options.token !== void 0) headers2["authorization"] = `Bearer ${options.token}`;
+  const headers3 = { accept: ACCEPT };
+  if (options.token !== void 0) headers3["authorization"] = `Bearer ${options.token}`;
   throwIfCancelled(options.signal);
   let response;
   try {
     response = await (options.fetchImpl ?? fetch)(url2.href, {
       method: "GET",
-      headers: headers2,
+      headers: headers3,
       redirect: "manual",
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -32111,6 +32279,249 @@ function imagesReadHandler(runtime) {
   };
 }
 
+// src/provider/mail.ts
+var REPLY_CHANGES = ["gws.gmail"];
+var ARCHIVE_CHANGES = ["gws.gmail", "gws.gmail.attention"];
+var record8 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var list5 = (value) => Array.isArray(value) ? value.map(record8) : [];
+var text7 = (value) => typeof value === "string" ? value.trim() : "";
+var CHANGES_MAX = 500;
+async function threadFacts(runtime, account, threadId, ctx) {
+  const data = record8(
+    (await runtime.read(
+      {
+        account,
+        operation: "gmail.users.threads.get",
+        params: { userId: "me", id: threadId, format: "metadata" },
+        fields: "messages(id,internalDate,payload(headers(name,value)))"
+      },
+      ctx
+    )).data
+  );
+  const last = list5(data["messages"]).at(-1);
+  const messageId = text7(last?.["id"]);
+  const at = Number(last?.["internalDate"]);
+  if (messageId === "" || !Number.isSafeInteger(at) || at <= 0) {
+    throw new GwsError("GWS_VALIDATION_ERROR", `Gmail's answer for thread '${threadId}' names no last message`, {
+      next: "Check the thread id against the attention feed, then try again."
+    });
+  }
+  const headers3 = /* @__PURE__ */ new Map();
+  for (const header2 of list5(record8(last?.["payload"])["headers"])) {
+    const name = text7(header2["name"]).toLowerCase();
+    const value = typeof header2["value"] === "string" ? header2["value"] : "";
+    if (name !== "" && value !== "" && !headers3.has(name)) headers3.set(name, value);
+  }
+  const header = (name) => headers3.get(name) ?? "";
+  const from = senderOf(header("reply-to") || header("from"));
+  return {
+    threadId,
+    messageId,
+    at,
+    subject: header("subject"),
+    ...from === void 0 ? {} : { from }
+  };
+}
+function planInvalid(detail2) {
+  return new Error(`PLAN_INVALID: ${detail2}. Next step: Preview the action again, then commit the planId it answers.`);
+}
+function gwsPlan(plan2, method, operation, category) {
+  const found = record8(plan2);
+  if (found["method"] !== method || found["gwsOperation"] !== operation || found["gwsCategory"] !== category) {
+    throw planInvalid(`the plan is not a ${method} plan`);
+  }
+  const planId = text7(found["gwsPlanId"]);
+  const sessionId = text7(found["gwsSession"]);
+  const agentId = text7(found["gwsAgent"]);
+  if (planId === "" || sessionId === "" || agentId === "") {
+    throw planInvalid(`the ${method} plan carries no gws plan`);
+  }
+  return { planId, sessionId, agentId };
+}
+function replyOutput(value) {
+  const found = record8(value);
+  const threadId = text7(found["threadId"]);
+  const subject = text7(found["subject"]);
+  const body = typeof found["body"] === "string" ? found["body"] : "";
+  const to = Array.isArray(found["to"]) ? found["to"].filter((address) => typeof address === "string" && address.trim() !== "") : [];
+  if (threadId === "" || subject === "" || body === "" || to.length === 0) {
+    throw planInvalid("the reply plan carries no thread, subject, recipient or body");
+  }
+  return { threadId, subject, to, body };
+}
+function archiveOutput(value) {
+  const found = record8(value);
+  const threadId = text7(found["threadId"]);
+  const subject = text7(found["subject"]);
+  const from = text7(found["from"]);
+  const url2 = text7(found["url"]);
+  if (threadId === "" || subject === "" || from === "" || url2 === "") {
+    throw planInvalid("the archive plan carries no thread, subject, sender or link");
+  }
+  return { threadId, subject, from, url: url2 };
+}
+function change(sentence2) {
+  return clip(sentence2, CHANGES_MAX) ?? "Make the change the preview names.";
+}
+function replyMail(runtime) {
+  return {
+    async plan(account, input, ctx) {
+      const facts = await threadFacts(runtime, account, input.threadId, ctx);
+      const plan2 = await runtime.plan({ account, operation: "gmail.reply", input: { messageId: facts.messageId, body: input.body } }, ctx);
+      const recipients = plan2.preview.recipients ?? [];
+      if (recipients.length === 0) {
+        throw new GwsError("RECIPIENTS_UNKNOWN", `the newest message in thread '${input.threadId}' names no sender a reply could reach`, {
+          next: "Open the thread in Gmail, or reply with the Gmail MCP tools."
+        });
+      }
+      const to = recipients.slice(0, REPLY_TO_MAX);
+      const more = recipients.length - to.length;
+      const output = { threadId: facts.threadId, subject: replySubject(facts.subject), to, body: input.body };
+      return {
+        method: "reply_mail",
+        output,
+        changes: [
+          change(`Send a reply to ${recipients.length} ${recipients.length === 1 ? "person" : "people"} in the thread "${output.subject}".`),
+          ...more === 0 ? [] : [change(`It reaches ${more} more ${more === 1 ? "person" : "people"} than the confirmation lists.`)]
+        ],
+        reaches: to.map((id) => ({ id })),
+        trust: "untrusted",
+        gwsPlanId: plan2.planId,
+        gwsSession: ctx.sessionId,
+        gwsAgent: ctx.agentId,
+        gwsOperation: "gmail.reply",
+        gwsCategory: "send"
+      };
+    },
+    async commit(plan2, ctx) {
+      const found = record8(plan2);
+      const output = replyOutput(found["output"]);
+      const gws = gwsPlan(found, "reply_mail", "gmail.reply", "send");
+      const answer = await runtime.commit("send", { planId: gws.planId }, { ...ctx, sessionId: gws.sessionId, agentId: gws.agentId });
+      if (answer.category !== "send" || answer.operation !== "gmail.reply") {
+        throw planInvalid(`the plan commits ${answer.operation}, not the reply it previewed`);
+      }
+      return { output, capabilities: REPLY_CHANGES };
+    }
+  };
+}
+function archiveMail(runtime) {
+  return {
+    async plan(account, input, ctx) {
+      const facts = await threadFacts(runtime, account, input.threadId, ctx);
+      const output = {
+        threadId: facts.threadId,
+        subject: clip(facts.subject, REPLY_SUBJECT_MAX) ?? NO_SUBJECT,
+        from: clip(facts.from, MAIL_FROM_MAX) ?? UNKNOWN_SENDER,
+        url: threadUrl(facts.threadId)
+      };
+      const plan2 = await runtime.plan(
+        { account, operation: "gmail.users.threads.modify", params: { userId: "me", id: facts.threadId }, body: { removeLabelIds: ["INBOX"] } },
+        ctx
+      );
+      return {
+        method: "archive_mail",
+        output,
+        changes: [change(`Archive the thread "${output.subject}" from ${output.from}.`)],
+        trust: "untrusted",
+        gwsPlanId: plan2.planId,
+        gwsSession: ctx.sessionId,
+        gwsAgent: ctx.agentId,
+        gwsOperation: "gmail.users.threads.modify",
+        gwsCategory: "write"
+      };
+    },
+    async commit(plan2, ctx) {
+      const found = record8(plan2);
+      const output = archiveOutput(found["output"]);
+      const gws = gwsPlan(found, "archive_mail", "gmail.users.threads.modify", "write");
+      const answer = await runtime.commit("write", { planId: gws.planId }, { ...ctx, sessionId: gws.sessionId, agentId: gws.agentId });
+      if (answer.category !== "write" || answer.operation !== "gmail.users.threads.modify") {
+        throw planInvalid(`the plan commits ${answer.operation}, not the archive it previewed`);
+      }
+      return { output, capabilities: ARCHIVE_CHANGES };
+    }
+  };
+}
+
+// src/handlers/mail.ts
+function context(call) {
+  return {
+    sessionId: call.sessionID,
+    agentId: call.agent,
+    signal: call.signal,
+    progress: (update) => void call.progress(update),
+    ...call.door === "rpc" ? { caller: "rpc" } : {}
+  };
+}
+async function emitChanged(call, capabilities) {
+  for (const capability of capabilities) await call.bus.emit("changed", { capability, account: call.account, reason: "write" });
+}
+function planReplyMailHandler(runtime) {
+  const reply = replyMail(runtime);
+  return {
+    description: "Preview gws.mail.reply for one Gmail thread: the recipients, the subject and the person's text. It writes nothing. The commit, reply_mail, takes only the planId. The action route calls this pair; agents reply with Google's Gmail MCP tools.",
+    input: MAIL_REPLY_INPUT,
+    output: PLAN_OUTPUT2,
+    async run(input, call) {
+      try {
+        return await reply.plan(call.account, { threadId: String(input["threadId"]), body: String(input["body"]) }, context(call));
+      } catch (error3) {
+        return throwRefusal(error3, "plan_reply_mail");
+      }
+    }
+  };
+}
+function replyMailHandler(runtime) {
+  const reply = replyMail(runtime);
+  return {
+    description: "Commit a gws.mail.reply plan: send the reply its preview showed to the thread it named. Pass only the planId plan_reply_mail answered. The action route calls this pair; agents reply with Google's Gmail MCP tools.",
+    input: COMMIT_INPUT2,
+    output: actionCommitOutput(MAIL_REPLY_OUTPUT),
+    async run(_input, call) {
+      try {
+        const answer = await reply.commit(call.plan, context(call));
+        await emitChanged(call, answer.capabilities);
+        return { output: answer.output, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "reply_mail");
+      }
+    }
+  };
+}
+function planArchiveMailHandler(runtime) {
+  const archive = archiveMail(runtime);
+  return {
+    description: "Preview gws.mail.archive for one Gmail thread: its subject, its sender and its permalink, and the inbox it leaves. It writes nothing. The commit, archive_mail, takes only the planId. The action route calls this pair; agents archive with Google's Gmail MCP tools.",
+    input: MAIL_ARCHIVE_INPUT,
+    output: PLAN_OUTPUT2,
+    async run(input, call) {
+      try {
+        return await archive.plan(call.account, { threadId: String(input["threadId"]) }, context(call));
+      } catch (error3) {
+        return throwRefusal(error3, "plan_archive_mail");
+      }
+    }
+  };
+}
+function archiveMailHandler(runtime) {
+  const archive = archiveMail(runtime);
+  return {
+    description: "Commit a gws.mail.archive plan: remove the thread its preview named from the inbox. Pass only the planId plan_archive_mail answered. The action route calls this pair; agents archive with Google's Gmail MCP tools.",
+    input: COMMIT_INPUT2,
+    output: actionCommitOutput(MAIL_ARCHIVE_OUTPUT),
+    async run(_input, call) {
+      try {
+        const answer = await archive.commit(call.plan, context(call));
+        await emitChanged(call, answer.capabilities);
+        return { output: answer.output, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "archive_mail");
+      }
+    }
+  };
+}
+
 // src/handlers/mcp.ts
 function refuseGmailMcp(runtime, operation, account, action2) {
   if (!runtime.gmailOnMcp(account)) return;
@@ -32174,6 +32585,7 @@ function planHandler(runtime, category) {
 // src/handlers/probe.ts
 var PROBED = {
   gmail: { operation: "gmail.users.getProfile", scopes: /^https:\/\/(?:mail\.google\.com\/|www\.googleapis\.com\/auth\/gmail\.)/ },
+  "gmail-attention": { operation: "gmail.users.messages.list", scopes: /^https:\/\/(?:mail\.google\.com\/|www\.googleapis\.com\/auth\/gmail\.)/ },
   calendar: { operation: "calendar.events.list", scopes: /^https:\/\/www\.googleapis\.com\/auth\/calendar(?:\.|$)/ },
   "calendar-today": { operation: "calendar.events.list", scopes: /^https:\/\/www\.googleapis\.com\/auth\/calendar(?:\.|$)/ },
   image: { operation: "drive.files.get", scopes: /^https:\/\/www\.googleapis\.com\/auth\/drive(?:\.|$)/ }
@@ -32296,11 +32708,16 @@ function createHandlers(input) {
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
     ...Object.fromEntries(CATEGORIES2.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
+    plan_reply_mail: planReplyMailHandler(runtime),
+    plan_archive_mail: planArchiveMailHandler(runtime),
     events_list: eventsListHandler(runtime),
     calendar_today: calendarTodayHandler(runtime),
+    gmail_attention: gmailAttentionHandler(runtime),
     images_read: imagesReadHandler(runtime),
     probe: probeHandler(() => runtime.status()),
-    ...Object.fromEntries(CATEGORIES2.map((category) => [category, commitHandler(runtime, category)]))
+    ...Object.fromEntries(CATEGORIES2.map((category) => [category, commitHandler(runtime, category)])),
+    reply_mail: replyMailHandler(runtime),
+    archive_mail: archiveMailHandler(runtime)
   };
 }
 
@@ -32592,15 +33009,15 @@ function parseNativeManifest(raw) {
   return { schema: 1, plugin: plugin2, repository, tag, built: { commit: build.commit, run: build.run, workflow: build.workflow }, modules: out };
 }
 async function readNativeManifest(packageRoot2) {
-  let text7;
+  let text8;
   try {
-    text7 = await readFile(join3(packageRoot2, "manifest", "native.json"), "utf8");
+    text8 = await readFile(join3(packageRoot2, "manifest", "native.json"), "utf8");
   } catch (error3) {
     if (error3.code === "ENOENT") return void 0;
     throw error3;
   }
   try {
-    return parseNativeManifest(JSON.parse(text7));
+    return parseNativeManifest(JSON.parse(text8));
   } catch (error3) {
     if (error3 instanceof NativeError) throw error3;
     return invalid3("is not JSON");
@@ -33149,9 +33566,9 @@ import { join as join8 } from "node:path";
 function canonicalJson3(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson3).join(",")}]`;
-  const record7 = value;
-  const keys = Object.keys(record7).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson3(record7[key])}`).join(",")}}`;
+  const record9 = value;
+  const keys = Object.keys(record9).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson3(record9[key])}`).join(",")}}`;
 }
 
 // src/provider/auth/setup.ts
@@ -33227,10 +33644,10 @@ function probeOutcome(target, result) {
   if (problem === "AUTH_REQUIRED") return { ...target, status: problem, detail: "Google rejected the sign-in" };
   if (problem === "AUTH_SCOPE_MISSING") return { ...target, status: problem, detail: "Google says the sign-in lacks a scope for this service" };
   const error3 = apiError(parsed.data);
-  const text7 = `${error3?.message ?? ""}
+  const text8 = `${error3?.message ?? ""}
 ${result.stderr.toString("utf8")}`;
-  if (DISABLED.test(text7) || error3?.reasons.some((reason) => DISABLED.test(reason))) {
-    const enableUrl = /https:\/\/console\.(?:developers|cloud)\.google\.com\/\S+/.exec(text7)?.[0]?.replace(/[.,)]+$/, "") ?? enableApisUrl([target.service]);
+  if (DISABLED.test(text8) || error3?.reasons.some((reason) => DISABLED.test(reason))) {
+    const enableUrl = /https:\/\/console\.(?:developers|cloud)\.google\.com\/\S+/.exec(text8)?.[0]?.replace(/[.,)]+$/, "") ?? enableApisUrl([target.service]);
     return { ...target, status: "API_DISABLED", detail: "the API is not enabled in the OAuth client's Google Cloud project", enableUrl };
   }
   if (PROBES[target.service]?.notFoundIsOk && (error3?.code === 404 || error3?.code === 400)) return { ...target, status: "OK" };
@@ -33538,8 +33955,8 @@ function report(ctx, update) {
 function serviceOf(operation) {
   return operation.slice(0, operation.indexOf("."));
 }
-function capitalize(text7) {
-  return text7.charAt(0).toUpperCase() + text7.slice(1);
+function capitalize(text8) {
+  return text8.charAt(0).toUpperCase() + text8.slice(1);
 }
 
 // src/provider/domain/classify.ts
@@ -34795,8 +35212,8 @@ var SKILLS = fileURLToPath3(new URL("../skills/", new URL("./skills.js", import.
 function invalid4(file2, what) {
   return new Error(`SKILLS_INVALID: ${file2} ${what}. Next step: fix the skill file, then reload the plugin.`);
 }
-function frontmatter(text7, file2) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text7);
+function frontmatter(text8, file2) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text8);
   if (match === null) throw invalid4(file2, "has no frontmatter");
   let data;
   try {
@@ -34812,7 +35229,7 @@ function frontmatter(text7, file2) {
   return {
     name: fields.name,
     description: fields.description,
-    content: text7.slice(match[0].length).trim()
+    content: text8.slice(match[0].length).trim()
   };
 }
 function readSkills(directory = SKILLS) {
@@ -34826,13 +35243,13 @@ function readSkills(directory = SKILLS) {
   if (names.length === 0) throw invalid4("skills/", "holds no <name>/SKILL.md");
   return names.map((name) => {
     const file2 = `skills/${name}/SKILL.md`;
-    let text7;
+    let text8;
     try {
-      text7 = readFileSync5(join11(directory, name, "SKILL.md"), "utf8");
+      text8 = readFileSync5(join11(directory, name, "SKILL.md"), "utf8");
     } catch {
       throw invalid4(file2, "is missing");
     }
-    const parsed = frontmatter(text7, file2);
+    const parsed = frontmatter(text8, file2);
     if (parsed.name === void 0 || parsed.name === "") throw invalid4(file2, "has no frontmatter name");
     if (parsed.name !== name) throw invalid4(file2, `names "${parsed.name}", not its directory "${name}"`);
     if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid4(file2, "has no frontmatter description");
@@ -34843,8 +35260,8 @@ function readSkills(directory = SKILLS) {
     return { id: name, name: parsed.name, description: parsed.description, path: join11(directory, name, "SKILL.md"), content: parsed.content };
   });
 }
-async function registerSkills(context, skills = readSkills()) {
-  return context.skill.transform((editor) => {
+async function registerSkills(context2, skills = readSkills()) {
+  return context2.skill.transform((editor) => {
     for (const skill of skills) {
       editor.add({
         id: Skill.ID.make(skill.id),

@@ -16,6 +16,7 @@ Gmail's mailbox tools are Google's Gmail MCP tools (`gws_search_threads` and the
 - **A time window.** Gmail's `after:` and `before:` take a date, `YYYY/MM/DD`; a whole day is `after:2026/11/03 before:2026/11/04`, and `newer_than:` takes `d`, `m` or `y`. Gmail evaluates a date at midnight in the account's time zone.
 - **Who sent it.** Search with `gws_search_threads`; the threads carry up to five recent messages with sender, recipients, date and labels. For one message, `gws_get_message` with `messageFormat: "METADATA_ONLY"` skips the subject and body, and `PLAIN_TEXT` gives the text. For a whole conversation, `gws_get_thread` with the thread id.
 - **Exact unread count.** `gws_list_labels` gives `threadsUnread` for each user label. For the inbox itself, the plugin's `read` still has `gmail.users.labels.get` with `fields: "messagesUnread,threadsUnread"`.
+- **Mail that needs a reply.** `gws_gmail_attention` reads the unread inbox threads that ask the person, each with its sender, thread id and Gmail permalink and never its body. A client replies through the action `gws.mail.reply` or archives through `gws.mail.archive` with the item's id; an agent replies with `gws_reply` and archives with `gws_label_thread`.
 
 ```json
 { "tool": "gws_search_threads", "arguments": { "query": "after:2026/11/03 before:2026/11/04", "pageSize": 50 } }

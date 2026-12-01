@@ -7,7 +7,9 @@ import { calendarTodayHandler } from "./calendar-today.js"
 import { catalogHandler } from "./catalog.js"
 import { commitHandler } from "./commit.js"
 import { eventsListHandler } from "./events-list.js"
+import { gmailAttentionHandler } from "./gmail-attention.js"
 import { imagesReadHandler } from "./images-read.js"
+import { archiveMailHandler, planArchiveMailHandler, planReplyMailHandler, replyMailHandler } from "./mail.js"
 import { planHandler } from "./plan.js"
 import { probeHandler } from "./probe.js"
 import { readHandler } from "./read.js"
@@ -32,10 +34,15 @@ export function createHandlers(input: { readonly runtime: Runtime; readonly mani
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
     ...Object.fromEntries(CATEGORIES.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
+    plan_reply_mail: planReplyMailHandler(runtime),
+    plan_archive_mail: planArchiveMailHandler(runtime),
     events_list: eventsListHandler(runtime),
     calendar_today: calendarTodayHandler(runtime),
+    gmail_attention: gmailAttentionHandler(runtime),
     images_read: imagesReadHandler(runtime),
     probe: probeHandler(() => runtime.status()),
     ...Object.fromEntries(CATEGORIES.map((category) => [category, commitHandler(runtime, category)])),
+    reply_mail: replyMailHandler(runtime),
+    archive_mail: archiveMailHandler(runtime),
   } as HandlerTable
 }

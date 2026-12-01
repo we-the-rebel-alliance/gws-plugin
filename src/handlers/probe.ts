@@ -9,6 +9,7 @@ import { PROBE_INPUT, PROBE_OUTPUT } from "./schemas.js"
 /** The source names probe knows, the read each would use, and the scopes it reports. */
 const PROBED: Readonly<Record<string, { readonly operation: string; readonly scopes: RegExp }>> = {
   gmail: { operation: "gmail.users.getProfile", scopes: /^https:\/\/(?:mail\.google\.com\/|www\.googleapis\.com\/auth\/gmail\.)/ },
+  "gmail-attention": { operation: "gmail.users.messages.list", scopes: /^https:\/\/(?:mail\.google\.com\/|www\.googleapis\.com\/auth\/gmail\.)/ },
   calendar: { operation: "calendar.events.list", scopes: /^https:\/\/www\.googleapis\.com\/auth\/calendar(?:\.|$)/ },
   "calendar-today": { operation: "calendar.events.list", scopes: /^https:\/\/www\.googleapis\.com\/auth\/calendar(?:\.|$)/ },
   image: { operation: "drive.files.get", scopes: /^https:\/\/www\.googleapis\.com\/auth\/drive(?:\.|$)/ },

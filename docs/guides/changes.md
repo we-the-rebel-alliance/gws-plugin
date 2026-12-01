@@ -45,6 +45,22 @@ plugin's access level still decides, and Google's own form elicitation is the co
 it. `plan_export` and `plan_admin` keep those operations, because an export to a file and an admin audit are acts the
 server does not offer.
 
+## The mail actions
+
+A client that shows the attention feed calls `gws.mail.reply` or `gws.mail.archive` through the contract's action
+route. Each is a preview and then a commit, as a plan and its commit are, but the pair is its own: the action's input
+is one thread (and, for a reply, the person's text), not a provider operation.
+
+- `plan_reply_mail` reads the thread's newest message, takes the recipients from the policy's own resolution for the
+  reply, names the subject and plans the `gmail.reply` helper through the same pipeline: the policy, the dry run and the
+  audit. The confirmation lists up to twenty recipients and its change sentence counts any more. `reply_mail` sends
+  that plan.
+- `plan_archive_mail` names the thread, its subject and its sender, and plans `gmail.users.threads.modify` with the
+  inbox label removed. `archive_mail` runs that plan.
+
+Both commits are denied to agents (`effect: "deny"`): the action route is the client's door, and an agent's Gmail
+changes stay Google's Gmail MCP tools. The register still requires the person's confirmation on every commit grant.
+
 ## Policy
 
 `policy` is deny-only: rules constrain services, categories, operations, recipients, public sharing, file roots and page
