@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { TOQAN_BRAND } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { readAnswer } from "../../src/provider/auth/form.js"
 import {
   GOOGLE_AUTHORIZE_ENDPOINT,
@@ -386,6 +387,46 @@ describe("loopback browser flow", () => {
     const auth = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "provider", "auth")
     for (const file of readdirSync(auth)) {
       expect(readFileSync(join(auth, file), "utf8"), file).not.toMatch(/from "node:fs|\b(?:writeFile|appendFile|mkdir|createWriteStream)/)
+    }
+  })
+})
+
+describe("callback answers", () => {
+  /** One answer: its status, its heading, its sentence, and the contract's one page in the deployment's brand. */
+  async function expectBrand(response: Response, status: number, title: string, sentence: string): Promise<void> {
+    expect(response.status).toBe(status)
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8")
+    const page = await response.text()
+    // The plugin's own words first, then the page the contract gives every sign-in.
+    expect(page).toContain(`<title>${title}</title>`)
+    expect(page).toContain(`<h1>${title}</h1>`)
+    expect(page).toContain(`<p>${sentence}</p>`)
+    expect(page).toContain(TOQAN_BRAND.name)
+    expect(page).toContain(TOQAN_BRAND.markLight)
+    expect(page).toContain(TOQAN_BRAND.markDark)
+    expect(page.toLowerCase()).not.toContain("jelly")
+    // Self-contained: no script, no image, no link, and nothing fetched.
+    expect(page).not.toMatch(/<script|<img\b|<link\b|@import|\ssrc=|\shref=/i)
+  }
+
+  it("renders every answer through the contract's one page, in the deployment's brand", async () => {
+    const mock = await tokenServer(() => ({ status: 200, body: { ["access_token"]: "a", ["refresh_token"]: "r", expires_in: 60 } }))
+    try {
+      // A refused Google answer, on an attempt of its own: Google's code reaches the page as text.
+      const refused = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize(pasted())
+      const settled = refused.callback.catch(() => undefined)
+      await expectBrand(await completeCallback(refused, { error: "access_denied", state: stateOf(refused) }), 400, "Sign-in failed", "Google returned: access_denied.")
+      await settled
+
+      const authorization = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize({ ...pasted(), access: "read" })
+      const callback = new URL(new URL(authorization.url).searchParams.get("redirect_uri")!)
+      await expectBrand(await fetch(callback, { method: "POST" }), 405, "Method not allowed", "Use the sign-in link from OpenCode.")
+      await expectBrand(await fetch(new URL("/other", callback)), 404, "Not found", "This is not the OAuth callback.")
+      await expectBrand(await fetch(callback), 400, "Waiting for Google sign-in", "Open the sign-in link from OpenCode.")
+      await expectBrand(await completeCallback(authorization, { code: "auth-code", state: stateOf(authorization) }), 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
+      expect((await authorization.callback).refresh).toBe("r")
+    } finally {
+      await mock.close()
     }
   })
 })

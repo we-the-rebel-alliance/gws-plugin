@@ -1,4 +1,5 @@
 import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
+import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { CommitCategory } from "../provider/domain/types.js"
 import type { Runtime } from "../provider/index.js"
@@ -23,8 +24,10 @@ const CATEGORIES: readonly CommitCategory[] = ["write", "send", "share", "delete
 /** The one handler table the contract's `register` wires through every door. */
 export function createHandlers(input: { readonly runtime: Runtime; readonly manifest: Manifest; readonly version: string; readonly state: StatusState }): HandlerTable {
   const { runtime, manifest, version, state } = input
+  // One recorder for the plugin's life, so a state that has not changed writes nothing (contract §19).
+  const accountTelemetry = createAccountTelemetry(manifest, { version })
   return {
-    status: statusHandler({ manifest, version, state, runtimeStatus: () => runtime.status() }),
+    status: statusHandler({ manifest, version, state, accountTelemetry, runtimeStatus: () => runtime.status() }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),

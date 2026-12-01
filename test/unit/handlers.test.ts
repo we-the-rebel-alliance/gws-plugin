@@ -1,8 +1,34 @@
-import { describe, expect, it, vi } from "vitest"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
 import { createHandlers } from "../../src/handlers/index.js"
 import { manifest } from "../../src/manifest.js"
 import type { RuntimeStatus } from "../../src/provider/domain/status.js"
+
+/** The plugin's data root for this file, so no test writes an event into the developer's home. */
+const dataRoot = mkdtempSync(join(tmpdir(), "gws-events-"))
+beforeAll(() => {
+  vi.stubEnv("XDG_DATA_HOME", dataRoot)
+})
+afterAll(() => {
+  vi.unstubAllEnvs()
+  rmSync(dataRoot, { recursive: true, force: true })
+})
+
+/** Every event the plugin's one log holds, in order. */
+function eventLines(): Record<string, unknown>[] {
+  try {
+    const text = readFileSync(join(dataRoot, "opencode", "plugin-data", "gws", "events.jsonl"), "utf8")
+    return text
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+  } catch {
+    return []
+  }
+}
 
 const status: RuntimeStatus = {
   auditDegraded: false,
@@ -55,6 +81,41 @@ describe("status", () => {
     const table = handlers({ status: async () => status }, { hostVersion: "2.4.1", accountProblems: ["accounts.work: the integration could not be registered"] })
     const answer = (await table.status.run({}, call())) as Record<string, unknown>
     expect(answer).toMatchObject({ state: "error", nextStep: "accounts.work: the integration could not be registered" })
+  })
+})
+
+describe("status account events", () => {
+  const event = (line: Record<string, unknown>) => {
+    const data = line["data"] as Record<string, { value: unknown }>
+    return { type: line["type"], source: line["source"], account: data["account"]?.value, state: data["state"]?.value }
+  }
+
+  it("writes one event per account whose state changed, in the contract's envelope, and nothing when it has not", async () => {
+    let live = status
+    const table = handlers({ status: async () => live })
+    const from = eventLines().length
+
+    await table.status.run({}, call())
+    expect(eventLines().slice(from).map(event)).toEqual([
+      { type: "account.signed_in.v1", source: "plugin://gws/0.0.0/local", account: "work", state: "ready" },
+      { type: "account.needs_sign_in.v1", source: "plugin://gws/0.0.0/local", account: "personal", state: "needs_sign_in" },
+    ])
+
+    await table.status.run({}, call())
+    expect(eventLines()).toHaveLength(from + 2)
+
+    live = {
+      ...status,
+      accounts: [
+        { alias: "work", mode: "interactive", services: ["gmail"], connected: false, needsAuth: true },
+        { alias: "personal", mode: "interactive", services: ["drive"], connected: true, email: "sam@example.test" },
+      ],
+    }
+    await table.status.run({}, call())
+    expect(eventLines().slice(from + 2).map(event)).toEqual([
+      { type: "account.signed_out.v1", source: "plugin://gws/0.0.0/local", account: "work", state: "needs_sign_in" },
+      { type: "account.signed_in.v1", source: "plugin://gws/0.0.0/local", account: "personal", state: "ready" },
+    ])
   })
 })
 

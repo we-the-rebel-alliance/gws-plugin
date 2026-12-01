@@ -272,14 +272,50 @@
   },
   "rpc": {
     "inputs": {
-      "plan": {
-        "operation": "gmail.users.messages.insert",
+      "plan_write": {
+        "operation": "drive.files.create",
+        "body": {
+          "mimeType": "text/plain",
+          "parents": [
+            "root"
+          ]
+        }
+      },
+      "plan_send": {
+        "operation": "chat.spaces.messages.create",
         "params": {
-          "userId": "me"
+          "parent": "spaces/AAAA"
         },
         "body": {
-          "raw": "aGVsbG8="
+          "text": "Running five minutes late."
         }
+      },
+      "plan_share": {
+        "operation": "drive.permissions.create",
+        "params": {
+          "fileId": "file-1"
+        },
+        "body": {
+          "role": "reader",
+          "type": "domain",
+          "domain": "example.test"
+        }
+      },
+      "plan_delete": {
+        "operation": "drive.files.delete",
+        "params": {
+          "fileId": "file-1"
+        }
+      },
+      "plan_export": {
+        "operation": "drive.files.export",
+        "params": {
+          "fileId": "file-1",
+          "mimeType": "text/plain"
+        }
+      },
+      "plan_admin": {
+        "operation": "drive.files.generateCseToken"
       }
     }
   }
