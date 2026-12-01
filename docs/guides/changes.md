@@ -51,9 +51,10 @@ A client that shows the attention feed calls `gws.mail.reply` or `gws.mail.archi
 route. Each is a preview and then a commit, as a plan and its commit are, but the pair is its own: the action's input
 is one thread (and, for a reply, the person's text), not a provider operation.
 
-- `plan_reply_mail` reads the thread's newest message and the account's own address, names the recipients and the
-  subject, and plans the `gmail.reply` helper through the same pipeline: the policy, the dry run and the audit.
-  `reply_mail` sends that plan.
+- `plan_reply_mail` reads the thread's newest message, takes the recipients from the policy's own resolution for the
+  reply, names the subject and plans the `gmail.reply` helper through the same pipeline: the policy, the dry run and the
+  audit. The confirmation lists up to twenty recipients and its change sentence counts any more. `reply_mail` sends
+  that plan.
 - `plan_archive_mail` names the thread, its subject and its sender, and plans `gmail.users.threads.modify` with the
   inbox label removed. `archive_mail` runs that plan.
 

@@ -22,6 +22,8 @@ export const ATTENTION_FROM_MAX = 60
 export const MAIL_FROM_MAX = 120
 /** The reply output's subject maximum. */
 export const REPLY_SUBJECT_MAX = 200
+/** The most recipients a reply confirmation lists: the contract's `reaches` limit and the reply output's own. */
+export const REPLY_TO_MAX = 20
 
 /** One Gmail thread, as the attention feed and both previews name it. */
 export interface ThreadFacts {
@@ -33,10 +35,6 @@ export interface ThreadFacts {
   readonly subject: string
   /** The sender's display name, or its address. */
   readonly from?: string
-  /** The newest message's headers a reply's recipients come from. */
-  readonly replyTo: string
-  readonly fromHeader: string
-  readonly toHeader: string
 }
 
 /** What a reply's preview and commit answer inside `output`. */
@@ -71,13 +69,4 @@ export function senderOf(value: string, max = MAIL_FROM_MAX): string | undefined
   const person = addressList(value)[0]
   if (person === undefined) return undefined
   return clip(person.name ?? person.address, max)
-}
-
-/** The addresses a reply reaches from the newest message: its reply-to, or its from. */
-export function replyAddresses(replyTo: string, from: string, to: string, self?: string): string[] {
-  const sender = addressList(replyTo || from)
-  const addresses = [...new Set(sender.map((person) => person.address))]
-  // A reply to the account's own message goes to that message's recipients instead.
-  const target = self !== undefined && addresses.length > 0 && addresses.every((address) => address === self) ? addressList(to) : sender
-  return [...new Set(target.map((person) => person.address))].slice(0, 10)
 }

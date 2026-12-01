@@ -3,6 +3,7 @@ import { STATUS_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { EVENTS_LIST_INPUT_SCHEMA, PAGE_SCHEMA, PROBE_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { CatalogInput, CatalogOutput, ReadOutput, RequestInput, SchemaInput, SchemaOutput } from "../provider/domain/contract.js"
+import { REPLY_TO_MAX } from "../provider/domain/mail.js"
 
 /**
  * The handler table's schemas. Inputs omit `account`: the register adds the selector to every method declared
@@ -89,7 +90,7 @@ export const MAIL_REPLY_OUTPUT: JsonSchema = {
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128 },
     subject: { type: "string", minLength: 1, maxLength: 200 },
-    to: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 3, maxLength: 320 } },
+    to: { type: "array", minItems: 1, maxItems: REPLY_TO_MAX, items: { type: "string", minLength: 3, maxLength: 320 } },
     body: { type: "string", minLength: 1, maxLength: 20_000 },
   },
   required: ["threadId", "subject", "to", "body"],

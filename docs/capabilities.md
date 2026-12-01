@@ -120,9 +120,11 @@ profile has no MCP sign-in, so it keeps the plugin's own Gmail operations and no
 contract's action route: a preview that writes nothing, then a commit that takes only the planId after the person
 confirms.
 
-- `gws.mail.reply` (`plan_reply_mail`, then `reply_mail`) reads the thread's newest message, names the recipients, the
-  subject and the person's text, and plans the `gmail.reply` helper through the plugin's own pipeline: the policy, the
-  dry run and the audit. Its commit sends that plan. Its effect is `notify`, because a reply reaches someone.
+- `gws.mail.reply` (`plan_reply_mail`, then `reply_mail`) reads the thread's newest message, takes the recipients from
+  the policy's own resolution for the reply, names the subject and the person's text, and plans the `gmail.reply`
+  helper through the plugin's own pipeline: the policy, the dry run and the audit. The confirmation lists up to twenty
+  recipients and its change sentence counts any more, so it never hides who the reply reaches. Its commit sends that
+  plan. Its effect is `notify`, because a reply reaches someone.
 - `gws.mail.archive` (`plan_archive_mail`, then `archive_mail`) names the thread, its subject, its sender and its
   permalink, and plans Gmail's `users.threads.modify` with the inbox label removed. Its commit runs that plan. Its
   effect is `local`: it changes only the person's own mailbox, reaches nobody and is reversible.

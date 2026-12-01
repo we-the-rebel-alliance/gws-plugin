@@ -5,10 +5,10 @@ import {
   MAIL_FROM_MAX,
   NO_SUBJECT,
   REPLY_SUBJECT_MAX,
+  REPLY_TO_MAX,
   type ReplyOutput,
   type ThreadFacts,
   UNKNOWN_SENDER,
-  replyAddresses,
   replySubject,
   senderOf,
   threadUrl,
@@ -20,10 +20,10 @@ import type { Runtime } from "./index.js"
  * The two mail actions behind `gws.mail.reply` and `gws.mail.archive`: one preview method and one commit method each,
  * because the contract's action has a preview that writes nothing and a commit that takes only its `planId`.
  *
- * The preview reads the thread (and, for a reply, the account's own address) and runs the plugin's own plan, so the
- * policy, the dry run and the exact commit argv are settled before the person confirms. The commit spends the gws plan
- * it stored, in the session that made it: the contract's plan reaches the commit handler as `call.plan`, with the
- * private gws plan id and the planning session beside the answer the person saw.
+ * The preview reads the thread and runs the plugin's own plan, so the policy, the recipients, the dry run and the
+ * exact commit argv are settled before the person confirms. The commit spends the gws plan it stored, in the session
+ * that made it: the contract's plan reaches the commit handler as `call.plan`, with the private gws plan id and the
+ * planning session beside the answer the person saw.
  *
  * These methods are the action route's: an agent's Gmail surface stays Google's Gmail MCP tools, and the manifest
  * denies these two tools to agents.
@@ -99,17 +99,7 @@ async function threadFacts(runtime: Pick<Runtime, "read">, account: string, thre
     at,
     subject: header("subject"),
     ...(from === undefined ? {} : { from }),
-    replyTo: header("reply-to"),
-    fromHeader: header("from"),
-    toHeader: header("to"),
   }
-}
-
-/** The account's own address, so a reply to the account's own newest message goes to that message's recipients. */
-async function ownAddress(runtime: Pick<Runtime, "read">, account: string, ctx: CallContext): Promise<string | undefined> {
-  const data = record((await runtime.read({ account, operation: "gmail.users.getProfile", params: { userId: "me", fields: "emailAddress" } }, ctx)).data)
-  const address = text(data["emailAddress"]).toLowerCase()
-  return address === "" ? undefined : address
 }
 
 /** A contract plan that is not the preview this commit expects. */
@@ -166,27 +156,34 @@ function change(sentence: string): string {
 /**
  * `plan_reply_mail` and `reply_mail`: preview a reply to one thread, then send it.
  *
- * The preview reads the thread's newest message and the account's own address, so it names the recipients truthfully,
- * then plans `gmail.reply` through the plugin's own pipeline: the policy, the dry run and the exact argv are the same
- * ones the commit spends. The answer's `output` is the person's confirmation and the commit's answer.
+ * The preview reads the thread's newest message, then plans `gmail.reply` through the plugin's own pipeline. The
+ * recipients it names are the policy's own resolution for that plan, the same list the gate and the send use; the
+ * confirmation lists the first twenty and counts any more. The answer's `output` is the person's confirmation and the
+ * commit's answer.
  */
 export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
     async plan(account: string, input: { threadId: string; body: string }, ctx: CallContext): Promise<MailPlan> {
       const facts = await threadFacts(runtime, account, input.threadId, ctx)
-      const self = await ownAddress(runtime, account, ctx)
-      const to = replyAddresses(facts.replyTo, facts.fromHeader, facts.toHeader, self)
-      if (to.length === 0) {
+      const plan = await runtime.plan({ account, operation: "gmail.reply", input: { messageId: facts.messageId, body: input.body } }, ctx)
+      // The recipients are the policy's own resolution for this request, the same one the gate and the send use. A
+      // confirmation lists at most REPLY_TO_MAX of them and says how many more it reaches.
+      const recipients = plan.preview.recipients ?? []
+      if (recipients.length === 0) {
         throw new GwsError("RECIPIENTS_UNKNOWN", `the newest message in thread '${input.threadId}' names no sender a reply could reach`, {
           next: "Open the thread in Gmail, or reply with the Gmail MCP tools.",
         })
       }
+      const to = recipients.slice(0, REPLY_TO_MAX)
+      const more = recipients.length - to.length
       const output: ReplyOutput = { threadId: facts.threadId, subject: replySubject(facts.subject), to, body: input.body }
-      const plan = await runtime.plan({ account, operation: "gmail.reply", input: { messageId: facts.messageId, body: input.body } }, ctx)
       return {
         method: "reply_mail",
         output,
-        changes: [change(`Send a reply to ${to.join(", ")} in the thread "${output.subject}".`)],
+        changes: [
+          change(`Send a reply to ${recipients.length} ${recipients.length === 1 ? "person" : "people"} in the thread "${output.subject}".`),
+          ...(more === 0 ? [] : [change(`It reaches ${more} more ${more === 1 ? "person" : "people"} than the confirmation lists.`)]),
+        ],
         reaches: to.map((id) => ({ id })),
         trust: "untrusted",
         gwsPlanId: plan.planId,

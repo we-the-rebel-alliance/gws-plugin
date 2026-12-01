@@ -32,7 +32,7 @@ const thread = (messages: Array<{ id: string; internalDate: string; replyTo?: st
 
 function runtime(input: {
   threads?: Record<string, unknown>
-  self?: string
+  recipients?: string[]
   commit?: (category: string, request: { planId: string }, ctx: Record<string, unknown>) => Promise<Record<string, unknown>>
 }) {
   const reads: Array<{ operation: string; params?: Record<string, unknown>; fields?: string }> = []
@@ -44,7 +44,6 @@ function runtime(input: {
     commits,
     read: async (request: { operation: string; params?: Record<string, unknown>; fields?: string }) => {
       reads.push(request)
-      if (request.operation === "gmail.users.getProfile") return { data: { emailAddress: input.self ?? "me@example.test" } }
       if (request.operation === "gmail.users.threads.get") {
         const found = input.threads?.[String(request.params?.["id"])]
         if (found === undefined) throw new Error(`no thread ${String(request.params?.["id"])}`)
@@ -54,7 +53,13 @@ function runtime(input: {
     },
     plan: async (request: Record<string, unknown>) => {
       plans.push(request)
-      return { planId: "gws-plan-1", expiresAt: "2026-11-20T09:15:00.000Z", category: request["operation"] === "gmail.reply" ? "send" : "write", preview: {}, dryRun: {} }
+      return {
+        planId: "gws-plan-1",
+        expiresAt: "2026-11-20T09:15:00.000Z",
+        category: request["operation"] === "gmail.reply" ? "send" : "write",
+        preview: request["operation"] === "gmail.reply" ? { recipients: input.recipients ?? ["sam@example.test"] } : {},
+        dryRun: {},
+      }
     },
     commit: async (category: string, request: { planId: string }, ctx: Record<string, unknown>) => {
       commits.push({ category, planId: request.planId, ctx })
@@ -110,7 +115,7 @@ describe("mail.reply", () => {
         to: ["sam@example.test"],
         body: "Thanks, I will look today.",
       },
-      changes: ['Send a reply to sam@example.test in the thread "Re: Quarterly plan".'],
+      changes: ['Send a reply to 1 person in the thread "Re: Quarterly plan".'],
       reaches: [{ id: "sam@example.test" }],
       trust: "untrusted",
       gwsPlanId: "gws-plan-1",
@@ -119,7 +124,7 @@ describe("mail.reply", () => {
       gwsOperation: "gmail.reply",
       gwsCategory: "send",
     })
-    expect(gws.reads.map((entry) => entry.operation)).toEqual(["gmail.users.threads.get", "gmail.users.getProfile"])
+    expect(gws.reads.map((entry) => entry.operation)).toEqual(["gmail.users.threads.get"])
     expect(gws.reads[0]?.params).toEqual({ userId: "me", id: "t1", format: "metadata" })
     expect(gws.reads[0]?.fields).toBe("messages(id,internalDate,payload(headers(name,value)))")
     expect(gws.plans).toEqual([{ account: "work", operation: "gmail.reply", input: { messageId: "m2", body: "Thanks, I will look today." } }])
@@ -133,17 +138,37 @@ describe("mail.reply", () => {
     expect((answer["output"] as Record<string, unknown>)["subject"]).toBe("Re: Quarterly plan")
   })
 
-  it("replies to the recipients of the account's own newest message", async () => {
+  it("takes the recipients the plan resolved, not a second rule", async () => {
+    const recipients = ["me@example.test", "sam@example.test", "ana@example.test"]
     const gws = runtime({
-      threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", from: "Me <me@example.test>", to: "Sam <sam@example.test>", subject: "Plan" }]) },
-      self: "me@example.test",
+      threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", from: "Me <me@example.test>", to: "Ana <ana@example.test>", subject: "Plan" }]) },
+      recipients,
     })
     const answer = (await planReplyMailHandler(gws as never).run({ threadId: "t1", body: "Following up." }, call())) as Record<string, unknown>
-    expect((answer["output"] as Record<string, unknown>)["to"]).toEqual(["sam@example.test"])
+    expect((answer["output"] as Record<string, unknown>)["to"]).toEqual(recipients)
+    expect(answer["reaches"]).toEqual(recipients.map((id) => ({ id })))
+  })
+
+  it("lists fifteen recipients whole, and counts the five a twenty-recipient confirmation cannot show", async () => {
+    const fifteen = Array.from({ length: 15 }, (_, index) => `person${index + 1}@example.test`)
+    const whole = runtime({ threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", from: "sam@example.test", subject: "Plan" }]) }, recipients: fifteen })
+    const answer = (await planReplyMailHandler(whole as never).run({ threadId: "t1", body: "Hi" }, call())) as Record<string, unknown>
+    expect((answer["output"] as Record<string, unknown>)["to"]).toEqual(fifteen)
+    expect(answer["changes"]).toEqual(['Send a reply to 15 people in the thread "Re: Plan".'])
+
+    const twentyFive = Array.from({ length: 25 }, (_, index) => `person${index + 1}@example.test`)
+    const cut = runtime({ threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", from: "sam@example.test", subject: "Plan" }]) }, recipients: twentyFive })
+    const cutAnswer = (await planReplyMailHandler(cut as never).run({ threadId: "t1", body: "Hi" }, call())) as Record<string, unknown>
+    expect((cutAnswer["output"] as Record<string, unknown>)["to"]).toEqual(twentyFive.slice(0, 20))
+    expect(cutAnswer["reaches"]).toEqual(twentyFive.slice(0, 20).map((id) => ({ id })))
+    expect(cutAnswer["changes"]).toEqual([
+      'Send a reply to 25 people in the thread "Re: Plan".',
+      "It reaches 5 more people than the confirmation lists.",
+    ])
   })
 
   it("refuses a thread with no readable sender, and one with no messages", async () => {
-    const noSender = runtime({ threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", subject: "Plan" }]) } })
+    const noSender = runtime({ threads: { t1: thread([{ id: "m1", internalDate: "2026-11-20T08:00:00.000Z", subject: "Plan" }]) }, recipients: [] })
     await expect(planReplyMailHandler(noSender as never).run({ threadId: "t1", body: "Hi" }, call())).rejects.toThrow(/^PERMISSION_DENIED: plan_reply_mail: /)
     const empty = runtime({ threads: { t1: { id: "t1", messages: [] } } })
     await expect(planReplyMailHandler(empty as never).run({ threadId: "t1", body: "Hi" }, call())).rejects.toThrow(/^INPUT_INVALID: plan_reply_mail: /)
@@ -280,5 +305,51 @@ describe("the reply pair on the real runtime and the fake gws", () => {
     )) as Record<string, unknown>
     expect(answer).toEqual({ output: preview["output"], trust: "untrusted" })
     expect(emit).toHaveBeenCalledExactlyOnceWith("changed", { capability: "gws.gmail", account: "personal", reason: "write" })
+  })
+
+  it("names the policy's recipients when the newest message's Reply-To includes the account and another person", async () => {
+    const headers = [
+      { name: "From", value: "Me <me@example.test>" },
+      { name: "Reply-To", value: "Me <me@example.test>, Sam <sam@example.test>" },
+      { name: "To", value: "Ana <ana@example.test>" },
+      { name: "Subject", value: "Plan" },
+    ]
+    process.env["FAKE_GWS_RESPONSES"] = JSON.stringify({
+      "gmail.users.threads.get": { id: "t1", messages: [{ id: "m2", threadId: "t1", internalDate: String(Date.parse("2026-11-20T08:42:00.000Z")), payload: { headers } }] },
+      "gmail.users.getProfile": { emailAddress: "me@example.test" },
+      "gmail.users.messages.get": { payload: { headers } },
+    })
+    const runtime = await testRuntime({ accounts: { personal: account({ services: ["gmail"] }) } })
+    runtimes.push(runtime)
+    const preview = (await planReplyMailHandler(runtime).run(
+      { threadId: "t1", body: "Thanks." },
+      call({ sessionID: "preview-session", account: "personal" }),
+    )) as Record<string, unknown>
+    // replySpec replies to the sender and, because the account is among the senders, the message's recipients too.
+    expect((preview["output"] as Record<string, unknown>)["to"]).toEqual(["me@example.test", "sam@example.test", "ana@example.test"])
+    expect(preview["changes"]).toEqual(['Send a reply to 3 people in the thread "Re: Plan".'])
+  })
+
+  it("lists every recipient of a reply to the account's own message when there are more than ten", async () => {
+    const to = Array.from({ length: 15 }, (_, index) => `person${index + 1}@example.test`)
+    const headers = [
+      { name: "From", value: "Me <me@example.test>" },
+      { name: "To", value: to.map((address, index) => `Person ${index + 1} <${address}>`).join(", ") },
+      { name: "Subject", value: "Plan" },
+    ]
+    process.env["FAKE_GWS_RESPONSES"] = JSON.stringify({
+      "gmail.users.threads.get": { id: "t1", messages: [{ id: "m2", threadId: "t1", internalDate: String(Date.parse("2026-11-20T08:42:00.000Z")), payload: { headers } }] },
+      "gmail.users.getProfile": { emailAddress: "me@example.test" },
+      "gmail.users.messages.get": { payload: { headers } },
+    })
+    const runtime = await testRuntime({ accounts: { personal: account({ services: ["gmail"] }) } })
+    runtimes.push(runtime)
+    const preview = (await planReplyMailHandler(runtime).run(
+      { threadId: "t1", body: "Following up." },
+      call({ sessionID: "preview-session", account: "personal" }),
+    )) as Record<string, unknown>
+    // The policy replies to the sender and the message's recipients: the account itself and the fifteen To addresses.
+    expect((preview["output"] as Record<string, unknown>)["to"]).toEqual(["me@example.test", ...to])
+    expect(preview["changes"]).toEqual(['Send a reply to 16 people in the thread "Re: Plan".'])
   })
 })
