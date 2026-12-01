@@ -30,7 +30,7 @@ GitHub Releases are the only publication. There is no npm package. A release is 
 commit's CI passed, and the tag names `package.json`'s version. A consumer installs the tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.1
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.2
 ```
 
 Each release carries:
