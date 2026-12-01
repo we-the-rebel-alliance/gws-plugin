@@ -29,6 +29,9 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
   named capability through RPC, or wait for the timer; the event carries no content.
 - A page with `failed[]` holds the cursor back: the next run reads the same window again. A page with `refused[]` moved
   past those items for good.
+- On `gws.gmail`, a message whose `from` address matches the signed-in mailbox owner marks that `from` actor with
+  `self: true`. While following Gmail history, deleted, trashed and spam-marked messages return in `removals[]` with
+  `reason: "deleted"`, and messages removed from `INBOX` return with `reason: "withheld"`.
 
 ## The attention feed
 
