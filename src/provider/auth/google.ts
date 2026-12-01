@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { accountLabel, accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountLabel, accountName, signInPage } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { checkClientRedirect, isLoopback, resolveRedirect, type Redirect } from "../domain/redirect.js"
 import { grantedScopes } from "../domain/scopes.js"
 import type { AccessLevel } from "../domain/types.js"
@@ -239,33 +239,6 @@ function stateMatches(actual: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-}
-
-function page(title: string, body: string): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background: Canvas; color: CanvasText; }
-  main { max-width: 34rem; padding: 2rem; text-align: center; }
-  h1 { font-size: 1.35rem; margin: 0 0 0.75rem; }
-  p { margin: 0.5rem 0; color: color-mix(in srgb, CanvasText 78%, Canvas); }
-</style>
-</head>
-<body><main><h1>${escapeHtml(title)}</h1>${body}</main></body>
-</html>`
-}
-
 async function listenOnLoopback(server: Server, port: number): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const onError = (): void => {
@@ -308,17 +281,19 @@ async function closeServer(server: Server): Promise<void> {
   })
 }
 
+/** One callback answer, in the contract's one sign-in page and the deployment's brand. */
 function respond(response: ServerResponse, status: number, title: string, body: string): void {
   if (response.writableEnded) return
   response.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
+    // The page is self-contained: inline style and inline mark, no request and no script.
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   })
-  response.end(page(title, body))
+  response.end(signInPage({ title, body }))
 }
 
 export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<GoogleOAuthAuthorization> {
@@ -364,43 +339,43 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
       if (request.method !== "GET") {
-        respond(response, 405, "Method not allowed", "<p>Use the sign-in link from OpenCode.</p>")
+        respond(response, 405, "Method not allowed", "Use the sign-in link from OpenCode.")
         return
       }
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1")
       if (!redirect.paths.includes(requestUrl.pathname)) {
-        respond(response, 404, "Not found", "<p>This is not the OAuth callback.</p>")
+        respond(response, 404, "Not found", "This is not the OAuth callback.")
         return
       }
       if (finished) {
-        respond(response, 409, "Sign-in already finished", "<p>This sign-in attempt has already completed.</p>")
+        respond(response, 409, "Sign-in already finished", "This sign-in attempt has already completed.")
         return
       }
       const stateParam = requestUrl.searchParams.get("state") ?? ""
       const oauthError = requestUrl.searchParams.get("error")
       const code = requestUrl.searchParams.get("code")
       if (!stateParam && !oauthError && !code) {
-        respond(response, 400, "Waiting for Google sign-in", "<p>Open the sign-in link from OpenCode.</p>")
+        respond(response, 400, "Waiting for Google sign-in", "Open the sign-in link from OpenCode.")
         return
       }
       if (!stateMatches(stateParam, state)) {
-        respond(response, 400, "Sign-in failed", "<p>The OAuth state did not match. Start the sign-in again.</p>")
+        respond(response, 400, "Sign-in failed", "The OAuth state did not match. Start the sign-in again.")
         await finish(new Error("Google sign-in failed: OAuth state did not match. Start the sign-in again."))
         return
       }
       if (oauthError) {
         const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed"
-        respond(response, 400, "Sign-in failed", `<p>Google returned: ${escapeHtml(oauthCode)}.</p>`)
+        respond(response, 400, "Sign-in failed", `Google returned: ${oauthCode}.`)
         await finish(new Error(`Google sign-in failed: ${oauthCode}.`))
         return
       }
       if (!code) {
-        respond(response, 400, "Sign-in failed", "<p>The callback did not include an authorization code.</p>")
+        respond(response, 400, "Sign-in failed", "The callback did not include an authorization code.")
         await finish(new Error("Google sign-in failed: the callback did not include an authorization code."))
         return
       }
       if (processing) {
-        respond(response, 409, "Sign-in already in progress", "<p>This sign-in attempt is already being completed.</p>")
+        respond(response, 409, "Sign-in already in progress", "This sign-in attempt is already being completed.")
         return
       }
       processing = true
@@ -430,7 +405,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
           metadata: signInMetadata({ client: input.client, access: input.access, requestedScopes: scopes, grantedScopes: token.scopes ?? scopes, identity: token.identity }),
         }
         if (!finished) {
-          respond(response, 200, "Google Workspace connected", "<p>Authentication is complete. You can close this window.</p>")
+          respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
         }
         await finish(undefined, credential)
       } catch (error) {
@@ -439,14 +414,14 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
             response,
             500,
             "Sign-in failed",
-            "<p>OpenCode could not complete the Google token exchange. Check the terminal for the next step.</p>",
+            "OpenCode could not complete the Google token exchange. Check the terminal for the next step.",
           )
         }
         await finish(error instanceof Error ? error : new Error("Google sign-in failed: the token exchange failed."))
       }
     } catch {
       if (!finished) {
-        respond(response, 500, "Sign-in failed", "<p>OpenCode could not process the local OAuth callback.</p>")
+        respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.")
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."))
     }

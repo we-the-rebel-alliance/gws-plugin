@@ -1,4 +1,4 @@
-import { accountStatuses, statusAnswer } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountStatuses, statusAnswer, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { AccountView, RuntimeStatus } from "../provider/domain/status.js"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -14,6 +14,7 @@ export function statusHandler(input: {
   readonly version: string
   readonly state: StatusState
   readonly runtimeStatus: () => Promise<RuntimeStatus>
+  readonly accountTelemetry: AccountTelemetry
 }): MethodHandler {
   return {
     description: "Read the plugin's state, its host range, and every account alias with its sign-in state.",
@@ -25,6 +26,8 @@ export function statusHandler(input: {
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
+      // Contract §19: every status list goes to the one recorder, which writes the account's change and nothing else.
+      input.accountTelemetry.record(accounts)
       return statusAnswer({
         manifest: input.manifest,
         version: input.version,
