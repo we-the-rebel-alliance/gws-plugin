@@ -32,7 +32,8 @@ flow below.
 - No token, client secret, body, file content or URL query string reaches a log, status, an error or the audit. A
   reason is one line, redacted and cut to 160 characters.
 - The synthetic fixture is redacted with `plugin-kit record`, which removes credentials, emails, phone numbers, home
-  directories and sensitive query values before the file is committed.
+  directories and sensitive query values before the file is committed. Its action grants are signed with a test key
+  whose private half is not in the repository: the fixture carries only the public key and the tokens it verifies.
 
 ## The plan/commit flow
 
@@ -52,6 +53,18 @@ flow below.
 Google's Gmail MCP tools are not in this flow: Google's server owns the action, asks through form elicitation, and the
 plugin's manifest gives each tool its class and `effect: "ask"` so the plugin's access level still decides. A Gmail
 operation the server covers is refused by the plugin's own read and plans, with the tool that replaces it.
+
+## The attention feed and its actions
+
+`gws.gmail.attention` is the snapshot a client reads to fill a person's attention feed: the unread inbox mail that
+needs a reply, one item per thread. It reads each message with `format: "metadata"` and a field mask over the headers,
+so no body and no snippet leaves Google; an item carries only the sender, the thread id, the subject, its time and
+Gmail's permalink.
+
+`gws.mail.reply` and `gws.mail.archive` are the contract's action route for those items: the preview reads the thread
+and plans the change through the same policy and dry run, and the commit spends that plan once the host's action grant
+carries the person's confirmation. The two methods are denied to agents, so an agent's Gmail changes stay Google's Gmail
+MCP tools.
 
 ## Untrusted content
 

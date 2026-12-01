@@ -17,6 +17,7 @@ import { GwsError, throwIfCancelled } from "../domain/errors.js"
 import { type GmailMessage, MESSAGE_FIELDS, type MessageFacts, NOISE_QUERY, isNoise, messageFacts } from "../domain/gmail.js"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
+import { each } from "./each.js"
 import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
 
 /**
@@ -179,20 +180,6 @@ function readScope(request: EventsListRequest): ReadScope {
     })
   }
   return { ...(typeof query === "string" ? { query } : {}), order: (order as Order | undefined) ?? "oldest" }
-}
-
-/** `work` over each item, at most `limit` at once, the results in the items' order. */
-async function each<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await work(items[index]!)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }
 
 function toEvent(facts: MessageFacts, account: string): SourceEvent {

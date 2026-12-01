@@ -105,7 +105,7 @@ async function kitHostLoad(installed, version) {
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
-    check(runHost.tools.length === 20, `the installed package registers ${runHost.tools.length} tools, not 20`)
+    check(runHost.tools.length === 25, `the installed package registers ${runHost.tools.length} tools, not 25`)
     check(runHost.rpc?.id === PLUGIN_ID, `the RPC id is ${runHost.rpc?.id}, not gws`)
     const status = await runHost.call("status", {})
     check(status.ok, `status over RPC failed: ${status.ok ? "" : status.message}`)
@@ -117,7 +117,7 @@ async function kitHostLoad(installed, version) {
     check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `events_list without an account answered ${missing.ok ? "a page" : missing.code}`)
     const unknown = await runHost.call("events_list", { account: "nobodyhere" })
     check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `events_list with an unknown alias answered ${unknown.ok ? "a page" : unknown.code}`)
-    console.log("ok contract host harness 2.4.1: 20 tools, one RPC id, status and two-account refusals")
+    console.log("ok contract host harness 2.4.1: 25 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }

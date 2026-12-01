@@ -30,6 +30,14 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
 - A page with `failed[]` holds the cursor back: the next run reads the same window again. A page with `refused[]` moved
   past those items for good.
 
+## The attention feed
+
+`gws.gmail.attention` is a snapshot, not an event feed: a client reads it through `tools.gws.gmail_attention` when it
+draws the person's attention feed, with no cursor. It returns the unread inbox threads that ask the person, each with
+its sender, thread id and Gmail permalink and never its body. The action route calls `gws.mail.reply` or
+`gws.mail.archive` with the item's id; both are denied to agents, so an agent replies with `gws_reply` and archives
+with `gws_label_thread`.
+
 ## Gmail: one search, and the newest matches
 
 `gws.gmail` takes a `scope` with two keys:

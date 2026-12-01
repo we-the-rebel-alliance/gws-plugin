@@ -1,4 +1,5 @@
 import { stableEventId } from "./calendar-id.js"
+import { clip } from "./text.js"
 import type { PluginConfig } from "./types.js"
 
 /**
@@ -140,23 +141,6 @@ export function iso(instant: number): string {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
-
-/**
- * A text field cut to `max` UTF-16 units (JavaScript's length, which the output schema counts) without splitting a character,
- * or undefined when it is not text or is blank.
- */
-function clip(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined
-  const text = value.replace(/\s+/gu, " ").trim()
-  if (text === "") return undefined
-  if (text.length <= max) return text
-  let kept = ""
-  for (const char of text) {
-    if (kept.length + char.length > max - 1) break
-    kept += char
-  }
-  return `${kept}…`
-}
 
 /** An https link without credentials; anything else is left out. */
 export function httpsLink(value: unknown): string | undefined {

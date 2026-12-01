@@ -15,6 +15,6 @@ OAuth client.
 - [Quickstart](getting-started/quickstart.md): the first read, the first change and a second account.
 - [Configuration](configuration.md): every option and a full example.
 - [Accounts](accounts.md): one Gmail MCP server per alias.
-- [Writing changes](guides/changes.md): the six plans and their commits.
+- [Writing changes](guides/changes.md): the six class plans and their commits, and the two mail actions.
 - [Capabilities](capabilities.md): every method, source and pass-through tool.
 - [Security](security.md): what leaves the machine and what the plugin never does.

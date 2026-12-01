@@ -28,12 +28,17 @@ export const PLAN_INPUT = json(RequestInput.omit({ account: true }))
 export const EVENTS_INPUT = EVENTS_LIST_INPUT_SCHEMA
 export const PROBE_INPUT: JsonSchema = {
   type: "object",
-  properties: { source: { type: "string", description: "A declared source name: gmail, calendar, calendar-today or image." } },
+  properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today or image." } },
   additionalProperties: false,
 }
 export const CALENDAR_TODAY_INPUT: JsonSchema = {
   type: "object",
   properties: { source: { const: "calendar-today" } },
+  additionalProperties: false,
+}
+export const GMAIL_ATTENTION_INPUT: JsonSchema = {
+  type: "object",
+  properties: { source: { const: "gmail-attention" } },
   additionalProperties: false,
 }
 export const IMAGES_READ_INPUT: JsonSchema = {
@@ -60,6 +65,67 @@ const ENVELOPE: JsonSchema = {
 
 export const SNAPSHOT_OUTPUT = ENVELOPE
 export const PLAN_OUTPUT: JsonSchema = { type: "object", additionalProperties: true }
+
+/** A commit takes only the planId its preview answered; the register, not the handler, checks it. */
+export const COMMIT_INPUT: JsonSchema = {
+  type: "object",
+  properties: { planId: { type: "string", minLength: 1 } },
+  required: ["planId"],
+  additionalProperties: false,
+}
+
+/** `gws.mail.reply`'s input and output: one thread, the person's text, and the recipients the reply reaches. */
+export const MAIL_REPLY_INPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
+    body: { type: "string", minLength: 1, maxLength: 20_000, description: "The reply's plain text." },
+  },
+  required: ["threadId", "body"],
+  additionalProperties: false,
+}
+export const MAIL_REPLY_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128 },
+    subject: { type: "string", minLength: 1, maxLength: 200 },
+    to: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 3, maxLength: 320 } },
+    body: { type: "string", minLength: 1, maxLength: 20_000 },
+  },
+  required: ["threadId", "subject", "to", "body"],
+  additionalProperties: false,
+}
+
+/** `gws.mail.archive`'s input and output: one thread, and what the preview named before it left the inbox. */
+export const MAIL_ARCHIVE_INPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
+  },
+  required: ["threadId"],
+  additionalProperties: false,
+}
+export const MAIL_ARCHIVE_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    threadId: { type: "string", minLength: 1, maxLength: 128 },
+    subject: { type: "string", minLength: 1, maxLength: 200 },
+    from: { type: "string", minLength: 1, maxLength: 120 },
+    url: { type: "string", minLength: 1, maxLength: 2048 },
+  },
+  required: ["threadId", "subject", "from", "url"],
+  additionalProperties: false,
+}
+
+/** A commit's answer for an action: the answer the person saw inside `output`, and the contract's untrusted mark. */
+export function actionCommitOutput(output: JsonSchema): JsonSchema {
+  return {
+    type: "object",
+    properties: { output, trust: { const: "untrusted" } },
+    required: ["output", "trust"],
+    additionalProperties: false,
+  }
+}
 
 const FileInfo = z.object({ path: z.string(), bytes: z.number(), sha256: z.string() })
 export const COMMIT_OUTPUT = json(
