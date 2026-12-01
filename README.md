@@ -67,7 +67,7 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.1
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.2
 
 # open OpenCode, run /connect and choose Google Workspace,
 # paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:

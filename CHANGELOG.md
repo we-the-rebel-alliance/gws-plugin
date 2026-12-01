@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.2 (2026-12-01)
+
+A patch release: Google sign-in's pages come from the deployment, and status records each account's sign-in.
+
+- The OAuth callback page is the deployment's one sign-in page, in its brand, with the same status codes, titles and
+  sentences.
+- `status` records one account event for each sign-in and each sign-out.
+- The release's `SHA256SUMS` names its files by bare name, so `sha256sum -c SHA256SUMS` passes in the folder a person
+  downloads.
+- `cross-spawn` is 7.1.2, past GHSA-ghv9-86vm-4v8m.
+
 ## 0.0.1 (2026-12-01)
 
 The first patch release: Gmail moves onto Google's Gmail MCP server, and a read narrows to one search.
