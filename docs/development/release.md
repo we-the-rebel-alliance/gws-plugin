@@ -22,8 +22,10 @@ The owner pushes the tag after `master`'s CI passed. The release workflow then:
 2. runs `npm run check`;
 3. writes the conformance report with `npx plugin-kit check --json` and packs the tarball;
 4. copies `manifest/native.json` to `native.json`, `native/provenance.json` to `native-provenance.json` and the
-   `gws-<target>.gz` files, and writes `SHA256SUMS`;
-5. creates the GitHub Release with the tarball, `conformance.json`, `SHA256SUMS`, the `gws-<target>.gz` files,
+   `gws-<target>.gz` files, and writes `SHA256SUMS` from inside the release folder, so each sum names its file by
+   bare name and `sha256sum -c SHA256SUMS` passes in the folder a person downloads;
+5. checks the release files against `SHA256SUMS`;
+6. creates the GitHub Release with the tarball, `conformance.json`, `SHA256SUMS`, the `gws-<target>.gz` files,
    `native.json` and `native-provenance.json`.
 
 The release names the native files explicitly. `manifest/native.json` downloads the gzips, so a directory glob would

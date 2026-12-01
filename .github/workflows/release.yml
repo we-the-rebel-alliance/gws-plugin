@@ -60,7 +60,10 @@ jobs:
               assets+=("release/gws-$target.gz")
             done
           fi
-          sha256sum "${assets[@]}" > release/SHA256SUMS
+          # Each sum names its file by bare name, so `sha256sum -c SHA256SUMS` passes in the folder a person downloads.
+          (cd release && sha256sum "${assets[@]/#release\//.\/}" > SHA256SUMS)
+      - name: Check the files against SHA256SUMS
+        run: (cd release && sha256sum -c SHA256SUMS)
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
