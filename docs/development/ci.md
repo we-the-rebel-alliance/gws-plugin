@@ -21,8 +21,9 @@ The gate is the same one a person runs locally with `npm ci --ignore-scripts && 
 
 - `docs` runs on a push to `master` and on a manual run. It builds the site strictly, and publishes it to GitHub Pages
   only from a push to `master`, never from a pull request or another branch. The master turns Pages on.
-- `release` runs on a tag `v*`. It checks that the tag names `package.json`'s version, runs the gate, and creates the
-  GitHub Release from the packed files and the named native assets. See [Release](release.md).
+- `release` runs on a tag `v*`. It checks that the tag names `package.json`'s version, runs the gate, packs the files,
+  checks them against `SHA256SUMS`, and creates the GitHub Release from them and the named native assets. Each sum
+  names its file by bare name, so the check also passes in a folder a person downloads. See [Release](release.md).
 - `native` runs on `master` only. It builds the `gws` release files for every platform, attests them and uploads them
   as artifacts; it publishes nothing.
 
