@@ -38,7 +38,8 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
   - On an inbox-narrowed feed (`scope.query` set to `"in:inbox"` or `"label:inbox"`), non-noise messages that leave
     `INBOX` return in `removals[]` with `reason: "withheld"`, and messages moved into `INBOX` are listed as events.
   - On the whole-mailbox feed (no `scope.query`), archiving or returning a message to `INBOX` re-lists the message with
-    its updated `labels` and `hash`, without emitting a removal.
+    its updated `labels` and `hash`, without emitting a removal. Archiving an older message triggers one
+    `messages.get` fetch to re-list it with its updated labels, so bulk archives spread those fetches across pages.
   - Drafts, Promotions, Social and other noise messages never emit removals.
   - When `failed[]` holds the cursor back, the page still delivers its other `removals[]` (excluding any failed id), and
     the next run delivers them again.

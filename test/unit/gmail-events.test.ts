@@ -762,4 +762,71 @@ describe("Gmail events history removals, restores and inbox updates", () => {
     expect(second.removals).toBeUndefined()
     expect(resultProblems(second, 10, PAGE_MAX_BYTES)).toEqual([])
   })
+
+  it("delivers without a withheld removal when a message arrives, is trashed and is restored within one window on the whole-mailbox feed", async () => {
+    const box = gmail([["msg_seed", AT, { labelIds: ["INBOX"] }]])
+    const first = await gmailEvents(box as never, ACCOUNT, { since: SINCE, limit: 10 }, ctx, NOW)
+
+    box.add("msg_undo", "2026-11-01T10:30:00.000Z", { labelIds: ["INBOX"] })
+    box.put("msg_undo", "2026-11-01T10:30:00.000Z", { labelIds: ["TRASH"] })
+    box.recordHistory({
+      labelsAdded: [{ labelIds: ["TRASH"], message: { id: "msg_undo", labelIds: ["TRASH"] } }],
+      labelsRemoved: [{ labelIds: ["INBOX"], message: { id: "msg_undo", labelIds: ["TRASH"] } }],
+    })
+    box.put("msg_undo", "2026-11-01T10:30:00.000Z", { labelIds: ["INBOX"] })
+    box.recordHistory({
+      labelsRemoved: [{ labelIds: ["TRASH"], message: { id: "msg_undo", labelIds: ["INBOX"] } }],
+    })
+
+    const second = await gmailEvents(box as never, ACCOUNT, { cursor: first.cursor, limit: 10 }, ctx, NOW)
+    expect(ids(second)).toEqual(["msg_undo"])
+    expect(second.events[0]?.labels).toEqual(["inbox"])
+    expect(second.removals).toBeUndefined()
+    expect(box.calls.filter((call) => call.operation === "gmail.users.messages.get" && call.params?.["id"] === "msg_undo")).toHaveLength(1)
+    expect(resultProblems(second, 10, PAGE_MAX_BYTES)).toEqual([])
+  })
+
+  it("delivers without a withheld removal when a message arrives, is archived and returns to the inbox within one window on in:inbox", async () => {
+    const box = gmail([["msg_seed", AT, { labelIds: ["INBOX"] }]])
+    const first = await gmailEvents(box as never, ACCOUNT, { since: SINCE, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
+
+    box.add("msg_bounce", "2026-11-01T10:30:00.000Z", { labelIds: ["INBOX"] })
+    box.removeLabels("msg_bounce", ["INBOX"])
+    box.addLabels("msg_bounce", ["INBOX"])
+
+    const second = await gmailEvents(box as never, ACCOUNT, { cursor: first.cursor, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
+    expect(ids(second)).toEqual(["msg_bounce"])
+    expect(second.events[0]?.labels).toEqual(["inbox"])
+    expect(second.removals).toBeUndefined()
+    expect(box.calls.filter((call) => call.operation === "gmail.users.messages.get" && call.params?.["id"] === "msg_bounce")).toHaveLength(1)
+    expect(resultProblems(second, 10, PAGE_MAX_BYTES)).toEqual([])
+  })
+
+  it("keeps a final withheld or deleted removal that follows an earlier same-window restore", async () => {
+    const inboxBox = gmail([["msg_seed", AT, { labelIds: ["INBOX"] }]])
+    const i1 = await gmailEvents(inboxBox as never, ACCOUNT, { since: SINCE, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
+
+    inboxBox.add("msg_rearchived", "2026-11-01T10:30:00.000Z", { labelIds: ["INBOX"] })
+    inboxBox.removeLabels("msg_rearchived", ["INBOX"])
+    inboxBox.addLabels("msg_rearchived", ["INBOX"])
+    inboxBox.removeLabels("msg_rearchived", ["INBOX"])
+
+    const i2 = await gmailEvents(inboxBox as never, ACCOUNT, { cursor: i1.cursor, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
+    expect(ids(i2)).toEqual(["msg_rearchived"])
+    expect(i2.removals).toEqual([{ external_id: "msg_rearchived", at: AS_OF, reason: "withheld" }])
+    expect(resultProblems(i2, 10, PAGE_MAX_BYTES)).toEqual([])
+
+    const wholeBox = gmail([["msg_seed", AT, { labelIds: ["INBOX"] }]])
+    const w1 = await gmailEvents(wholeBox as never, ACCOUNT, { since: SINCE, limit: 10 }, ctx, NOW)
+
+    wholeBox.add("msg_deleted", "2026-11-01T10:30:00.000Z", { labelIds: ["INBOX"] })
+    wholeBox.addLabels("msg_deleted", ["TRASH"])
+    wholeBox.removeLabels("msg_deleted", ["TRASH"])
+    wholeBox.deleteMessage("msg_deleted")
+
+    const w2 = await gmailEvents(wholeBox as never, ACCOUNT, { cursor: w1.cursor, limit: 10 }, ctx, NOW)
+    expect(ids(w2)).toEqual([])
+    expect(w2.removals).toEqual([{ external_id: "msg_deleted", at: AS_OF, reason: "deleted" }])
+    expect(resultProblems(w2, 10, PAGE_MAX_BYTES)).toEqual([])
+  })
 })

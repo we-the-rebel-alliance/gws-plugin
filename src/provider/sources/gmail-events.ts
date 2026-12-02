@@ -438,14 +438,20 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     from: Follow,
     room: number,
     alreadyAdded: ReadonlySet<string>,
-  ): Promise<{ added: Candidate[]; removals: RemovalOp[]; state: Follow; more: boolean } | "expired"> => {
+  ): Promise<{ added: Candidate[]; removals: RemovalOp[]; addSeqs: Map<string, number[]>; state: Follow; more: boolean } | "expired"> => {
     const added: Candidate[] = []
     const removals: RemovalOp[] = []
+    const addSeqs = new Map<string, number[]>()
     const seenAdded = new Set(alreadyAdded)
     const seenRemoved = new Set<string>()
     let seq = 0
     let state = from
     let pageToken: string | undefined
+    const recordAddSeq = (id: string, at: number): void => {
+      const existing = addSeqs.get(id)
+      if (existing) existing.push(at)
+      else addSeqs.set(id, [at])
+    }
     for (let page = 0; page < HISTORY_PAGES; page++) {
       let data: Data
       try {
@@ -469,14 +475,16 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
         for (let index = id === state.h ? state.n : 0; index < items.length; index++) {
           const item = items[index]!
           if (item.kind === "add") {
-            if (!seenAdded.has(item.id) && added.length >= room) return { added, removals, state, more: true }
+            if (!seenAdded.has(item.id) && added.length >= room) return { added, removals, addSeqs, state, more: true }
             state = { p: "h", h: id, n: index + 1, t: state.t }
+            const at = seq++
+            recordAddSeq(item.id, at)
             if (!seenAdded.has(item.id)) {
               seenAdded.add(item.id)
-              added.push({ id: item.id, after: state, seq: seq++ })
+              added.push({ id: item.id, after: state, seq: at })
             }
           } else {
-            if (!seenRemoved.has(item.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, state, more: true }
+            if (!seenRemoved.has(item.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, addSeqs, state, more: true }
             state = { p: "h", h: id, n: index + 1, t: state.t }
             seenRemoved.add(item.id)
             removals.push({ id: item.id, reason: item.reason, after: state, seq: seq++ })
@@ -489,10 +497,10 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
         // Caught up: the next change is after the mailbox's current history id.
         const current = historyId(data["historyId"])
         if (current && before(state.h, step(current, 1n))) state = { p: "h", h: step(current, 1n), n: 0, t: state.t }
-        return { added, removals, state, more: false }
+        return { added, removals, addSeqs, state, more: false }
       }
     }
-    return { added, removals, state, more: true }
+    return { added, removals, addSeqs, state, more: true }
   }
 
   const started: State =
@@ -505,6 +513,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
   const newest: Newest | undefined = started.p === "n" ? started : undefined
   const candidates: Candidate[] = []
   const removalOps: RemovalOp[] = []
+  let addSeqs = new Map<string, number[]>()
   let more = false
   let omitted = false
   let fellBack = false
@@ -548,6 +557,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     }
     candidates.push(...followed.added)
     removalOps.push(...followed.removals)
+    addSeqs = followed.addSeqs
     state = followed.state
     more = followed.more
     break
@@ -582,17 +592,25 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
   const delivered = listed.filter((item) => !refusedIds.has(item.event.external_id))
   const asOf = new Date(now).toISOString()
   const failedIds = new Set(failed.map((entry) => entry.external_id))
+  const latestAddSeq = (id: string, initialSeq: number, maxSeq?: number): number => {
+    let latest = initialSeq
+    for (const at of addSeqs.get(id) ?? []) {
+      if (maxSeq === undefined || at <= maxSeq) latest = Math.max(latest, at)
+    }
+    return latest
+  }
   const buildResult = (
     carried: readonly ListedEvent[],
     pageState: State,
     pageMore: boolean,
     pageRefused: readonly RefusedEvent[],
     activeRemovals: readonly RemovalOp[],
+    maxSeq?: number,
   ): EventsListResult => {
     const events = carried.map((item) => item.event)
     const nextState =
       pageState.p === "h" ? { ...pageState, t: Math.max(pageState.t, ...events.map((event) => Date.parse(event.occurred_at))) } : pageState
-    const deliveredSeq = new Map(carried.map((item) => [item.event.external_id, item.seq]))
+    const deliveredSeq = new Map(carried.map((item) => [item.event.external_id, latestAddSeq(item.event.external_id, item.seq, maxSeq)]))
     const removals = coalesceRemovals(activeRemovals, asOf, failedIds, deliveredSeq)
     // A failed message holds the cursor back: the page answers the cursor it was called with, or its own start.
     const cursor =
@@ -660,7 +678,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
       const index = listedIndex.get(entry.external_id)
       return index !== undefined && listed[index]!.seq <= cutoff.seq
     })
-    return buildResult(carried, cutoff.after, true, refused, active)
+    return buildResult(carried, cutoff.after, true, refused, active, cutoff.seq)
   }
   let result = pageAt(kept, removalLimit)
   while (kept > 1 && Buffer.byteLength(JSON.stringify(result)) > PAGE_MAX_BYTES) {

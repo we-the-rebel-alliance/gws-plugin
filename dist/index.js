@@ -31788,11 +31788,17 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const follow = async (from, room, alreadyAdded) => {
     const added = [];
     const removals = [];
+    const addSeqs2 = /* @__PURE__ */ new Map();
     const seenAdded = new Set(alreadyAdded);
     const seenRemoved = /* @__PURE__ */ new Set();
     let seq = 0;
     let state2 = from;
     let pageToken;
+    const recordAddSeq = (id, at) => {
+      const existing = addSeqs2.get(id);
+      if (existing) existing.push(at);
+      else addSeqs2.set(id, [at]);
+    };
     for (let page = 0; page < HISTORY_PAGES; page++) {
       let data;
       try {
@@ -31815,14 +31821,16 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
         for (let index2 = id === state2.h ? state2.n : 0; index2 < items.length; index2++) {
           const item2 = items[index2];
           if (item2.kind === "add") {
-            if (!seenAdded.has(item2.id) && added.length >= room) return { added, removals, state: state2, more: true };
+            if (!seenAdded.has(item2.id) && added.length >= room) return { added, removals, addSeqs: addSeqs2, state: state2, more: true };
             state2 = { p: "h", h: id, n: index2 + 1, t: state2.t };
+            const at = seq++;
+            recordAddSeq(item2.id, at);
             if (!seenAdded.has(item2.id)) {
               seenAdded.add(item2.id);
-              added.push({ id: item2.id, after: state2, seq: seq++ });
+              added.push({ id: item2.id, after: state2, seq: at });
             }
           } else {
-            if (!seenRemoved.has(item2.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, state: state2, more: true };
+            if (!seenRemoved.has(item2.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, addSeqs: addSeqs2, state: state2, more: true };
             state2 = { p: "h", h: id, n: index2 + 1, t: state2.t };
             seenRemoved.add(item2.id);
             removals.push({ id: item2.id, reason: item2.reason, after: state2, seq: seq++ });
@@ -31834,16 +31842,17 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       if (!pageToken) {
         const current = historyId(data["historyId"]);
         if (current && before(state2.h, step(current, 1n))) state2 = { p: "h", h: step(current, 1n), n: 0, t: state2.t };
-        return { added, removals, state: state2, more: false };
+        return { added, removals, addSeqs: addSeqs2, state: state2, more: false };
       }
     }
-    return { added, removals, state: state2, more: true };
+    return { added, removals, addSeqs: addSeqs2, state: state2, more: true };
   };
   const started = request.cursor === void 0 ? scope2.order === "newest" ? { p: "n", h: head, t: request.since ?? 0 } : { p: "s", h0: head, t: startTime(request, now) } : stateOf2(request.cursor, account, mailbox, request.scope);
   let state = started;
   const newest = started.p === "n" ? started : void 0;
   const candidates = [];
   const removalOps = [];
+  let addSeqs = /* @__PURE__ */ new Map();
   let more = false;
   let omitted = false;
   let fellBack = false;
@@ -31883,6 +31892,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     }
     candidates.push(...followed.added);
     removalOps.push(...followed.removals);
+    addSeqs = followed.addSeqs;
     state = followed.state;
     more = followed.more;
     break;
@@ -31914,10 +31924,17 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const delivered = listed.filter((item2) => !refusedIds.has(item2.event.external_id));
   const asOf = new Date(now).toISOString();
   const failedIds = new Set(failed.map((entry) => entry.external_id));
-  const buildResult = (carried, pageState, pageMore, pageRefused, activeRemovals) => {
+  const latestAddSeq = (id, initialSeq, maxSeq) => {
+    let latest = initialSeq;
+    for (const at of addSeqs.get(id) ?? []) {
+      if (maxSeq === void 0 || at <= maxSeq) latest = Math.max(latest, at);
+    }
+    return latest;
+  };
+  const buildResult = (carried, pageState, pageMore, pageRefused, activeRemovals, maxSeq) => {
     const events2 = carried.map((item2) => item2.event);
     const nextState = pageState.p === "h" ? { ...pageState, t: Math.max(pageState.t, ...events2.map((event) => Date.parse(event.occurred_at))) } : pageState;
-    const deliveredSeq = new Map(carried.map((item2) => [item2.event.external_id, item2.seq]));
+    const deliveredSeq = new Map(carried.map((item2) => [item2.event.external_id, latestAddSeq(item2.event.external_id, item2.seq, maxSeq)]));
     const removals = coalesceRemovals(activeRemovals, asOf, failedIds, deliveredSeq);
     const cursor = failed.length > 0 ? request.cursor ?? encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...started }) : encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...nextState });
     return eventsListResult({ source: GMAIL_SOURCE, account, owner }, oldestFirst(events2), cursor, pageMore, {
@@ -31967,7 +31984,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       const index2 = listedIndex.get(entry.external_id);
       return index2 !== void 0 && listed[index2].seq <= cutoff.seq;
     });
-    return buildResult(carried, cutoff.after, true, refused2, active);
+    return buildResult(carried, cutoff.after, true, refused2, active, cutoff.seq);
   };
   let result = pageAt(kept, removalLimit);
   while (kept > 1 && Buffer.byteLength(JSON.stringify(result)) > PAGE_MAX_BYTES) {
