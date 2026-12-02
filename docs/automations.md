@@ -29,6 +29,20 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
   named capability through RPC, or wait for the timer; the event carries no content.
 - A page with `failed[]` holds the cursor back: the next run reads the same window again. A page with `refused[]` moved
   past those items for good.
+- On `gws.gmail`, a message whose `from` address matches the signed-in mailbox owner marks that `from` actor with
+  `self: true`. While following Gmail history:
+  - Permanently deleted non-noise messages (`messagesDeleted`) return in `removals[]` with `reason: "deleted"`.
+  - Non-noise messages moved to trash or spam (`TRASH` or `SPAM` added) return in `removals[]` with
+    `reason: "withheld"`. Removing `TRASH` or `SPAM` re-lists a restored non-noise message as an event (on an
+    inbox-narrowed feed, when `INBOX` is present).
+  - On an inbox-narrowed feed (`scope.query` set to `"in:inbox"` or `"label:inbox"`), non-noise messages that leave
+    `INBOX` return in `removals[]` with `reason: "withheld"`, and messages moved into `INBOX` are listed as events.
+  - On the whole-mailbox feed (no `scope.query`), archiving or returning a message to `INBOX` re-lists the message with
+    its updated `labels` and `hash`, without emitting a removal. Archiving an older message triggers one
+    `messages.get` fetch to re-list it with its updated labels, so bulk archives spread those fetches across pages.
+  - Drafts, Promotions, Social and other noise messages never emit removals.
+  - When `failed[]` holds the cursor back, the page still delivers its other `removals[]` (excluding any failed id), and
+    the next run delivers them again.
 
 ## The attention feed
 
@@ -56,7 +70,8 @@ const page = await tools.gws.events_list({ source: "gmail", account: "work", lim
 - A newest read carries the newest events that fit its page. When `since` names a window the page did not carry whole,
   it says `gap: { reason: "window-truncated", since }`; without `since`, its window has no lower bound, so the newest
   mail in the mailbox is listed.
-- Gmail's history cannot run a search, so a narrowed listing reads the search again on the next call instead of
-  following history. A newest read resumes after the newest event it listed. Pass the cursor as usual.
+- An inbox-only search (`"in:inbox"` or `"label:inbox"`) follows Gmail history with `labelId: "INBOX"`, for both
+  `"oldest"` and `"newest"` orders. Other searches cannot run in history, so they read the search again on the next
+  call; a newest read resumes after the newest event it listed. Pass the cursor as usual.
 - A cursor is bound to the scope it was issued under: one from another query or order is `CURSOR_INVALID`, and the
   reader starts again without one.
