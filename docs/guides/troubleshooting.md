@@ -17,7 +17,8 @@ has the shape of every code.
 
 - **`NEEDS_SIGN_IN`**: run `/connect`, choose Google Workspace for the account and approve every scope.
 - **`SCOPE_MISSING`**: the grant does not cover the call. A read-only sign-in cannot approve a write; sign in again and
-  choose Read and write.
+  choose Read and write. When the call needs a scope neither choice asks for, such as Gmail settings or other contacts,
+  the refusal names it; add it to `accounts.<alias>.scopes` and sign in again.
 - **Google refuses the token**: the OAuth client is not marked **Use this client for an AI-powered agent**, or its
   project does not enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. See
   [Installation](../getting-started/installation.md).
