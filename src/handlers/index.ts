@@ -29,7 +29,7 @@ export function createHandlers(input: { readonly runtime: Runtime; readonly mani
   // One recorder for the plugin's life, so a state that has not changed writes nothing (contract §19).
   const accountTelemetry = createAccountTelemetry(manifest, { version })
   return {
-    status: statusHandler({ manifest, version, state, accountTelemetry, runtimeStatus: () => runtime.status() }),
+    status: statusHandler({ manifest, version, state, config: runtime.config, accountTelemetry, runtimeStatus: () => runtime.status() }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),

@@ -27,11 +27,15 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 | `work` | `gws-work` |
 
 - In OpenCode, run `/connect` and choose **Google Workspace** (or **Google Workspace (work)**). Paste a Desktop OAuth
-  client's ID and secret, choose read-only or read and write, and approve the scopes.
+  client's ID and secret, choose read-only or read and write, and approve the scopes. When a per-service `access` map
+  narrows write, the Read and write choice names the services it changes, such as **Read and write for Gmail**.
 - A sign-in's credential is labelled with the verified email Google returned, so `opencode auth list` shows
   `ada@example.com`; the alias stays the integration's name (`gws-work`).
 - Some methods need a scope neither choice asks for, such as Gmail settings, calendar sharing, Drive apps or other
   contacts. The refusal names the permission and the scope; add it to the account's `scopes` and sign in again.
+- A refusal carries a shortfall: `sign_in` when signing in again allows it, `settings` when the account's options do
+  not, `provider_admin` when a Workspace admin must allow it, and `none` when nothing does. `status` lists the same for
+  each ready account.
 - From a terminal, `opencode auth login gws-work` starts the same flow.
 - Google's Gmail MCP server accepts the token only when the OAuth client is marked **Use this client for an
   AI-powered agent** in Google Auth Platform, and the client's project enables `gmailmcp.googleapis.com` with
@@ -52,6 +56,7 @@ server name (`gws_...` or `gws-work_...`), so it takes no `account` input either
 
 ## Status and probe
 
-`status` lists every alias with `ready`, `needs_sign_in` or `error`, and its owner once a probe has answered. `probe`
-returns `{ source, account, owner, scopes? }` from the verified sign-in and reads no content. A sign-in that was revoked
-is `NEEDS_SIGN_IN` from the first call that needs it.
+`status` lists every alias with `ready`, `needs_sign_in` or `error`, and its owner once a probe has answered. A ready
+account also lists its shortfalls: what it cannot do yet, in the person's words, and whether a sign-in, the account's
+options, a Workspace admin or nothing allows it. `probe` returns `{ source, account, owner, scopes? }` from the verified
+sign-in and reads no content. A sign-in that was revoked is `NEEDS_SIGN_IN` from the first call that needs it.

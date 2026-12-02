@@ -11,10 +11,12 @@ verified gzips. The plugin sends no telemetry.
 ## Scopes
 
 Each account requests the scopes its enabled services need, at the access level chosen at sign-in: read-only, or read
-and write. The sign-in form shows the exact scope list before the browser opens. Read and write leaves out five scopes
-that belong to methods no shipped source or action calls: Gmail's settings and sharing, Calendar's ACL, Drive's apps and
-People's other contacts. A method that needs one refuses with the permission in the person's words; add the scope it
-names to `accounts.<alias>.scopes` and sign in again, and the form then asks for it. Identity scopes (`openid`, `email`,
+and write. The sign-in form shows the exact scope list before the browser opens. When a per-service `access` map
+narrows write, the Read and write choice names the services it changes, so the narrowing is visible where the person
+chooses. Read and write leaves out five scopes that belong to methods no shipped source or action calls: Gmail's
+settings and sharing, Calendar's ACL, Drive's apps and People's other contacts. A method that needs one refuses with the
+permission in the person's words; add the scope it names to `accounts.<alias>.scopes` and sign in again, and the form
+then asks for it. Identity scopes (`openid`, `email`,
 `profile`) are requested with every sign-in so a probe and status can name the owner. Domain-wide delegation is never
 requested; a service that needs it is reported, not reached. The plugin ships no OAuth client; the user's own client is
 used, marked for an AI agent, and the Gmail MCP service and API are enabled in its project, as Google's

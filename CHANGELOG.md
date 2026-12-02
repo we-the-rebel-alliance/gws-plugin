@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A scope refusal carries the contract's shortfall, with the account and what allows it; `status` lists each ready account's shortfalls, and a per-service `access` map names the services Read and write changes.
+
 ## 0.0.2 (2026-12-01)
 
 A patch release: Google sign-in's pages come from the deployment, and status records each account's sign-in.

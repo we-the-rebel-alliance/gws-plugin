@@ -176,6 +176,15 @@ describe("sign-in form", () => {
     expect(access.options[1]!.description).toBe(`Requests: ${[url("gmail.readonly"), url("drive"), url("directory.readonly"), ...IDENTITY_SCOPES].join(" ")}`)
     expect(confirm.title).toBe("I understand this grants write access to: drive")
   })
+
+  it("names the services a per-service map lets Read and write change, where the person chooses it", () => {
+    const profile = loadConfig({ accounts: { default: account({ services: ["gmail", "calendar", "drive"], access: { gmail: "write", drive: "write" } }) } }).accounts.default!
+    const access = integration(profile).method.form[2]
+    expect(access.options.map((option) => [option.value, option.label])).toEqual([
+      ["read", "Read-only"],
+      ["write", "Read and write for Gmail and Google Drive"],
+    ])
+  })
 })
 
 describe("sign-in answers", () => {
@@ -578,6 +587,30 @@ describe("scope preflight", () => {
     )
     await expect(runtime.plan(request("gmail.users.messages.send", { params: { userId: "me" }, body: { raw: "eA" } }), call)).rejects.toThrow(/^AUTH_SCOPE_MISSING:/)
     expect(invocations(runtime)).toEqual([])
+  })
+
+  it("carries the contract's shortfall on the refusal, with the account and the sign-in that would allow it", async () => {
+    const runtime = await readOnly(["calendar"])
+    const error = await runtime.plan(request("calendar.events.insert", { body: { summary: "Plan" } }), call).catch((reason: unknown) => reason)
+    expect(error).toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } },
+    })
+  })
+
+  it("says settings, and never to sign in again, when a per-service map keeps write from a service", async () => {
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["gmail", "calendar"], access: { gmail: "write" } }) } },
+      { tokenProvider: fakeTokens("ya29.gmail-write", requestedScopes(["gmail", "calendar"], { gmail: "write" })) },
+    )
+    runtimes.push(runtime)
+    await expect(runtime.plan(request("calendar.events.insert", { body: { summary: "Plan" } }), call)).rejects.toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Google Calendar: change your events", fix: "settings" },
+      message: expect.stringContaining("Ask the user to allow write for Google Calendar in accounts.personal.access, then sign in again"),
+    })
   })
 
   it("lets a read through on the same sign-in", async () => {

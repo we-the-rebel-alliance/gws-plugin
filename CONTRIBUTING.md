@@ -1,6 +1,6 @@
 # Contributing
 
-The plugin follows [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/plugin-standard.md)
+The plugin follows [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
 on [plugin-contract v0](https://github.com/we-the-rebel-alliance/plugin-contract).
 Read `AGENTS.md` first; it lists the layout, the rules and the contract wiring.
 

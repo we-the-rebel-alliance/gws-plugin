@@ -4,14 +4,16 @@ import { doctorTarget, probeArgv, probeOutcome, skipDetail, type DoctorOutcome, 
 import { signInScopes } from "./auth/form.js"
 import { integrationIdFor, integrationIds, integrationNames } from "./auth/google.js"
 import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/status.js"
+import { shortfallFor } from "./auth/shortfall.js"
 import type { Audit } from "./domain/audit.js"
 import type { AuthProblemCode, AuthState } from "./domain/auth-state.js"
-import { throwIfCancelled } from "./domain/errors.js"
+import { GwsError, throwIfCancelled } from "./domain/errors.js"
 import { adminAccountStep, authProblem, parseResult, privilegeName, type AuthRemediation, type NativeErrorMode } from "./domain/result.js"
 import { delegationRequired, restriction } from "./domain/restricted.js"
 import { acceptedScopes, grants, ON_DEMAND_SCOPES, scopeNeed, shortScope } from "./domain/scopes.js"
 import type { RuntimeStatus } from "./domain/status.js"
 import type { AccountProfile, PluginConfig, ProcessResult } from "./domain/types.js"
+import { serviceName } from "./domain/words.js"
 import { buildChildEnv } from "./process/env.js"
 import { ownedDir, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
@@ -241,23 +243,31 @@ export class Accounts {
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`)
     }
     const accepted = acceptedScopes(operation)
-    if (!grants(accepted, credential.grantedScopes)) throw new Error(this.scopeMissing(account, profile, operation, accepted))
+    if (!grants(accepted, credential.grantedScopes)) throw this.scopeMissing(account, profile, operation, accepted)
     return credential
   }
 
-  private scopeMissing(account: string, profile: AccountProfile, operation: string, accepted: readonly string[]): string {
+  private scopeMissing(account: string, profile: AccountProfile, operation: string, accepted: readonly string[]): GwsError {
+    const shortfall = shortfallFor(operation, profile, [])
     const reason = restriction(operation)
     if (reason === "app-only") {
-      return (
-        `AUTH_SCOPE_MISSING: ${operation} needs a scope Google grants only to an app's own credentials (a Chat app or a Classroom add-on), never to a person's sign-in, so '${account}' cannot run it. ` +
-        "Next step: Tell the user this method cannot run with a Google sign-in, and use another method."
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs a scope Google grants only to an app's own credentials (a Chat app or a Classroom add-on), never to a person's sign-in, so '${account}' cannot run it`,
+        { next: "Tell the user this method cannot run with a Google sign-in, and use another method.", account, keepCase: true, ...(shortfall === undefined ? {} : { shortfall }) },
       )
     }
     if (reason === "domain-wide-delegation") {
       const named = accepted.map(shortScope).join(" or ")
-      return (
-        `AUTH_SCOPE_MISSING: ${operation} needs ${named}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it. ` +
-        `Next step: Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named} to accounts.${account}.scopes and sign in again.`
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs ${named}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it`,
+        {
+          next: `Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named} to accounts.${account}.scopes and sign in again.`,
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        },
       )
     }
     const read = signInScopes(profile, "read")
@@ -266,18 +276,44 @@ export class Accounts {
     // A method no sign-in covers: name what the scope lets it do, and the one step that adds it to the next sign-in.
     if (onDemand.length > 0 && accepted.every((scope) => !read.includes(scope) && !write.includes(scope))) {
       const wanted = onDemand.slice(0, 3)
-      return (
-        `AUTH_SCOPE_MISSING: ${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for. ` +
-        `Next step: Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
+        {
+          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        },
       )
     }
-    const named = accepted.slice(0, 5).map(shortScope).join(", ")
     const connect = this.connect(account)
+    // A profile that neither choice can widen needs its options changed before any sign-in can ask for the scope.
+    if (shortfall?.fix === "settings") {
+      const service = serviceOf(operation)
+      const next = !profile.enabledServices.includes(service)
+        ? `Ask the user to add ${service} to accounts.${account}.enabledServices, then sign in again: ${connect}.`
+        : typeof profile.access === "object"
+          ? `Ask the user to allow write for ${serviceName(service)} in accounts.${account}.access, then sign in again: ${connect}.`
+          : `Ask the user to set accounts.${account}.access to write, then sign in again: ${connect}.`
+      return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+        next,
+        account,
+        keepCase: true,
+        ...(shortfall === undefined ? {} : { shortfall }),
+      })
+    }
+    const named = accepted.slice(0, 5).map(shortScope).join(", ")
     // Read and write covers every method a person's sign-in can run outside ON_DEMAND_SCOPES (test/scopes.test.ts).
     const next = accepted.some((scope) => read.includes(scope))
       ? `to sign in again, ${connect}, and approve every scope Google lists.`
       : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`
-    return `AUTH_SCOPE_MISSING: The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named}). Next step: ${capitalize(next)}`
+    return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named})`, {
+      next: capitalize(next),
+      account,
+      keepCase: true,
+      ...(shortfall === undefined ? {} : { shortfall }),
+    })
   }
 
   private integrationId(account: string): string {
