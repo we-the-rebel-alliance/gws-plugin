@@ -6,6 +6,8 @@ import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register
 import { createHandlers } from "../../src/handlers/index.js"
 import { manifest } from "../../src/manifest.js"
 import type { RuntimeStatus } from "../../src/provider/domain/status.js"
+import { requestedScopes } from "../../src/provider/domain/scopes.js"
+import { account, testConfig } from "../support/config.js"
 
 /** The plugin's data root for this file, so no test writes an event into the developer's home. */
 const dataRoot = mkdtempSync(join(tmpdir(), "gws-events-"))
@@ -57,7 +59,7 @@ const call = (overrides: Partial<MethodCall> = {}): MethodCall =>
   }) as MethodCall
 
 const handlers = (runtime: Record<string, unknown>, state = { hostVersion: "2.4.1", accountProblems: [] as string[] }) =>
-  createHandlers({ runtime: runtime as never, manifest, version: "0.0.0", state })
+  createHandlers({ runtime: { config: testConfig(), ...runtime } as never, manifest, version: "0.0.0", state })
 
 describe("handler table", () => {
   it("has exactly the manifest's register methods, and no pass-through MCP row", () => {
@@ -81,6 +83,36 @@ describe("status", () => {
     const table = handlers({ status: async () => status }, { hostVersion: "2.4.1", accountProblems: ["accounts.work: the integration could not be registered"] })
     const answer = (await table.status.run({}, call())) as Record<string, unknown>
     expect(answer).toMatchObject({ state: "error", nextStep: "accounts.work: the integration could not be registered" })
+  })
+
+  it("lists a ready account's shortfalls against the declared methods, and none for one that needs a sign-in", async () => {
+    const config = testConfig({
+      accounts: {
+        work: account({ services: ["gmail", "calendar"] }),
+        personal: account({ services: ["gmail", "calendar"], access: { gmail: "write" } }),
+      },
+    })
+    const live: RuntimeStatus = {
+      ...status,
+      accounts: [
+        { alias: "work", mode: "interactive", services: ["gmail", "calendar"], connected: true, email: "ana@example.test", grantedScopes: requestedScopes(["gmail", "calendar"], "read") },
+        {
+          alias: "personal",
+          mode: "interactive",
+          services: ["gmail", "calendar"],
+          connected: true,
+          email: "sam@example.test",
+          grantedScopes: requestedScopes(["gmail", "calendar"], { gmail: "write" }),
+        },
+      ],
+    }
+    const answer = (await handlers({ status: async () => live, config }).status.run({}, call())) as { accounts: Array<{ alias: string; shortfalls?: unknown }> }
+    expect(answer.accounts.find((entry) => entry.alias === "work")?.shortfalls).toEqual(
+      expect.arrayContaining([{ what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } }]),
+    )
+    expect(answer.accounts.find((entry) => entry.alias === "personal")?.shortfalls).toEqual(
+      expect.arrayContaining([{ what: "Google Calendar: change your events", fix: "settings" }]),
+    )
   })
 })
 

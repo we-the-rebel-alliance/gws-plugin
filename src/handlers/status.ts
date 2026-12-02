@@ -2,6 +2,8 @@ import { accountStatuses, statusAnswer, type AccountTelemetry } from "@we-the-re
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { AccountView, RuntimeStatus } from "../provider/domain/status.js"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { statusShortfalls } from "../provider/auth/shortfall.js"
+import type { PluginConfig, Shortfall } from "../provider/domain/types.js"
 import { STATUS_OUTPUT } from "./schemas.js"
 import type { StatusState } from "./state.js"
 
@@ -13,6 +15,7 @@ export function statusHandler(input: {
   readonly manifest: Manifest
   readonly version: string
   readonly state: StatusState
+  readonly config: PluginConfig
   readonly runtimeStatus: () => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
 }): MethodHandler {
@@ -23,7 +26,7 @@ export function statusHandler(input: {
     async run(_input, call) {
       const status = await input.runtimeStatus()
       const problems = [...input.state.accountProblems]
-      const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]))
+      const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account, input.manifest, input.config)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
       // Contract §19: every status list goes to the one recorder, which writes the account's change and nothing else.
@@ -40,11 +43,21 @@ export function statusHandler(input: {
   }
 }
 
-/** One provider account as the contract's account signal: ready, needs_sign_in or error. */
-function signalOf(account: AccountView): { state: "ready" | "needs_sign_in" | "error"; owner?: { id: string; label: string }; reason?: string } {
+/** One provider account as the contract's account signal: ready, needs_sign_in or error, and what it cannot do yet. */
+function signalOf(
+  account: AccountView,
+  manifest: Manifest,
+  config: PluginConfig,
+): { state: "ready" | "needs_sign_in" | "error"; owner?: { id: string; label: string }; reason?: string; shortfalls?: Shortfall[] } {
   if (account.needsAuth === true || !account.connected) {
     return { state: "needs_sign_in", ...(account.nextStep === undefined ? {} : { reason: account.nextStep }) }
   }
-  if (account.email === undefined) return { state: "ready" }
-  return { state: "ready", owner: { id: `mailto:${account.email}`, label: account.email } }
+  const owner = account.email === undefined ? undefined : { id: `mailto:${account.email}`, label: account.email }
+  const profile = config.accounts[account.alias]
+  const shortfalls = profile === undefined || account.grantedScopes === undefined ? [] : statusShortfalls(manifest, profile, account.grantedScopes)
+  return {
+    state: "ready",
+    ...(owner === undefined ? {} : { owner }),
+    ...(shortfalls.length === 0 ? {} : { shortfalls }),
+  }
 }

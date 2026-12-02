@@ -56,12 +56,22 @@ interface Refusal {
   code: string
   what: string
   next: string
+  account?: string
+  shortfall?: GwsError["shortfall"]
 }
 
 /** A thrown value's code, what happened and its next step, from its message when it is not a GwsError. */
 function refusalOf(error: unknown): Refusal | undefined {
   const known = GwsError.from(error)
-  if (known) return { code: CODES[known.code] ?? "UNAVAILABLE", what: known.detail, next: known.next }
+  if (known) {
+    return {
+      code: CODES[known.code] ?? "UNAVAILABLE",
+      what: known.detail,
+      next: known.next,
+      ...(known.account === undefined ? {} : { account: known.account }),
+      ...(known.shortfall === undefined ? {} : { shortfall: known.shortfall }),
+    }
+  }
   if (!(error instanceof Error)) return undefined
   const match = /^([A-Z][A-Z_]+): ([\s\S]*)$/.exec(error.message)
   if (!match) return undefined
@@ -79,7 +89,11 @@ export function refuse(error: unknown, action: string, next?: string): RegisterE
   const found = refusalOf(error)
   if (found === undefined) return null
   const code = found.code as Parameters<typeof refusal>[0]
-  return new RegisterError(refusal(code, `${action}: ${found.what}`, next ?? found.next ?? DEFAULT_NEXT[code] ?? DEFAULT_NEXT.UNAVAILABLE!))
+  const details = {
+    ...(found.account === undefined ? {} : { account: found.account }),
+    ...(found.shortfall === undefined ? {} : { shortfall: found.shortfall }),
+  }
+  return new RegisterError(refusal(code, `${action}: ${found.what}`, next ?? found.next ?? DEFAULT_NEXT[code] ?? DEFAULT_NEXT.UNAVAILABLE!, details))
 }
 
 /** Throw the contract refusal, or the original error so the register reports UNAVAILABLE with a redacted line. */

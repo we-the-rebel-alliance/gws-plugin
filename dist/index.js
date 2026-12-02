@@ -17344,7 +17344,7 @@ function createEventLog(options) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XQXN2DMO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-FRX5LEEA.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -17612,6 +17612,7 @@ function resolveAccount(accounts, input = {}) {
   };
 }
 var ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
+var SHORTFALL_FIXES = ["sign_in", "settings", "provider_admin", "none"];
 var IDENTITY_MAX = 320;
 var REASON_MAX = 160;
 function redactReason(reason) {
@@ -17625,6 +17626,13 @@ function redactReason(reason) {
     text8 = `${text8.slice(0, end)}\u2026`;
   }
   return text8;
+}
+function statusShortfall(shortfall) {
+  return {
+    what: redactReason(shortfall.what),
+    fix: shortfall.fix,
+    ...shortfall.signIn === void 0 ? {} : { signIn: { ...shortfall.signIn } }
+  };
 }
 function accountStatus(alias2, signal) {
   if (signal === void 0) return { alias: alias2, state: "needs_sign_in", reason: "Not signed in yet." };
@@ -17643,7 +17651,8 @@ function accountStatus(alias2, signal) {
       }))
     },
     ...signal.owner === void 0 ? {} : { owner: signal.owner },
-    ...signal.state === "ready" || signal.reason === void 0 ? {} : { reason: redactReason(signal.reason) }
+    ...signal.state === "ready" || signal.reason === void 0 ? {} : { reason: redactReason(signal.reason) },
+    ...signal.shortfalls === void 0 || signal.shortfalls.length === 0 ? {} : { shortfalls: signal.shortfalls.map(statusShortfall) }
   };
 }
 function accountStatuses(accounts, signals = {}) {
@@ -17708,7 +17717,21 @@ var STATUS_SCHEMA = {
             }
           },
           owner: { type: "object", additionalProperties: true },
-          reason: { type: "string", maxLength: REASON_MAX }
+          reason: { type: "string", maxLength: REASON_MAX },
+          shortfalls: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                what: { type: "string", minLength: 1, maxLength: REASON_MAX },
+                fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+                signIn: { type: "object", additionalProperties: true }
+              },
+              required: ["what", "fix"],
+              additionalProperties: false
+            }
+          }
         },
         required: ["alias", "state"],
         additionalProperties: false
@@ -17794,7 +17817,7 @@ function createAccountTelemetry(manifest2, wiring) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VFC5EDVC.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-Q6OCFYTE.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX2 = 160;
@@ -18485,6 +18508,18 @@ async function verifyGrant(request) {
   return { ok: true, kid, claims: verified };
 }
 
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-66CRAKPW.js
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function shortfallOf(value) {
+  if (!plain2(value)) return void 0;
+  const what = value["what"];
+  const fix = value["fix"];
+  if (typeof what !== "string" || what.trim() === "" || !SHORTFALL_FIXES.includes(fix)) return void 0;
+  const signIn = value["signIn"];
+  if (signIn !== void 0 && !plain2(signIn)) return void 0;
+  return { what: redactReason(what), fix, ...signIn === void 0 ? {} : { signIn } };
+}
+
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-FFNTFMPE.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
@@ -19067,9 +19102,9 @@ function isExtensionOutput(name) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SVXEWNLO.js
-var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
-  if (!plain2(spec)) return void 0;
+  if (!plain3(spec)) return void 0;
   if (typeof spec["required"] !== "boolean") return spec;
   const { required: _required, ...schema } = spec;
   return schema;
@@ -19128,7 +19163,7 @@ function write2(value, seen) {
 function manifestHash(value) {
   return `sha256:${createHash5("sha256").update(canonicalJson2(value)).digest("hex")}`;
 }
-var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
 var SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
@@ -19295,7 +19330,7 @@ var errorsField = record(string2(), errorItem).superRefine((codes, context2) => 
   }
 }).describe("The plugin's own error codes, beyond the contract's table (\xA712). Absent: the plugin uses only the contract's.");
 function jsonSchemaProblems(schema, what) {
-  if (!plain3(schema)) return [`${what} must be a JSON Schema object`];
+  if (!plain4(schema)) return [`${what} must be a JSON Schema object`];
   try {
     fromJSONSchema(schema);
   } catch (error3) {
@@ -19305,16 +19340,16 @@ function jsonSchemaProblems(schema, what) {
   return [];
 }
 function optionProblems(schema) {
-  if (!plain3(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
+  if (!plain4(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
   if (schema["type"] !== "object") return [{ path: ["type"], message: 'options must be a JSON Schema object, with "type": "object"' }];
   const properties = schema["properties"];
-  if (!plain3(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
+  if (!plain4(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
   const problems = [];
   if (!Object.hasOwn(properties, "access")) problems.push({ path: ["properties", "access"], message: "the options schema must include access" });
-  else if (!plain3(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
+  else if (!plain4(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
   for (const key of ["access", "accounts", "allowUntestedHost"]) {
     const property = properties[key];
-    if (property !== void 0 && !plain3(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
+    if (property !== void 0 && !plain4(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
   }
   if (problems.length > 0) return problems;
   try {
@@ -19386,9 +19421,9 @@ var top = looseObject({
   events: eventsField,
   errors: errorsField.optional()
 });
-var asObject = (value) => plain3(value) ? value : void 0;
+var asObject = (value) => plain4(value) ? value : void 0;
 var objectRecord = (value) => asObject(value) ?? {};
-var objectList = (value) => Array.isArray(value) ? value.filter(plain3) : [];
+var objectList = (value) => Array.isArray(value) ? value.filter(plain4) : [];
 function crossProblems(value, parsed) {
   const problems = [];
   const issue3 = (path, message2) => problems.push(`capabilities${pathText2(path)}: ${message2}`);
@@ -19406,7 +19441,7 @@ function crossProblems(value, parsed) {
     else if (!Object.hasOwn(properties, "accounts")) issue3(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema");
     else {
       const accountSchema = asObject(properties["accounts"]);
-      if (accountSchema === void 0 || !plain3(accountSchema["additionalProperties"])) {
+      if (accountSchema === void 0 || !plain4(accountSchema["additionalProperties"])) {
         issue3(["options", "properties", "accounts", "additionalProperties"], "must define the profile schema every alias is checked against");
       }
     }
@@ -19514,7 +19549,7 @@ function problemsOf2(error3) {
   return problems;
 }
 function checkManifest(value) {
-  if (!plain3(value)) return { ok: false, problems: ["capabilities: must be an object"] };
+  if (!plain4(value)) return { ok: false, problems: ["capabilities: must be an object"] };
   const problems = [];
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(FIELDS, key) && !EXTENSION_KEY.test(key)) {
@@ -19537,7 +19572,7 @@ function checkManifest(value) {
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UW3DX6DL.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GI42IWYJ.js
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
 var DEFAULT_ACCESS = "all";
 function accessLevel(options = {}) {
@@ -19622,10 +19657,10 @@ var rank = (effect) => effect === "allow" ? 2 : effect === "ask" ? 1 : 0;
 var concrete = (action2) => action2.replaceAll("*", "x").replaceAll("?", "x");
 function overridden(agent, rule) {
   const index2 = agent.permissions.findIndex((held) => sameRule(held, rule));
-  if (index2 === -1) return true;
   const action2 = concrete(rule.action);
   if (rank(evaluate(agent.permissions, action2, rule.resource)) > rank(rule.effect)) return true;
-  for (const later of agent.permissions.slice(index2 + 1)) {
+  const own3 = index2 === -1 ? agent.permissions : agent.permissions.slice(index2 + 1);
+  for (const later of own3) {
     if (rank(later.effect) <= rank(rule.effect)) continue;
     if (later.resource === "*") continue;
     if (matches(later.action, action2) || matches(rule.action, concrete(later.action))) return true;
@@ -19687,19 +19722,25 @@ var RegisterError = class extends Error {
     this.refusal = refusal22;
   }
 };
-function refusal(code2, what, next) {
+function carried(code2, details) {
+  if (code2 !== "SCOPE_MISSING") return {};
+  const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
+  const shortfall = shortfallOf(details.shortfall);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
+function refusal(code2, what, next, details = {}) {
   const clean2 = what.replace(/[.\s]+$/, "");
-  return { code: code2, what: clean2, next, message: `${code2}: ${clean2}. Next step: ${next}` };
+  return { code: code2, what: clean2, next, message: `${code2}: ${clean2}. Next step: ${next}`, ...carried(code2, details) };
 }
-function refuse(code2, what, next) {
-  throw new RegisterError(refusal(code2, what, next));
+function refuse(code2, what, next, details = {}) {
+  throw new RegisterError(refusal(code2, what, next, details));
 }
-var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function refusalOf(error3) {
   if (error3 instanceof RegisterError) return error3.refusal;
-  if (!plain4(error3) && !(error3 instanceof Error)) return void 0;
+  if (!plain5(error3) && !(error3 instanceof Error)) return void 0;
   const record9 = error3;
-  const data = plain4(record9["data"]) ? record9["data"] : {};
+  const data = plain5(record9["data"]) ? record9["data"] : {};
   const message2 = typeof record9["message"] === "string" ? record9["message"] : String(error3);
   const raw = [record9["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message2)?.[1]].find((code22) => typeof code22 === "string");
   if (raw === void 0) return void 0;
@@ -19710,7 +19751,9 @@ function refusalOf(error3) {
   const what = typeof record9["what"] === "string" ? record9["what"] : fromMessage?.[1] ?? message2.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
   const step2 = next ?? fromMessage?.[2];
   if (step2 === void 0 || step2.trim() === "") return void 0;
-  return refusal(code2, redactReason(what), redactReason(step2));
+  const account = typeof data["account"] === "string" ? data["account"] : typeof record9["account"] === "string" ? record9["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record9["shortfall"]);
+  return refusal(code2, redactReason(what), redactReason(step2), { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } });
 }
 function permissionRefusal(error3, what) {
   const own3 = refusalOf(error3);
@@ -20097,7 +20140,21 @@ function toolCall(context2, door) {
 }
 var FAILED = {
   type: "object",
-  properties: { code: { type: "string" }, next: { type: "string" } },
+  properties: {
+    code: { type: "string" },
+    next: { type: "string" },
+    account: { type: "string", minLength: 1 },
+    shortfall: {
+      type: "object",
+      properties: {
+        what: { type: "string", minLength: 1 },
+        fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+        signIn: { type: "object", additionalProperties: true }
+      },
+      required: ["what", "fix"],
+      additionalProperties: false
+    }
+  },
   required: ["code", "next"],
   additionalProperties: false
 };
@@ -20262,7 +20319,12 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
     const own3 = refusalOf(error3);
     const failure4 = own3 ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure4.code, durationMs: performance.now() - started });
-    return rpc.error("failed", failure4.message, { code: failure4.code, next: failure4.next });
+    return rpc.error("failed", failure4.message, {
+      code: failure4.code,
+      next: failure4.next,
+      ...failure4.account === void 0 ? {} : { account: failure4.account },
+      ...failure4.shortfall === void 0 ? {} : { shortfall: failure4.shortfall }
+    });
   }
 }
 async function installRpc(context2, environment, level, wiring, bus) {
@@ -20356,7 +20418,7 @@ async function installTools(context2, environment, bus) {
     for (const tool of tools) editor.add(tool);
   });
 }
-var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain52 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX2 = 128;
 function safeText2(value, fallback) {
   const text8 = value.trim() === "" ? fallback : value;
@@ -20366,10 +20428,10 @@ function safeText2(value, fallback) {
   return plainText.length > SAFE_TEXT_MAX2 ? plainText.slice(0, SAFE_TEXT_MAX2) : plainText;
 }
 function countOf(value) {
-  return plain5(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
+  return plain52(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
 }
 function costOf(value) {
-  if (!plain5(value) || !plain5(value["cost"])) return void 0;
+  if (!plain52(value) || !plain52(value["cost"])) return void 0;
   const usd = value["cost"]["usd"];
   return typeof usd === "number" && Number.isFinite(usd) && usd >= 0 ? usd : void 0;
 }
@@ -27296,14 +27358,20 @@ var GwsError = class _GwsError extends Error {
   enableUrl;
   /** For GWS_API_ERROR: the HTTP status Google answered with, such as 404 for a message or history id it no longer has. */
   status;
+  /** On AUTH_SCOPE_MISSING: the alias whose account lacks the scope. */
+  account;
+  /** On AUTH_SCOPE_MISSING: what the account lacks, and what allows it. */
+  shortfall;
   constructor(code2, detail2, options = {}) {
     const next = options.next ?? ErrorCode[code2].next;
-    super(`${code2}: ${sentence(detail2)} Next step: ${sentence(next)}`);
+    super(`${code2}: ${options.keepCase === true ? ended(detail2) : sentence(detail2)} Next step: ${sentence(next)}`);
     this.code = code2;
     this.detail = detail2;
     this.next = next;
     if (options.enableUrl) this.enableUrl = options.enableUrl;
     if (options.status !== void 0) this.status = options.status;
+    if (options.account !== void 0) this.account = options.account;
+    if (options.shortfall !== void 0) this.shortfall = options.shortfall;
   }
   /**
    * The GwsError form of a thrown value: itself, or an Error whose message
@@ -27318,13 +27386,35 @@ var GwsError = class _GwsError extends Error {
     if (!match || !isErrorCode(match[1])) return void 0;
     const code2 = match[1];
     const stated = /^([\s\S]*?)\sNext step: ([\s\S]+)$/.exec(match[2]);
-    return stated ? new _GwsError(code2, stated[1], { next: stated[2] }) : new _GwsError(code2, match[2]);
+    const carried2 = carriedOf(error3);
+    return stated ? new _GwsError(code2, stated[1], { next: stated[2], ...carried2 }) : new _GwsError(code2, match[2], carried2);
   }
 };
+var FIXES = ["sign_in", "settings", "provider_admin", "none"];
+function shortfallOf2(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+  const record9 = value;
+  const what = record9["what"];
+  const fix = record9["fix"];
+  const signIn = record9["signIn"];
+  if (typeof what !== "string" || !FIXES.includes(fix)) return void 0;
+  if (signIn !== void 0 && (typeof signIn !== "object" || signIn === null || Array.isArray(signIn))) return void 0;
+  return { what, fix, ...signIn === void 0 ? {} : { signIn } };
+}
+function carriedOf(error3) {
+  const record9 = error3;
+  const data = typeof record9["data"] === "object" && record9["data"] !== null ? record9["data"] : {};
+  const account = typeof record9["account"] === "string" ? record9["account"] : typeof data["account"] === "string" ? data["account"] : void 0;
+  const shortfall = shortfallOf2(record9["shortfall"]) ?? shortfallOf2(data["shortfall"]);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
 function sentence(text8) {
   const trimmed = text8.trim();
-  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+  return ended(trimmed.charAt(0).toUpperCase() + trimmed.slice(1));
+}
+function ended(text8) {
+  const trimmed = text8.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 function cancelledError() {
   return new GwsError("CANCELLED", "the call was cancelled; the gws process was stopped");
@@ -28833,6 +28923,53 @@ function signInClient(metadata) {
   return { client: { clientId, clientSecret, ...clientRedirectUris ? { redirectUris: clientRedirectUris } : {} }, source: metadata.clientSource };
 }
 
+// src/provider/domain/words.ts
+var SERVICES = {
+  "admin-reports": { name: "Google Workspace", noun: "admin reports" },
+  calendar: { name: "Google Calendar", noun: "events" },
+  chat: { name: "Google Chat", noun: "messages" },
+  classroom: { name: "Google Classroom", noun: "classes" },
+  docs: { name: "Google Docs", noun: "documents" },
+  drive: { name: "Google Drive", noun: "files" },
+  events: { name: "Google Workspace", noun: "events" },
+  forms: { name: "Google Forms", noun: "forms" },
+  gmail: { name: "Gmail", noun: "mail" },
+  keep: { name: "Google Keep", noun: "notes" },
+  meet: { name: "Google Meet", noun: "meetings" },
+  modelarmor: { name: "Model Armor", noun: "content" },
+  people: { name: "Google Contacts", noun: "contacts" },
+  script: { name: "Google Apps Script", noun: "scripts" },
+  sheets: { name: "Google Sheets", noun: "spreadsheets" },
+  slides: { name: "Google Slides", noun: "presentations" },
+  tasks: { name: "Google Tasks", noun: "tasks" },
+  workflow: { name: "Google Workspace", noun: "workflows" }
+};
+function serviceName(service2) {
+  return SERVICES[service2]?.name ?? service2;
+}
+var VERBS = {
+  read: "read",
+  write: "change",
+  send: "send",
+  share: "share",
+  delete: "delete",
+  export: "export",
+  admin: "administer",
+  deploy: "use",
+  watch: "use",
+  deny: "use"
+};
+function operationWords(operation) {
+  const found = commandIndex().methods.get(operation) ?? commandIndex().helpers.get(operation);
+  if (found === void 0) return `Google Workspace: use ${operation}`;
+  const words2 = SERVICES[found.service];
+  return `${serviceName(found.service)}: ${VERBS[found.category]} your ${words2?.noun ?? "data"}`;
+}
+function listWords(values) {
+  if (values.length <= 1) return values[0] ?? "";
+  return `${values.slice(0, -1).join(", ")} and ${values.at(-1)}`;
+}
+
 // src/provider/auth/form.ts
 function chosenAccess(profile, choice) {
   if (choice === "read") return "read";
@@ -28854,10 +28991,18 @@ function offersWrite(profile) {
   if (access === "write") return true;
   return Object.values(access).includes("write");
 }
+function writeServices(profile) {
+  if (typeof profile.access !== "object") return [];
+  return profile.enabledServices.filter((service2) => accessFor(profile.access, service2) === "write");
+}
+function writeLabel(profile) {
+  const services = writeServices(profile);
+  return services.length === 0 ? "Read and write" : `Read and write for ${listWords(services.map(serviceName))}`;
+}
 function accessOptions(profile) {
   const read = { value: "read", label: "Read-only", description: `Requests: ${signInScopes(profile, "read").join(" ")}` };
   if (!offersWrite(profile)) return [read];
-  return [read, { value: "write", label: "Read and write", description: `Requests: ${signInScopes(profile, "write").join(" ")}` }];
+  return [read, { value: "write", label: writeLabel(profile), description: `Requests: ${signInScopes(profile, "write").join(" ")}` }];
 }
 function delegationNote(alias2, profile) {
   const services = delegationRequired(profile.enabledServices, profile.scopes);
@@ -30117,7 +30262,15 @@ var DEFAULT_NEXT = {
 };
 function refusalOf2(error3) {
   const known = GwsError.from(error3);
-  if (known) return { code: CODES[known.code] ?? "UNAVAILABLE", what: known.detail, next: known.next };
+  if (known) {
+    return {
+      code: CODES[known.code] ?? "UNAVAILABLE",
+      what: known.detail,
+      next: known.next,
+      ...known.account === void 0 ? {} : { account: known.account },
+      ...known.shortfall === void 0 ? {} : { shortfall: known.shortfall }
+    };
+  }
   if (!(error3 instanceof Error)) return void 0;
   const match = /^([A-Z][A-Z_]+): ([\s\S]*)$/.exec(error3.message);
   if (!match) return void 0;
@@ -30133,7 +30286,11 @@ function refuse2(error3, action2, next) {
   const found = refusalOf2(error3);
   if (found === void 0) return null;
   const code2 = found.code;
-  return new RegisterError(refusal(code2, `${action2}: ${found.what}`, next ?? found.next ?? DEFAULT_NEXT[code2] ?? DEFAULT_NEXT.UNAVAILABLE));
+  const details = {
+    ...found.account === void 0 ? {} : { account: found.account },
+    ...found.shortfall === void 0 ? {} : { shortfall: found.shortfall }
+  };
+  return new RegisterError(refusal(code2, `${action2}: ${found.what}`, next ?? found.next ?? DEFAULT_NEXT[code2] ?? DEFAULT_NEXT.UNAVAILABLE, details));
 }
 function throwRefusal(error3, action2, next) {
   const mapped = refuse2(error3, action2, next);
@@ -31383,7 +31540,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   let pages = 0;
   let complete = false;
   let first = true;
-  const carried = () => steps.filter((step2) => step2.event !== void 0 && step2.refused === void 0).length;
+  const carried2 = () => steps.filter((step2) => step2.event !== void 0 && step2.refused === void 0).length;
   const keep = (value) => {
     const digest3 = digestOf(value, HISTORY_HEX);
     if (history.includes(digest3)) {
@@ -31435,7 +31592,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     reuse = false;
   }
   const outcomeHash = (entry) => createHash8("sha256").update(JSON.stringify([entry.key, entry.event ?? null, entry.refused ?? null, entry.removal ?? null])).digest("hex");
-  while (carried() < request.limit && pages < PAGES) {
+  while (carried2() < request.limit && pages < PAGES) {
     const token = forward;
     const reread = reuse;
     if (!reread && pagesRead >= MAX_WINDOW_PAGES) {
@@ -31813,11 +31970,11 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     request.limit,
     PAGE_MAX_BYTES
   );
-  const carried = newest === void 0 ? delivered.slice(0, kept) : delivered.slice(delivered.length - kept);
+  const carried2 = newest === void 0 ? delivered.slice(0, kept) : delivered.slice(delivered.length - kept);
   if (newest !== void 0) {
     if ((omitted || kept < delivered.length) && request.since !== void 0) gap = { reason: "window-truncated", since: new Date(newest.t).toISOString() };
     const selected = candidates.at(-1)?.id;
-    const last = carried.at(-1);
+    const last = carried2.at(-1);
     state = scope2.query === void 0 ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t } : {
       p: "s",
       h0: newest.h,
@@ -31828,7 +31985,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     more = true;
     state = delivered[kept - 1].after;
   }
-  const events2 = carried.map((item2) => item2.event);
+  const events2 = carried2.map((item2) => item2.event);
   const lastKept = kept < delivered.length ? listed.indexOf(delivered[kept - 1]) : listed.length - 1;
   const refused2 = newest === void 0 ? screened.refused.filter((entry) => listed.findIndex((item2) => item2.event.external_id === entry.external_id) <= lastKept) : screened.refused;
   if (state.p === "h") {
@@ -32678,6 +32835,56 @@ function schemaHandler(runtime) {
   };
 }
 
+// src/provider/auth/shortfall.ts
+function shortfallFor(operation, profile, grantedScopes2) {
+  const accepted = acceptedScopes(operation);
+  if (grants(accepted, grantedScopes2)) return void 0;
+  const what = operationWords(operation);
+  const reason = restriction(operation);
+  if (reason === "app-only") return { what, fix: "none" };
+  if (reason === "domain-wide-delegation") return { what, fix: "provider_admin" };
+  const read = signInScopes(profile, "read");
+  const write3 = signInScopes(profile, "write");
+  const canRead = accepted.some((scope2) => read.includes(scope2));
+  const canWrite = accepted.some((scope2) => write3.includes(scope2));
+  if (!canRead && !canWrite) return { what, fix: "settings" };
+  if (canRead) return { what, fix: "sign_in", signIn: { access: "read" } };
+  if (!offersWrite(profile)) return { what, fix: "settings" };
+  return { what, fix: "sign_in", signIn: { access: "write" } };
+}
+function declaredOperations(manifest2) {
+  const operations = /* @__PURE__ */ new Set();
+  for (const method of Object.values(manifest2.methods)) {
+    for (const operation of method.operations ?? []) operations.add(operation);
+  }
+  for (const action2 of manifest2.actions) {
+    for (const name of [action2.preview, action2.commit]) {
+      for (const operation of manifest2.methods[name]?.operations ?? []) operations.add(operation);
+    }
+  }
+  for (const source2 of manifest2.sources) {
+    for (const operation of source2.operations ?? []) operations.add(operation);
+  }
+  return [...operations];
+}
+function statusShortfalls(manifest2, profile, grantedScopes2) {
+  const found = /* @__PURE__ */ new Map();
+  for (const operation of declaredOperations(manifest2)) {
+    const shortfall = shortfallFor(operation, profile, grantedScopes2);
+    if (shortfall === void 0) continue;
+    const held = found.get(shortfall.what);
+    found.set(shortfall.what, held === void 0 ? shortfall : wider(held, shortfall));
+  }
+  return [...found.values()];
+}
+var FIX_ORDER = { sign_in: 0, settings: 1, provider_admin: 2, none: 3 };
+function wider(left, right) {
+  if (FIX_ORDER[right.fix] < FIX_ORDER[left.fix]) return right;
+  if (right.fix !== left.fix) return left;
+  if (left.fix !== "sign_in") return left;
+  return left.signIn?.["access"] === "write" ? left : right;
+}
+
 // src/handlers/status.ts
 function statusHandler(input) {
   return {
@@ -32687,7 +32894,7 @@ function statusHandler(input) {
     async run(_input, call) {
       const status = await input.runtimeStatus();
       const problems = [...input.state.accountProblems];
-      const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]));
+      const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account, input.manifest, input.config)]));
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
       input.accountTelemetry.record(accounts);
@@ -32702,12 +32909,18 @@ function statusHandler(input) {
     }
   };
 }
-function signalOf(account) {
+function signalOf(account, manifest2, config3) {
   if (account.needsAuth === true || !account.connected) {
     return { state: "needs_sign_in", ...account.nextStep === void 0 ? {} : { reason: account.nextStep } };
   }
-  if (account.email === void 0) return { state: "ready" };
-  return { state: "ready", owner: { id: `mailto:${account.email}`, label: account.email } };
+  const owner = account.email === void 0 ? void 0 : { id: `mailto:${account.email}`, label: account.email };
+  const profile = config3.accounts[account.alias];
+  const shortfalls = profile === void 0 || account.grantedScopes === void 0 ? [] : statusShortfalls(manifest2, profile, account.grantedScopes);
+  return {
+    state: "ready",
+    ...owner === void 0 ? {} : { owner },
+    ...shortfalls.length === 0 ? {} : { shortfalls }
+  };
 }
 
 // src/handlers/index.ts
@@ -32716,7 +32929,7 @@ function createHandlers(input) {
   const { runtime, manifest: manifest2, version: version3, state } = input;
   const accountTelemetry = createAccountTelemetry(manifest2, { version: version3 });
   return {
-    status: statusHandler({ manifest: manifest2, version: version3, state, accountTelemetry, runtimeStatus: () => runtime.status() }),
+    status: statusHandler({ manifest: manifest2, version: version3, state, config: runtime.config, accountTelemetry, runtimeStatus: () => runtime.status() }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
@@ -33851,29 +34064,67 @@ var Accounts = class {
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`);
     }
     const accepted = acceptedScopes(operation);
-    if (!grants(accepted, credential.grantedScopes)) throw new Error(this.scopeMissing(account, profile, operation, accepted));
+    if (!grants(accepted, credential.grantedScopes)) throw this.scopeMissing(account, profile, operation, accepted);
     return credential;
   }
   scopeMissing(account, profile, operation, accepted) {
+    const shortfall = shortfallFor(operation, profile, []);
     const reason = restriction(operation);
     if (reason === "app-only") {
-      return `AUTH_SCOPE_MISSING: ${operation} needs a scope Google grants only to an app's own credentials (a Chat app or a Classroom add-on), never to a person's sign-in, so '${account}' cannot run it. Next step: Tell the user this method cannot run with a Google sign-in, and use another method.`;
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs a scope Google grants only to an app's own credentials (a Chat app or a Classroom add-on), never to a person's sign-in, so '${account}' cannot run it`,
+        { next: "Tell the user this method cannot run with a Google sign-in, and use another method.", account, keepCase: true, ...shortfall === void 0 ? {} : { shortfall } }
+      );
     }
     if (reason === "domain-wide-delegation") {
       const named2 = accepted.map(shortScope).join(" or ");
-      return `AUTH_SCOPE_MISSING: ${operation} needs ${named2}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it. Next step: Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named2} to accounts.${account}.scopes and sign in again.`;
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs ${named2}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it`,
+        {
+          next: `Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named2} to accounts.${account}.scopes and sign in again.`,
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        }
+      );
     }
     const read = signInScopes(profile, "read");
     const write3 = signInScopes(profile, "write");
     const onDemand = accepted.filter((scope2) => ON_DEMAND_SCOPES[scope2] !== void 0);
     if (onDemand.length > 0 && accepted.every((scope2) => !read.includes(scope2) && !write3.includes(scope2))) {
       const wanted = onDemand.slice(0, 3);
-      return `AUTH_SCOPE_MISSING: ${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for. Next step: Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`;
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
+        {
+          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        }
+      );
+    }
+    const connect = this.connect(account);
+    if (shortfall?.fix === "settings") {
+      const service2 = serviceOf(operation);
+      const next2 = !profile.enabledServices.includes(service2) ? `Ask the user to add ${service2} to accounts.${account}.enabledServices, then sign in again: ${connect}.` : typeof profile.access === "object" ? `Ask the user to allow write for ${serviceName(service2)} in accounts.${account}.access, then sign in again: ${connect}.` : `Ask the user to set accounts.${account}.access to write, then sign in again: ${connect}.`;
+      return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+        next: next2,
+        account,
+        keepCase: true,
+        ...shortfall === void 0 ? {} : { shortfall }
+      });
     }
     const named = accepted.slice(0, 5).map(shortScope).join(", ");
-    const connect = this.connect(account);
     const next = accepted.some((scope2) => read.includes(scope2)) ? `to sign in again, ${connect}, and approve every scope Google lists.` : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`;
-    return `AUTH_SCOPE_MISSING: The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named}). Next step: ${capitalize(next)}`;
+    return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named})`, {
+      next: capitalize(next),
+      account,
+      keepCase: true,
+      ...shortfall === void 0 ? {} : { shortfall }
+    });
   }
   integrationId(account) {
     return this.integrations.get(account) ?? integrationIdFor(account);
@@ -34692,7 +34943,7 @@ var Operations = class {
         requestedInlineBytes: helper ? void 0 : request.response?.maxInlineBytes
       });
       const failed = helper ? result.exitCode !== 0 || isApiError(parsed.data) : !parsed.ok;
-      if (failed) throw processError(result, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service), nativeErrors);
+      if (failed) throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes, nativeErrors);
       const pages = paged ? capPageItems(parsed.data, itemCap(request, limits)) : void 0;
       const cap = inlineCap(this.runtime.config.execution.maxInlineBytes, request.response?.mode, request.response?.maxInlineBytes);
       const truncated = pages ? Buffer.byteLength(JSON.stringify(pages.data)) > cap : parsed.truncated;
@@ -34740,7 +34991,7 @@ var Operations = class {
       this.runtime.assertActive(ctx.signal);
       if (result.exitCode !== 0) {
         const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes });
-        throw processError(result, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service));
+        throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes);
       }
       const bytes2 = await stage.readCapped(IMAGE_OUTPUT2, maxBytes);
       this.runtime.audit.emit({ event: "operation.read", outcome: "success", account: request.account, category: "read", operation: entry.id, durationMs: Date.now() - started, caller: ctx.caller });
@@ -34827,7 +35078,7 @@ var Operations = class {
       const dry = await this.accounts.run(dryRunArgv, request.account, entry.id, ctx, { scopes: entry.scopes, dryRun: true, cwd: stage?.dir });
       report(ctx, { status: "parsing", operation: entry.id });
       parsed = parseResult(dry, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes });
-      if (dry.exitCode !== 0 || !parsed.ok) throw processError(dry, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service));
+      if (dry.exitCode !== 0 || !parsed.ok) throw this.failure(dry, parsed, request.account, entry.id, entry.service, entry.scopes);
     } finally {
       await stage?.dispose();
     }
@@ -34875,7 +35126,7 @@ var Operations = class {
       const result = await this.accounts.run(plan2.argv, plan2.account, plan2.operation, ctx, { scopes, cwd: stage?.dir });
       report(ctx, { status: "parsing", operation: plan2.operation });
       const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes });
-      if (!parsed.ok) throw processError(result, parsed, plan2.service, this.accounts.remediation(plan2.account, scopes, plan2.service));
+      if (!parsed.ok) throw this.failure(result, parsed, plan2.account, plan2.operation, plan2.service, scopes);
       const attachment = plan2.files?.output ? gmailAttachment(plan2.operation, parsed.data) : void 0;
       if (stage && plan2.files?.output && attachment) await stage.writeOutput(plan2.files.output, attachment.bytes);
       const delivered = stage && plan2.files?.output ? await stage.deliver(plan2.files.output, plan2.files.limits, () => noOutputFileError(result, parsed)) : void 0;
@@ -34986,6 +35237,18 @@ var Operations = class {
     }
     return void 0;
   }
+  /**
+   * A failed gws process, with the account and shortfall when Google says
+   * the grant lacks a scope. The preflight catches most of these; a
+   * provider-side refusal still names what allows it.
+   */
+  failure(result, parsed, account, operation, service2, scopes, mode) {
+    const error3 = processError(result, parsed, service2, this.accounts.remediation(account, scopes, service2), mode);
+    if (error3.code !== "AUTH_SCOPE_MISSING") return error3;
+    const profile = this.runtime.config.accounts[account];
+    const shortfall = profile === void 0 ? void 0 : shortfallFor(operation, profile, []);
+    return shortfall === void 0 ? error3 : new GwsError(error3.code, error3.detail, { next: error3.next, account, shortfall });
+  }
   /** A field-masked read the plugin makes for itself, under the read policy; its parsed JSON. */
   async readJson(operation, params, account, ctx) {
     const entry = commandIndex().methods.get(operation);
@@ -34997,7 +35260,7 @@ var Operations = class {
     const result = await this.accounts.run(argv, account, operation, ctx, { scopes: entry.scopes });
     this.runtime.assertActive(ctx.signal);
     const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes });
-    if (!parsed.ok) throw processError(result, parsed, entry.service, this.accounts.remediation(account, entry.scopes, entry.service));
+    if (!parsed.ok) throw this.failure(result, parsed, account, operation, entry.service, entry.scopes);
     return parsed.data;
   }
 };

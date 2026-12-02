@@ -16,9 +16,13 @@ has the shape of every code.
 ## Sign-in
 
 - **`NEEDS_SIGN_IN`**: run `/connect`, choose Google Workspace for the account and approve every scope.
-- **`SCOPE_MISSING`**: the grant does not cover the call. A read-only sign-in cannot approve a write; sign in again and
-  choose Read and write. When the call needs a scope neither choice asks for, such as Gmail settings or other contacts,
-  the refusal names it; add it to `accounts.<alias>.scopes` and sign in again.
+- **`SCOPE_MISSING`**: the grant does not cover the call. The refusal carries the account and a shortfall, with one
+  `fix`: `sign_in` when signing in again with the named access allows it, `settings` when the account's own options keep
+  the sign-in from asking, `provider_admin` when a Workspace admin must allow it, and `none` when nothing allows it.
+  For a per-service `access` map, the Read and write choice names the services it changes. `status` lists the same
+  shortfalls for each ready account.
+- **A scope neither choice asks for**: the call needs a scope such as Gmail settings or other contacts. The refusal
+  names it; add it to `accounts.<alias>.scopes` and sign in again.
 - **Google refuses the token**: the OAuth client is not marked **Use this client for an AI-powered agent**, or its
   project does not enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. See
   [Installation](../getting-started/installation.md).

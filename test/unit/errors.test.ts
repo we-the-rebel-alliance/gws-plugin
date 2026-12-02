@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { ErrorCode, GwsError, cancelledError, isErrorCode } from "../../src/provider/domain/errors.js"
+import { refuse } from "../../src/handlers/errors.js"
 
 describe("error code table", () => {
   it("gives every code a meaning and a next step written as sentences", () => {
@@ -48,5 +49,28 @@ describe("GwsError", () => {
   it("makes a cancellation with its own next step", () => {
     expect(cancelledError()).toMatchObject({ code: "CANCELLED" })
     expect(cancelledError().message).toMatch(/^CANCELLED: .*Next step: /)
+  })
+
+  it("carries a scope shortfall through the contract's refusal", () => {
+    const error = new GwsError("AUTH_SCOPE_MISSING", "The sign-in for 'work' has not granted a scope calendar.events.insert needs", {
+      account: "work",
+      shortfall: { what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } },
+    })
+    expect(refuse(error, "plan_write")?.refusal).toMatchObject({
+      code: "SCOPE_MISSING",
+      account: "work",
+      shortfall: { what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } },
+    })
+  })
+
+  it("reads a scope shortfall from an error's data when it is not a GwsError", () => {
+    const error = Object.assign(new Error("AUTH_SCOPE_MISSING: The sign-in lacks a scope. Next step: Sign in again."), {
+      data: { account: "work", shortfall: { what: "Google Calendar: change your events", fix: "settings" } },
+    })
+    expect(GwsError.from(error)).toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "work",
+      shortfall: { what: "Google Calendar: change your events", fix: "settings" },
+    })
   })
 })
