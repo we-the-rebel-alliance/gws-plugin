@@ -81,7 +81,7 @@ Every error reads `CODE: What happened. Next step: What to do.` Do the next step
 | `PLAN_USED` | That plan was already committed. Check with `read` before planning again. |
 | `PERMISSION_DENIED` | The policy, the admin gate or the session's rules refused it. It's final: tell the user; don't rephrase the call to get around it. |
 | `NEEDS_SIGN_IN` | Nothing ran. Pass on the next step: sign in again, approve every scope, and choose Read and write when it says so. |
-| `SCOPE_MISSING` | The sign-in lacks a scope the operation needs. Sign in again as the next step says, or use another method. |
+| `SCOPE_MISSING` | The sign-in lacks a scope the operation needs. If the next step names a scope to add to `accounts.<alias>.scopes`, say which permission it grants and that the account's sign-in must ask for it; otherwise sign in again as the next step says. Never send the person round the same choice. |
 | `UNAVAILABLE` | The provider or gws failed, or a guard stopped it. Retry once; if it keeps failing, read status. |
 
 If `status` lists any `unguardedAgents`, tell the user once: those agents lack the generated rules, so a commit there can run without asking.

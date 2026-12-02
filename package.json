@@ -177,7 +177,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "Extra Google scope URLs every sign-in for this account requests."
+                "description": "Extra Google scope URLs every sign-in for this account requests. A refusal names one when a method needs a scope the Read-only and Read and write choices do not ask for, such as Gmail settings or calendar sharing."
               },
               "oauthClient": {
                 "oneOf": [

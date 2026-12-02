@@ -6,23 +6,42 @@ import type { AccessLevel } from "./types.js"
  * service, and the form lists these exact scopes before consent.
  *
  * Read-only requests only scopes that cannot change, send, share, or
- * delete, and every read with a read-only scope runs on it. Read and write requests everything the service's methods can use
- * with a user's sign-in, mail settings, permanent delete and Classroom
- * rosters included, so a granted write sign-in never blocks a method on a
- * scope. Safety rests on plan, ask, and commit, not on the grant.
+ * delete, and every read the read set covers runs on it. Read and write
+ * requests what the shipped methods need with a user's sign-in, permanent
+ * delete included, so a granted write sign-in never blocks a method on a
+ * scope in its set. Mail settings and sharing, calendar sharing, Drive apps
+ * and other contacts are not in either set: they are ON_DEMAND_SCOPES, and
+ * an account adds one to `scopes` only when a method needs it. Safety rests
+ * on plan, ask, and commit, not on the grant.
  *
  * `test/scopes.test.ts` checks the table against the manifest: every read
  * method is covered by its service's read set (except WRITE_ACCESS_READS)
  * and every method that can run by its write set, except the methods an
- * ordinary sign-in cannot run (restricted.ts): app-only methods and those
- * that need domain-wide delegation. No set holds an app-only or a
- * delegation scope.
+ * ordinary sign-in cannot run (restricted.ts) and those whose every scope
+ * is on demand. No set holds an app-only, delegation or on-demand scope.
  */
 
 export const SCOPE_PREFIX = "https://www.googleapis.com/auth/"
 
 /** Requested by every sign-in, so the signed-in identity is known. */
 export const IDENTITY_SCOPES: readonly string[] = ["openid", `${SCOPE_PREFIX}userinfo.email`, `${SCOPE_PREFIX}userinfo.profile`]
+
+/**
+ * Scopes no sign-in asks for, with what each lets a method do in a person's
+ * words. A method that needs one refuses with its sentence, and the account
+ * adds the scope to `accounts.<alias>.scopes` and signs in again. They are
+ * the Gmail settings and sharing scopes, Calendar's ACL scope, Drive's apps
+ * scope and People's other-contacts scope: no source or action the plugin
+ * ships calls their methods, so a sign-in for those features never asks for
+ * them.
+ */
+export const ON_DEMAND_SCOPES: Readonly<Record<string, string>> = {
+  [`${SCOPE_PREFIX}gmail.settings.basic`]: "Gmail settings, such as filters and vacation replies",
+  [`${SCOPE_PREFIX}gmail.settings.sharing`]: "Gmail sharing, such as delegates and forwarding",
+  [`${SCOPE_PREFIX}calendar.acls.readonly`]: "calendar sharing, so a method can see who a calendar is shared with",
+  [`${SCOPE_PREFIX}drive.apps.readonly`]: "Drive apps, so a method can list the apps connected to the account",
+  [`${SCOPE_PREFIX}contacts.other.readonly`]: "other contacts, so a method can read the contacts Google collected",
+}
 
 interface ServiceScopes {
   /** Read-only access: no scope here can change, send, share, or delete. */
@@ -32,16 +51,18 @@ interface ServiceScopes {
 }
 
 const DIRECT: Readonly<Record<string, { read: string[]; write: string[] }>> = {
-  // Write adds mail settings, forwarding and delegation, and permanent delete (only the full-mailbox scope allows it).
-  gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "gmail.settings.basic", "gmail.settings.sharing", "https://mail.google.com/"] },
-  drive: { read: ["drive.readonly", "drive.apps.readonly"], write: ["drive", "drive.apps.readonly"] },
-  calendar: { read: ["calendar.readonly", "calendar.acls.readonly"], write: ["calendar"] },
+  // Write adds permanent delete (only the full-mailbox scope allows it). Settings and sharing are on demand.
+  gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
+  // Apps are on demand; every other Drive method runs on one of these two.
+  drive: { read: ["drive.readonly"], write: ["drive"] },
+  // The ACL scope is on demand; calendar covers the ACL methods at write.
+  calendar: { read: ["calendar.readonly"], write: ["calendar"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },
   slides: { read: ["presentations.readonly"], write: ["presentations"] },
   tasks: { read: ["tasks.readonly"], write: ["tasks"] },
-  // Other contacts and the organisation directory are read-only scopes, so read and write both request them.
-  people: { read: ["contacts.readonly", "contacts.other.readonly", "directory.readonly"], write: ["contacts", "contacts.other.readonly", "directory.readonly"] },
+  // The organisation directory is a read-only scope, so both levels request it. Other contacts are on demand.
+  people: { read: ["contacts.readonly", "directory.readonly"], write: ["contacts", "directory.readonly"] },
   chat: {
     read: [
       "chat.spaces.readonly",
@@ -127,8 +148,9 @@ export const ACCESS_SCOPES: Readonly<Record<string, ServiceScopes>> = Object.fro
   ] as const),
 ])
 
-/** Read methods only the write level covers, because no read-only scope can run them: they need a Read and write sign-in. */
+/** Read methods the read set does not cover: they need a Read and write sign-in, or a scope the account adds. */
 export const WRITE_ACCESS_READS: ReadonlySet<string> = new Set([
+  "calendar.acl.list",
   "chat.users.spaces.spaceNotificationSetting.get",
   "drive.files.generateIds",
   "sheets.spreadsheets.developerMetadata.get",
@@ -153,6 +175,12 @@ export function scopeUrl(value: string): string {
 /** Scope URLs without the common prefix, for display: `gmail.readonly`. */
 export function shortScope(scope: string): string {
   return scope.startsWith(SCOPE_PREFIX) ? scope.slice(SCOPE_PREFIX.length) : scope
+}
+
+/** A scope in the person's words, with its short name: `Gmail settings, such as filters and vacation replies (gmail.settings.basic)`. */
+export function scopeNeed(scope: string): string {
+  const what = ON_DEMAND_SCOPES[scope]
+  return what ? `${what} (${shortScope(scope)})` : shortScope(scope)
 }
 
 /** One service's access under an account's `access` setting; services a map omits are read. */

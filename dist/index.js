@@ -28419,17 +28419,26 @@ function checkClientRedirect(client, uri) {
 // src/provider/domain/scopes.ts
 var SCOPE_PREFIX = "https://www.googleapis.com/auth/";
 var IDENTITY_SCOPES = ["openid", `${SCOPE_PREFIX}userinfo.email`, `${SCOPE_PREFIX}userinfo.profile`];
+var ON_DEMAND_SCOPES = {
+  [`${SCOPE_PREFIX}gmail.settings.basic`]: "Gmail settings, such as filters and vacation replies",
+  [`${SCOPE_PREFIX}gmail.settings.sharing`]: "Gmail sharing, such as delegates and forwarding",
+  [`${SCOPE_PREFIX}calendar.acls.readonly`]: "calendar sharing, so a method can see who a calendar is shared with",
+  [`${SCOPE_PREFIX}drive.apps.readonly`]: "Drive apps, so a method can list the apps connected to the account",
+  [`${SCOPE_PREFIX}contacts.other.readonly`]: "other contacts, so a method can read the contacts Google collected"
+};
 var DIRECT = {
-  // Write adds mail settings, forwarding and delegation, and permanent delete (only the full-mailbox scope allows it).
-  gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "gmail.settings.basic", "gmail.settings.sharing", "https://mail.google.com/"] },
-  drive: { read: ["drive.readonly", "drive.apps.readonly"], write: ["drive", "drive.apps.readonly"] },
-  calendar: { read: ["calendar.readonly", "calendar.acls.readonly"], write: ["calendar"] },
+  // Write adds permanent delete (only the full-mailbox scope allows it). Settings and sharing are on demand.
+  gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
+  // Apps are on demand; every other Drive method runs on one of these two.
+  drive: { read: ["drive.readonly"], write: ["drive"] },
+  // The ACL scope is on demand; calendar covers the ACL methods at write.
+  calendar: { read: ["calendar.readonly"], write: ["calendar"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },
   slides: { read: ["presentations.readonly"], write: ["presentations"] },
   tasks: { read: ["tasks.readonly"], write: ["tasks"] },
-  // Other contacts and the organisation directory are read-only scopes, so read and write both request them.
-  people: { read: ["contacts.readonly", "contacts.other.readonly", "directory.readonly"], write: ["contacts", "contacts.other.readonly", "directory.readonly"] },
+  // The organisation directory is a read-only scope, so both levels request it. Other contacts are on demand.
+  people: { read: ["contacts.readonly", "directory.readonly"], write: ["contacts", "directory.readonly"] },
   chat: {
     read: [
       "chat.spaces.readonly",
@@ -28520,6 +28529,10 @@ function scopeUrl(value) {
 }
 function shortScope(scope2) {
   return scope2.startsWith(SCOPE_PREFIX) ? scope2.slice(SCOPE_PREFIX.length) : scope2;
+}
+function scopeNeed(scope2) {
+  const what = ON_DEMAND_SCOPES[scope2];
+  return what ? `${what} (${shortScope(scope2)})` : shortScope(scope2);
 }
 function accessFor(access, service2) {
   return typeof access === "string" ? access : access[service2] ?? "read";
@@ -33851,6 +33864,12 @@ var Accounts = class {
       return `AUTH_SCOPE_MISSING: ${operation} needs ${named2}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it. Next step: Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named2} to accounts.${account}.scopes and sign in again.`;
     }
     const read = signInScopes(profile, "read");
+    const write3 = signInScopes(profile, "write");
+    const onDemand = accepted.filter((scope2) => ON_DEMAND_SCOPES[scope2] !== void 0);
+    if (onDemand.length > 0 && accepted.every((scope2) => !read.includes(scope2) && !write3.includes(scope2))) {
+      const wanted = onDemand.slice(0, 3);
+      return `AUTH_SCOPE_MISSING: ${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for. Next step: Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`;
+    }
     const named = accepted.slice(0, 5).map(shortScope).join(", ");
     const connect = this.connect(account);
     const next = accepted.some((scope2) => read.includes(scope2)) ? `to sign in again, ${connect}, and approve every scope Google lists.` : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`;

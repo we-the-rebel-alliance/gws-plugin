@@ -9,7 +9,7 @@ import type { AuthProblemCode, AuthState } from "./domain/auth-state.js"
 import { throwIfCancelled } from "./domain/errors.js"
 import { adminAccountStep, authProblem, parseResult, privilegeName, type AuthRemediation, type NativeErrorMode } from "./domain/result.js"
 import { delegationRequired, restriction } from "./domain/restricted.js"
-import { acceptedScopes, grants, shortScope } from "./domain/scopes.js"
+import { acceptedScopes, grants, ON_DEMAND_SCOPES, scopeNeed, shortScope } from "./domain/scopes.js"
 import type { RuntimeStatus } from "./domain/status.js"
 import type { AccountProfile, PluginConfig, ProcessResult } from "./domain/types.js"
 import { buildChildEnv } from "./process/env.js"
@@ -261,9 +261,19 @@ export class Accounts {
       )
     }
     const read = signInScopes(profile, "read")
+    const write = signInScopes(profile, "write")
+    const onDemand = accepted.filter((scope) => ON_DEMAND_SCOPES[scope] !== undefined)
+    // A method no sign-in covers: name what the scope lets it do, and the one step that adds it to the next sign-in.
+    if (onDemand.length > 0 && accepted.every((scope) => !read.includes(scope) && !write.includes(scope))) {
+      const wanted = onDemand.slice(0, 3)
+      return (
+        `AUTH_SCOPE_MISSING: ${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for. ` +
+        `Next step: Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`
+      )
+    }
     const named = accepted.slice(0, 5).map(shortScope).join(", ")
     const connect = this.connect(account)
-    // The write set covers every method a person's sign-in can run (test/scopes.test.ts), so a miss is a re-consent or write.
+    // Read and write covers every method a person's sign-in can run outside ON_DEMAND_SCOPES (test/scopes.test.ts).
     const next = accepted.some((scope) => read.includes(scope))
       ? `to sign in again, ${connect}, and approve every scope Google lists.`
       : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`
