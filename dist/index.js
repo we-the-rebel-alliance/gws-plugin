@@ -31578,10 +31578,18 @@ var PAGE_SIZE3 = 500;
 var SEARCH_PAGES = 20;
 var HISTORY_PAGES = 5;
 var FETCHES = 4;
+var MAX_REMOVALS = 500;
 var METADATA_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(headers(name,value))";
 var HISTORY_TYPES = ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"];
-var HISTORY_FIELDS = "history(id,messagesAdded(message(id,labelIds)),messagesDeleted(message(id)),labelsAdded(labelIds,message(id,labelIds)),labelsRemoved(labelIds,message(id,labelIds))),historyId,nextPageToken";
-var DELETED_LABELS = /* @__PURE__ */ new Set(["TRASH", "SPAM"]);
+var HISTORY_FIELDS = "history(id,messagesAdded(message(id,labelIds)),messagesDeleted(message(id,labelIds)),labelsAdded(labelIds,message(id,labelIds)),labelsRemoved(labelIds,message(id,labelIds))),historyId,nextPageToken";
+var WITHHELD_LABELS = /* @__PURE__ */ new Set(["TRASH", "SPAM"]);
+var NEVER_LISTED_LABELS = /* @__PURE__ */ new Set(["DRAFT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]);
+var isNeverListed = (labelIds) => labelIds.some((label) => NEVER_LISTED_LABELS.has(label));
+function isInboxOnlyQuery(query) {
+  if (query === void 0) return false;
+  const normalised = query.trim().toLowerCase();
+  return normalised === "in:inbox" || normalised === "label:inbox";
+}
 var ORDERS = ["oldest", "newest"];
 var record6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 var list3 = (value) => Array.isArray(value) ? value.map(record6) : [];
@@ -31657,38 +31665,75 @@ function toEvent2(facts, account, ownerAddress) {
     labels: facts.labels
   });
 }
-function historyItems(entry) {
-  const items = [];
-  for (const added of list3(entry["messagesAdded"])) {
-    const message2 = record6(added["message"]);
-    const id = messageId(message2);
-    if (id !== void 0 && !isNoise(strings(message2["labelIds"]))) items.push({ kind: "add", id });
-  }
+function historyItems(entry, inboxOnly) {
+  const addedIds = /* @__PURE__ */ new Set();
+  const markAdded = (id) => {
+    if (id !== void 0) addedIds.add(id);
+  };
   const removals = /* @__PURE__ */ new Map();
   const markRemoved = (id, reason) => {
     if (id === void 0) return;
     if (removals.get(id) !== "deleted") removals.set(id, reason);
   };
+  const unlabelledEntries = list3(entry["labelsRemoved"]);
+  const removedInEntry = /* @__PURE__ */ new Map();
+  for (const unlabelled of unlabelledEntries) {
+    const id = messageId(unlabelled["message"]);
+    if (id === void 0) continue;
+    const removed = strings(unlabelled["labelIds"]);
+    const existing = removedInEntry.get(id);
+    if (existing) existing.push(...removed);
+    else removedInEntry.set(id, removed);
+  }
+  for (const added of list3(entry["messagesAdded"])) {
+    const message2 = record6(added["message"]);
+    if (!isNoise(strings(message2["labelIds"]))) markAdded(messageId(message2));
+  }
   for (const deleted of list3(entry["messagesDeleted"])) {
-    markRemoved(messageId(deleted["message"]), "deleted");
+    const message2 = record6(deleted["message"]);
+    if (!isNoise(strings(message2["labelIds"]))) markRemoved(messageId(message2), "deleted");
   }
-  for (const labeled of list3(entry["labelsAdded"])) {
-    if (strings(labeled["labelIds"]).some((label) => DELETED_LABELS.has(label))) {
-      markRemoved(messageId(labeled["message"]), "deleted");
+  for (const labelled of list3(entry["labelsAdded"])) {
+    const addedLabels = strings(labelled["labelIds"]);
+    const message2 = record6(labelled["message"]);
+    const id = messageId(message2);
+    const currentLabels = strings(message2["labelIds"]);
+    if (addedLabels.some((label) => WITHHELD_LABELS.has(label))) {
+      const priorLabels = [...currentLabels.filter((label) => !addedLabels.includes(label)), ...id === void 0 ? [] : removedInEntry.get(id) ?? []];
+      if (!isNoise(priorLabels)) markRemoved(id, "withheld");
+    } else if (addedLabels.includes("INBOX") && !isNoise(currentLabels)) {
+      markAdded(id);
     }
   }
-  for (const unlabeled of list3(entry["labelsRemoved"])) {
-    if (strings(unlabeled["labelIds"]).includes("INBOX")) {
-      markRemoved(messageId(unlabeled["message"]), "withheld");
+  for (const unlabelled of unlabelledEntries) {
+    const removedLabels = strings(unlabelled["labelIds"]);
+    const message2 = record6(unlabelled["message"]);
+    const id = messageId(message2);
+    const currentLabels = strings(message2["labelIds"]);
+    if (removedLabels.some((label) => WITHHELD_LABELS.has(label))) {
+      if (!isNoise(currentLabels) && (!inboxOnly || currentLabels.includes("INBOX"))) markAdded(id);
+    }
+    if (removedLabels.includes("INBOX")) {
+      if (inboxOnly) {
+        if (!isNeverListed(currentLabels)) markRemoved(id, "withheld");
+      } else if (!isNoise(currentLabels) && (id === void 0 || !removals.has(id))) {
+        markAdded(id);
+      }
     }
   }
+  const items = [];
+  for (const id of addedIds) items.push({ kind: "add", id });
   for (const [id, reason] of removals) items.push({ kind: "remove", id, reason });
   return items;
 }
-function coalesceRemovals(ops, at, exclude) {
+function coalesceRemovals(ops, at, exclude, deliveredSeq) {
   const byId = /* @__PURE__ */ new Map();
   for (const op of ops) {
     if (exclude.has(op.id)) continue;
+    if (op.reason === "withheld") {
+      const restoredAt = deliveredSeq.get(op.id);
+      if (restoredAt !== void 0 && restoredAt > op.seq) continue;
+    }
     if (byId.get(op.id) !== "deleted") byId.set(op.id, op.reason);
   }
   return [...byId.entries()].map(([external_id, reason]) => ({ external_id, at, reason }));
@@ -31703,6 +31748,8 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = async (operation, params, fields) => record6((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data);
   const status = (error3) => GwsError.from(error3)?.status;
   const scope2 = readScope(request);
+  const inboxOnly = isInboxOnlyQuery(scope2.query);
+  const canFollowHistory = scope2.query === void 0 || inboxOnly;
   const profile = await read("gmail.users.getProfile", {}, "emailAddress,historyId");
   const address = typeof profile["emailAddress"] === "string" ? profile["emailAddress"].trim().toLowerCase() : "";
   const head = historyId(profile["historyId"]);
@@ -31752,6 +31799,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
         const params = {
           startHistoryId: step(from.h, -1n),
           historyTypes: [...HISTORY_TYPES],
+          ...inboxOnly ? { labelId: "INBOX" } : {},
           maxResults: PAGE_SIZE3,
           ...pageToken ? { pageToken } : {}
         };
@@ -31763,7 +31811,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       for (const entry of list3(data["history"])) {
         const id = historyId(entry["id"]);
         if (!id || before(id, state2.h)) continue;
-        const items = historyItems(entry);
+        const items = historyItems(entry, inboxOnly);
         for (let index2 = id === state2.h ? state2.n : 0; index2 < items.length; index2++) {
           const item2 = items[index2];
           if (item2.kind === "add") {
@@ -31774,7 +31822,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
               added.push({ id: item2.id, after: state2, seq: seq++ });
             }
           } else {
-            if (!seenRemoved.has(item2.id) && seenRemoved.size >= EVENT_LIMITS.refused) return { added, removals, state: state2, more: true };
+            if (!seenRemoved.has(item2.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, state: state2, more: true };
             state2 = { p: "h", h: id, n: index2 + 1, t: state2.t };
             seenRemoved.add(item2.id);
             removals.push({ id: item2.id, reason: item2.reason, after: state2, seq: seq++ });
@@ -31821,7 +31869,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
         more = true;
         break;
       }
-      if (scope2.query !== void 0) break;
+      if (!canFollowHistory) break;
       state = { p: "h", h: step(state.h0, 1n), n: 0, t: state.t };
       continue;
     }
@@ -31869,7 +31917,8 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const buildResult = (carried, pageState, pageMore, pageRefused, activeRemovals) => {
     const events2 = carried.map((item2) => item2.event);
     const nextState = pageState.p === "h" ? { ...pageState, t: Math.max(pageState.t, ...events2.map((event) => Date.parse(event.occurred_at))) } : pageState;
-    const removals = coalesceRemovals(activeRemovals, asOf, failedIds);
+    const deliveredSeq = new Map(carried.map((item2) => [item2.event.external_id, item2.seq]));
+    const removals = coalesceRemovals(activeRemovals, asOf, failedIds, deliveredSeq);
     const cursor = failed.length > 0 ? request.cursor ?? encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...started }) : encodeBoundCursor(binding2(account, request.scope), { a: account, o: mailbox, ...nextState });
     return eventsListResult({ source: GMAIL_SOURCE, account, owner }, oldestFirst(events2), cursor, pageMore, {
       plugin: PLUGIN_PACKAGE,
@@ -31887,7 +31936,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     if ((omitted || kept2 < delivered.length) && request.since !== void 0) gap = { reason: "window-truncated", since: new Date(newest.t).toISOString() };
     const selected = candidates.at(-1)?.id;
     const last = carried.at(-1);
-    const nextState = scope2.query === void 0 ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t } : {
+    const nextState = canFollowHistory ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t } : {
       p: "s",
       h0: newest.h,
       t: last === void 0 ? newest.t : Math.max(newest.t, Date.parse(last.event.occurred_at)),

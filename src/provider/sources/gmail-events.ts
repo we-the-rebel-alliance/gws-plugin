@@ -36,9 +36,10 @@ import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
  *   Then it follows history.list from that id, so a message that arrives
  *   meanwhile is listed too (at worst twice; the consumer drops the repeat).
  * - `scope.query` narrows the listing to one Gmail search, such as
- *   `in:inbox` or `label:work`. History cannot run a search, so a narrowed
- *   listing keeps reading the search after `since` rather than following
- *   history; a new match arrives on the next call.
+ *   `in:inbox` or `label:work`. When `scope.query` targets only the inbox
+ *   (`in:inbox` or `label:inbox`), the listing follows `history.list` with
+ *   `labelId: "INBOX"`. Other searches cannot run in history, so they keep
+ *   reading the search after `since`; a new match arrives on the next call.
  * - `scope.order` is `oldest` (the feed, the default) or `newest`. A newest
  *   read lists the newest matches of the window, oldest first as a page
  *   always is, and then follows what arrives. Without `since` its window has
@@ -50,16 +51,29 @@ import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
  *   `gap: { reason: "expired", since }`.
  * - A message whose `from` address matches the signed-in mailbox owner marks
  *   that `from` actor with `self: true`.
- * - While following history, deleted messages (`messagesDeleted`) and messages
- *   moved to trash or spam (`labelsAdded` with `TRASH` or `SPAM`) emit
- *   `removals[]` with `reason: "deleted"`, and messages that leave the inbox
- *   (`labelsRemoved` with `INBOX`) emit `removals[]` with `reason: "withheld"`.
+ * - While following history, permanently deleted non-noise messages
+ *   (`messagesDeleted`) emit `removals[]` with `reason: "deleted"`, and
+ *   non-noise messages moved to trash or spam (`labelsAdded` with `TRASH` or
+ *   `SPAM`) emit `removals[]` with `reason: "withheld"`. Removing `TRASH` or
+ *   `SPAM` (`labelsRemoved`) re-lists a restored non-noise message (on an
+ *   inbox-narrowed feed, when `INBOX` is present).
+ * - On an inbox-narrowed feed (`in:inbox` or `label:inbox`), non-noise
+ *   messages leaving `INBOX` (`labelsRemoved` with `INBOX`) emit `removals[]`
+ *   with `reason: "withheld"`, and messages entering `INBOX` (`labelsAdded`
+ *   with `INBOX`) are listed as events. On the whole-mailbox feed (no
+ *   `scope.query`), archiving (`labelsRemoved` with `INBOX`) or returning a
+ *   message to the inbox (`labelsAdded` with `INBOX`) re-lists the non-noise
+ *   message with its updated `labels` and `hash`, without emitting a removal.
  * - Spam, trash, drafts, Promotions and Social are left out
- *   (`NOISE_LABELS`); a message deleted after it was listed is skipped.
+ *   (`NOISE_LABELS`); noise messages emit no removals, and a message deleted
+ *   after it was listed is skipped on fetch.
  * - A message holding a secret is refused for good (`refused[]`, reason
  *   `secret`, by the contract's screening); a message Google failed to
  *   answer this time (a 5xx or a rate limit) is `failed[]`, and the page
  *   answers the cursor it was called with, so the next call reads it again.
+ *   While `failed[]` holds the cursor back, the page still delivers its other
+ *   `removals[]` (excluding any id in `failed[]`), and the next read delivers
+ *   them again.
  * - The cursor is the contract's version 2, bound to (gws, gmail, account,
  *   scope), and names a digest of the mailbox's address, so a cursor from
  *   another account, another scope or a changed sign-in is refused; any
@@ -86,19 +100,37 @@ const SEARCH_PAGES = 20
 const HISTORY_PAGES = 5
 /** messages.get calls at once. */
 const FETCHES = 4
+/** The most removals one page may carry, matching the contract's `removalProblems` cap. */
+const MAX_REMOVALS = 500
 
 /** The headers and snippet only, for a message whose full body is over gws's output cap. */
 const METADATA_FIELDS = "id,threadId,labelIds,snippet,internalDate,payload(headers(name,value))"
 
-/** The history types `events_list` follows: arrivals, deletions, and label changes that leave the inbox or move mail to trash or spam. */
+/** The history types `events_list` follows: arrivals, deletions, and label changes for inbox, trash and spam. */
 const HISTORY_TYPES = ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"] as const
 
-/** The history fields `events_list` reads: ids, non-noise arrivals, deletions and label changes. */
+/** The history fields `events_list` reads: ids, non-noise arrivals, deletions with labels, and label changes. */
 const HISTORY_FIELDS =
-  "history(id,messagesAdded(message(id,labelIds)),messagesDeleted(message(id)),labelsAdded(labelIds,message(id,labelIds)),labelsRemoved(labelIds,message(id,labelIds))),historyId,nextPageToken"
+  "history(id,messagesAdded(message(id,labelIds)),messagesDeleted(message(id,labelIds)),labelsAdded(labelIds,message(id,labelIds)),labelsRemoved(labelIds,message(id,labelIds))),historyId,nextPageToken"
 
-/** Labels whose addition marks a message deleted in `removals[]`. */
-const DELETED_LABELS: ReadonlySet<string> = new Set(["TRASH", "SPAM"])
+/** Labels whose addition moves a message out of the feed without deleting Gmail's copy (`withheld`). */
+const WITHHELD_LABELS: ReadonlySet<string> = new Set(["TRASH", "SPAM"])
+
+/**
+ * Noise labels a listed message never carries: drafts, Promotions and Social. When an inbox message is trashed or
+ * marked spam, Gmail reports `TRASH` or `SPAM` on the post-change `labelsRemoved` record, so inbox-removal checks
+ * filter out these permanently excluded labels rather than `TRASH` and `SPAM`.
+ */
+const NEVER_LISTED_LABELS: ReadonlySet<string> = new Set(["DRAFT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"])
+
+const isNeverListed = (labelIds: readonly string[]): boolean => labelIds.some((label) => NEVER_LISTED_LABELS.has(label))
+
+/** Whether `scope.query` targets only the inbox (`in:inbox` or `label:inbox`), which `history.list` follows via `labelId: "INBOX"`. */
+function isInboxOnlyQuery(query: string | undefined): boolean {
+  if (query === undefined) return false
+  const normalised = query.trim().toLowerCase()
+  return normalised === "in:inbox" || normalised === "label:inbox"
+}
 
 /** The orders a read names: the feed's own oldest first, or a window's newest matches. */
 const ORDERS = ["oldest", "newest"] as const
@@ -251,43 +283,89 @@ function toEvent(facts: MessageFacts, account: string, ownerAddress: string): So
 }
 
 /**
- * The ordered items of one Gmail history record: non-noise arrivals first, then removals coalesced per message id
- * (`deleted` wins over `withheld`, as happens when trashing an inbox message adds `TRASH` and removes `INBOX` together).
+ * The ordered items of one Gmail history record: non-noise arrivals, restores and inbox-label updates first, then
+ * removals coalesced per message id (`deleted` wins over `withheld`). Noise messages that the feed never listed
+ * produce neither fetches nor removals.
  */
-function historyItems(entry: Data): HistoryItem[] {
-  const items: HistoryItem[] = []
-  for (const added of list(entry["messagesAdded"])) {
-    const message = record(added["message"])
-    const id = messageId(message)
-    if (id !== undefined && !isNoise(strings(message["labelIds"]))) items.push({ kind: "add", id })
+function historyItems(entry: Data, inboxOnly: boolean): HistoryItem[] {
+  const addedIds = new Set<string>()
+  const markAdded = (id: string | undefined): void => {
+    if (id !== undefined) addedIds.add(id)
   }
   const removals = new Map<string, "deleted" | "withheld">()
   const markRemoved = (id: string | undefined, reason: "deleted" | "withheld"): void => {
     if (id === undefined) return
     if (removals.get(id) !== "deleted") removals.set(id, reason)
   }
+  const unlabelledEntries = list(entry["labelsRemoved"])
+  const removedInEntry = new Map<string, string[]>()
+  for (const unlabelled of unlabelledEntries) {
+    const id = messageId(unlabelled["message"])
+    if (id === undefined) continue
+    const removed = strings(unlabelled["labelIds"])
+    const existing = removedInEntry.get(id)
+    if (existing) existing.push(...removed)
+    else removedInEntry.set(id, removed)
+  }
+  for (const added of list(entry["messagesAdded"])) {
+    const message = record(added["message"])
+    if (!isNoise(strings(message["labelIds"]))) markAdded(messageId(message))
+  }
   for (const deleted of list(entry["messagesDeleted"])) {
-    markRemoved(messageId(deleted["message"]), "deleted")
+    const message = record(deleted["message"])
+    if (!isNoise(strings(message["labelIds"]))) markRemoved(messageId(message), "deleted")
   }
-  for (const labeled of list(entry["labelsAdded"])) {
-    if (strings(labeled["labelIds"]).some((label) => DELETED_LABELS.has(label))) {
-      markRemoved(messageId(labeled["message"]), "deleted")
+  for (const labelled of list(entry["labelsAdded"])) {
+    const addedLabels = strings(labelled["labelIds"])
+    const message = record(labelled["message"])
+    const id = messageId(message)
+    const currentLabels = strings(message["labelIds"])
+    if (addedLabels.some((label) => WITHHELD_LABELS.has(label))) {
+      const priorLabels = [...currentLabels.filter((label) => !addedLabels.includes(label)), ...(id === undefined ? [] : (removedInEntry.get(id) ?? []))]
+      if (!isNoise(priorLabels)) markRemoved(id, "withheld")
+    } else if (addedLabels.includes("INBOX") && !isNoise(currentLabels)) {
+      markAdded(id)
     }
   }
-  for (const unlabeled of list(entry["labelsRemoved"])) {
-    if (strings(unlabeled["labelIds"]).includes("INBOX")) {
-      markRemoved(messageId(unlabeled["message"]), "withheld")
+  for (const unlabelled of unlabelledEntries) {
+    const removedLabels = strings(unlabelled["labelIds"])
+    const message = record(unlabelled["message"])
+    const id = messageId(message)
+    const currentLabels = strings(message["labelIds"])
+    if (removedLabels.some((label) => WITHHELD_LABELS.has(label))) {
+      if (!isNoise(currentLabels) && (!inboxOnly || currentLabels.includes("INBOX"))) markAdded(id)
+    }
+    if (removedLabels.includes("INBOX")) {
+      if (inboxOnly) {
+        if (!isNeverListed(currentLabels)) markRemoved(id, "withheld")
+      } else if (!isNoise(currentLabels) && (id === undefined || !removals.has(id))) {
+        markAdded(id)
+      }
     }
   }
+  const items: HistoryItem[] = []
+  for (const id of addedIds) items.push({ kind: "add", id })
   for (const [id, reason] of removals) items.push({ kind: "remove", id, reason })
   return items
 }
 
-/** Coalesces history removals to one contract entry per external_id; `deleted` overrides `withheld`, and failed ids stay out. */
-function coalesceRemovals(ops: readonly RemovalOp[], at: string, exclude: ReadonlySet<string>): EventsRemoval[] {
+/**
+ * Coalesces history removals to one contract entry per external_id; `deleted` overrides `withheld`, failed ids stay
+ * out, and a `withheld` removal superseded by a later delivered restore of the same id on this page is omitted.
+ */
+function coalesceRemovals(
+  ops: readonly RemovalOp[],
+  at: string,
+  exclude: ReadonlySet<string>,
+  deliveredSeq: ReadonlyMap<string, number>,
+): EventsRemoval[] {
   const byId = new Map<string, "deleted" | "withheld">()
   for (const op of ops) {
     if (exclude.has(op.id)) continue
+    if (op.reason === "withheld") {
+      const restoredAt = deliveredSeq.get(op.id)
+      if (restoredAt !== undefined && restoredAt > op.seq) continue
+    }
     if (byId.get(op.id) !== "deleted") byId.set(op.id, op.reason)
   }
   return [...byId.entries()].map(([external_id, reason]) => ({ external_id, at, reason }))
@@ -312,6 +390,8 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
   /** The status of a Google API error, such as 404 for a history id Gmail no longer keeps or a message deleted since. */
   const status = (error: unknown) => GwsError.from(error)?.status
   const scope = readScope(request)
+  const inboxOnly = isInboxOnlyQuery(scope.query)
+  const canFollowHistory = scope.query === undefined || inboxOnly
 
   const profile = await read("gmail.users.getProfile", {}, "emailAddress,historyId")
   const address = typeof profile["emailAddress"] === "string" ? profile["emailAddress"].trim().toLowerCase() : ""
@@ -373,6 +453,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
         const params = {
           startHistoryId: step(from.h, -1n),
           historyTypes: [...HISTORY_TYPES],
+          ...(inboxOnly ? { labelId: "INBOX" } : {}),
           maxResults: PAGE_SIZE,
           ...(pageToken ? { pageToken } : {}),
         }
@@ -384,7 +465,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
       for (const entry of list(data["history"])) {
         const id = historyId(entry["id"])
         if (!id || before(id, state.h)) continue
-        const items = historyItems(entry)
+        const items = historyItems(entry, inboxOnly)
         for (let index = id === state.h ? state.n : 0; index < items.length; index++) {
           const item = items[index]!
           if (item.kind === "add") {
@@ -395,7 +476,7 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
               added.push({ id: item.id, after: state, seq: seq++ })
             }
           } else {
-            if (!seenRemoved.has(item.id) && seenRemoved.size >= EVENT_LIMITS.refused) return { added, removals, state, more: true }
+            if (!seenRemoved.has(item.id) && seenRemoved.size >= MAX_REMOVALS) return { added, removals, state, more: true }
             state = { p: "h", h: id, n: index + 1, t: state.t }
             seenRemoved.add(item.id)
             removals.push({ id: item.id, reason: item.reason, after: state, seq: seq++ })
@@ -451,8 +532,8 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
         more = true
         break
       }
-      // History cannot run a search: a narrowed listing reads the search again on the next call.
-      if (scope.query !== undefined) break
+      // Arbitrary searches cannot run in history: keep reading the search on the next call.
+      if (!canFollowHistory) break
       state = { p: "h", h: step(state.h0, 1n), n: 0, t: state.t }
       continue
     }
@@ -511,7 +592,8 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     const events = carried.map((item) => item.event)
     const nextState =
       pageState.p === "h" ? { ...pageState, t: Math.max(pageState.t, ...events.map((event) => Date.parse(event.occurred_at))) } : pageState
-    const removals = coalesceRemovals(activeRemovals, asOf, failedIds)
+    const deliveredSeq = new Map(carried.map((item) => [item.event.external_id, item.seq]))
+    const removals = coalesceRemovals(activeRemovals, asOf, failedIds, deliveredSeq)
     // A failed message holds the cursor back: the page answers the cursor it was called with, or its own start.
     const cursor =
       failed.length > 0
@@ -535,16 +617,15 @@ export async function gmailEvents(runtime: Pick<Runtime, "read">, account: strin
     if ((omitted || kept < delivered.length) && request.since !== undefined) gap = { reason: "window-truncated", since: new Date(newest.t).toISOString() }
     const selected = candidates.at(-1)?.id
     const last = carried.at(-1)
-    // A search reads again after the newest match; without one the listing follows history.
-    const nextState: State =
-      scope.query === undefined
-        ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t }
-        : {
-            p: "s",
-            h0: newest.h,
-            t: last === undefined ? newest.t : Math.max(newest.t, Date.parse(last.event.occurred_at)),
-            ...(selected === undefined ? {} : { l: selected }),
-          }
+    // Unfiltered and inbox-only reads follow history; arbitrary searches read again after the newest match.
+    const nextState: State = canFollowHistory
+      ? { p: "h", h: step(newest.h, 1n), n: 0, t: newest.t }
+      : {
+          p: "s",
+          h0: newest.h,
+          t: last === undefined ? newest.t : Math.max(newest.t, Date.parse(last.event.occurred_at)),
+          ...(selected === undefined ? {} : { l: selected }),
+        }
     return buildResult(carried, nextState, more, screened.refused, [])
   }
   // Every other page keeps the oldest outcomes that fit, trimming events and removals against the same byte cap.
