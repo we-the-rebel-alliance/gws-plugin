@@ -5,7 +5,9 @@ person needs to know to each one; the tables are generated.
 
 ## Methods
 
-- `status` reads the plugin's state and each alias's sign-in. It calls no Google API.
+- `status` reads the plugin's state and each alias's sign-in. It calls no Google API. A ready account also names what it
+  cannot do yet, such as changing calendar events, and the fix each needs: a sign-in, a change to the account's options,
+  a Workspace admin, or nothing.
 - `catalog` searches the local gws command manifest. It calls no Google API. For an interactive account it hides the Gmail operations Google's MCP server covers; a headless profile keeps them.
 - `schema` shows one operation's parameters, scopes and request body, or a helper's input flags. It reads the pinned
   catalog and calls no Google API.

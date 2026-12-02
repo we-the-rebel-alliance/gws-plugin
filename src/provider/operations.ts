@@ -13,6 +13,7 @@ import { evaluatePolicy, needsAccountDomains, type PolicyDecision, type PolicyFa
 import { ACCOUNT_ADDRESS_READS, domainOf, recipientLabels, recipientPlan, withLookup, type RecipientLookup, type RecipientPlan, type Recipients } from "./domain/recipients.js"
 import { adminServiceStep, capPageItems, gmailAttachment, inlineCap, isAdminService, isApiError, noOutputFileError, outputLimitError, parseResult, processError, redactDryRun, withoutSavedBody, type NativeErrorMode } from "./domain/result.js"
 import type { BuiltCommand, Category, CommitCategory, HelperEntry, MethodEntry, Plan, PluginConfig, Request } from "./domain/types.js"
+import { shortfallFor } from "./auth/shortfall.js"
 import type { SchemaClient } from "./process/schema.js"
 import { Stage, checkDestination } from "./process/staging.js"
 import { report, type Accounts, type CallContext } from "./accounts.js"
@@ -289,7 +290,7 @@ export class Operations {
       // Text helpers (+triage, +read in text mode) are valid output, not
       // JSON parse failures; a helper fails only on exit code or API error.
       const failed = helper ? result.exitCode !== 0 || isApiError(parsed.data) : !parsed.ok
-      if (failed) throw processError(result, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service), nativeErrors)
+      if (failed) throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes, nativeErrors)
       const pages = paged ? capPageItems(parsed.data, itemCap(request, limits)) : undefined
       const cap = inlineCap(this.runtime.config.execution.maxInlineBytes, request.response?.mode, request.response?.maxInlineBytes)
       const truncated = pages ? Buffer.byteLength(JSON.stringify(pages.data)) > cap : parsed.truncated
@@ -338,7 +339,7 @@ export class Operations {
       this.runtime.assertActive(ctx.signal)
       if (result.exitCode !== 0) {
         const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-        throw processError(result, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service))
+        throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes)
       }
       const bytes = await stage.readCapped(IMAGE_OUTPUT, maxBytes)
       this.runtime.audit.emit({ event: "operation.read", outcome: "success", account: request.account, category: "read", operation: entry.id, durationMs: Date.now() - started, caller: ctx.caller })
@@ -431,7 +432,7 @@ export class Operations {
       const dry = await this.accounts.run(dryRunArgv, request.account, entry.id, ctx, { scopes: entry.scopes, dryRun: true, cwd: stage?.dir })
       report(ctx, { status: "parsing", operation: entry.id })
       parsed = parseResult(dry, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-      if (dry.exitCode !== 0 || !parsed.ok) throw processError(dry, parsed, entry.service, this.accounts.remediation(request.account, entry.scopes, entry.service))
+      if (dry.exitCode !== 0 || !parsed.ok) throw this.failure(dry, parsed, request.account, entry.id, entry.service, entry.scopes)
     } finally {
       await stage?.dispose()
     }
@@ -491,7 +492,7 @@ export class Operations {
       const result = await this.accounts.run(plan.argv, plan.account, plan.operation, ctx, { scopes, cwd: stage?.dir })
       report(ctx, { status: "parsing", operation: plan.operation })
       const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-      if (!parsed.ok) throw processError(result, parsed, plan.service, this.accounts.remediation(plan.account, scopes, plan.service))
+      if (!parsed.ok) throw this.failure(result, parsed, plan.account, plan.operation, plan.service, scopes)
       // Gmail's attachment endpoint answers JSON, which gws prints instead of saving to --output: the plugin writes
       // those bytes into the stage itself, then delivery is the same as for a binary body.
       const attachment = plan.files?.output ? gmailAttachment(plan.operation, parsed.data) : undefined
@@ -606,6 +607,27 @@ export class Operations {
     return undefined
   }
 
+  /**
+   * A failed gws process, with the account and shortfall when Google says
+   * the grant lacks a scope. The preflight catches most of these; a
+   * provider-side refusal still names what allows it.
+   */
+  private failure(
+    result: Parameters<typeof processError>[0],
+    parsed: Parameters<typeof processError>[1],
+    account: string,
+    operation: string,
+    service: string,
+    scopes?: readonly string[],
+    mode?: NativeErrorMode,
+  ): GwsError {
+    const error = processError(result, parsed, service, this.accounts.remediation(account, scopes, service), mode)
+    if (error.code !== "AUTH_SCOPE_MISSING") return error
+    const profile = this.runtime.config.accounts[account]
+    const shortfall = profile === undefined ? undefined : shortfallFor(operation, profile, [])
+    return shortfall === undefined ? error : new GwsError(error.code, error.detail, { next: error.next, account, shortfall })
+  }
+
   /** A field-masked read the plugin makes for itself, under the read policy; its parsed JSON. */
   private async readJson(operation: string, params: Record<string, unknown>, account: string, ctx: CallContext): Promise<unknown> {
     const entry = commandIndex().methods.get(operation)
@@ -617,7 +639,7 @@ export class Operations {
     const result = await this.accounts.run(argv, account, operation, ctx, { scopes: entry.scopes })
     this.runtime.assertActive(ctx.signal)
     const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-    if (!parsed.ok) throw processError(result, parsed, entry.service, this.accounts.remediation(account, entry.scopes, entry.service))
+    if (!parsed.ok) throw this.failure(result, parsed, account, operation, entry.service, entry.scopes)
     return parsed.data
   }
 }

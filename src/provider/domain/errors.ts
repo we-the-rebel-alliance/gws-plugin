@@ -5,8 +5,10 @@
  * `{ code, next, enableUrl? }`, the audit keeps only the code, and the
  * error docs are generated from this table.
  *
- * This module imports nothing, so scripts can load it directly.
+ * This module has no runtime imports, so scripts can load it directly.
  */
+
+import type { Shortfall, ShortfallFix } from "./types.js"
 
 interface ErrorEntry {
   /** What the code means, for people reading the docs. */
@@ -283,6 +285,12 @@ interface ErrorOptions {
   enableUrl?: string
   /** For GWS_API_ERROR: the HTTP status Google answered with, such as 404. */
   status?: number
+  /** On AUTH_SCOPE_MISSING: the alias whose account lacks the scope. */
+  account?: string
+  /** On AUTH_SCOPE_MISSING: what the account lacks, and what allows it. */
+  shortfall?: Shortfall
+  /** Keep the detail's own case: an operation id at its start is a name, not a sentence. */
+  keepCase?: true
 }
 
 /**
@@ -297,15 +305,21 @@ export class GwsError extends Error {
   readonly enableUrl?: string
   /** For GWS_API_ERROR: the HTTP status Google answered with, such as 404 for a message or history id it no longer has. */
   readonly status?: number
+  /** On AUTH_SCOPE_MISSING: the alias whose account lacks the scope. */
+  readonly account?: string
+  /** On AUTH_SCOPE_MISSING: what the account lacks, and what allows it. */
+  readonly shortfall?: Shortfall
 
   constructor(code: ErrorCode, detail: string, options: ErrorOptions = {}) {
     const next = options.next ?? ErrorCode[code].next
-    super(`${code}: ${sentence(detail)} Next step: ${sentence(next)}`)
+    super(`${code}: ${options.keepCase === true ? ended(detail) : sentence(detail)} Next step: ${sentence(next)}`)
     this.code = code
     this.detail = detail
     this.next = next
     if (options.enableUrl) this.enableUrl = options.enableUrl
     if (options.status !== undefined) this.status = options.status
+    if (options.account !== undefined) this.account = options.account
+    if (options.shortfall !== undefined) this.shortfall = options.shortfall
   }
 
   /**
@@ -321,15 +335,45 @@ export class GwsError extends Error {
     if (!match || !isErrorCode(match[1]!)) return undefined
     const code = match[1]
     const stated = /^([\s\S]*?)\sNext step: ([\s\S]+)$/.exec(match[2]!)
-    return stated ? new GwsError(code, stated[1]!, { next: stated[2]! }) : new GwsError(code, match[2]!)
+    const carried = carriedOf(error)
+    return stated ? new GwsError(code, stated[1]!, { next: stated[2]!, ...carried }) : new GwsError(code, match[2]!, carried)
   }
 }
+
+const FIXES: readonly ShortfallFix[] = ["sign_in", "settings", "provider_admin", "none"]
+
+/** A shortfall from an error's own fields or its data, when it has the contract's shape. */
+function shortfallOf(value: unknown): Shortfall | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const what = record["what"]
+  const fix = record["fix"]
+  const signIn = record["signIn"]
+  if (typeof what !== "string" || !FIXES.includes(fix as ShortfallFix)) return undefined
+  if (signIn !== undefined && (typeof signIn !== "object" || signIn === null || Array.isArray(signIn))) return undefined
+  return { what, fix: fix as ShortfallFix, ...(signIn === undefined ? {} : { signIn: signIn as Record<string, unknown> }) }
+}
+
+/** The account and shortfall a thrown error carries, on its surface or in its data (contract §12). */
+function carriedOf(error: Error): Pick<ErrorOptions, "account" | "shortfall"> {
+  const record = error as unknown as Record<string, unknown>
+  const data = typeof record["data"] === "object" && record["data"] !== null ? (record["data"] as Record<string, unknown>) : {}
+  const account = typeof record["account"] === "string" ? record["account"] : typeof data["account"] === "string" ? data["account"] : undefined
+  const shortfall = shortfallOf(record["shortfall"]) ?? shortfallOf(data["shortfall"])
+  return { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) }
+}
+
 
 /** Starts `text` with a capital and ends it with a full stop unless it already ends a sentence. */
 function sentence(text: string): string {
   const trimmed = text.trim()
-  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
-  return /[.!?]$/.test(capital) ? capital : `${capital}.`
+  return ended(trimmed.charAt(0).toUpperCase() + trimmed.slice(1))
+}
+
+/** Ends `text` with a full stop unless it already ends a sentence. */
+function ended(text: string): string {
+  const trimmed = text.trim()
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
 }
 
 export function cancelledError(): GwsError {

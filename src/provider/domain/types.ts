@@ -54,6 +54,19 @@ export interface Manifest {
 /** What a sign-in may do: read only, or read and write. */
 export type AccessLevel = "read" | "write"
 
+/** Who can allow what an account lacks (contract §12). */
+export type ShortfallFix = "sign_in" | "settings" | "provider_admin" | "none"
+
+/** What an account lacks for one act, and what would allow it (contract §12). */
+export interface Shortfall {
+  /** In the person's words: "Google Calendar: change your events". */
+  what: string
+  /** Who can allow it. A host offers a sign-in only for `sign_in`. */
+  fix: ShortfallFix
+  /** Answers to the plugin's own sign-in that would allow it, such as `{ access: "write" }`. */
+  signIn?: Record<string, unknown>
+}
+
 /**
  * A Google OAuth client: a Desktop app client, or a Web application client
  * with the redirect URIs registered on it (its secret is confidential).

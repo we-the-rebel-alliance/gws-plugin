@@ -293,11 +293,34 @@
           "owner": {
             "id": "mailto:<redacted:email>",
             "label": "Ana Silva"
-          }
+          },
+          "shortfalls": [
+            {
+              "what": "Google Calendar: change your events",
+              "fix": "sign_in",
+              "signIn": {
+                "access": "write"
+              }
+            },
+            {
+              "what": "Google Keep: read your notes",
+              "fix": "provider_admin"
+            }
+          ]
         },
         {
           "alias": "personal",
-          "state": "ready"
+          "state": "ready",
+          "shortfalls": [
+            {
+              "what": "Google Calendar: change your events",
+              "fix": "settings"
+            },
+            {
+              "what": "Google Chat: read your messages",
+              "fix": "none"
+            }
+          ]
         }
       ],
       "unguardedAgents": [],
@@ -539,5 +562,46 @@
         "threadId": "18f0a1b2c3d4e5f6"
       }
     }
-  }
+  },
+  "refusals": [
+    {
+      "method": "plan_write",
+      "account": "work",
+      "code": "SCOPE_MISSING",
+      "shortfall": {
+        "what": "Google Calendar: change your events",
+        "fix": "sign_in",
+        "signIn": {
+          "access": "write"
+        }
+      }
+    },
+    {
+      "method": "plan_write",
+      "account": "personal",
+      "code": "SCOPE_MISSING",
+      "shortfall": {
+        "what": "Google Calendar: change your events",
+        "fix": "settings"
+      }
+    },
+    {
+      "method": "plan_export",
+      "account": "work",
+      "code": "SCOPE_MISSING",
+      "shortfall": {
+        "what": "Google Keep: read your notes",
+        "fix": "provider_admin"
+      }
+    },
+    {
+      "method": "read",
+      "account": "personal",
+      "code": "SCOPE_MISSING",
+      "shortfall": {
+        "what": "Google Chat: read your messages",
+        "fix": "none"
+      }
+    }
+  ]
 }

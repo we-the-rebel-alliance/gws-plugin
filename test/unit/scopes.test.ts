@@ -9,6 +9,7 @@ import {
   ACCESS_SCOPES,
   IDENTITY_SCOPES,
   MAX_SCOPES,
+  ON_DEMAND_SCOPES,
   SCOPE_PREFIX,
   WRITE_ACCESS_READS,
   acceptedScopes,
@@ -25,24 +26,36 @@ const RESTRICTED: readonly string[] = [...APP_ONLY_METHODS, ...DELEGATION_METHOD
 const NEVER_REQUESTED: readonly string[] = [...APP_ONLY_SCOPES, ...DELEGATION_SCOPES]
 const methods = () => [...commandIndex().methods.values()]
 const covers = (set: readonly string[], scopes: readonly string[]) => scopes.some((scope) => set.includes(scope))
+/** The five scopes no sign-in asks for until an account adds one to `scopes`. */
+const ON_DEMAND = Object.keys(ON_DEMAND_SCOPES)
+/** Methods no read or write sign-in covers, so an account has to add a scope before one can run. */
+const onDemand = () =>
+  methods().filter(
+    (method) =>
+      !NEVER_RUN.has(method.category) &&
+      !restriction(method.id) &&
+      !covers(ACCESS_SCOPES[method.service]!.read, method.scopes) &&
+      !covers(ACCESS_SCOPES[method.service]!.write, method.scopes),
+  )
 
 describe("scope table against the manifest", () => {
   it("has an entry for every manifest service and no other", () => {
     expect(Object.keys(ACCESS_SCOPES).sort()).toEqual(loadManifest().services.map((service) => service.alias).sort())
   })
 
-  it("covers every read with the read set, except reads that need write access, an app's own credentials, or domain-wide delegation", () => {
+  it("covers every read with the read set, except reads that need write access, an app's own credentials, domain-wide delegation, or a scope the account adds", () => {
     const uncovered = methods()
       .filter((method) => method.category === "read" && !covers(ACCESS_SCOPES[method.service]!.read, method.scopes))
       .map((method) => method.id)
-    expect(uncovered.sort()).toEqual([...WRITE_ACCESS_READS, ...RESTRICTED.filter((id) => commandIndex().methods.get(id)?.category === "read")].sort())
+    const expected = [...WRITE_ACCESS_READS, ...RESTRICTED.filter((id) => commandIndex().methods.get(id)?.category === "read"), ...onDemand().filter((method) => method.category === "read").map((method) => method.id)]
+    expect(uncovered.sort()).toEqual(expected.sort())
   })
 
-  it("covers every method that can run with the write set, admin included, except the app-only and delegation methods", () => {
+  it("covers every method that can run with the write set, admin included, except the app-only and delegation methods and those whose every scope is on demand", () => {
     const uncovered = methods()
       .filter((method) => !NEVER_RUN.has(method.category) && !covers(ACCESS_SCOPES[method.service]!.write, method.scopes))
       .map((method) => method.id)
-    expect(uncovered.sort()).toEqual([...RESTRICTED].sort())
+    expect(uncovered.sort()).toEqual([...RESTRICTED, ...onDemand().map((method) => method.id)].sort())
   })
 
   it("lists each exception once, as a real manifest method", () => {
@@ -101,12 +114,28 @@ describe("scope table against the manifest", () => {
     for (const forbidden of ["script.deployments", "drive.scripts", "chat.app.", "chat.admin."]) expect(all.join(" ")).not.toContain(forbidden)
   })
 
-  it("asks for Gmail's full-mailbox and settings scopes only at Read and write", () => {
+  it("asks for Gmail's full-mailbox scope only at Read and write, and for none of the five on-demand scopes at either level", () => {
     const read = Object.values(ACCESS_SCOPES).flatMap((sets) => sets.read)
-    for (const scope of ["https://mail.google.com/", `${SCOPE_PREFIX}gmail.settings.basic`, `${SCOPE_PREFIX}gmail.settings.sharing`]) {
-      expect(read, scope).not.toContain(scope)
+    for (const scope of ["https://mail.google.com/", ...ON_DEMAND]) expect(read, scope).not.toContain(scope)
+    expect(ACCESS_SCOPES.gmail!.write).toContain("https://mail.google.com/")
+    const all = Object.values(ACCESS_SCOPES).flatMap((sets) => [...sets.read, ...sets.write])
+    for (const scope of ON_DEMAND) expect(all, scope).not.toContain(scope)
+  })
+
+  it("names each on-demand scope, and every method no sign-in covers can ask for one in the person's words", () => {
+    expect(ON_DEMAND).toEqual([
+      `${SCOPE_PREFIX}gmail.settings.basic`,
+      `${SCOPE_PREFIX}gmail.settings.sharing`,
+      `${SCOPE_PREFIX}calendar.acls.readonly`,
+      `${SCOPE_PREFIX}drive.apps.readonly`,
+      `${SCOPE_PREFIX}contacts.other.readonly`,
+    ])
+    for (const [scope, what] of Object.entries(ON_DEMAND_SCOPES)) {
+      expect(scopeUrl(scope)).toBe(scope)
+      expect(what.length, scope).toBeGreaterThan(0)
+      expect(what, scope).not.toMatch(/^https?:|\.readonly|\.basic|\.sharing/)
     }
-    expect(ACCESS_SCOPES.gmail!.write).toEqual(expect.arrayContaining(["https://mail.google.com/", `${SCOPE_PREFIX}gmail.settings.basic`, `${SCOPE_PREFIX}gmail.settings.sharing`]))
+    for (const method of onDemand()) expect(method.scopes.some((scope) => ON_DEMAND.includes(scope)), method.id).toBe(true)
   })
 
   // No Model Armor helper can run, and cloud-platform grants the whole Cloud project.
@@ -121,7 +150,9 @@ describe("scope table against the manifest", () => {
       for (const scope of ACCESS_SCOPES[service]!.read) expect(scope, service).toMatch(/\.readonly$/)
     }
     expect(ACCESS_SCOPES.gmail!.read).toEqual([`${SCOPE_PREFIX}gmail.readonly`])
-    expect(ACCESS_SCOPES.drive!.read).toEqual([`${SCOPE_PREFIX}drive.readonly`, `${SCOPE_PREFIX}drive.apps.readonly`])
+    expect(ACCESS_SCOPES.drive!.read).toEqual([`${SCOPE_PREFIX}drive.readonly`])
+    expect(ACCESS_SCOPES.calendar!.read).toEqual([`${SCOPE_PREFIX}calendar.readonly`])
+    expect(ACCESS_SCOPES.people!.read).toEqual([`${SCOPE_PREFIX}contacts.readonly`, `${SCOPE_PREFIX}directory.readonly`])
   })
 
   it("gives composite services the union of their parts", () => {
@@ -151,22 +182,23 @@ describe("the no-options install", () => {
 
   it("requests every scope it can use in one consent, under Google's cap", () => {
     expect(requested.length).toBeLessThanOrEqual(MAX_SCOPES)
-    expect(requested.length).toBe(42)
+    expect(requested.length).toBe(38)
     expect(requested).toEqual(expect.arrayContaining([...IDENTITY_SCOPES, "https://mail.google.com/", `${SCOPE_PREFIX}directory.readonly`]))
     for (const scope of ["cloud-platform", "admin.reports.audit.readonly", "admin.reports.usage.readonly"]) expect(requested).not.toContain(`${SCOPE_PREFIX}${scope}`)
     for (const scope of NEVER_REQUESTED) expect(requested).not.toContain(scope)
+    for (const scope of ON_DEMAND) expect(requested).not.toContain(scope)
   })
 
-  it("runs on a Read-only sign-in every read that accepts a read-only scope, apart from the app-only and delegation methods", () => {
+  it("runs on a Read-only sign-in every read the read set covers, and leaves the ones that need write or an added scope", () => {
     const read = requestedScopes(profile.enabledServices, "read")
     expect(read.length).toBeLessThanOrEqual(MAX_SCOPES)
-    expect(read.length).toBe(35)
+    expect(read.length).toBe(32)
     for (const scope of NEVER_REQUESTED) expect(read).not.toContain(scope)
     const blocked = defaultMethods()
       .filter((method) => method.category === "read" && method.scopes.some((scope) => scope.endsWith(".readonly")) && !restriction(method.id))
       .filter((method) => !grants(acceptedScopes(method.id), read))
       .map((method) => method.id)
-    expect(blocked).toEqual([])
+    expect(blocked.sort()).toEqual(["calendar.acl.list", "drive.apps.list", "people.otherContacts.list", "people.otherContacts.search"])
   })
 
   it("reports write access and no missing scopes once Google grants what the form requested", () => {
@@ -182,14 +214,15 @@ describe("the no-options install", () => {
     expect(status).not.toHaveProperty("nextStep")
   })
 
-  it("covers every method once granted, except watch, deploy, deny, and the app-only and delegation methods", () => {
+  it("covers every method once granted, except watch, deploy, deny, the app-only and delegation methods, and those whose every scope is on demand", () => {
     const blocked = defaultMethods()
       .filter((method) => !NEVER_RUN.has(method.category) && !grants(acceptedScopes(method.id), requested))
       .map((method) => method.id)
-    expect(blocked.sort()).toEqual([...RESTRICTED].filter((id) => !id.startsWith("keep.")).sort())
+    const expected = [...RESTRICTED.filter((id) => !id.startsWith("keep.")), ...onDemand().map((method) => method.id)]
+    expect(blocked.sort()).toEqual(expected.sort())
     const runnable = defaultMethods().filter((method) => !NEVER_RUN.has(method.category) && grants(acceptedScopes(method.id), requested))
     expect(runnable).toHaveLength(defaultMethods().length - defaultMethods().filter((method) => NEVER_RUN.has(method.category)).length - blocked.length)
-    expect(runnable).toHaveLength(399)
+    expect(runnable).toHaveLength(370)
     for (const helper of commandIndex().helpers.values()) {
       if (!NEVER_RUN.has(helper.category)) expect(grants(acceptedScopes(helper.id), requested), helper.id).toBe(true)
     }
@@ -234,23 +267,35 @@ describe("an account that enables Keep", () => {
 })
 
 describe("requested scopes", () => {
-  it("are the read sets plus identity for a read sign-in, and never a write scope", () => {
+  it("are the read sets plus identity for a read sign-in, and never a write or on-demand scope", () => {
     const scopes = requestedScopes(["gmail", "drive", "calendar", "docs", "sheets"], "read")
     expect(scopes).toEqual([
       `${SCOPE_PREFIX}gmail.readonly`,
       `${SCOPE_PREFIX}drive.readonly`,
-      `${SCOPE_PREFIX}drive.apps.readonly`,
       `${SCOPE_PREFIX}calendar.readonly`,
-      `${SCOPE_PREFIX}calendar.acls.readonly`,
       `${SCOPE_PREFIX}documents.readonly`,
       `${SCOPE_PREFIX}spreadsheets.readonly`,
       ...IDENTITY_SCOPES,
     ])
+    for (const scope of ON_DEMAND) expect(scopes).not.toContain(scope)
+  })
+
+  it("do not ask for an on-demand scope for Gmail at Read and write with the other services at Read-only", () => {
+    const scopes = requestedScopes(["gmail", "calendar", "drive", "sheets", "slides", "people"], { gmail: "write" })
+    expect(scopes).toEqual(expect.arrayContaining([`${SCOPE_PREFIX}gmail.modify`, "https://mail.google.com/", `${SCOPE_PREFIX}calendar.readonly`]))
+    for (const scope of ON_DEMAND) expect(scopes, scope).not.toContain(scope)
+  })
+
+  it("add an on-demand scope only when the account asks for it", () => {
+    const scopes = requestedScopes(["drive"], "read", [`${SCOPE_PREFIX}drive.apps.readonly`])
+    expect(scopes).toEqual([`${SCOPE_PREFIX}drive.readonly`, `${SCOPE_PREFIX}drive.apps.readonly`, ...IDENTITY_SCOPES])
+    expect(grants(acceptedScopes("drive.apps.list"), scopes)).toBe(true)
+    expect(grants(acceptedScopes("drive.apps.list"), requestedScopes(["drive"], "read"))).toBe(false)
   })
 
   it("apply per-service access and extra scopes without duplicates", () => {
     const scopes = requestedScopes(["gmail", "drive"], { drive: "write" }, [`${SCOPE_PREFIX}drive`, `${SCOPE_PREFIX}directory.readonly`])
-    expect(scopes).toEqual([`${SCOPE_PREFIX}gmail.readonly`, `${SCOPE_PREFIX}drive`, `${SCOPE_PREFIX}drive.apps.readonly`, `${SCOPE_PREFIX}directory.readonly`, ...IDENTITY_SCOPES])
+    expect(scopes).toEqual([`${SCOPE_PREFIX}gmail.readonly`, `${SCOPE_PREFIX}drive`, `${SCOPE_PREFIX}directory.readonly`, ...IDENTITY_SCOPES])
   })
 
   it("refuse more than Google accepts in one request", () => {

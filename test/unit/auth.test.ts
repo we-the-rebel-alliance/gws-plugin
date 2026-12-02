@@ -172,9 +172,18 @@ describe("sign-in form", () => {
     const profile = loadConfig({ accounts: { default: account({ services: ["gmail", "drive"], access: { drive: "write" }, scopes: ["directory.readonly"] }) } }).accounts.default!
     const [, , access, confirm] = integration(profile).method.form
     expect(access.default).toBe("write")
-    expect(access.options[0]!.description).toBe(`Requests: ${[url("gmail.readonly"), url("drive.readonly"), url("drive.apps.readonly"), url("directory.readonly"), ...IDENTITY_SCOPES].join(" ")}`)
-    expect(access.options[1]!.description).toBe(`Requests: ${[url("gmail.readonly"), url("drive"), url("drive.apps.readonly"), url("directory.readonly"), ...IDENTITY_SCOPES].join(" ")}`)
+    expect(access.options[0]!.description).toBe(`Requests: ${[url("gmail.readonly"), url("drive.readonly"), url("directory.readonly"), ...IDENTITY_SCOPES].join(" ")}`)
+    expect(access.options[1]!.description).toBe(`Requests: ${[url("gmail.readonly"), url("drive"), url("directory.readonly"), ...IDENTITY_SCOPES].join(" ")}`)
     expect(confirm.title).toBe("I understand this grants write access to: drive")
+  })
+
+  it("names the services a per-service map lets Read and write change, where the person chooses it", () => {
+    const profile = loadConfig({ accounts: { default: account({ services: ["gmail", "calendar", "drive"], access: { gmail: "write", drive: "write" } }) } }).accounts.default!
+    const access = integration(profile).method.form[2]
+    expect(access.options.map((option) => [option.value, option.label])).toEqual([
+      ["read", "Read-only"],
+      ["write", "Read and write for Gmail and Google Drive"],
+    ])
   })
 })
 
@@ -580,6 +589,30 @@ describe("scope preflight", () => {
     expect(invocations(runtime)).toEqual([])
   })
 
+  it("carries the contract's shortfall on the refusal, with the account and the sign-in that would allow it", async () => {
+    const runtime = await readOnly(["calendar"])
+    const error = await runtime.plan(request("calendar.events.insert", { body: { summary: "Plan" } }), call).catch((reason: unknown) => reason)
+    expect(error).toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } },
+    })
+  })
+
+  it("says settings, and never to sign in again, when a per-service map keeps write from a service", async () => {
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["gmail", "calendar"], access: { gmail: "write" } }) } },
+      { tokenProvider: fakeTokens("ya29.gmail-write", requestedScopes(["gmail", "calendar"], { gmail: "write" })) },
+    )
+    runtimes.push(runtime)
+    await expect(runtime.plan(request("calendar.events.insert", { body: { summary: "Plan" } }), call)).rejects.toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Google Calendar: change your events", fix: "settings" },
+      message: expect.stringContaining("Ask the user to allow write for Google Calendar in accounts.personal.access, then sign in again"),
+    })
+  })
+
   it("lets a read through on the same sign-in", async () => {
     const runtime = await readOnly()
     await runtime.read(request("gmail.users.getProfile", { params: { userId: "me" } }), call)
@@ -592,8 +625,38 @@ describe("scope preflight", () => {
       /^AUTH_SCOPE_MISSING: .*drive\.files\.generateIds needs \(one of: drive, .*\)\. Next step: To sign in again, run \/connect and choose Google Workspace \(personal\), .*and choose Read and write/,
     )
     expect(invocations(runtime)).toEqual([])
-    // drive.apps.readonly is in the read set, so the app list runs on the same Read-only sign-in.
+  })
+
+  it("names an on-demand scope in the person's words and offers the one sign-in that grants it", async () => {
+    const runtime = await readOnly(["drive"])
+    await expect(runtime.read(request("drive.apps.list", { fields: "items(id)" }), call)).rejects.toThrow(
+      /^AUTH_SCOPE_MISSING: drive\.apps\.list needs Drive apps, so a method can list the apps connected to the account \(drive\.apps\.readonly\), which this account's sign-in does not ask for\. Next step: Add drive\.apps\.readonly to accounts\.personal\.scopes, then sign in again: run \/connect and choose Google Workspace \(personal\), or run opencode auth login gws-personal\.$/,
+    )
+    expect(invocations(runtime)).toEqual([])
+  })
+
+  it("names Gmail settings for a change no Read-only or Read and write sign-in asks for, rather than sending the person to the same choice again", async () => {
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["gmail"], access: "write" }) } },
+      { tokenProvider: fakeTokens("ya29.write", requestedScopes(["gmail"], "write")) },
+    )
+    runtimes.push(runtime)
+    await expect(runtime.plan(request("gmail.users.settings.updateVacation", { params: { userId: "me" }, body: { enableAutoReply: false } }), call)).rejects.toThrow(
+      /^AUTH_SCOPE_MISSING: gmail\.users\.settings\.updateVacation needs Gmail settings, such as filters and vacation replies \(gmail\.settings\.basic\), which this account's sign-in does not ask for\. Next step: Add gmail\.settings\.basic to accounts\.personal\.scopes, then sign in again: run \/connect and choose Google Workspace \(personal\), or run opencode auth login gws-personal\.$/,
+    )
+    expect(invocations(runtime)).toEqual([])
+  })
+
+  it("runs an on-demand method once the account's scopes add its scope", async () => {
+    const services = ["drive"]
+    const scopes = [`${SCOPE_PREFIX}drive.apps.readonly`]
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services, scopes }) } },
+      { tokenProvider: fakeTokens("ya29.drive-apps", requestedScopes(services, "read", scopes)) },
+    )
+    runtimes.push(runtime)
     await expect(runtime.read(request("drive.apps.list", { fields: "items(id)" }), call)).resolves.toMatchObject({ ok: true })
+    expect(invocations(runtime)).toHaveLength(1)
   })
 
   it("refuses an app-only method with a next step that says no Google sign-in can run it", async () => {

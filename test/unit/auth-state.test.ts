@@ -272,8 +272,14 @@ describe("needs_auth reporting", () => {
     writeFileSync(mode, "401")
     expect(String(await read(rt))).toMatch(/^Error: AUTH_REQUIRED: The Google Workspace sign-in is missing or no longer valid; to sign in again, run \/connect and choose Google Workspace \(personal\), or run opencode auth login gws-personal/)
     writeFileSync(mode, "403")
-    const scope = String(await read(rt))
+    const scopeError = await read(rt)
+    const scope = String(scopeError)
     expect(scope).toMatch(/^Error: AUTH_SCOPE_MISSING: .*to grant the scope, run \/connect and choose Google Workspace \(personal\), or run opencode auth login gws-personal, sign in again, and approve every scope, choosing Read and write for a change, or add one of .*gmail.* to accounts\.personal\.scopes/)
+    expect(scopeError).toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Gmail: read your mail", fix: "sign_in", signIn: { access: "read" } },
+    })
     await read(rt)
     expect(statusCalls.map((call) => call.status?.message.split(",")[0])).toEqual(["To sign in again", "To grant the scope"])
   })

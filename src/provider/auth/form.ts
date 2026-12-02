@@ -2,6 +2,7 @@ import { delegationRequired } from "../domain/restricted.js"
 import { accessFor, requestedScopes, serviceScopes, shortScope } from "../domain/scopes.js"
 import type { AccessLevel, AccountProfile, OAuthClient, RedirectConfig } from "../domain/types.js"
 import { CLIENT_ID_PATTERN, CLIENT_SECRET_PATTERN, ClientJsonSchema, DesktopClientSchema } from "../domain/config.js"
+import { listWords, serviceName } from "../domain/words.js"
 import type { ClientChoice } from "./client.js"
 
 /**
@@ -89,7 +90,7 @@ function writeScopes(profile: AccountProfile): string[] {
 }
 
 /** Explicit `access: "read"` (or a map with no write) does not offer write. An omitted setting does. */
-function offersWrite(profile: AccountProfile): boolean {
+export function offersWrite(profile: AccountProfile): boolean {
   if (profile.accessSpecified !== true) return true
   const access = profile.access
   if (access === "read") return false
@@ -97,10 +98,22 @@ function offersWrite(profile: AccountProfile): boolean {
   return Object.values(access).includes("write")
 }
 
+/** The services a per-service map lets a Read and write choice change; empty for every other profile. */
+function writeServices(profile: AccountProfile): string[] {
+  if (typeof profile.access !== "object") return []
+  return profile.enabledServices.filter((service) => accessFor(profile.access, service) === "write")
+}
+
+/** Names the services a narrowed Read and write choice changes, where the person chooses it. */
+function writeLabel(profile: AccountProfile): string {
+  const services = writeServices(profile)
+  return services.length === 0 ? "Read and write" : `Read and write for ${listWords(services.map(serviceName))}`
+}
+
 function accessOptions(profile: AccountProfile): AccessField["options"] {
   const read = { value: "read" as const, label: "Read-only", description: `Requests: ${signInScopes(profile, "read").join(" ")}` }
   if (!offersWrite(profile)) return [read]
-  return [read, { value: "write", label: "Read and write", description: `Requests: ${signInScopes(profile, "write").join(" ")}` }]
+  return [read, { value: "write" as const, label: writeLabel(profile), description: `Requests: ${signInScopes(profile, "write").join(" ")}` }]
 }
 
 /** Says which enabled services need domain-wide delegation, so the form requests none of their scopes. */

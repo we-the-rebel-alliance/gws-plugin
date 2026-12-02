@@ -50,7 +50,7 @@
     "@opencode/plugin": "2.4.1",
     "@opencode/sdk": "2.4.1",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.1.1",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#842214c5b3753bd12f8a9366da1065f3cd42f17e",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -177,7 +177,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "Extra Google scope URLs every sign-in for this account requests."
+                "description": "Extra Google scope URLs every sign-in for this account requests. A refusal names one when a method needs a scope the Read-only and Read and write choices do not ask for, such as Gmail settings or calendar sharing."
               },
               "oauthClient": {
                 "oneOf": [
