@@ -5,8 +5,8 @@
 Only calls the user makes: through OpenCode's MCP client to Google's Gmail MCP server, and through the pinned `gws`
 executable to Google's API endpoints and Google's image servers. Setup registers the server and makes no network call
 of its own and downloads nothing: when the native manifest is present, the binary is fetched on the first call that
-needs it, under the access rules. The `v0.0.0` package carries that manifest, and its release assets carry the
-verified gzips. The plugin sends no telemetry.
+needs it, under the access rules. The package carries that manifest, and its release assets carry the verified gzips.
+The plugin sends no telemetry.
 
 ## Scopes
 

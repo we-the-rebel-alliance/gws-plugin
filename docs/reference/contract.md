@@ -41,11 +41,11 @@ Each release carries:
 | `conformance.json` | the plugin-contract v0 conformance report |
 | `SHA256SUMS` | the SHA-256 of every other file in the release |
 | `gws-darwin-arm64.gz`, `gws-darwin-x64.gz`, `gws-linux-arm64-gnu.gz`, `gws-linux-x64-gnu.gz` | the `gws` 0.22.5 executable for each target |
-| `native.json` | the native release manifest, schema 1 |
+| `native.json` | the native release manifest, schema 1, naming the release's tag |
 | `native-provenance.json` | the `gws` provenance record, naming its upstream SLSA provenance v1 attestation and the verified digests |
 
 The [release workflow](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/.github/workflows/release.yml)
-builds these files from the tagged commit.
+packs these files from the tagged commit and writes `native.json` for the tag it releases.
 
 ## Consumes
 

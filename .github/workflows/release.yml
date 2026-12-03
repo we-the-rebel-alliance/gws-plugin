@@ -43,6 +43,16 @@ jobs:
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
           test "v${version}" = "$TAG"
+      - name: Write native.json for the tag being released
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-native.mjs --tag "$TAG"
+      - name: The native manifest names the tag being released
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$(node -p "require('./manifest/native.json').tag")" = "$TAG"
       - name: Pack the release files
         run: |
           set -euo pipefail

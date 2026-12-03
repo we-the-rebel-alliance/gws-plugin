@@ -41,6 +41,7 @@
     "check": "npm run fetch:gws && npm run lint && npm run typecheck && npm run bundle && npm test && npx plugin-kit check && npx plugin-kit record --check && npm run test:host && npm run test:pack && npx plugin-kit docs --check",
     "docs": "npx plugin-kit docs",
     "docs:check": "npx plugin-kit docs --check",
+    "release:dry-run": "node scripts/release-native.mjs --dry-run",
     "fetch:gws": "node scripts/build-native.mjs",
     "manifest": "node scripts/generate-manifest.mjs",
     "manifest:check": "node scripts/generate-manifest.mjs --check"

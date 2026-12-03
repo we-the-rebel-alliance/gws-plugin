@@ -248,8 +248,8 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#vX.Y.Z
 A release is prepared in one pull request with the version in `package.json` and `package-lock.json` and the
 `CHANGELOG.md` section. The owner pushes the tag after `master`'s CI passed; the release workflow checks that the tag
 names the version, runs the gate, and publishes the tarball, `conformance.json` and `SHA256SUMS` alongside the named
-native assets: the `gws-<target>.gz` files, `native.json` and `native-provenance.json`. Never push a tag or publish by
-hand. [Release](docs/development/release.md) has the detail.
+native assets: the `gws-<target>.gz` files, `native.json` (which names the release's tag) and `native-provenance.json`.
+Never push a tag or publish by hand. [Release](docs/development/release.md) has the detail.
 
 ## Licence
 
