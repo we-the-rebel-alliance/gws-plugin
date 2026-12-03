@@ -51,7 +51,7 @@ packs these files from the tagged commit and writes `native.json` for the tag it
 
 | What | From | Pin |
 | --- | --- | --- |
-| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.0.0` in `package.json`, commit `f7f0e011f6c036766e721ead9d4d902587e04c44` in `package-lock.json` |
+| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.2.0` in `package.json`, commit `e54279fc29ab93ccec0bf276beb7767dc7262dd5` in `package-lock.json` |
 | OpenCode | OpenCode | `>=2.4.1 <2.5.0`, through `@opencode/plugin` 2.4.1 and `@opencode/sdk` 2.4.1 |
 | Google's Gmail MCP server | Google | API `v1` at `https://gmailmcp.googleapis.com/mcp/v1` |
 | Google Workspace APIs | Google | the operations and their API versions in the pinned `gws` 0.22.5 catalog |
