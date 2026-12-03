@@ -76,6 +76,22 @@ describe("the repository's style", () => {
     expect(deploy?.steps?.some((step) => step.uses?.startsWith("actions/deploy-pages@"))).toBe(true)
   })
 
+  it("writes native.json for the tag being released before it packs the tarball", () => {
+    const path = "../../.github/workflows/release.yml"
+    const gate = findLine(path, /^npm run check$/)
+    expect(gate, "release.yml does not run the gate").toBeDefined()
+    const retag = findLine(path, /^node scripts\/release-native\.mjs --tag/)
+    expect(retag, "release.yml does not write native.json for its tag").toBeDefined()
+    expect(retag!.line).toBe('node scripts/release-native.mjs --tag "$TAG"')
+    const check = findLine(path, /^test "\$\(node -p "require\('\.\/manifest\/native\.json'\)\.tag"\)" = "\$TAG"$/)
+    expect(check, "release.yml does not check native.json's tag").toBeDefined()
+    const pack = findLine(path, /^npm pack /)
+    expect(pack, "release.yml does not pack the tarball").toBeDefined()
+    expect(gate!.at).toBeLessThan(retag!.at)
+    expect(retag!.at).toBeLessThan(check!.at)
+    expect(check!.at).toBeLessThan(pack!.at)
+  })
+
   it("names bare files in the Release's SHA256SUMS, so sha256sum -c passes on a download", () => {
     const path = "../../.github/workflows/release.yml"
     const write = findLine(path, /sha256sum\b.*> .*SHA256SUMS\)?$/)

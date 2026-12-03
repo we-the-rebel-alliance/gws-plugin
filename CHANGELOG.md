@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A scope refusal carries the contract's shortfall, with the account and what allows it; `status` lists each ready account's shortfalls, and a per-service `access` map names the services Read and write changes.
+- The Release's `native.json` names the tag it releases, so a host can pin it by its native programs.
 
 ## 0.0.2 (2026-12-01)
 
