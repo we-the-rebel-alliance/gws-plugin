@@ -1,9 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.0.3 (2026-12-04)
 
-- A scope refusal carries the contract's shortfall, with the account and what allows it; `status` lists each ready account's shortfalls, and a per-service `access` map names the services Read and write changes.
+A patch release: mail that needs a reply, fewer scopes unless a method needs one, and Gmail events that report removals.
+
+- `gws.gmail.attention` is the attention feed's snapshot: the unread inbox mail that needs the person's reply, one item
+  per thread, with the sender, the thread id and Gmail's permalink and never a body. A client replies or archives from
+  it through `gws.mail.reply` and `gws.mail.archive`, each with its own preview and commit.
+- Read and write asks for five fewer scopes: Gmail's settings and sharing, Calendar's ACL, Drive's apps and People's
+  other contacts are requested only on demand, and a method that needs one names the scope to add.
+- A scope refusal carries the contract's shortfall, with the account and what allows it; `status` lists each ready
+  account's shortfalls, and a per-service `access` map names the services Read and write changes.
+- A Gmail event marks the signed-in mailbox's own address with `self: true`, and reports the messages a feed no longer
+  lists: a deletion, a move to trash or spam, or a message archived out of a narrowed inbox feed.
 - The Release's `native.json` names the tag it releases, so a host can pin it by its native programs.
+- `plugin-contract` is v0.2.0.
 
 ## 0.0.2 (2026-12-01)
 
