@@ -6,7 +6,7 @@ each names the other, and the boundary holds in code: this repository imports on
 ## For
 
 Google Workspace in OpenCode, for a person or a team who works there and for the OpenCode host we run. Google Workspace
-is Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws` 0.22.5 catalog. The plugin
+is Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws` 0.22.5 catalogue. The plugin
 puts them in the agent's hands, keeps several Google accounts apart by alias, and makes every change it owns a dry-run
 plan followed by one matching commit. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each
 alias; the rest run on the pinned `gws` executable.
@@ -30,7 +30,7 @@ GitHub Releases are the only publication. There is no npm package. A release is 
 commit's CI passed, and the tag names `package.json`'s version. A consumer installs the tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0
 ```
 
 Each release carries:
@@ -39,13 +39,14 @@ Each release carries:
 | --- | --- |
 | `we-the-rebel-alliance-gws-plugin-X.Y.Z.tgz` | the packed package `@we-the-rebel-alliance/gws-plugin` at `X.Y.Z`, matching the tag `vX.Y.Z`, with the committed `dist/`, the skills, the assets, the manifest and the licences |
 | `conformance.json` | the plugin-contract v0 conformance report |
-| `SHA256SUMS` | the SHA-256 of every other file in the release |
+| `SHA256SUMS` | the SHA-256 of the tarball and `conformance.json`, each named by its bare file name |
 | `gws-darwin-arm64.gz`, `gws-darwin-x64.gz`, `gws-linux-arm64-gnu.gz`, `gws-linux-x64-gnu.gz` | the `gws` 0.22.5 executable for each target |
 | `native.json` | the native release manifest, schema 1, naming the release's tag |
 | `native-provenance.json` | the `gws` provenance record, naming its upstream SLSA provenance v1 attestation and the verified digests |
 
 The [release workflow](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/.github/workflows/release.yml)
-packs these files from the tagged commit and writes `native.json` for the tag it releases.
+calls the organisation's reusable plugin release, which packs the package files from the tagged commit and writes their
+`SHA256SUMS`; a second job then attaches the native files and writes `native.json` for the tag it releases.
 
 ## Consumes
 
@@ -54,7 +55,7 @@ packs these files from the tagged commit and writes `native.json` for the tag it
 | `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.2.0` in `package.json`, commit `e54279fc29ab93ccec0bf276beb7767dc7262dd5` in `package-lock.json` |
 | OpenCode | OpenCode | `>=2.4.1 <2.5.0`, through `@opencode/plugin` 2.4.1 and `@opencode/sdk` 2.4.1 |
 | Google's Gmail MCP server | Google | API `v1` at `https://gmailmcp.googleapis.com/mcp/v1` |
-| Google Workspace APIs | Google | the operations and their API versions in the pinned `gws` 0.22.5 catalog |
+| Google Workspace APIs | Google | the operations and their API versions in the pinned `gws` 0.22.5 catalogue |
 | the `gws` executable | [`googleworkspace/cli`](https://github.com/googleworkspace/cli) | 0.22.5 at commit `705fb0ecac6f4249679958f6325b809b63fdde17`, with the archive and binary SHA-256 digests in [`native/provenance.json`](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/native/provenance.json) |
 
 The release manifest in [`manifest/native.json`](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/manifest/native.json)

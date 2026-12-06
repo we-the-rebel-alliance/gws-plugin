@@ -1,15 +1,13 @@
-import { execFileSync } from "node:child_process"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8")
 
-type Step = { run?: string; uses?: string }
-type Job = { if?: unknown; needs?: unknown; steps?: Step[] }
-type Workflow = { jobs?: Record<string, Job> }
+type Step = { run?: string; uses?: string; env?: Record<string, string> }
+type Job = { if?: unknown; needs?: unknown; steps?: Step[]; uses?: string; with?: Record<string, unknown>; permissions?: Record<string, string> }
+type Workflow = { jobs?: Record<string, Job>; on?: unknown }
 
 const workflow = (path: string): Workflow => parse(read(path)) as Workflow
 
@@ -61,13 +59,31 @@ describe("the repository's style", () => {
     expect(JSON.stringify(reference)).toContain("reference/contract.md")
   })
 
-  it("fails the required check closed: ci always runs and tests the gate and the site", () => {
+  it("fails the required check closed: ci always runs and tests every job", () => {
     const job = workflow("../../.github/workflows/ci.yml").jobs?.ci
     expect(job?.if).toBe("always()")
-    expect(job?.needs).toEqual(["check", "docs"])
-    const aggregate = job?.steps?.find((step) => step.run?.includes("needs.check.result"))
-    expect(aggregate?.run).toMatch(/test "\$\{\{ needs\.check\.result \}\}" = "success"/u)
-    expect(aggregate?.run).toMatch(/test "\$\{\{ needs\.docs\.result \}\}" = "success"/u)
+    expect(job?.needs).toEqual(["actionlint", "brand", "check", "docs"])
+    const aggregate = job?.steps?.find((step) => step.env?.CHECK !== undefined)
+    expect(aggregate?.env).toEqual({
+      ACTIONLINT: `\${{ needs.actionlint.result }}`,
+      BRAND: `\${{ needs.brand.result }}`,
+      CHECK: `\${{ needs.check.result }}`,
+      DOCS: `\${{ needs.docs.result }}`,
+    })
+    expect(aggregate?.run).toContain('test "$ACTIONLINT" = "success"')
+    expect(aggregate?.run).toContain('test "$BRAND" = "success"')
+    expect(aggregate?.run).toContain('test "$CHECK" = "success"')
+    expect(aggregate?.run).toContain('test "$DOCS" = "success"')
+  })
+
+  it("runs on the merge queue, lints its workflows and guards its brand", () => {
+    const parsed = workflow("../../.github/workflows/ci.yml")
+    expect(JSON.stringify(parsed.on)).toContain("merge_group")
+    expect(parsed.jobs?.actionlint?.uses).toBe(
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@494b0603415be54b4028b4c33e4f64b1a3d98266",
+    )
+    expect(parsed.jobs?.brand?.steps?.some((step) => step.run === "npm run check:brand")).toBe(true)
+    expect(parsed.jobs?.ci?.needs).toContain("brand")
   })
 
   it("holds the Pages deploy to a push to master, on the deploy job itself", () => {
@@ -76,51 +92,46 @@ describe("the repository's style", () => {
     expect(deploy?.steps?.some((step) => step.uses?.startsWith("actions/deploy-pages@"))).toBe(true)
   })
 
-  it("writes native.json for the tag being released before it packs the tarball", () => {
-    const path = "../../.github/workflows/release.yml"
-    const gate = findLine(path, /^npm run check$/)
-    expect(gate, "release.yml does not run the gate").toBeDefined()
-    const retag = findLine(path, /^node scripts\/release-native\.mjs --tag/)
-    expect(retag, "release.yml does not write native.json for its tag").toBeDefined()
-    expect(retag!.line).toBe('node scripts/release-native.mjs --tag "$TAG"')
-    const check = findLine(path, /^test "\$\(node -p "require\('\.\/manifest\/native\.json'\)\.tag"\)" = "\$TAG"$/)
-    expect(check, "release.yml does not check native.json's tag").toBeDefined()
-    const pack = findLine(path, /^npm pack /)
-    expect(pack, "release.yml does not pack the tarball").toBeDefined()
-    expect(gate!.at).toBeLessThan(retag!.at)
-    expect(retag!.at).toBeLessThan(check!.at)
-    expect(check!.at).toBeLessThan(pack!.at)
+  it("calls the organisation's reusable plugin release, and keeps no hand-written release job", () => {
+    const parsed = workflow("../../.github/workflows/release.yml")
+    const release = parsed.jobs?.release
+    expect(release?.uses).toBe(
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@494b0603415be54b4028b4c33e4f64b1a3d98266",
+    )
+    expect(release?.with).toEqual({ runner: "boxd-public" })
+    expect(release?.permissions).toEqual({ contents: "write" })
+    for (const handWritten of ["npm pack", "gh release create", "> SHA256SUMS"]) {
+      expect(scripts("../../.github/workflows/release.yml").join("\n")).not.toContain(handWritten)
+    }
+    expect(parsed.jobs?.native?.needs).toBe("release")
   })
 
-  it("names bare files in the Release's SHA256SUMS, so sha256sum -c passes on a download", () => {
-    const path = "../../.github/workflows/release.yml"
-    const write = findLine(path, /sha256sum\b.*> .*SHA256SUMS\)?$/)
-    expect(write, "release.yml writes no SHA256SUMS").toBeDefined()
-    const check = findLine(path, /sha256sum -c SHA256SUMS\)?$/)
-    expect(check, "release.yml does not check SHA256SUMS").toBeDefined()
-    expect(check!.line, "release.yml checks SHA256SUMS outside the release folder").toBe("(cd release && sha256sum -c SHA256SUMS)")
-    expect(check!.at).toBeGreaterThan(write!.at)
+  it("checks the native files against the manifest before it attaches them", () => {
+    const check = findLine("../../.github/workflows/release.yml", /^sha256sum --check --quiet/)
+    expect(check, "release.yml does not check the native files against their manifest").toBeDefined()
+    const attach = findLine("../../.github/workflows/release.yml", /^gh release upload /)
+    expect(attach, "release.yml does not attach the native files").toBeDefined()
+    expect(check!.at).toBeLessThan(attach!.at)
+    expect(scripts("../../.github/workflows/release.yml").join("\n")).not.toContain("--clobber")
+  })
 
-    // The Release carries the tarball, the conformance report and the native files; the write runs over one of each.
-    const files = ["example-0.0.0.tgz", "conformance.json", "native-provenance.json", "native.json", "gws-linux-x64-gnu.gz"]
-    const directory = mkdtempSync(join(tmpdir(), "gws-release-sums-"))
-    const download = mkdtempSync(join(tmpdir(), "gws-release-download-"))
-    try {
-      mkdirSync(join(directory, "release"))
-      for (const file of files) writeFileSync(join(directory, "release", file), `the ${file}\n`)
-      const assets = files.map((file) => `release/${file}`).join(" ")
-      execFileSync("bash", ["-c", `set -euo pipefail\nassets=(${assets})\n${write!.line}\n${check!.line}`], { cwd: directory, stdio: "pipe" })
+  it("writes no SHA256SUMS line with a ./ prefix", () => {
+    const text = scripts("../../.github/workflows/release.yml").join("\n")
+    expect(text).not.toMatch(/sha256sum[^\n]*\.\//)
+  })
 
-      const sums = readFileSync(join(directory, "release", "SHA256SUMS"), "utf8").trim().split("\n")
-      const names = sums.map((line) => line.split(/\s+/).slice(1).join(" "))
-      for (const name of names) expect(name, `SHA256SUMS names ${name}, not a file beside it`).toMatch(/^\.\/[^/]+$/)
-      expect(names.sort()).toEqual(files.map((file) => `./${file}`).sort())
-
-      for (const file of [...files, "SHA256SUMS"]) copyFileSync(join(directory, "release", file), join(download, file))
-      execFileSync("sha256sum", ["-c", "SHA256SUMS"], { cwd: download, stdio: "pipe" })
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-      rmSync(download, { recursive: true, force: true })
+  it("keeps the fonts it sets text in, with the checksums its attributions pin", () => {
+    for (const directory of ["openmono", "inter"]) {
+      const attribution = read(`../../docs/fonts/${directory}/ATTRIBUTION.md`)
+      expect(attribution).toContain(directory === "openmono" ? "anomalyco/openmono" : "rsms/inter")
+      for (const match of attribution.matchAll(/^\|\s*`([^`]+\.woff2)`\s*\|[^|]*\|[^|]*\|\s*`([0-9a-f]{64})`\s*\|$/gmu)) {
+        const face = readFileSync(new URL(`../../docs/fonts/${directory}/${match[1]}`, import.meta.url))
+        expect(createHash("sha256").update(face).digest("hex"), match[1]).toBe(match[2])
+      }
     }
+    expect(parse(read("../../mkdocs.yml")) as { theme?: { font?: unknown } }).toMatchObject({ theme: { font: false } })
+    const css = read("../../docs/stylesheets/extra.css")
+    expect(css).toContain('--md-code-font: "OpenMono"')
+    expect(css).toContain('url("../fonts/openmono/OpenMono-Regular.woff2")')
   })
 })

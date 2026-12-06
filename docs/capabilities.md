@@ -10,7 +10,7 @@ person needs to know to each one; the tables are generated.
   a Workspace admin, or nothing.
 - `catalog` searches the local gws command manifest. It calls no Google API. For an interactive account it hides the Gmail operations Google's MCP server covers; a headless profile keeps them.
 - `schema` shows one operation's parameters, scopes and request body, or a helper's input flags. It reads the pinned
-  catalog and calls no Google API.
+  catalogue and calls no Google API.
 - `read` runs one read-only operation, or a read helper, through the account's sign-in, the policy and the audit. A Gmail operation Google's Gmail MCP server covers is refused with the tool that replaces it.
 - `plan_write`, `plan_send`, `plan_share`, `plan_delete`, `plan_export` and `plan_admin` are `gws --dry-run` reads for one class each: they write nothing and preview the redacted command, its recipients and its dry-run answer. Each returns the private plan id its matching commit uses; the contract mints the public `planId`. An operation of another class is refused with the plan to use.
 - `events_list` lists Gmail messages or primary-calendar meetings as contract events, oldest first, with a cursor. Gmail's `scope` narrows the listing to one search (`query`, such as `in:inbox`) and reads a window's newest matches first (`order: "newest"`); the cursor is bound to that scope.
@@ -21,8 +21,8 @@ person needs to know to each one; the tables are generated.
 - `write`, `send`, `share`, `delete`, `export` and `admin` commit one plan of their class. Each takes only `planId`.
 
 `read`, the six plans, the six commits and the two mail actions choose the provider operation at call time from the
-pinned gws 0.22.5 catalog. Their
-`operations` lists are the catalog ids each may assert by class: each plan covers its own class and the recipient reads
+pinned gws 0.22.5 catalogue. Their
+`operations` lists are the catalogue ids each may assert by class: each plan covers its own class and the recipient reads
 its preview may make, and each commit covers its class. `read` covers every read operation the Gmail server does not,
 and `plan_export` and `export` keep the Gmail reads because an export to a file is an act the server does not offer.
 The mail actions' pairs are the exception: `plan_reply_mail` and `reply_mail` cover the `gmail.reply` helper and the
@@ -110,11 +110,26 @@ profile has no MCP sign-in, so it keeps the plugin's own Gmail operations and no
 |---|---|---|---|
 | `gws.mail.reply` | notify | `plan_reply_mail` | `reply_mail` |
 | `gws.mail.archive` | local | `plan_archive_mail` | `archive_mail` |
+| `gws.write` | notify | `plan_write` | `write` |
+| `gws.send` | notify | `plan_send` | `send` |
+| `gws.share` | notify | `plan_share` | `share` |
+| `gws.delete` | irreversible | `plan_delete` | `delete` |
+| `gws.export` | local | `plan_export` | `export` |
+| `gws.admin` | irreversible | `plan_admin` | `admin` |
 
 ### Bus events
 
 `rpc.gws.changed`
 <!-- /generated:capabilities -->
+
+## The class actions
+
+`gws.write`, `gws.send`, `gws.share`, `gws.delete`, `gws.export` and `gws.admin` pair each class's dry-run plan with its
+commit, so a client offers one typed action per class. The input is the plan's own request, with a title on every
+property: an account, an operation from the catalogue, its parameters and body, and an admin plan's reason. The preview
+runs the dry run and answers the redacted command and Google's answer; the commit takes only the planId. A delete and
+an admin act are `irreversible`, a send and a share are `notify` because they reach someone, a write may reach someone
+through a calendar invitation, and an export is `local`.
 
 ## The mail actions
 

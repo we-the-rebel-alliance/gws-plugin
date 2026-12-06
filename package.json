@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.3",
+  "version": "0.0.0",
   "description": "Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs and Sheets, with plans and per-class commits.",
   "type": "module",
   "license": "MIT",
@@ -34,11 +34,12 @@
     "bundle": "node scripts/clean.mjs && node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "biome check",
+    "check:brand": "node scripts/brand-guard.mjs",
     "test": "vitest run",
     "conformance": "npx plugin-kit conformance",
     "test:host": "vitest run -c vitest.host.config.ts",
     "test:pack": "node scripts/pack-smoke.mjs",
-    "check": "npm run fetch:gws && npm run lint && npm run typecheck && npm run bundle && npm test && npx plugin-kit check && npx plugin-kit record --check && npm run test:host && npm run test:pack && npx plugin-kit docs --check",
+    "check": "npm run check:brand && npm run fetch:gws && npm run lint && npm run typecheck && npm run bundle && npm test && npx plugin-kit check && npx plugin-kit record --check && npm run test:host && npm run test:pack && npx plugin-kit docs --check",
     "docs": "npx plugin-kit docs",
     "docs:check": "npx plugin-kit docs --check",
     "release:dry-run": "node scripts/release-native.mjs --dry-run",
@@ -2248,13 +2249,15 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128,
-              "description": "The Gmail thread id, as the attention feed item's id gives it."
+              "description": "The Gmail thread id, as the attention feed item's id gives it.",
+              "title": "Thread Id"
             },
             "body": {
               "type": "string",
               "minLength": 1,
               "maxLength": 20000,
-              "description": "The reply's plain text."
+              "description": "The reply's plain text.",
+              "title": "Body"
             }
           },
           "required": [
@@ -2269,12 +2272,14 @@
             "threadId": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "title": "Thread Id"
             },
             "subject": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 200
+              "maxLength": 200,
+              "title": "Subject"
             },
             "to": {
               "type": "array",
@@ -2284,12 +2289,14 @@
                 "type": "string",
                 "minLength": 3,
                 "maxLength": 320
-              }
+              },
+              "title": "To"
             },
             "body": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 20000
+              "maxLength": 20000,
+              "title": "Body"
             }
           },
           "required": [
@@ -2313,7 +2320,8 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128,
-              "description": "The Gmail thread id, as the attention feed item's id gives it."
+              "description": "The Gmail thread id, as the attention feed item's id gives it.",
+              "title": "Thread Id"
             }
           },
           "required": [
@@ -2327,22 +2335,26 @@
             "threadId": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "title": "Thread Id"
             },
             "subject": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 200
+              "maxLength": 200,
+              "title": "Subject"
             },
             "from": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 120
+              "maxLength": 120,
+              "title": "From"
             },
             "url": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 2048
+              "maxLength": 2048,
+              "title": "Url"
             }
           },
           "required": [
@@ -2353,26 +2365,1256 @@
           ],
           "additionalProperties": false
         }
+      },
+      {
+        "id": "gws.write",
+        "effect": "notify",
+        "preview": "plan_write",
+        "commit": "write",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one Workspace change the plugin owns: a document, a sheet, a file, a calendar event or a service setting."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.send",
+        "effect": "notify",
+        "preview": "plan_send",
+        "commit": "send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one Workspace act that reaches someone: a Chat message, a reaction or a calendar event that notifies its guests."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.share",
+        "effect": "notify",
+        "preview": "plan_share",
+        "commit": "share",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one access change: a Drive permission, a calendar's access rule, a Chat membership or a mail delegation."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.delete",
+        "effect": "irreversible",
+        "preview": "plan_delete",
+        "commit": "delete",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one deletion, such as a file, a calendar event, a label or a draft."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.export",
+        "effect": "local",
+        "preview": "plan_export",
+        "commit": "export",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one export: write the bytes of a Drive file or another account resource to a local path."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.admin",
+        "effect": "irreversible",
+        "preview": "plan_admin",
+        "commit": "admin",
+        "input": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "description": "Account alias; omit with one account. status lists aliases.",
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "operation": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[A-Za-z][A-Za-z0-9-]*)+$",
+              "description": "Method or helper id from catalog",
+              "title": "Operation"
+            },
+            "input": {
+              "description": "Helper flags; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Input"
+            },
+            "params": {
+              "description": "Method path and query parameters; see schema",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "title": "Params"
+            },
+            "body": {
+              "description": "Method JSON request body; see schema",
+              "title": "Body"
+            },
+            "fields": {
+              "description": "Method field mask; required for list/search, e.g. \"files(id,name),nextPageToken\"",
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Fields"
+            },
+            "pagination": {
+              "description": "List pagination; without it a read returns one page",
+              "type": "object",
+              "properties": {
+                "all": {
+                  "description": "Follow nextPageToken; data has one element per page",
+                  "type": "boolean",
+                  "title": "All"
+                },
+                "maxPages": {
+                  "description": "Page cap; clamped to execution and policy caps (default 10)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Max Pages"
+                },
+                "maxItems": {
+                  "description": "Item cap across pages; clamped to execution and policy caps (default 1000). Counts each page's items array or sole top-level array.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000,
+                  "title": "Max Items"
+                },
+                "delayMs": {
+                  "description": "Delay between page requests in ms; 100 by default",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "title": "Delay Ms"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Pagination"
+            },
+            "upload": {
+              "description": "Media upload for a planned write",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute local file path inside an allowed read root",
+                  "title": "Path"
+                },
+                "mime": {
+                  "description": "Upload content type",
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Mime"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Upload"
+            },
+            "download": {
+              "description": "Persistent download; makes the request an export (plan, then export)",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Absolute destination path inside an allowed write root",
+                  "title": "Path"
+                },
+                "overwrite": {
+                  "description": "Replace existing file; default false (DOWNLOAD_EXISTS)",
+                  "type": "boolean",
+                  "title": "Overwrite"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "title": "Download"
+            },
+            "response": {
+              "description": "Read result sizing",
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "description": "\"summary\" (default) uses execution.maxInlineBytes; \"full\" allows 5 MiB",
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "full"
+                  ],
+                  "title": "Mode"
+                },
+                "maxInlineBytes": {
+                  "description": "Lower the inline cap; never above the mode's cap",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5242880,
+                  "title": "Max Inline Bytes"
+                }
+              },
+              "additionalProperties": false,
+              "title": "Response"
+            },
+            "reason": {
+              "description": "Why the change is needed; required for admin plans; shown in the preview, never sent to gws",
+              "type": "string",
+              "maxLength": 2000,
+              "title": "Reason"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "Plan and commit one admin-class operation, when the plugin's admin setting allows it and the plan carries a reason."
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gws operation the plan runs.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export",
+                "admin"
+              ],
+              "description": "The plan's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "dryRun": {
+              "description": "gws --dry-run output, with bodies redacted.",
+              "title": "Dry Run"
+            }
+          },
+          "required": [
+            "operation",
+            "category",
+            "preview",
+            "dryRun"
+          ],
+          "additionalProperties": false
+        }
       }
     ],
     "events": {
       "changed": {}
-    },
-    "x-jelly": {
-      "views": [
-        {
-          "v": 1,
-          "id": "gmail-thread",
-          "place": "tool-result",
-          "title": "Gmail thread",
-          "tools": [
-            "gws*get_thread"
-          ]
-        }
-      ]
     }
   },
   "engines": {
     "node": ">=24"
-  }
+  },
+  "private": true
 }

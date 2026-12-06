@@ -6,7 +6,7 @@
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow)](LICENSE)
 
 Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws`
-0.22.5 catalog. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each account; everything
+0.22.5 catalogue. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each account; everything
 else runs on a pinned, verified `gws` executable with the same Google sign-in. It is for a person or a team who works in
 OpenCode and wants the Workspace in the agent's hands, with every change the plugin owns previewed as a plan before it
 is made. Several accounts can be signed in at once, one per alias, and the plugin ships no OAuth client.
@@ -15,7 +15,7 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 
 - Search, read and triage Gmail with Google's own Gmail tools, passed through unchanged for each account alias.
 - Read Calendar, Drive, Docs, Sheets, Tasks, Chat, Meet, Classroom, Forms, Keep, Slides, People and Admin Reports
-  through the pinned `gws` catalog.
+  through the pinned `gws` catalogue.
 - Change a document, a sheet, a file, a calendar or a Gmail setting only after a dry-run plan names the command, its
   recipients and Google's answer, and a matching one-time commit makes it.
 - Keep several Google accounts apart, one per alias, each with its own MCP server and sign-in.
@@ -27,7 +27,7 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 ## Contract
 
 - **For:** Google Workspace in OpenCode, for a person or a team who works there and for the OpenCode host we run. The
-  plugin gives the agent Gmail, Calendar, Drive, Docs, Sheets, Tasks and the rest of the pinned `gws` 0.22.5 catalog,
+  plugin gives the agent Gmail, Calendar, Drive, Docs, Sheets, Tasks and the rest of the pinned `gws` 0.22.5 catalogue,
   with every change it owns previewed as a plan and committed once.
 - **Not for:** the OpenCode host's own code, the plugin contract or our managed deployment. OpenCode holds the host,
   its sessions and its permission boundary; `plugin-contract` holds the contract language and its conformance kit;
@@ -69,7 +69,7 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0
 
 # open OpenCode, run /connect and choose Google Workspace,
 # paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:
@@ -93,6 +93,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
   [Gmail's MCP server](docs/reference/gmail-mcp-server.md), [errors](docs/reference/errors.md).
 - **Development**: [architecture](docs/development/architecture.md), [testing](docs/development/testing.md),
   [CI](docs/development/ci.md), [release](docs/development/release.md).
+
 
 ## Capabilities
 
@@ -176,6 +177,12 @@ plugin's own method.
 |---|---|---|---|
 | `gws.mail.reply` | notify | `plan_reply_mail` | `reply_mail` |
 | `gws.mail.archive` | local | `plan_archive_mail` | `archive_mail` |
+| `gws.write` | notify | `plan_write` | `write` |
+| `gws.send` | notify | `plan_send` | `send` |
+| `gws.share` | notify | `plan_share` | `share` |
+| `gws.delete` | irreversible | `plan_delete` | `delete` |
+| `gws.export` | local | `plan_export` | `export` |
+| `gws.admin` | irreversible | `plan_admin` | `admin` |
 
 ### Bus events
 
@@ -246,9 +253,10 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#vX.Y.Z
 ```
 
 A release is prepared in one pull request with the version in `package.json` and `package-lock.json` and the
-`CHANGELOG.md` section. The owner pushes the tag after `master`'s CI passed; the release workflow checks that the tag
-names the version, runs the gate, and publishes the tarball, `conformance.json` and `SHA256SUMS` alongside the named
-native assets: the `gws-<target>.gz` files, `native.json` (which names the release's tag) and `native-provenance.json`.
+`CHANGELOG.md` section. The owner pushes the tag after `master`'s CI passed; the release workflow calls the
+organisation's reusable plugin release, which checks that the tag names the version and publishes the tarball,
+`conformance.json` and bare-filename `SHA256SUMS`. A second job attaches the native files the reusable release does
+not carry: the `gws-<target>.gz` files, `native.json` (which names the release's tag) and `native-provenance.json`.
 Never push a tag or publish by hand. [Release](docs/development/release.md) has the detail.
 
 ## Licence

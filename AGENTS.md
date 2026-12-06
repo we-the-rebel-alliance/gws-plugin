@@ -8,13 +8,15 @@ silent, they decide.
 ## What this plugin is
 
 The user's Google Workspace: Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws`
-0.22.5 catalog. It is an `mcp` plugin for Gmail: one server per account alias at Google's Gmail MCP endpoint, with the
+0.22.5 catalogue. It is an `mcp` plugin for Gmail: one server per account alias at Google's Gmail MCP endpoint, with the
 plugin's Google sign-in on the integration OpenCode gives it. Gmail's mailbox tools are Google's, declared as `mcp:`
 rows; the plugin keeps the sources and acts the server does not offer, and runs a verified `gws` executable with an
 argv array, never a shell, for Calendar, Drive, Docs, Sheets and the rest. It declares 25 register methods: nine
 reads, eight dry-run plans, six per-class commits and the two mail actions' commits. Every change the plugin still owns
-is one plan for its class and the matching commit; the manifest's `plans` and `commits` express that. `gws.sheets` is
-deferred until the contract supports an inline `outputSchema` for extension snapshots.
+is one plan for its class and the matching commit; the manifest's `plans` and `commits` express that, and each pair
+plus the two mail actions is also one `capabilities.actions` entry, so an app previews and commits it under a
+host-signed grant. `gws.sheets` is deferred until the contract supports an inline `outputSchema` for extension
+snapshots.
 
 ## Names
 

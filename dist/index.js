@@ -29186,6 +29186,14 @@ function readAnswer(answer) {
 import { createHash as createHash6, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
+// src/provider/auth/brand.ts
+var MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img"><path d="M180.5 98c0-6.24-.53-12.25-1.54-18H96v34h47.37c-2.04 11-8.21 20.37-17.56 26.64v22.12h28.5c16.63-15.32 26.19-37.98 26.19-64.76z" fill="#4285F4"/><path d="M125.82 140.64C117.95 145.92 107.83 149 96 149c-22.9 0-42.33-15.45-49.27-36.27H17.36v22.79C31.84 164.28 61.61 184 96 184c23.75 0 43.75-7.8 58.32-21.24l-28.5-22.12z" fill="#34A853"/><path d="M44 96c0-5.82.97-11.45 2.73-16.73v-22.8H17.36C11.38 68.36 8 81.78 8 96s3.38 27.64 9.36 39.53l29.37-22.79C44.97 107.45 44 101.82 44 96z" fill="#FBBC05"/><path d="M96 43c12.93 0 24.52 4.45 33.66 13.16l25.22-25.22C139.63 16.72 119.74 8 96 8 61.61 8 31.84 27.72 17.36 56.47l29.37 22.79C53.67 58.45 73.1 43 96 43z" fill="#EA4335"/><path d="M8 8h176v176H8z" fill="none"/></svg>';
+var GOOGLE_WORKSPACE_BRAND = Object.freeze({
+  name: "Google Workspace",
+  markLight: MARK,
+  markDark: MARK
+});
+
 // src/provider/auth/identity.ts
 var GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 var MAX_TOKEN_LENGTH = 16 * 1024;
@@ -29383,7 +29391,7 @@ function respond(response, status, title, body) {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer"
   });
-  response.end(signInPage({ title, body }));
+  response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }));
 }
 async function authorizeGoogle(input) {
   const options = input.options ?? {};
@@ -31023,6 +31031,45 @@ var SCHEMA_OUTPUT = json2(SchemaOutput);
 var READ_INPUT = json2(RequestInput.omit({ account: true }));
 var READ_OUTPUT = json2(ReadOutput);
 var PLAN_INPUT = json2(RequestInput.omit({ account: true }));
+function titleOf(name) {
+  const spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+function withTitles(schema) {
+  const visit = (value) => {
+    if (Array.isArray(value)) return value.map(visit);
+    if (typeof value !== "object" || value === null) return value;
+    const node3 = value;
+    const out = {};
+    for (const [key, child] of Object.entries(node3)) {
+      if (key !== "properties" || typeof child !== "object" || child === null || Array.isArray(child)) {
+        out[key] = visit(child);
+        continue;
+      }
+      const properties = {};
+      for (const [name, property] of Object.entries(child)) {
+        const visited = visit(property);
+        const record9 = typeof visited === "object" && visited !== null && !Array.isArray(visited) ? visited : void 0;
+        properties[name] = record9 !== void 0 && record9["title"] === void 0 ? { ...record9, title: titleOf(name) } : visited;
+      }
+      out[key] = properties;
+    }
+    return out;
+  };
+  return visit(schema);
+}
+var ACTION_INPUT = withTitles(json2(RequestInput));
+var ACTION_PLAN_OUTPUT = withTitles({
+  type: "object",
+  properties: {
+    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs." },
+    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's class." },
+    preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
+    dryRun: { description: "gws --dry-run output, with bodies redacted." }
+  },
+  required: ["operation", "category", "preview", "dryRun"],
+  additionalProperties: false
+});
 var EVENTS_INPUT = EVENTS_LIST_INPUT_SCHEMA;
 var PROBE_INPUT = {
   type: "object",
@@ -31067,7 +31114,7 @@ var COMMIT_INPUT2 = {
   required: ["planId"],
   additionalProperties: false
 };
-var MAIL_REPLY_INPUT = {
+var MAIL_REPLY_INPUT = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
@@ -31075,7 +31122,7 @@ var MAIL_REPLY_INPUT = {
   },
   required: ["threadId", "body"],
   additionalProperties: false
-};
+});
 var MAIL_REPLY_OUTPUT = {
   type: "object",
   properties: {
@@ -31087,14 +31134,14 @@ var MAIL_REPLY_OUTPUT = {
   required: ["threadId", "subject", "to", "body"],
   additionalProperties: false
 };
-var MAIL_ARCHIVE_INPUT = {
+var MAIL_ARCHIVE_INPUT = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." }
   },
   required: ["threadId"],
   additionalProperties: false
-};
+});
 var MAIL_ARCHIVE_OUTPUT = {
   type: "object",
   properties: {

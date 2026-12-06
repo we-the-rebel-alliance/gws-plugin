@@ -4,6 +4,7 @@ import { accountLabel, accountName, signInPage } from "@we-the-rebel-alliance/pl
 import { checkClientRedirect, isLoopback, resolveRedirect, type Redirect } from "../domain/redirect.js"
 import { grantedScopes } from "../domain/scopes.js"
 import type { AccessLevel } from "../domain/types.js"
+import { GOOGLE_WORKSPACE_BRAND } from "./brand.js"
 import type { ClientChoice } from "./client.js"
 import { renewableSignIn, signInClient, signInMetadata } from "./credential.js"
 import { idTokenIdentity, type IdTokenExpectation, type SignInIdentity } from "./identity.js"
@@ -293,7 +294,7 @@ function respond(response: ServerResponse, status: number, title: string, body: 
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   })
-  response.end(signInPage({ title, body }))
+  response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }))
 }
 
 export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<GoogleOAuthAuthorization> {

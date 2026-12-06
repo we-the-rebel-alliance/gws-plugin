@@ -26,6 +26,61 @@ export const SCHEMA_OUTPUT = json(SchemaOutput)
 export const READ_INPUT = json(RequestInput.omit({ account: true }))
 export const READ_OUTPUT = json(ReadOutput)
 export const PLAN_INPUT = json(RequestInput.omit({ account: true }))
+
+/** A property's title, from its name: `maxItems` becomes `Max items`. */
+function titleOf(name: string): string {
+  const spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim()
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+/**
+ * Every object property in `schema` carries a `title`, at every depth, so an app renders a form label for each. An
+ * existing title is kept; a property without one takes its name. A title is not a description: the descriptions the
+ * tool schemas already carry stay as they are.
+ */
+export function withTitles(schema: JsonSchema): JsonSchema {
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit)
+    if (typeof value !== "object" || value === null) return value
+    const node = value as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(node)) {
+      if (key !== "properties" || typeof child !== "object" || child === null || Array.isArray(child)) {
+        out[key] = visit(child)
+        continue
+      }
+      const properties: Record<string, unknown> = {}
+      for (const [name, property] of Object.entries(child as Record<string, unknown>)) {
+        const visited = visit(property)
+        const record = typeof visited === "object" && visited !== null && !Array.isArray(visited) ? (visited as Record<string, unknown>) : undefined
+        properties[name] = record !== undefined && record["title"] === undefined ? { ...record, title: titleOf(name) } : visited
+      }
+      out[key] = properties
+    }
+    return out
+  }
+  return visit(schema) as JsonSchema
+}
+
+/**
+ * The action route's input for one plan: the same operation a plan takes, with the account a person chooses and a
+ * title on every property. `operation` alone is required; the plan's own schema checks the rest.
+ */
+export const ACTION_INPUT: JsonSchema = withTitles(json(RequestInput))
+
+/** The preview's `output` behind every generic action: the operation, its class, the redacted command and the dry run. */
+export const ACTION_PLAN_OUTPUT: JsonSchema = withTitles({
+  type: "object",
+  properties: {
+    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs." },
+    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's class." },
+    preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
+    dryRun: { description: "gws --dry-run output, with bodies redacted." },
+  },
+  required: ["operation", "category", "preview", "dryRun"],
+  additionalProperties: false,
+})
+
 export const EVENTS_INPUT = EVENTS_LIST_INPUT_SCHEMA
 export const PROBE_INPUT: JsonSchema = {
   type: "object",
@@ -76,7 +131,7 @@ export const COMMIT_INPUT: JsonSchema = {
 }
 
 /** `gws.mail.reply`'s input and output: one thread, the person's text, and the recipients the reply reaches. */
-export const MAIL_REPLY_INPUT: JsonSchema = {
+export const MAIL_REPLY_INPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
@@ -84,7 +139,7 @@ export const MAIL_REPLY_INPUT: JsonSchema = {
   },
   required: ["threadId", "body"],
   additionalProperties: false,
-}
+})
 export const MAIL_REPLY_OUTPUT: JsonSchema = {
   type: "object",
   properties: {
@@ -98,14 +153,14 @@ export const MAIL_REPLY_OUTPUT: JsonSchema = {
 }
 
 /** `gws.mail.archive`'s input and output: one thread, and what the preview named before it left the inbox. */
-export const MAIL_ARCHIVE_INPUT: JsonSchema = {
+export const MAIL_ARCHIVE_INPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
   },
   required: ["threadId"],
   additionalProperties: false,
-}
+})
 export const MAIL_ARCHIVE_OUTPUT: JsonSchema = {
   type: "object",
   properties: {
