@@ -15,14 +15,14 @@ import type { AccessLevel } from "./types.js"
  * on plan, ask, and commit, not on the grant.
  *
  * Calendar is the one service whose Read and write set is narrower than
- * the full scope, and it is deliberately so (deploy#352, ADR 0088,
- * gws-plugin#107): it requests `calendar.events`, the scope that lets a
- * person answer, change or add their own events, and never the full
- * `calendar` scope, which Artifacts' D987 case had to add because the
- * sign-in withheld it. Calendar's other writes (sharing, the calendar
- * list and the calendars themselves) are three of the ON_DEMAND_SCOPES: a
- * method that needs one refuses with the permission in the person's words
- * and the scope an account adds to `scopes` when it wants it.
+ * its full scope, and it is deliberately so (gws-plugin#107): it requests
+ * `calendar.events`, the scope that lets a person answer, change or add
+ * their own events, and never the full `calendar` scope, which a host that
+ * refuses it would otherwise force a caller to work around. Calendar's
+ * other writes (sharing, the calendar list and the calendars themselves)
+ * are three of the ON_DEMAND_SCOPES: a method that needs one refuses with
+ * the permission in the person's words and the scope an account adds to
+ * `scopes` when it wants it.
  *
  * `test/scopes.test.ts` checks the table against the manifest: every read
  * method is covered by its service's read set (except WRITE_ACCESS_READS)
@@ -49,7 +49,7 @@ export const IDENTITY_SCOPES: readonly string[] = ["openid", `${SCOPE_PREFIX}use
  * leaves out (gws-plugin#107): sharing (`calendar.acls`), the calendar list
  * (`calendar.calendarlist`) and the calendars themselves (`calendar.calendars`).
  * The full `calendar` scope would grant them, and it is deliberately never
- * requested (ADR 0088).
+ * requested.
  */
 export const ON_DEMAND_SCOPES: Readonly<Record<string, string>> = {
   [`${SCOPE_PREFIX}gmail.settings.basic`]: "Gmail settings, such as filters and vacation replies",
@@ -74,8 +74,8 @@ const DIRECT: Readonly<Record<string, { read: string[]; write: string[] }>> = {
   gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
   // Apps are on demand; every other Drive method runs on one of these two.
   drive: { read: ["drive.readonly"], write: ["drive"] },
-  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107, ADR 0088): a
-  // person answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
+  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107): a person
+  // answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
   calendar: { read: ["calendar.readonly"], write: ["calendar.events", "calendar.readonly"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },

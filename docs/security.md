@@ -23,7 +23,7 @@ Calendar's write set is the narrowest that lets a person use it: Read and write 
 full `calendar` scope, so a person can answer an invite, change an event or add one. Calendar's sharing
 (`calendar.acls`), the calendar list (`calendar.calendarlist`) and the calendars themselves (`calendar.calendars`) are
 three of the on-demand scopes above: a method that needs one refuses and names it. This is
-[gws-plugin#107](https://github.com/we-the-rebel-alliance/gws-plugin/issues/107), following Artifacts' ADR 0088.
+[gws-plugin#107](https://github.com/we-the-rebel-alliance/gws-plugin/issues/107).
 
 Identity scopes (`openid`, `email`,
 `profile`) are requested with every sign-in so a probe and status can name the owner. Domain-wide delegation is never

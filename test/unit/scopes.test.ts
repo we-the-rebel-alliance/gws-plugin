@@ -26,7 +26,7 @@ const RESTRICTED: readonly string[] = [...APP_ONLY_METHODS, ...DELEGATION_METHOD
 const NEVER_REQUESTED: readonly string[] = [...APP_ONLY_SCOPES, ...DELEGATION_SCOPES]
 const methods = () => [...commandIndex().methods.values()]
 const covers = (set: readonly string[], scopes: readonly string[]) => scopes.some((scope) => set.includes(scope))
-/** The five scopes no sign-in asks for until an account adds one to `scopes`. */
+/** The scopes no sign-in asks for until an account adds one to `scopes`. */
 const ON_DEMAND = Object.keys(ON_DEMAND_SCOPES)
 /** Methods no read or write sign-in covers, so an account has to add a scope before one can run. */
 const onDemand = () =>
@@ -114,7 +114,7 @@ describe("scope table against the manifest", () => {
     for (const forbidden of ["script.deployments", "drive.scripts", "chat.app.", "chat.admin."]) expect(all.join(" ")).not.toContain(forbidden)
   })
 
-  it("asks for Gmail's full-mailbox scope only at Read and write, and for none of the five on-demand scopes at either level", () => {
+  it("asks for Gmail's full-mailbox scope only at Read and write, and for none of the on-demand scopes at either level", () => {
     const read = Object.values(ACCESS_SCOPES).flatMap((sets) => sets.read)
     for (const scope of ["https://mail.google.com/", ...ON_DEMAND]) expect(read, scope).not.toContain(scope)
     expect(ACCESS_SCOPES.gmail!.write).toContain("https://mail.google.com/")

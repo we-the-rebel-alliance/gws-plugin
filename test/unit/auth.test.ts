@@ -601,11 +601,17 @@ describe("scope preflight", () => {
 
   // gws-plugin#107: Read and write asks for calendar.events, so an RSVP runs on it and never needs the full scope.
   it("runs an RSVP on the calendar.events a Read and write sign-in granted", async () => {
-    const runtime = await testRuntime({ accounts: { personal: account({ services: ["calendar"] }) } })
+    const write = requestedScopes(["calendar"], "write")
+    expect(write).toContain(`${SCOPE_PREFIX}calendar.events`)
+    expect(write).not.toContain(`${SCOPE_PREFIX}calendar`)
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["calendar"] }) } },
+      { tokenProvider: fakeTokens("ya29.calendar-write", write) },
+    )
     runtimes.push(runtime)
     const plan = await runtime.plan(request("calendar.events.patch", { params: { calendarId: "primary", eventId: "e1" }, body: { summary: "Moved" } }), call)
     expect(plan).toMatchObject({ category: "write", preview: { category: "write", url: "calendars/{calendarId}/events/{eventId}" } })
-    expect(requestedScopes(["calendar"], "write")).toContain(`${SCOPE_PREFIX}calendar.events`)
+    expect(invocations(runtime)).toHaveLength(1)
   })
 
   it("refuses a Calendar write the narrower set leaves out, naming the scope an account adds and never the full scope", async () => {

@@ -28541,8 +28541,8 @@ var DIRECT = {
   gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
   // Apps are on demand; every other Drive method runs on one of these two.
   drive: { read: ["drive.readonly"], write: ["drive"] },
-  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107, ADR 0088): a
-  // person answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
+  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107): a person
+  // answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
   calendar: { read: ["calendar.readonly"], write: ["calendar.events", "calendar.readonly"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },
