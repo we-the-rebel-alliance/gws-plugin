@@ -5,19 +5,20 @@ a GitHub-hosted runner, and every action is pinned by commit.
 
 ## The required check
 
-`ci` is the one required check. It needs `actionlint`, `check` and `docs`, runs even when one of them fails, and fails
-unless each succeeded: a skipped check would report a pass, so the aggregate tests every result itself. It also runs on
-the merge queue (`merge_group`), so the queue sees the same check.
+`ci` is the one required check. It needs `actionlint`, `brand`, `check` and `docs`, runs even when one of them fails, and
+fails unless each succeeded: a skipped check would report a pass, so the aggregate tests every result itself. It also
+runs on the merge queue (`merge_group`), so the queue sees the same check.
 
 | Job | Runs |
 | --- | --- |
-| `docs` | `mkdocs build --strict` with the pinned requirements in `docs/requirements.txt`, then proves the built site carries the OpenMono and Inter faces from `docs/fonts/` |
-| `check` | the brand guard, then the whole gate: the pinned executable, lint, typecheck, the bundle and its freshness, the unit tests, conformance and fixtures, the host test, the pack check and the generated docs drift |
+| `docs` | `mkdocs build --strict` with the pinned requirements in `docs/requirements.txt`, then `node scripts/check-site.mjs site` proves the built site carries the OpenMono and Inter faces and their licences, names OpenMono for code, and asks no font host |
+| `brand` | `npm run check:brand`, the guard over every tracked path and file |
+| `check` | the whole gate: the pinned executable, lint, typecheck, the bundle and its freshness, the unit tests, conformance and fixtures, the host test, the pack check and the generated docs drift |
 | `actionlint` | the organisation's reusable actionlint workflow, pinned by commit |
-| `ci` | the aggregate: fails unless `actionlint`, `check` and `docs` all succeeded |
+| `ci` | the aggregate: fails unless `actionlint`, `brand`, `check` and `docs` all succeeded |
 
 The gate is the same one a person runs locally with `npm ci --ignore-scripts && npm run check`; see
-[Testing](testing.md). The brand guard runs on its own before the install, because it reads tracked files only.
+[Testing](testing.md). The brand guard runs in its own job, before any install, because it reads tracked files only.
 
 ## The other workflows
 

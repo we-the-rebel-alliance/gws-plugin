@@ -3,7 +3,7 @@ import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/ma
 import { renderGeneratedDocs } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { MAIL_ARCHIVE_INPUT, MAIL_ARCHIVE_OUTPUT, MAIL_REPLY_INPUT, MAIL_REPLY_OUTPUT, ACTION_INPUT, ACTION_PLAN_OUTPUT } from "../../src/handlers/schemas.js"
+import { MAIL_ARCHIVE_INPUT, MAIL_ARCHIVE_OUTPUT, MAIL_REPLY_INPUT, MAIL_REPLY_OUTPUT, ACTION_INPUT, ACTION_OUTPUT } from "../../src/handlers/schemas.js"
 
 const root = new URL("../../", import.meta.url).pathname
 
@@ -112,14 +112,15 @@ describe("capabilities", () => {
     for (const method of ["write", "send", "share", "delete", "export", "admin"]) {
       const action = manifest.actions.find((entry) => entry.id === `gws.${method}`)
       expect(action, `gws.${method} is not declared`).toBeDefined()
-      expect(action).toMatchObject({ preview: `plan_${method}`, commit: method, output: ACTION_PLAN_OUTPUT })
+      expect(action).toMatchObject({ preview: `plan_${method}`, commit: method, output: ACTION_OUTPUT })
       const { description: _declared, ...input } = action!.input as Record<string, unknown>
       const { description: _expected, ...expected } = ACTION_INPUT as Record<string, unknown>
       expect(input).toEqual(expected)
     }
   })
 
-  it("declares one service per Google service and at least changed", () => {    const services = Object.fromEntries(manifest.sources.map((source) => [source.id, source.service]))
+  it("declares one service per Google service and at least changed", () => {
+    const services = Object.fromEntries(manifest.sources.map((source) => [source.id, source.service]))
     expect(services["gws.gmail"]).toEqual({ id: "gws.gmail", label: "Gmail" })
     expect(services["gws.gmail.attention"]).toEqual({ id: "gws.gmail", label: "Gmail" })
     expect(services["gws.calendar"]).toEqual({ id: "gws.calendar", label: "Calendar" })
@@ -151,8 +152,7 @@ describe("capabilities", () => {
   it("renders the generated sections the docs carry", () => {
     const sections = renderGeneratedDocs(manifest)
     const read = (file: string) => readFileSync(join(root, file), "utf8")
-    // One truth: the README links to the generated page rather than carrying a second copy of the table.
-    expect(read("README.md")).toContain("docs/capabilities.md")
+    expect(read("README.md")).toContain(sections.capabilities.trim().slice(0, 20))
     expect(read("docs/capabilities.md")).toContain(sections.capabilities.trim().slice(0, 20))
     expect(read("docs/configuration.md")).toContain(sections.configuration.trim())
     expect(read("docs/accounts.md")).toContain(sections.accounts.trim())

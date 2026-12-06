@@ -126,8 +126,9 @@ profile has no MCP sign-in, so it keeps the plugin's own Gmail operations and no
 
 `gws.write`, `gws.send`, `gws.share`, `gws.delete`, `gws.export` and `gws.admin` pair each class's dry-run plan with its
 commit, so a client offers one typed action per class. The input is the plan's own request, with a title on every
-property: an account, an operation from the catalogue, its parameters and body, and an admin plan's reason. The preview
-runs the dry run and answers the redacted command and Google's answer; the commit takes only the planId. A delete and
+property: an operation from the catalogue, its parameters and body, and an admin plan's reason. The account comes from
+the action grant, as it does for every contract action. The preview runs the dry run and answers the redacted command
+and Google's answer; the commit takes only the planId and answers the operation, its class and the result. A delete and
 an admin act are `irreversible`, a send and a share are `notify` because they reach someone, a write may reach someone
 through a calendar invitation, and an export is `local`.
 

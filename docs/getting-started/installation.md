@@ -9,7 +9,7 @@ the built entry is committed, so the install needs no build step.
 opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0
 ```
 
-The tag is the release you install. `v0.0.3` is the latest release.
+The tag is the release you install. `v0.0.0` is the latest release.
 
 ## Sign in
 

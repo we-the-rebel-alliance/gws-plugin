@@ -27,6 +27,13 @@ describe("the release line", () => {
     for (const { page, version } of pins) expect(version, page).toBe(pkg.version)
   })
 
+  it("names no older release tag in the installation page", () => {
+    const page = read("docs/getting-started/installation.md")
+    const tags = [...page.matchAll(/\bv(\d+\.\d+\.\d+)\b/gu)].map((match) => match[1])
+    expect(tags.length, "the installation page names no release tag").toBeGreaterThan(0)
+    for (const tag of tags) expect(tag, "docs/getting-started/installation.md").toBe(pkg.version)
+  })
+
   it("keeps package-lock.json's version equal to package.json's", () => {
     const lock = JSON.parse(read("package-lock.json")) as { version: string; packages: { "": { version: string } } }
     expect(lock.version).toBe(pkg.version)

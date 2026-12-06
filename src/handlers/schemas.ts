@@ -63,21 +63,29 @@ export function withTitles(schema: JsonSchema): JsonSchema {
 }
 
 /**
- * The action route's input for one plan: the same operation a plan takes, with the account a person chooses and a
- * title on every property. `operation` alone is required; the plan's own schema checks the rest.
+ * The action route's input for one plan: the same operation a plan takes, with a title on every property. The account
+ * comes from the action grant, so it is not part of the input; `act` adds it to the preview. `operation` alone is
+ * required; the plan's own schema checks the rest.
  */
-export const ACTION_INPUT: JsonSchema = withTitles(json(RequestInput))
+export const ACTION_INPUT: JsonSchema = withTitles(json(RequestInput.omit({ account: true })))
 
-/** The preview's `output` behind every generic action: the operation, its class, the redacted command and the dry run. */
-export const ACTION_PLAN_OUTPUT: JsonSchema = withTitles({
+/**
+ * The `output` behind every generic action, for both its preview and its commit: the operation and its class, and the
+ * fields each phase adds. A preview carries `preview` and `dryRun`; a commit carries `result`, and `file` when it wrote
+ * one. The action route checks both phases against this one schema (contract §8).
+ */
+export const ACTION_OUTPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
-    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs." },
-    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's class." },
+    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs or the commit ran." },
+    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's or the commit's class." },
     preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
     dryRun: { description: "gws --dry-run output, with bodies redacted." },
+    result: { description: "gws's answer to the commit, with bodies redacted." },
+    file: { type: "object", description: "The local file an export wrote, named by its path, size and SHA-256." },
+    cleanupDegraded: { type: "boolean", description: "A staged upload or download the commit could not remove." },
   },
-  required: ["operation", "category", "preview", "dryRun"],
+  required: ["operation", "category"],
   additionalProperties: false,
 })
 
@@ -195,3 +203,9 @@ export const COMMIT_OUTPUT = json(
     cleanupDegraded: z.boolean().optional(),
   }),
 )
+
+/** The action route's commit answer: the action's output and the contract's untrusted mark, as `act` checks it. */
+export const ACTION_COMMIT_OUTPUT: JsonSchema = actionCommitOutput(ACTION_OUTPUT)
+
+/** A class commit answers the agent's shape on a tool call and the action route's wrapper over RPC (contract §8). */
+export const COMMIT_OUTPUT_EITHER: JsonSchema = { oneOf: [COMMIT_OUTPUT, ACTION_COMMIT_OUTPUT] }

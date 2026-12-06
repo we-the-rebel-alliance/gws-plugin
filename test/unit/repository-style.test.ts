@@ -86,6 +86,11 @@ describe("the repository's style", () => {
     expect(parsed.jobs?.ci?.needs).toContain("brand")
   })
 
+  it("proves the built site carries its faces, their licences and no font host", () => {
+    const docs = workflow("../../.github/workflows/ci.yml").jobs?.docs
+    expect(docs?.steps?.some((step) => step.run === "node scripts/check-site.mjs site")).toBe(true)
+  })
+
   it("holds the Pages deploy to a push to master, on the deploy job itself", () => {
     const deploy = workflow("../../.github/workflows/docs.yml").jobs?.deploy
     expect(deploy?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")

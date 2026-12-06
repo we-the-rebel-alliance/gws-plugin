@@ -40,15 +40,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/mkdocs"
           "$RUNNER_TEMP/mkdocs/bin/pip" install -r docs/requirements.txt
           "$RUNNER_TEMP/mkdocs/bin/python" -m mkdocs build --strict
-      - name: The built site carries its faces and asks no font host
-        run: |
-          set -euo pipefail
-          for face in OpenMono-Regular.woff2 OpenMono-Italic.woff2 OpenMono-SemiBold.woff2 OpenMono-Bold.woff2; do
-            test -f "site/fonts/openmono/$face"
-          done
-          for face in InterVariable.woff2 InterVariable-Italic.woff2; do
-            test -f "site/fonts/inter/$face"
-          done
+      - name: The built site carries its faces, their licences and no font host
+        run: node scripts/check-site.mjs site
 
   brand:
     name: brand

@@ -366,6 +366,34 @@
       }
     },
     {
+      "id": "gws.mail.archive",
+      "preview": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Re: Quarterly plan",
+            "from": "<redacted:email>",
+            "url": "https://mail.google.com/mail/u/0/#inbox/18f0a1b2c3d4e5f6"
+          },
+          "changes": [
+            "Remove the thread \"Re: Quarterly plan\" from the inbox."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Re: Quarterly plan",
+            "from": "<redacted:email>",
+            "url": "https://mail.google.com/mail/u/0/#inbox/18f0a1b2c3d4e5f6"
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
       "id": "gws.write",
       "preview": {
         "answer": {
@@ -396,12 +424,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "write",
-          "operation": "drive.files.create",
-          "result": {
-            "ok": true,
-            "method": "create"
+          "output": {
+            "operation": "drive.files.create",
+            "category": "write",
+            "result": {
+              "ok": true,
+              "method": "create"
+            }
           },
           "trust": "untrusted"
         }
@@ -442,12 +471,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "send",
-          "operation": "chat.spaces.messages.create",
-          "result": {
-            "ok": true,
-            "method": "create"
+          "output": {
+            "operation": "chat.spaces.messages.create",
+            "category": "send",
+            "result": {
+              "ok": true,
+              "method": "create"
+            }
           },
           "trust": "untrusted"
         }
@@ -493,12 +523,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "share",
-          "operation": "drive.permissions.create",
-          "result": {
-            "ok": true,
-            "method": "create"
+          "output": {
+            "operation": "drive.permissions.create",
+            "category": "share",
+            "result": {
+              "ok": true,
+              "method": "create"
+            }
           },
           "trust": "untrusted"
         }
@@ -536,12 +567,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "delete",
-          "operation": "drive.files.delete",
-          "result": {
-            "ok": true,
-            "method": "delete"
+          "output": {
+            "operation": "drive.files.delete",
+            "category": "delete",
+            "result": {
+              "ok": true,
+              "method": "delete"
+            }
           },
           "trust": "untrusted"
         }
@@ -580,12 +612,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "export",
-          "operation": "drive.files.export",
-          "result": {
-            "ok": true,
-            "method": "export"
+          "output": {
+            "operation": "drive.files.export",
+            "category": "export",
+            "result": {
+              "ok": true,
+              "method": "export"
+            }
           },
           "trust": "untrusted"
         }
@@ -622,12 +655,13 @@
       },
       "commit": {
         "answer": {
-          "ok": true,
-          "category": "admin",
-          "operation": "drive.files.generateCseToken",
-          "result": {
-            "ok": true,
-            "method": "generateCseToken"
+          "output": {
+            "operation": "drive.files.generateCseToken",
+            "category": "admin",
+            "result": {
+              "ok": true,
+              "method": "generateCseToken"
+            }
           },
           "trust": "untrusted"
         }

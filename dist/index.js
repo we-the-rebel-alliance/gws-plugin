@@ -31058,16 +31058,19 @@ function withTitles(schema) {
   };
   return visit(schema);
 }
-var ACTION_INPUT = withTitles(json2(RequestInput));
-var ACTION_PLAN_OUTPUT = withTitles({
+var ACTION_INPUT = withTitles(json2(RequestInput.omit({ account: true })));
+var ACTION_OUTPUT = withTitles({
   type: "object",
   properties: {
-    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs." },
-    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's class." },
+    operation: { type: "string", minLength: 1, maxLength: 200, description: "The gws operation the plan runs or the commit ran." },
+    category: { type: "string", enum: ["write", "send", "share", "delete", "export", "admin"], description: "The plan's or the commit's class." },
     preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
-    dryRun: { description: "gws --dry-run output, with bodies redacted." }
+    dryRun: { description: "gws --dry-run output, with bodies redacted." },
+    result: { description: "gws's answer to the commit, with bodies redacted." },
+    file: { type: "object", description: "The local file an export wrote, named by its path, size and SHA-256." },
+    cleanupDegraded: { type: "boolean", description: "A staged upload or download the commit could not remove." }
   },
-  required: ["operation", "category", "preview", "dryRun"],
+  required: ["operation", "category"],
   additionalProperties: false
 });
 var EVENTS_INPUT = EVENTS_LIST_INPUT_SCHEMA;
@@ -31173,6 +31176,8 @@ var COMMIT_OUTPUT = json2(
     cleanupDegraded: boolean4().optional()
   })
 );
+var ACTION_COMMIT_OUTPUT = actionCommitOutput(ACTION_OUTPUT);
+var COMMIT_OUTPUT_EITHER = { oneOf: [COMMIT_OUTPUT, ACTION_COMMIT_OUTPUT] };
 
 // src/handlers/calendar-today.ts
 function calendarTodayHandler(runtime) {
@@ -31280,7 +31285,7 @@ function commitHandler(runtime, category) {
   return {
     description: category === "admin" ? "Commit one admin plan, if the plugin's admin setting allows the operation. Pass only the planId." : `Commit one ${category} plan from plan, exactly as its preview shows. Pass only the planId.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
-    output: COMMIT_OUTPUT,
+    output: COMMIT_OUTPUT_EITHER,
     async run(_input, call) {
       const plan2 = call.plan !== null && typeof call.plan === "object" ? call.plan : {};
       const planId = typeof plan2["gwsPlanId"] === "string" ? plan2["gwsPlanId"] : void 0;
@@ -31299,6 +31304,14 @@ function commitHandler(runtime, category) {
         for (const capability of changes) {
           await call.bus.emit("changed", { capability, account: call.account, reason: "write" });
         }
+        const output = {
+          operation: answer.operation,
+          category: answer.category,
+          result: answer.result,
+          ...answer.file === void 0 ? {} : { file: answer.file },
+          ...answer.cleanupDegraded === void 0 ? {} : { cleanupDegraded: answer.cleanupDegraded }
+        };
+        if (call.door === "rpc") return { output, trust: "untrusted" };
         return {
           ok: true,
           category: answer.category,

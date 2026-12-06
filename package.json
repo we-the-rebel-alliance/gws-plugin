@@ -2374,12 +2374,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -2538,7 +2532,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2551,7 +2545,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -2562,13 +2556,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2581,12 +2587,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -2745,7 +2745,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2758,7 +2758,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -2769,13 +2769,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2788,12 +2800,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -2952,7 +2958,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2965,7 +2971,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -2976,13 +2982,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2995,12 +3013,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -3159,7 +3171,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3172,7 +3184,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -3183,13 +3195,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3202,12 +3226,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -3366,7 +3384,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3379,7 +3397,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -3390,13 +3408,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3409,12 +3439,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "account": {
-              "description": "Account alias; omit with one account. status lists aliases.",
-              "type": "string",
-              "minLength": 1,
-              "title": "Account"
-            },
             "operation": {
               "type": "string",
               "maxLength": 200,
@@ -3573,7 +3597,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "The gws operation the plan runs.",
+              "description": "The gws operation the plan runs or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3586,7 +3610,7 @@
                 "export",
                 "admin"
               ],
-              "description": "The plan's class.",
+              "description": "The plan's or the commit's class.",
               "title": "Category"
             },
             "preview": {
@@ -3597,13 +3621,25 @@
             "dryRun": {
               "description": "gws --dry-run output, with bodies redacted.",
               "title": "Dry Run"
+            },
+            "result": {
+              "description": "gws's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            },
+            "cleanupDegraded": {
+              "type": "boolean",
+              "description": "A staged upload or download the commit could not remove.",
+              "title": "Cleanup Degraded"
             }
           },
           "required": [
             "operation",
-            "category",
-            "preview",
-            "dryRun"
+            "category"
           ],
           "additionalProperties": false
         }

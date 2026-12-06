@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { NAMES } from "../../scripts/brand-guard.mjs"
 import { GOOGLE_WORKSPACE_BRAND } from "../../src/provider/auth/brand.js"
 import { readAnswer } from "../../src/provider/auth/form.js"
 import {
@@ -413,6 +414,7 @@ describe("callback answers", () => {
     expect(page).toContain(GOOGLE_WORKSPACE_BRAND.name)
     expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markLight)
     expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markDark)
+    for (const name of NAMES) expect(page.toLowerCase(), name).not.toContain(name)
     // Self-contained: no script, no image, no link, and nothing fetched.
     expect(page).not.toMatch(/<script|<img\b|<link\b|@import|\ssrc=|\shref=/i)
   }
