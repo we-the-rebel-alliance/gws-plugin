@@ -599,6 +599,39 @@ describe("scope preflight", () => {
     })
   })
 
+  // gws-plugin#107: Read and write asks for calendar.events, so an RSVP runs on it and never needs the full scope.
+  it("runs an RSVP on the calendar.events a Read and write sign-in granted", async () => {
+    const write = requestedScopes(["calendar"], "write")
+    expect(write).toContain(`${SCOPE_PREFIX}calendar.events`)
+    expect(write).not.toContain(`${SCOPE_PREFIX}calendar`)
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["calendar"] }) } },
+      { tokenProvider: fakeTokens("ya29.calendar-write", write) },
+    )
+    runtimes.push(runtime)
+    const plan = await runtime.plan(request("calendar.events.patch", { params: { calendarId: "primary", eventId: "e1" }, body: { summary: "Moved" } }), call)
+    expect(plan).toMatchObject({ category: "write", preview: { category: "write", url: "calendars/{calendarId}/events/{eventId}" } })
+    expect(invocations(runtime)).toHaveLength(1)
+  })
+
+  it("refuses a Calendar write the narrower set leaves out, naming the scope an account adds and never the full scope", async () => {
+    const runtime = await testRuntime(
+      { accounts: { personal: account({ services: ["calendar"] }) } },
+      { tokenProvider: fakeTokens("ya29.calendar-write", requestedScopes(["calendar"], "write")) },
+    )
+    runtimes.push(runtime)
+    const refusal = runtime.plan(request("calendar.calendarList.insert", { body: { id: "new@group.calendar.google.com" } }), call)
+    await expect(refusal).rejects.toMatchObject({
+      code: "AUTH_SCOPE_MISSING",
+      account: "personal",
+      shortfall: { what: "Google Calendar: change your events", fix: "settings" },
+    })
+    await expect(refusal).rejects.toThrow(/calendar\.calendarlist/)
+    await expect(refusal).rejects.toThrow(/accounts\.personal\.scopes/)
+    await expect(refusal).rejects.not.toThrow(/one of: calendar,/)
+    expect(invocations(runtime)).toEqual([])
+  })
+
   it("says settings, and never to sign in again, when a per-service map keeps write from a service", async () => {
     const runtime = await testRuntime(
       { accounts: { personal: account({ services: ["gmail", "calendar"], access: { gmail: "write" } }) } },
