@@ -231,8 +231,9 @@ npm run check
 
 `npm run check` is the whole gate: lint, typecheck, the bundle and the committed bundle's freshness, the unit tests,
 the contract's conformance and fixtures, the host test on OpenCode 2.4.1, the pack check and the generated docs drift.
-CI runs the same gate in the `check` job and builds this site in the `docs` job with `mkdocs build --strict`; the
-required `ci` job fails unless both succeeded.
+CI runs the same gate in the `check` job, builds this site in the `docs` job with `mkdocs build --strict`, guards the
+brand in the `brand` job and lints the workflows in the `actionlint` job; the required `ci` job fails unless every one
+succeeded.
 
 To build the site locally:
 

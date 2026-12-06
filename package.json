@@ -34,7 +34,7 @@
     "bundle": "node scripts/clean.mjs && node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "biome check",
-    "check:brand": "node scripts/brand-guard.mjs",
+    "check:brand": "node scripts/brand-guard.mjs --self-test && node scripts/brand-guard.mjs",
     "test": "vitest run",
     "conformance": "npx plugin-kit conformance",
     "test:host": "vitest run -c vitest.host.config.ts",

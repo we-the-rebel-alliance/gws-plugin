@@ -38,9 +38,14 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
         return throwRefusal(new Error("PLAN_INVALID: the plan carries no gws plan id. Next step: Plan the change again."), category)
       }
       try {
+        // The action route opens a fenced session for the commit of its own; the plan is bound to the session and agent
+        // that made it, so an RPC commit spends it there. An agent's tool call keeps its own session, so a plan from
+        // another session stays refused.
+        const sessionId = call.door === "rpc" && typeof plan["gwsSession"] === "string" ? plan["gwsSession"] : call.sessionID
+        const agentId = call.door === "rpc" && typeof plan["gwsAgent"] === "string" ? plan["gwsAgent"] : call.agent
         const answer = await runtime.commit(category, { planId }, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
+          sessionId,
+          agentId,
           signal: call.signal,
           progress: (update) => void call.progress(update as unknown as Record<string, unknown>),
           ...(call.door === "rpc" ? { caller: "rpc" as const } : {}),

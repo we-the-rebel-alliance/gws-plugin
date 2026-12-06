@@ -31293,9 +31293,11 @@ function commitHandler(runtime, category) {
         return throwRefusal(new Error("PLAN_INVALID: the plan carries no gws plan id. Next step: Plan the change again."), category);
       }
       try {
+        const sessionId = call.door === "rpc" && typeof plan2["gwsSession"] === "string" ? plan2["gwsSession"] : call.sessionID;
+        const agentId = call.door === "rpc" && typeof plan2["gwsAgent"] === "string" ? plan2["gwsAgent"] : call.agent;
         const answer = await runtime.commit(category, { planId }, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
+          sessionId,
+          agentId,
           signal: call.signal,
           progress: (update) => void call.progress(update),
           ...call.door === "rpc" ? { caller: "rpc" } : {}
@@ -32987,9 +32989,12 @@ function planHandler(runtime, category) {
           changes,
           ...reaches(preview) === void 0 ? {} : { reaches: reaches(preview) },
           trust: "untrusted",
-          // Private plan data: the commit reads this, never a value the person did not see.
+          // Private plan data: the commit reads this, never a value the person did not see. The action route's commit
+          // opens its own fenced session, so the plan names the session and agent that made it (as the mail actions do).
           gwsPlanId: plan2.planId,
-          gwsExpiresAt: plan2.expiresAt
+          gwsExpiresAt: plan2.expiresAt,
+          gwsSession: call.sessionID,
+          gwsAgent: call.agent
         };
       } catch (error3) {
         return throwRefusal(error3, `plan_${category}`);

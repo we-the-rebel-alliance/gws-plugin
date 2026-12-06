@@ -12,7 +12,7 @@ runs on the merge queue (`merge_group`), so the queue sees the same check.
 | Job | Runs |
 | --- | --- |
 | `docs` | `mkdocs build --strict` with the pinned requirements in `docs/requirements.txt`, then `node scripts/check-site.mjs site` proves the built site carries the OpenMono and Inter faces and their licences, names OpenMono for code, and asks no font host |
-| `brand` | `npm run check:brand`, the guard over every tracked path and file |
+| `brand` | `npm run check:brand`, the guard's `--self-test` and then its scan of every tracked path and file |
 | `check` | the whole gate: the pinned executable, lint, typecheck, the bundle and its freshness, the unit tests, conformance and fixtures, the host test, the pack check and the generated docs drift |
 | `actionlint` | the organisation's reusable actionlint workflow, pinned by commit |
 | `ci` | the aggregate: fails unless `actionlint`, `brand`, `check` and `docs` all succeeded |

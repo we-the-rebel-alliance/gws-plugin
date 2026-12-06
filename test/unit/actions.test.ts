@@ -87,9 +87,11 @@ describe("the action route", () => {
       const handlers = createHandlers({ runtime, manifest: installed.value.manifest, version: installed.value.version, state: { hostVersion: "2.4.1", accountProblems: [] } })
       const plans = new Map<string, Record<string, unknown>>()
       let minted = 0
+      let sessions = 0
       const host: ActHost = {
         async openSession() {
-          return { sessionID: "session", close: async () => undefined }
+          // `act` opens one fenced session for the preview and another for the commit, as the real host does.
+          return { sessionID: `session-${sessions++}`, close: async () => undefined }
         },
         async status() {
           return { accounts: [{ alias: "work" }, { alias: "personal" }] }
@@ -97,7 +99,7 @@ describe("the action route", () => {
         async call(request) {
           expect(request.package).toBe(installed.value.package)
           if (request.method.startsWith("plan_")) {
-            const answer = (await handlers[request.method as keyof typeof handlers].run(request.input, call({ account: String(request.input["account"] ?? ACCOUNT) }))) as Record<string, unknown>
+            const answer = (await handlers[request.method as keyof typeof handlers].run(request.input, call({ sessionID: request.sessionID, account: String(request.input["account"] ?? ACCOUNT) }))) as Record<string, unknown>
             const action = manifest.actions.find((entry) => entry.preview === request.method)
             if (action === undefined) throw new Error(`no action previews with ${request.method}`)
             const planId = `plan-${minted++}`
@@ -106,7 +108,7 @@ describe("the action route", () => {
           }
           const plan = plans.get(String(request.input["planId"]))
           if (plan === undefined) throw new Error(`no plan for ${String(request.input["planId"])}`)
-          return handlers[request.method as keyof typeof handlers].run({}, call({ account: ACCOUNT, door: "rpc", plan }))
+          return handlers[request.method as keyof typeof handlers].run({}, call({ sessionID: request.sessionID, account: ACCOUNT, door: "rpc", plan }))
         },
       }
       for (const action of manifest.actions.filter((entry) => !entry.id.startsWith("gws.mail."))) {
@@ -118,6 +120,9 @@ describe("the action route", () => {
         expect(commit.ok, `${action.id} commits: ${commit.ok ? "" : commit.failure.message}`).toBe(true)
         if (commit.ok && commit.phase === "commit") expect(commit.result.trust).toBe("untrusted")
       }
+      // An agent's tool call from another session still cannot spend a plan it did not make.
+      const preview = (await handlers.plan_write.run({ ...inputs["gws.write"]! }, call({ sessionID: "session-agent", account: ACCOUNT }))) as Record<string, unknown>
+      await expect(handlers.write.run({}, call({ sessionID: "session-other", door: "tool", plan: preview }))).rejects.toThrow(/PLAN_INVALID/)
     } finally {
       await runtime.close()
     }
