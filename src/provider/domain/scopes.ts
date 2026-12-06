@@ -14,6 +14,16 @@ import type { AccessLevel } from "./types.js"
  * an account adds one to `scopes` only when a method needs it. Safety rests
  * on plan, ask, and commit, not on the grant.
  *
+ * Calendar is the one service whose Read and write set is narrower than
+ * the full scope, and it is deliberately so (deploy#352, ADR 0088,
+ * gws-plugin#107): it requests `calendar.events`, the scope that lets a
+ * person answer, change or add their own events, and never the full
+ * `calendar` scope, which Artifacts' D987 case had to add because the
+ * sign-in withheld it. Calendar's other writes (sharing, the calendar
+ * list and the calendars themselves) are three of the ON_DEMAND_SCOPES: a
+ * method that needs one refuses with the permission in the person's words
+ * and the scope an account adds to `scopes` when it wants it.
+ *
  * `test/scopes.test.ts` checks the table against the manifest: every read
  * method is covered by its service's read set (except WRITE_ACCESS_READS)
  * and every method that can run by its write set, except the methods an
@@ -30,15 +40,24 @@ export const IDENTITY_SCOPES: readonly string[] = ["openid", `${SCOPE_PREFIX}use
  * Scopes no sign-in asks for, with what each lets a method do in a person's
  * words. A method that needs one refuses with its sentence, and the account
  * adds the scope to `accounts.<alias>.scopes` and signs in again. They are
- * the Gmail settings and sharing scopes, Calendar's ACL scope, Drive's apps
- * scope and People's other-contacts scope: no source or action the plugin
- * ships calls their methods, so a sign-in for those features never asks for
- * them.
+ * the Gmail settings and sharing scopes, Calendar's sharing, calendar list
+ * and calendars scopes, Drive's apps scope and People's other-contacts scope:
+ * no source or action the plugin ships calls their methods, so a sign-in for
+ * those features never asks for them.
+ *
+ * Calendar's own three are the writes the narrower `calendar.events` write set
+ * leaves out (gws-plugin#107): sharing (`calendar.acls`), the calendar list
+ * (`calendar.calendarlist`) and the calendars themselves (`calendar.calendars`).
+ * The full `calendar` scope would grant them, and it is deliberately never
+ * requested (ADR 0088).
  */
 export const ON_DEMAND_SCOPES: Readonly<Record<string, string>> = {
   [`${SCOPE_PREFIX}gmail.settings.basic`]: "Gmail settings, such as filters and vacation replies",
   [`${SCOPE_PREFIX}gmail.settings.sharing`]: "Gmail sharing, such as delegates and forwarding",
   [`${SCOPE_PREFIX}calendar.acls.readonly`]: "calendar sharing, so a method can see who a calendar is shared with",
+  [`${SCOPE_PREFIX}calendar.acls`]: "calendar sharing, so a method can change who a calendar is shared with",
+  [`${SCOPE_PREFIX}calendar.calendarlist`]: "the calendar list, so a method can add, change or remove a calendar from it",
+  [`${SCOPE_PREFIX}calendar.calendars`]: "the calendars themselves, so a method can create, clear or delete one",
   [`${SCOPE_PREFIX}drive.apps.readonly`]: "Drive apps, so a method can list the apps connected to the account",
   [`${SCOPE_PREFIX}contacts.other.readonly`]: "other contacts, so a method can read the contacts Google collected",
 }
@@ -55,8 +74,9 @@ const DIRECT: Readonly<Record<string, { read: string[]; write: string[] }>> = {
   gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
   // Apps are on demand; every other Drive method runs on one of these two.
   drive: { read: ["drive.readonly"], write: ["drive"] },
-  // The ACL scope is on demand; calendar covers the ACL methods at write.
-  calendar: { read: ["calendar.readonly"], write: ["calendar"] },
+  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107, ADR 0088): a
+  // person answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
+  calendar: { read: ["calendar.readonly"], write: ["calendar.events", "calendar.readonly"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },
   slides: { read: ["presentations.readonly"], write: ["presentations"] },
@@ -150,7 +170,6 @@ export const ACCESS_SCOPES: Readonly<Record<string, ServiceScopes>> = Object.fro
 
 /** Read methods the read set does not cover: they need a Read and write sign-in, or a scope the account adds. */
 export const WRITE_ACCESS_READS: ReadonlySet<string> = new Set([
-  "calendar.acl.list",
   "chat.users.spaces.spaceNotificationSetting.get",
   "drive.files.generateIds",
   "sheets.spreadsheets.developerMetadata.get",

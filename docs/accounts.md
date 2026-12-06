@@ -31,8 +31,10 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
   narrows write, the Read and write choice names the services it changes, such as **Read and write for Gmail**.
 - A sign-in's credential is labelled with the verified email Google returned, so `opencode auth list` shows
   `ada@example.com`; the alias stays the integration's name (`gws-work`).
-- Some methods need a scope neither choice asks for, such as Gmail settings, calendar sharing, Drive apps or other
-  contacts. The refusal names the permission and the scope; add it to the account's `scopes` and sign in again.
+- Some methods need a scope neither choice asks for, such as Gmail settings, calendar sharing, the calendar list, Drive
+  apps or other contacts. The refusal names the permission and the scope; add it to the account's `scopes` and sign in
+  again. Read and write asks for Calendar's `calendar.events`, so a person can answer an invite or change their own
+  events; the full `calendar` scope is never requested.
 - A refusal carries a shortfall: `sign_in` when signing in again allows it, `settings` when the account's options do
   not, `provider_admin` when a Workspace admin must allow it, and `none` when nothing does. `status` lists the same for
   each ready account.

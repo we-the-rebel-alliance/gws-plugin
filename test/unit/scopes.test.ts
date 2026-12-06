@@ -127,6 +127,9 @@ describe("scope table against the manifest", () => {
       `${SCOPE_PREFIX}gmail.settings.basic`,
       `${SCOPE_PREFIX}gmail.settings.sharing`,
       `${SCOPE_PREFIX}calendar.acls.readonly`,
+      `${SCOPE_PREFIX}calendar.acls`,
+      `${SCOPE_PREFIX}calendar.calendarlist`,
+      `${SCOPE_PREFIX}calendar.calendars`,
       `${SCOPE_PREFIX}drive.apps.readonly`,
       `${SCOPE_PREFIX}contacts.other.readonly`,
     ])
@@ -159,6 +162,51 @@ describe("scope table against the manifest", () => {
     expect(ACCESS_SCOPES.workflow!.read).toEqual(expect.arrayContaining([...ACCESS_SCOPES.gmail!.read, ...ACCESS_SCOPES.calendar!.read, ...ACCESS_SCOPES.tasks!.read]))
     expect(ACCESS_SCOPES.events!.write).toEqual(expect.arrayContaining([...ACCESS_SCOPES.chat!.write]))
   })
+
+  // gws-plugin#107: a person who chooses Read and write answers their own invites.
+  it("asks Calendar's Read and write for calendar.events, never the full calendar scope", () => {
+    expect(ACCESS_SCOPES.calendar!.write).toEqual([`${SCOPE_PREFIX}calendar.events`, `${SCOPE_PREFIX}calendar.readonly`])
+    expect(ACCESS_SCOPES.calendar!.write).not.toContain(`${SCOPE_PREFIX}calendar`)
+    for (const access of ["read", "write"] as const) {
+      const scopes = requestedScopes(["calendar"], access)
+      expect(scopes, access).not.toContain(`${SCOPE_PREFIX}calendar`)
+    }
+    expect(requestedScopes(["calendar"], "read")).not.toContain(`${SCOPE_PREFIX}calendar.events`)
+    expect(requestedScopes(["calendar"], "write")).toContain(`${SCOPE_PREFIX}calendar.events`)
+    // The composite services inherit the narrower set, and never widen it back to the full scope.
+    for (const service of ["workflow"]) {
+      expect(ACCESS_SCOPES[service]!.write, service).not.toContain(`${SCOPE_PREFIX}calendar`)
+    }
+  })
+
+  it("runs an RSVP on the calendar.events a Read and write sign-in grants, and lists every Calendar method it no longer covers", () => {
+    const write = requestedScopes(["calendar"], "write")
+    expect(grants(acceptedScopes("calendar.events.patch"), write)).toBe(true)
+    expect(grants(acceptedScopes("calendar.events.insert"), write)).toBe(true)
+    expect(grants(acceptedScopes("calendar.events.delete"), write)).toBe(true)
+    // Every Calendar method the narrower write set leaves out accepts an on-demand scope, so a refusal names one.
+    const leftOut = methods()
+      .filter((method) => method.service === "calendar" && !NEVER_RUN.has(method.category) && !restriction(method.id))
+      .filter((method) => !covers(ACCESS_SCOPES.calendar!.read, method.scopes) && !covers(ACCESS_SCOPES.calendar!.write, method.scopes))
+    expect(leftOut.map((method) => method.id).sort()).toEqual([
+      "calendar.acl.delete",
+      "calendar.acl.insert",
+      "calendar.acl.list",
+      "calendar.acl.patch",
+      "calendar.acl.update",
+      "calendar.acl.watch",
+      "calendar.calendarList.delete",
+      "calendar.calendarList.insert",
+      "calendar.calendarList.patch",
+      "calendar.calendarList.update",
+      "calendar.calendars.clear",
+      "calendar.calendars.delete",
+      "calendar.calendars.insert",
+    ])
+    for (const method of leftOut) {
+      expect(method.scopes.some((scope) => ON_DEMAND.includes(scope) && scope !== `${SCOPE_PREFIX}calendar.acls.readonly`), method.id).toBe(true)
+    }
+  })
 })
 
 describe("the no-options install", () => {
@@ -182,7 +230,7 @@ describe("the no-options install", () => {
 
   it("requests every scope it can use in one consent, under Google's cap", () => {
     expect(requested.length).toBeLessThanOrEqual(MAX_SCOPES)
-    expect(requested.length).toBe(38)
+    expect(requested.length).toBe(39)
     expect(requested).toEqual(expect.arrayContaining([...IDENTITY_SCOPES, "https://mail.google.com/", `${SCOPE_PREFIX}directory.readonly`]))
     for (const scope of ["cloud-platform", "admin.reports.audit.readonly", "admin.reports.usage.readonly"]) expect(requested).not.toContain(`${SCOPE_PREFIX}${scope}`)
     for (const scope of NEVER_REQUESTED) expect(requested).not.toContain(scope)
@@ -222,7 +270,7 @@ describe("the no-options install", () => {
     expect(blocked.sort()).toEqual(expected.sort())
     const runnable = defaultMethods().filter((method) => !NEVER_RUN.has(method.category) && grants(acceptedScopes(method.id), requested))
     expect(runnable).toHaveLength(defaultMethods().length - defaultMethods().filter((method) => NEVER_RUN.has(method.category)).length - blocked.length)
-    expect(runnable).toHaveLength(370)
+    expect(runnable).toHaveLength(357)
     for (const helper of commandIndex().helpers.values()) {
       if (!NEVER_RUN.has(helper.category)) expect(grants(acceptedScopes(helper.id), requested), helper.id).toBe(true)
     }

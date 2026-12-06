@@ -28530,6 +28530,9 @@ var ON_DEMAND_SCOPES = {
   [`${SCOPE_PREFIX}gmail.settings.basic`]: "Gmail settings, such as filters and vacation replies",
   [`${SCOPE_PREFIX}gmail.settings.sharing`]: "Gmail sharing, such as delegates and forwarding",
   [`${SCOPE_PREFIX}calendar.acls.readonly`]: "calendar sharing, so a method can see who a calendar is shared with",
+  [`${SCOPE_PREFIX}calendar.acls`]: "calendar sharing, so a method can change who a calendar is shared with",
+  [`${SCOPE_PREFIX}calendar.calendarlist`]: "the calendar list, so a method can add, change or remove a calendar from it",
+  [`${SCOPE_PREFIX}calendar.calendars`]: "the calendars themselves, so a method can create, clear or delete one",
   [`${SCOPE_PREFIX}drive.apps.readonly`]: "Drive apps, so a method can list the apps connected to the account",
   [`${SCOPE_PREFIX}contacts.other.readonly`]: "other contacts, so a method can read the contacts Google collected"
 };
@@ -28538,8 +28541,9 @@ var DIRECT = {
   gmail: { read: ["gmail.readonly"], write: ["gmail.modify", "https://mail.google.com/"] },
   // Apps are on demand; every other Drive method runs on one of these two.
   drive: { read: ["drive.readonly"], write: ["drive"] },
-  // The ACL scope is on demand; calendar covers the ACL methods at write.
-  calendar: { read: ["calendar.readonly"], write: ["calendar"] },
+  // Read and write asks for the events scope, never the full calendar scope (gws-plugin#107, ADR 0088): a
+  // person answers, changes and adds their own events, and Calendar's sharing, list and calendars are on demand.
+  calendar: { read: ["calendar.readonly"], write: ["calendar.events", "calendar.readonly"] },
   docs: { read: ["documents.readonly"], write: ["documents"] },
   sheets: { read: ["spreadsheets.readonly"], write: ["spreadsheets"] },
   slides: { read: ["presentations.readonly"], write: ["presentations"] },

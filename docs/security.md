@@ -13,10 +13,19 @@ The plugin sends no telemetry.
 Each account requests the scopes its enabled services need, at the access level chosen at sign-in: read-only, or read
 and write. The sign-in form shows the exact scope list before the browser opens. When a per-service `access` map
 narrows write, the Read and write choice names the services it changes, so the narrowing is visible where the person
-chooses. Read and write leaves out five scopes that belong to methods no shipped source or action calls: Gmail's
-settings and sharing, Calendar's ACL, Drive's apps and People's other contacts. A method that needs one refuses with the
-permission in the person's words; add the scope it names to `accounts.<alias>.scopes` and sign in again, and the form
-then asks for it. Identity scopes (`openid`, `email`,
+chooses. Read and write leaves out eight scopes that belong to methods no shipped source or action calls: Gmail's
+settings and sharing, Calendar's sharing,
+the calendar list and the calendars themselves, Drive's apps and People's other contacts. A method that needs one
+refuses with the permission in the person's words; add the scope it names to `accounts.<alias>.scopes` and sign in
+again, and the form then asks for it.
+
+Calendar's write set is the narrowest that lets a person use it: Read and write asks for `calendar.events`, never the
+full `calendar` scope, so a person can answer an invite, change an event or add one. Calendar's sharing
+(`calendar.acls`), the calendar list (`calendar.calendarlist`) and the calendars themselves (`calendar.calendars`) are
+three of the on-demand scopes above: a method that needs one refuses and names it. This is
+[gws-plugin#107](https://github.com/we-the-rebel-alliance/gws-plugin/issues/107), following Artifacts' ADR 0088.
+
+Identity scopes (`openid`, `email`,
 `profile`) are requested with every sign-in so a probe and status can name the owner. Domain-wide delegation is never
 requested; a service that needs it is reported, not reached. The plugin ships no OAuth client; the user's own client is
 used, marked for an AI agent, and the Gmail MCP service and API are enabled in its project, as Google's
