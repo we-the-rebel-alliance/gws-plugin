@@ -49,11 +49,10 @@ committing it: the fixture must carry no credential and no person's data.
 
 ## The contract pin
 
-`package.json` pins the contract to `github:we-the-rebel-alliance/plugin-contract#v0.2.0`. Move the pin to the
-contract's next release tag; never follow a branch, and never copy a contract module into this repository.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.4.0`. Move the
+pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
 
-The lock records the contract's repository over `git+ssh`, as npm writes a GitHub dependency. CI rewrites that URL to
-HTTPS because a runner has no SSH key; do the same locally if `npm ci` cannot reach GitHub.
+The lock records the contract's repository over `git+https`, so a runner needs no SSH key and CI needs no URL rewrite.
 
 ## Contributing
 

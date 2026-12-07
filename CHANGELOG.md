@@ -10,6 +10,9 @@ no product brand in what it ships, and its documentation set in OpenMono.
 
 ### Added
 
+- The contract pin moves to `@we-the-rebel-alliance/plugin-contract` `v0.4.0`, commit
+  `842ab9885458dc39c6264066802e19542062bbd2`, over `git+https://`, the wave release that carries the action metadata,
+  the event schemas and the package rules. `package.json`, the lockfile and the contract pages name the tag and commit.
 - **Gmail on Google's MCP server.** One Gmail server per account alias, with Google's 30 Gmail tools passed through and
   classified one by one: a send or a delete asks first, and the plugin's own reads refuse an operation the server
   covers.

@@ -24,9 +24,10 @@ interface Installed {
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as T
 
 const NAME = "@we-the-rebel-alliance/plugin-contract"
-const TAG = "v0.2.0"
-const COMMIT = "e54279fc29ab93ccec0bf276beb7767dc7262dd5"
-const PIN = `github:we-the-rebel-alliance/plugin-contract#${TAG}`
+const TAG = "v0.4.0"
+const COMMIT = "842ab9885458dc39c6264066802e19542062bbd2"
+const PIN = `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#${TAG}`
+const RESOLVED = new RegExp(`^git\\+https://github\\.com/we-the-rebel-alliance/plugin-contract\\.git#${COMMIT}$`)
 
 describe("the contract pin", () => {
   it("names the released tag in the manifest and the lockfile, with the commit behind it", () => {
@@ -37,10 +38,20 @@ describe("the contract pin", () => {
     expect(pkg.devDependencies?.[NAME]).toBe(PIN)
     expect(lock.packages?.[""]?.devDependencies?.[NAME]).toBe(PIN)
     expect(entry?.version).toBe(TAG.slice(1))
-    expect(entry?.resolved).toContain(`#${COMMIT}`)
+    expect(entry?.resolved).toMatch(RESOLVED)
   })
 
   it("installs the released version", () => {
     expect(read<Installed>(`../../node_modules/${NAME}/package.json`).version).toBe(TAG.slice(1))
+  })
+
+  it("names the same tag and commit in NOTICE, the README and the contract page", () => {
+    const notice = readFileSync(new URL("../../NOTICE", import.meta.url), "utf8")
+    expect(notice).toContain(`## ${NAME} ${TAG.slice(1)} (MIT)`)
+    for (const path of ["../../README.md", "../../docs/reference/contract.md"]) {
+      const text = readFileSync(new URL(path, import.meta.url), "utf8")
+      expect(text, path).toContain(TAG)
+      expect(text, path).toContain(COMMIT)
+    }
   })
 })
