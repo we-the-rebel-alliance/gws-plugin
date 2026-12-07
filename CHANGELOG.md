@@ -10,6 +10,10 @@ no product brand in what it ships, and its documentation set in OpenMono.
 
 ### Added
 
+- The contract pin moves to `@we-the-rebel-alliance/plugin-contract` `v0.4.1`, commit
+  `ae5b758c92cc6652d8738ce130b766026cfbbabd`, over `git+https://`, the wave release that carries the action metadata,
+  the event schemas and the package rules, with the event page schema that OpenCode 2.4.1 can encode. `package.json` and `docs/development/testing.md` name the tag,
+  `package-lock.json` pins the commit, and `README.md` and `docs/reference/contract.md` name both.
 - **Gmail on Google's MCP server.** One Gmail server per account alias, with Google's 30 Gmail tools passed through and
   classified one by one: a send or a delete asks first, and the plugin's own reads refuse an operation the server
   covers.

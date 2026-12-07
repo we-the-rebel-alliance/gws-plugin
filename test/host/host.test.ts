@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createHost } from "@we-the-rebel-alliance/plugin-contract/kit"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const root = join(import.meta.dirname, "..", "..")
+const FAKE_GWS = fileURLToPath(new URL("../fixtures/fake-gws.mjs", import.meta.url))
+const MAILBOX = fileURLToPath(new URL("../fixtures/gmail-mailbox.json", import.meta.url))
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   capabilities: { plugin: { name: string; summary: string } }
 }
@@ -47,6 +51,45 @@ describe("OpenCode 2.4.1 host", () => {
       expect(probe).toMatchObject({ ok: false, code: "NEEDS_SIGN_IN" })
     } finally {
       await run.close()
+    }
+  })
+
+  it("answers a successful events_list page over RPC on the signed-in account", async () => {
+    // The launcher lives outside the project, because binary trust refuses a path inside it.
+    const directory = mkdtempSync(join(homedir(), ".gws-host-"))
+    const launcher = join(directory, "gws")
+    const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+    writeFileSync(launcher, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(FAKE_GWS)} "$@"\n`, { mode: 0o700 })
+    vi.stubEnv("FAKE_GWS_MAILBOX", MAILBOX)
+    vi.stubEnv("GWS_HOST_TOKEN", "ya29.host-test-token")
+    try {
+      const run = await createHost({
+        directory: root,
+        version: "2.4.1",
+        pluginId: pkg.capabilities.plugin.name,
+        options: {
+          accounts: { work: { mode: "access_token", enabledServices: ["gmail"], tokenEnv: "GWS_HOST_TOKEN" } },
+          audit: { enabled: false },
+          binary: { path: launcher },
+        },
+      })
+      try {
+        expect(run.refusal).toBeUndefined()
+        expect(run.failure).toBeUndefined()
+        const answer = await run.call("events_list", { account: "work", source: "gmail", since: "2026-10-30T00:00:00Z" })
+        expect(answer.ok, answer.ok ? "" : `${answer.code}: ${answer.message}`).toBe(true)
+        if (answer.ok) {
+          const page = answer.output as { source: string; account: string; events: unknown[] }
+          expect(page.source).toBe("gmail")
+          expect(page.account).toBe("work")
+          expect(page.events.length).toBeGreaterThan(0)
+        }
+      } finally {
+        await run.close()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 
