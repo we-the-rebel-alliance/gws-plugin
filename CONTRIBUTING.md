@@ -2,8 +2,6 @@
 
 The plugin follows [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
 on [plugin-contract v0](https://github.com/we-the-rebel-alliance/plugin-contract).
-`package.json` pins `@we-the-rebel-alliance/plugin-contract` at `v0.4.0`, commit
-`842ab9885458dc39c6264066802e19542062bbd2`, over `git+https://`; [Testing](docs/development/testing.md) has the rule.
 Read `AGENTS.md` first; it lists the layout, the rules and the contract wiring.
 
 ## Change a capability
