@@ -45,7 +45,7 @@ describe("the contract pin", () => {
     expect(read<Installed>(`../../node_modules/${NAME}/package.json`).version).toBe(TAG.slice(1))
   })
 
-  it("names the same tag and commit in NOTICE, the README and the contract page", () => {
+  it("names the same tag and commit in NOTICE, the README, the contract page and the testing rule", () => {
     const notice = readFileSync(new URL("../../NOTICE", import.meta.url), "utf8")
     expect(notice).toContain(`## ${NAME} ${TAG.slice(1)} (MIT)`)
     for (const path of ["../../README.md", "../../docs/reference/contract.md"]) {
@@ -53,5 +53,7 @@ describe("the contract pin", () => {
       expect(text, path).toContain(TAG)
       expect(text, path).toContain(COMMIT)
     }
+    // The testing page states the pin form itself, so the form a contributor copies is held to the release too.
+    expect(readFileSync(new URL("../../docs/development/testing.md", import.meta.url), "utf8")).toContain(PIN)
   })
 })
