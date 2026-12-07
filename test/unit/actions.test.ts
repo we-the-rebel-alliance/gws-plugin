@@ -1,8 +1,13 @@
-import { readFileSync } from "node:fs"
-import { describe, expect, it } from "vitest"
+import { generateKeyPairSync, randomUUID } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, it, vi } from "vitest"
+import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import { act, type ActHost } from "@we-the-rebel-alliance/plugin-contract/act"
+import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
+import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
 import { createHandlers } from "../../src/handlers/index.js"
 import { manifest } from "../../src/manifest.js"
 import { account, testRuntime } from "../support/config.js"
@@ -13,6 +18,7 @@ if (!installed.ok) throw new Error(installed.problems.join("; "))
 
 const ACCOUNT = "work"
 const CONSUMER = "consumer:test"
+const KID = "host_test"
 
 const inputs: Readonly<Record<string, Record<string, unknown>>> = {
   "gws.mail.reply": { threadId: "18f0a1b2c3d4e5f6", body: "Thanks, I will look today." },
@@ -25,20 +31,11 @@ const inputs: Readonly<Record<string, Record<string, unknown>>> = {
   "gws.admin": { operation: "drive.files.generateCseToken", reason: "Rotate the key the audit export uses." },
 }
 
-const call = (overrides: Partial<MethodCall> = {}): MethodCall =>
-  ({
-    sessionID: "session",
-    agent: "build",
-    messageID: "message",
-    id: "call",
-    signal: new AbortController().signal,
-    progress: async () => undefined,
-    account: ACCOUNT,
-    door: "tool",
-    bus: { name: "gws", emit: async () => ({ ok: true }) as const },
-    unguardedAgents: async () => ({ ok: true, agents: [] }) as const,
-    ...overrides,
-  }) as MethodCall
+type Tool = {
+  readonly name: string
+  execute(input: unknown, context: { sessionID: string; agent: string; messageID: string; id: string; signal: AbortSignal; progress: (update: Readonly<Record<string, unknown>>) => Promise<void> }): Promise<{ output: unknown; content: string }>
+}
+type RpcHandler = (input: unknown, context: { signal: AbortSignal; error: (type: "failed", message: string, data: { code: string; next: string }) => unknown }) => Promise<unknown>
 
 /** A host over the recorded fixture: every preview and commit answer is the one the fixture holds. */
 function fixtureHost(): ActHost {
@@ -78,53 +75,160 @@ describe("the action route", () => {
     }
   })
 
-  it("has the class commits answer the action route with the action's output", async () => {
+  it("runs every class action through register, a signed grant and the contract's act", async () => {
+    const data = mkdtempSync(join(tmpdir(), "gws-actions-data-"))
+    vi.stubEnv("XDG_DATA_HOME", data)
     const runtime = await testRuntime({
       admin: { enabled: true },
+      access: "all",
       accounts: { work: account({ services: ["gmail", "drive", "chat", "calendar"] }), personal: account({ services: ["gmail", "drive", "chat", "calendar"] }) },
     })
     try {
+      const agents: AgentLike[] = [{ id: "build", permissions: [] }]
+      const tools: Tool[] = []
+      let rpcHandlers: Record<string, RpcHandler> = {}
+      const context: RegisterContext = {
+        options: {
+          admin: { enabled: true },
+          access: "all",
+          accounts: { work: account({ services: ["gmail", "drive", "chat", "calendar"] }), personal: account({ services: ["gmail", "drive", "chat", "calendar"] }) },
+        },
+        agent: {
+          async list() {
+            return { data: agents }
+          },
+          async get(input) {
+            return { data: { permissions: agents.find((agent) => agent.id === input.agentID)?.permissions ?? [] } }
+          },
+          async transform(callback) {
+            callback({
+              list: () => agents,
+              update(id, update) {
+                const found = agents.findIndex((agent) => agent.id === id)
+                if (found === -1) return
+                const changed = { id: agents[found]!.id, permissions: [...agents[found]!.permissions] as PermissionRule[] }
+                update(changed)
+                agents[found] = changed
+              },
+            })
+            return { dispose: async () => undefined }
+          },
+        },
+        session: {
+          async get() {
+            return { agent: "build", permissions: agents[0]?.permissions ?? [] }
+          },
+        },
+        permission: {
+          async assert() {
+            return undefined
+          },
+          async hook() {
+            return { dispose: async () => undefined }
+          },
+        },
+        tool: {
+          async transform(callback) {
+            callback({
+              namespace: () => undefined,
+              add: (tool: Tool) => tools.push(tool),
+            })
+            return { dispose: async () => undefined }
+          },
+        },
+        rpc: {
+          async register(_definition, handlers) {
+            rpcHandlers = handlers as unknown as Record<string, RpcHandler>
+            return { events: { emit: async () => undefined }, dispose: async () => undefined }
+          },
+        },
+      }
+      const { privateKey, publicKey } = generateKeyPairSync("ed25519")
       const handlers = createHandlers({ runtime, manifest: installed.value.manifest, version: installed.value.version, state: { hostVersion: "2.4.1", accountProblems: [] } })
-      const plans = new Map<string, Record<string, unknown>>()
-      let minted = 0
-      let sessions = 0
-      const host: ActHost = {
-        async openSession() {
-          // `act` opens one fenced session for the preview and another for the commit, as the real host does.
-          return { sessionID: `session-${sessions++}`, close: async () => undefined }
+      const registration = await register(context, installed.value.manifest, handlers, {
+        grant: {
+          keys: { keys: { [KID]: publicKey } },
+          audience: installed.value.package,
+          store: { consume: async () => true },
+          now: () => Math.floor(Date.now() / 1000),
         },
-        async status() {
-          return { accounts: [{ alias: "work" }, { alias: "personal" }] }
-        },
-        async call(request) {
-          expect(request.package).toBe(installed.value.package)
-          if (request.method.startsWith("plan_")) {
-            const answer = (await handlers[request.method as keyof typeof handlers].run(request.input, call({ sessionID: request.sessionID, account: String(request.input["account"] ?? ACCOUNT) }))) as Record<string, unknown>
-            const action = manifest.actions.find((entry) => entry.preview === request.method)
-            if (action === undefined) throw new Error(`no action previews with ${request.method}`)
-            const planId = `plan-${minted++}`
-            plans.set(planId, answer)
-            return { ...answer, planId, method: action.commit }
-          }
-          const plan = plans.get(String(request.input["planId"]))
-          if (plan === undefined) throw new Error(`no plan for ${String(request.input["planId"])}`)
-          return handlers[request.method as keyof typeof handlers].run({}, call({ sessionID: request.sessionID, account: ACCOUNT, door: "rpc", plan }))
-        },
+      })
+      try {
+        let sessions = 0
+        const host: ActHost = {
+          async openSession() {
+            // The contract opens one fenced session for the preview and another for the commit.
+            return { sessionID: `session-${sessions++}`, close: async () => undefined }
+          },
+          async status() {
+            return { accounts: [{ alias: "work" }, { alias: "personal" }] }
+          },
+          async call(request) {
+            const handler = rpcHandlers[request.method]
+            if (handler === undefined) throw new Error(`no RPC method ${request.method}`)
+            return handler(
+              {
+                sessionID: request.sessionID,
+                input: request.input,
+                ...(request.grant === undefined ? {} : { grant: request.grant }),
+                ...(request.consumer === undefined ? {} : { consumer: request.consumer }),
+              },
+              {
+                signal: new AbortController().signal,
+                error: (_type, message, data) => {
+                  const error = new Error(message) as Error & { data?: { code: string; next: string } }
+                  error.data = data
+                  return error
+                },
+              },
+            )
+          },
+        }
+        for (const action of manifest.actions.filter((entry) => !entry.id.startsWith("gws.mail."))) {
+          const grant = { consumer: CONSUMER, action: action.id, account: ACCOUNT, manifestHash: installed.value.hash }
+          const preview = await act(host, { installed: installed.value, action: action.id, grant, consumer: CONSUMER, phase: "preview", input: inputs[action.id] })
+          expect(preview.ok, `${action.id} previews: ${preview.ok ? "" : preview.failure.message}`).toBe(true)
+          if (!preview.ok || preview.phase !== "preview") continue
+          const now = Math.floor(Date.now() / 1000)
+          const grantToken = signGrant({
+            key: privateKey,
+            kid: KID,
+            audience: installed.value.package,
+            consumer: CONSUMER,
+            capability: `gws.${action.commit}`,
+            account: ACCOUNT,
+            act: action.id,
+            input: { planId: preview.preview.planId },
+            manifest: installed.value.hash,
+            iat: now,
+            exp: now + 60,
+            jti: randomUUID(),
+            cfm: true,
+          })
+          const commit = await act(host, { installed: installed.value, action: action.id, grant, consumer: CONSUMER, phase: "commit", planId: preview.preview.planId, grantToken })
+          expect(commit.ok, `${action.id} commits: ${commit.ok ? "" : commit.failure.message}`).toBe(true)
+          if (commit.ok && commit.phase === "commit") expect(commit.result.trust).toBe("untrusted")
+        }
+        const tool = (name: string): Tool => {
+          const found = tools.find((entry) => entry.name === name)
+          if (found === undefined) throw new Error(`no tool ${name}`)
+          return found
+        }
+        const toolCall = (sessionID: string) => ({ sessionID, agent: "build", messageID: "message", id: "call", signal: new AbortController().signal, progress: async () => undefined })
+        const planned = await tool("plan_write").execute({ ...inputs["gws.write"]!, account: ACCOUNT }, toolCall("tool-session"))
+        const planId = (planned.output as { planId: string }).planId
+        const committed = await tool("write").execute({ planId }, toolCall("tool-session"))
+        expect(committed.output).toMatchObject({ ok: true, category: "write" })
+        const second = await tool("plan_write").execute({ ...inputs["gws.write"]!, account: ACCOUNT }, toolCall("tool-session-2"))
+        const secondPlan = (second.output as { planId: string }).planId
+        await expect(tool("write").execute({ planId: secondPlan }, toolCall("other-session"))).rejects.toThrow(/PLAN_INVALID/)
+      } finally {
+        await registration.dispose()
       }
-      for (const action of manifest.actions.filter((entry) => !entry.id.startsWith("gws.mail."))) {
-        const grant = { consumer: CONSUMER, action: action.id, account: ACCOUNT, manifestHash: installed.value.hash }
-        const preview = await act(host, { installed: installed.value, action: action.id, grant, consumer: CONSUMER, phase: "preview", input: inputs[action.id] })
-        expect(preview.ok, `${action.id} previews: ${preview.ok ? "" : preview.failure.message}`).toBe(true)
-        if (!preview.ok || preview.phase !== "preview") continue
-        const commit = await act(host, { installed: installed.value, action: action.id, grant, consumer: CONSUMER, phase: "commit", planId: preview.preview.planId, grantToken: "x" })
-        expect(commit.ok, `${action.id} commits: ${commit.ok ? "" : commit.failure.message}`).toBe(true)
-        if (commit.ok && commit.phase === "commit") expect(commit.result.trust).toBe("untrusted")
-      }
-      // An agent's tool call from another session still cannot spend a plan it did not make.
-      const preview = (await handlers.plan_write.run({ ...inputs["gws.write"]! }, call({ sessionID: "session-agent", account: ACCOUNT }))) as Record<string, unknown>
-      await expect(handlers.write.run({}, call({ sessionID: "session-other", door: "tool", plan: preview }))).rejects.toThrow(/PLAN_INVALID/)
     } finally {
       await runtime.close()
+      vi.unstubAllEnvs()
+      rmSync(data, { recursive: true, force: true })
     }
   })
 })
