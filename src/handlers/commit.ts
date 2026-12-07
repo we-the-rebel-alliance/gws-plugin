@@ -2,7 +2,7 @@ import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/regis
 import type { CommitCategory } from "../provider/domain/types.js"
 import type { Runtime } from "../provider/index.js"
 import { throwRefusal } from "./errors.js"
-import { COMMIT_OUTPUT } from "./schemas.js"
+import { COMMIT_OUTPUT_EITHER } from "./schemas.js"
 
 /** The source ids a write changes, by operation; none when no declared source changes. */
 function capabilitiesOf(operation: string): string[] {
@@ -30,7 +30,7 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
         ? "Commit one admin plan, if the plugin's admin setting allows the operation. Pass only the planId."
         : `Commit one ${category} plan from plan, exactly as its preview shows. Pass only the planId.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
-    output: COMMIT_OUTPUT,
+    output: COMMIT_OUTPUT_EITHER,
     async run(_input, call) {
       const plan = call.plan !== null && typeof call.plan === "object" ? (call.plan as Record<string, unknown>) : {}
       const planId = typeof plan["gwsPlanId"] === "string" ? plan["gwsPlanId"] : undefined
@@ -38,9 +38,14 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
         return throwRefusal(new Error("PLAN_INVALID: the plan carries no gws plan id. Next step: Plan the change again."), category)
       }
       try {
+        // The action route opens a fenced session for the commit of its own; the plan is bound to the session and agent
+        // that made it, so an RPC commit spends it there. An agent's tool call keeps its own session, so a plan from
+        // another session stays refused.
+        const sessionId = call.door === "rpc" && typeof plan["gwsSession"] === "string" ? plan["gwsSession"] : call.sessionID
+        const agentId = call.door === "rpc" && typeof plan["gwsAgent"] === "string" ? plan["gwsAgent"] : call.agent
         const answer = await runtime.commit(category, { planId }, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
+          sessionId,
+          agentId,
           signal: call.signal,
           progress: (update) => void call.progress(update as unknown as Record<string, unknown>),
           ...(call.door === "rpc" ? { caller: "rpc" as const } : {}),
@@ -51,6 +56,16 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
         for (const capability of changes) {
           await call.bus.emit("changed", { capability, account: call.account, reason: "write" })
         }
+        const output = {
+          operation: answer.operation,
+          category: answer.category,
+          result: answer.result,
+          ...(answer.file === undefined ? {} : { file: answer.file }),
+          ...(answer.cleanupDegraded === undefined ? {} : { cleanupDegraded: answer.cleanupDegraded }),
+        }
+        // The action route checks both phases against the action's one output schema (contract §8); an agent's tool
+        // call keeps the class commit's own answer.
+        if (call.door === "rpc") return { output, trust: "untrusted" as const }
         return {
           ok: true as const,
           category: answer.category,

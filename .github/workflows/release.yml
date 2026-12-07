@@ -1,9 +1,15 @@
 name: Release
 
-# A tag v<package.json version> on a master commit whose CI passed creates the GitHub Release. Releases are not
-# published to npm: a consumer pins the tag, github:we-the-rebel-alliance/gws-plugin#v<version>, and the committed
-# dist/ is what that tag installs, with no build. Only the owner decides a release; an agent never pushes a tag on its
-# own.
+# A tag `v<package.json version>` on a `master` commit makes a non-draft GitHub Release through the organisation's
+# reusable release workflow: the packed package, plugin-kit's `conformance.json` and a bare-filename checksum file, from
+# the committed `dist/` as it is. The reusable workflow checks that the tag is on the default branch and names the
+# package's version, and it never publishes to npm. Nothing is published to npm; the Release is the publication.
+#
+# This plugin also ships the pinned `gws` executables its native install downloads. The reusable release carries the
+# package files only, so `native` attaches the committed gzips and `native.json` after the Release exists, each checked
+# against the manifest that pins it. The reusable checksum file covers the package files; `native.json` pins every gzip.
+#
+# Only the owner decides a release; an agent never pushes a tag on its own.
 
 on:
   push:
@@ -20,8 +26,17 @@ concurrency:
 jobs:
   release:
     name: release
+    permissions:
+      contents: write
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@494b0603415be54b4028b4c33e4f64b1a3d98266
+    with:
+      runner: boxd-public
+
+  native:
+    name: attach the native files
+    needs: release
     runs-on: boxd-public
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -32,61 +47,23 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Fetch the contract over HTTPS
-        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - name: The tag names this package's version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          test "v${version}" = "$TAG"
       - name: Write native.json for the tag being released
         env:
           TAG: ${{ github.ref_name }}
-        run: node scripts/release-native.mjs --tag "$TAG"
-      - name: The native manifest names the tag being released
-        env:
-          TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/release-native.mjs --tag "$TAG" --out "$RUNNER_TEMP/native.json"
+          cp native/provenance.json "$RUNNER_TEMP/native-provenance.json"
+      - name: The committed files are the ones the manifest pins
         run: |
           set -euo pipefail
-          test "$(node -p "require('./manifest/native.json').tag")" = "$TAG"
-      - name: Pack the release files
-        run: |
-          set -euo pipefail
-          mkdir -p release
-          npx plugin-kit check --json > release/conformance.json
-          npm pack --pack-destination release
-          assets=(release/*.tgz release/conformance.json)
-          if [ -f native/provenance.json ]; then cp native/provenance.json release/native-provenance.json; assets+=(release/native-provenance.json); fi
-          if [ -f manifest/native.json ]; then
-            cp manifest/native.json release/native.json
-            assets+=(release/native.json)
-            for target in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu; do
-              test -f "native/gws-$target.gz"
-              cp "native/gws-$target.gz" release/
-              assets+=("release/gws-$target.gz")
-            done
-          fi
-          # Each sum names its file by bare name, so `sha256sum -c SHA256SUMS` passes in the folder a person downloads.
-          (cd release && sha256sum "${assets[@]/#release\//.\/}" > SHA256SUMS)
-      - name: Check the files against SHA256SUMS
-        run: (cd release && sha256sum -c SHA256SUMS)
-      - name: Create the GitHub Release
+          node -e 'const m = require("./manifest/native.json"); for (const entry of Object.values(m.modules.gws)) console.log(entry.sha256 + "  native/" + entry.name)' > "$RUNNER_TEMP/native-sums"
+          sha256sum --check --quiet "$RUNNER_TEMP/native-sums"
+      - name: Attach the native files to the Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          assets=(release/*.tgz release/conformance.json release/SHA256SUMS)
-          if [ -f release/native-provenance.json ]; then assets+=(release/native-provenance.json); fi
-          if [ -f release/native.json ]; then
-            assets+=(release/native.json)
-            for target in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu; do
-              assets+=("release/gws-$target.gz")
-            done
-          fi
-          gh release create "$TAG" "${assets[@]}" --repo "$REPO" --verify-tag --title "$TAG" --generate-notes
+          mapfile -t files < <(node -e 'const m = require("./manifest/native.json"); for (const entry of Object.values(m.modules.gws)) console.log("native/" + entry.name)')
+          gh release upload "$TAG" "$RUNNER_TEMP/native.json" "$RUNNER_TEMP/native-provenance.json" "${files[@]}" --repo "$REPO"

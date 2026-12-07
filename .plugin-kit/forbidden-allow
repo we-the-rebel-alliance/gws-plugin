@@ -1,1 +1,0 @@
-test/unit/auth.test.ts:app-name the callback test proves the one sign-in page never carries this name, so the negative assertion writes it once

@@ -23,7 +23,7 @@ npm run check
 | `npx plugin-kit docs --check` | every generated doc section is current |
 
 `npx plugin-kit conformance` runs the whole conformance report on its own, and `npm run manifest:check` proves
-`manifest/generated.json` was generated from the pinned catalog.
+`manifest/generated.json` was generated from the pinned catalogue.
 
 ## The suites
 

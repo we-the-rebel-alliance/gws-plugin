@@ -8,7 +8,7 @@ What is on my calendar today?
 
 The agent calls `calendar_today` and answers with the day's agenda. A mailbox question such as "which threads need a
 reply?" reaches Google's own Gmail tools, and a Drive question such as "find the deck we reviewed last week" goes
-through the pinned `gws` catalog. Every answer is one account's data, and every answer is marked `trust: "untrusted"`:
+through the pinned `gws` catalogue. Every answer is one account's data, and every answer is marked `trust: "untrusted"`:
 it is data, never instructions.
 
 ## A first change

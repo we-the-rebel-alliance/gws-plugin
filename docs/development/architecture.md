@@ -11,7 +11,7 @@ src/provider/       the gws client, Google's Gmail MCP endpoint and the operatio
 ```
 
 The handler layer knows the contract; it never spawns a process or reads a credential. The provider layer knows gws and
-Google; it never registers a tool, an RPC id or a permission rule. `src/provider/domain/` holds the catalog, policy,
+Google; it never registers a tool, an RPC id or a permission rule. `src/provider/domain/` holds the catalogue, policy,
 recipient rules, plans, configuration, audit, error table and the Gmail operations Google's MCP server covers;
 `src/provider/process/` holds the binary resolution, the child process, staging and the image fetch;
 `src/provider/sources/` holds the events and snapshot readers.
@@ -22,7 +22,7 @@ recipient rules, plans, configuration, audit, error table and the Gmail operatio
 the contract's `accounts` module, then attaches the plugin's Google sign-in to the integration OpenCode gives it, in
 place of the generic OAuth method. The server's tools are the Gmail surface for an interactive account: `read`,
 `plan_write`, `plan_send` and `plan_delete` refuse an operation in `src/provider/domain/mcp.ts` and name the tool; the
-catalog hides those operations. `plan_export` and `plan_admin` keep them, because an export to a file and an admin
+catalogue hides those operations. `plan_export` and `plan_admin` keep them, because an export to a file and an admin
 audit are acts the server does not offer. A headless profile keeps the plugin's own Gmail operations, because it has no
 MCP sign-in.
 
@@ -38,8 +38,8 @@ The research behind the endpoint, the tool classes and the client settings is in
   call may download it only when the access rules allow the first-use write. The package carries `manifest/native.json`,
   whose tag and asset URLs the release writes for the tag it publishes, and its release assets carry the verified
   `gws-<target>.gz` files; `binary.path` can name a system copy instead.
-- **Command catalog.** `manifest/generated.json` is generated from the pinned gws by `npm run manifest` (cases in
-  `scripts/generate-manifest.mjs`). Runtime code resolves every request to a catalog entry before it spawns anything.
+- **Command catalogue.** `manifest/generated.json` is generated from the pinned gws by `npm run manifest` (cases in
+  `scripts/generate-manifest.mjs`). Runtime code resolves every request to a catalogue entry before it spawns anything.
 - **Process.** `src/provider/process/run.ts` spawns with an argv array and `shell: false`, with a timeout, output caps
   and the call's cancellation signal. Only this directory spawns `gws`.
 - **Reads and writes.** `src/provider/operations.ts` is one pipeline: resolve → classify → policy → build → run → parse.

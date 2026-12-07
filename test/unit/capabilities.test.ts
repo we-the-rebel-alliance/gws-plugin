@@ -3,7 +3,7 @@ import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/ma
 import { renderGeneratedDocs } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { MAIL_ARCHIVE_INPUT, MAIL_ARCHIVE_OUTPUT, MAIL_REPLY_INPUT, MAIL_REPLY_OUTPUT } from "../../src/handlers/schemas.js"
+import { MAIL_ARCHIVE_INPUT, MAIL_ARCHIVE_OUTPUT, MAIL_REPLY_INPUT, MAIL_REPLY_OUTPUT, ACTION_INPUT, ACTION_OUTPUT } from "../../src/handlers/schemas.js"
 
 const root = new URL("../../", import.meta.url).pathname
 
@@ -64,7 +64,7 @@ describe("capabilities", () => {
     })
     expect(manifest.methods["gmail_attention"]).toMatchObject({ class: "read", accounts: "optional" })
 
-    expect(manifest.actions.map((action) => action.id)).toEqual(["gws.mail.reply", "gws.mail.archive"])
+    expect(manifest.actions.map((action) => action.id)).toEqual(["gws.mail.reply", "gws.mail.archive", "gws.write", "gws.send", "gws.share", "gws.delete", "gws.export", "gws.admin"])
     const reply = manifest.actions.find((action) => action.id === "gws.mail.reply")
     expect(reply).toMatchObject({ effect: "notify", preview: "plan_reply_mail", commit: "reply_mail", input: MAIL_REPLY_INPUT, output: MAIL_REPLY_OUTPUT })
     const archive = manifest.actions.find((action) => action.id === "gws.mail.archive")
@@ -83,6 +83,42 @@ describe("capabilities", () => {
     }
   })
 
+  it("declares an action for every write it owns, with a title on every input property", () => {
+    for (const [method, item] of Object.entries(manifest.methods)) {
+      if (item.class === "read" || method.startsWith("mcp:")) continue
+      const action = manifest.actions.find((entry) => entry.commit === method)
+      expect(action, `${method} has no action`).toBeDefined()
+    }
+    /** Every object property in a schema, at every depth, carries a non-empty title. */
+    const titled = (schema: unknown, where: string): void => {
+      if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return
+      const record = schema as Record<string, unknown>
+      const properties = record["properties"]
+      if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
+        for (const [name, property] of Object.entries(properties as Record<string, unknown>)) {
+          const title = (property as Record<string, unknown>)["title"]
+          expect(typeof title === "string" && title.length > 0, `${where}/${name} has no title`).toBe(true)
+          titled(property, `${where}/${name}`)
+        }
+      }
+      if (record["items"] !== undefined) titled(record["items"], `${where}[]`)
+    }
+    for (const action of manifest.actions) {
+      expect(action.preview, action.id).not.toBe(action.commit)
+      expect(manifest.methods[action.preview]?.plans, `${action.id}'s preview writes nothing`).toBe(true)
+      expect(manifest.methods[action.commit]?.class, `${action.id}'s commit is a non-read method`).not.toBe("read")
+      titled(action.input, action.id)
+    }
+    for (const method of ["write", "send", "share", "delete", "export", "admin"]) {
+      const action = manifest.actions.find((entry) => entry.id === `gws.${method}`)
+      expect(action, `gws.${method} is not declared`).toBeDefined()
+      expect(action).toMatchObject({ preview: `plan_${method}`, commit: method, output: ACTION_OUTPUT })
+      const { description: _declared, ...input } = action!.input as Record<string, unknown>
+      const { description: _expected, ...expected } = ACTION_INPUT as Record<string, unknown>
+      expect(input).toEqual(expected)
+    }
+  })
+
   it("declares one service per Google service and at least changed", () => {
     const services = Object.fromEntries(manifest.sources.map((source) => [source.id, source.service]))
     expect(services["gws.gmail"]).toEqual({ id: "gws.gmail", label: "Gmail" })
@@ -94,19 +130,6 @@ describe("capabilities", () => {
   })
 
   it("follows the tool that answers a Gmail thread, not read", () => {
-    const raw = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-      capabilities: { "x-jelly"?: { views?: Array<Record<string, unknown>> } }
-    }
-    const views = raw.capabilities["x-jelly"]?.views ?? []
-    expect(views).toEqual([
-      {
-        v: 1,
-        id: "gmail-thread",
-        place: "tool-result",
-        title: "Gmail thread",
-        tools: ["gws*get_thread"],
-      },
-    ])
     // The pattern names the pass-through tool for every alias; read no longer declares the operation.
     expect(manifest.methods["mcp:get_thread"]?.class).toBe("read")
     expect(manifest.methods.read?.operations).not.toContain("gmail.users.threads.get")

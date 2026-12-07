@@ -54,9 +54,12 @@ export function planHandler(runtime: Runtime, category: CommitCategory): MethodH
           changes,
           ...(reaches(preview) === undefined ? {} : { reaches: reaches(preview) }),
           trust: "untrusted",
-          // Private plan data: the commit reads this, never a value the person did not see.
+          // Private plan data: the commit reads this, never a value the person did not see. The action route's commit
+          // opens its own fenced session, so the plan names the session and agent that made it (as the mail actions do).
           gwsPlanId: plan.planId,
           gwsExpiresAt: plan.expiresAt,
+          gwsSession: call.sessionID,
+          gwsAgent: call.agent,
         }
       } catch (error) {
         return throwRefusal(error, `plan_${category}`)

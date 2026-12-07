@@ -1,20 +1,22 @@
 name: CI
 
-# Three jobs. `docs` builds the MkDocs site strictly, and `check` runs the whole gate: lint, typecheck, bundle, tests,
-# the pack check, conformance, docs drift and the forbidden scan. `ci` is the required check: it needs both, runs even
-# when one of them fails (`if: always()`), and fails unless both succeeded. A skipped required check would report a
-# pass, so the aggregate must run and test the results itself.
+# Five jobs. `docs` builds the MkDocs site strictly and proves the built site carries the faces it sets text in,
+# `brand` guards the product names, `check` runs the whole gate (lint, typecheck, bundle, tests, conformance, the pack
+# check and the generated docs), and `actionlint` lints the workflows. `ci` is the required check: it needs all four,
+# runs even when one of them fails (`if: always()`), and fails unless each succeeded. A skipped required check would
+# report a pass, so the aggregate must run and test the results itself.
 #
 # They run locally too: npm ci --ignore-scripts && npm run check, and the docs job's mkdocs build --strict.
 #
-# Public repository: every job runs on the org's `boxd-public` runner, named directly. A pull request from a fork waits
-# for approval before it runs.
+# Public repository: every job runs on the org's `boxd-public` runner, named directly, or the org's reusable actionlint
+# on it. A pull request from a fork waits for approval before it runs.
 
 on:
   pull_request:
   push:
     branches:
       - master
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -38,6 +40,18 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/mkdocs"
           "$RUNNER_TEMP/mkdocs/bin/pip" install -r docs/requirements.txt
           "$RUNNER_TEMP/mkdocs/bin/python" -m mkdocs build --strict
+      - name: The built site carries its faces, their licences and no font host
+        run: node scripts/check-site.mjs site
+
+  brand:
+    name: brand
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm run check:brand
 
   check:
     name: check
@@ -59,16 +73,32 @@ jobs:
         run: npm run bundle && git diff --exit-code dist/
       - run: npm run check
 
+  actionlint:
+    name: actionlint
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@494b0603415be54b4028b4c33e4f64b1a3d98266
+    with:
+      runner: boxd-public
+
   ci:
     name: ci
     if: always()
     needs:
+      - actionlint
+      - brand
       - check
       - docs
     runs-on: boxd-public
     timeout-minutes: 5
     steps:
-      - name: The gate and the site both passed
+      - name: Every job passed
+        env:
+          ACTIONLINT: ${{ needs.actionlint.result }}
+          BRAND: ${{ needs.brand.result }}
+          CHECK: ${{ needs.check.result }}
+          DOCS: ${{ needs.docs.result }}
         run: |
-          test "${{ needs.check.result }}" = "success"
-          test "${{ needs.docs.result }}" = "success"
+          set -euo pipefail
+          test "$ACTIONLINT" = "success"
+          test "$BRAND" = "success"
+          test "$CHECK" = "success"
+          test "$DOCS" = "success"

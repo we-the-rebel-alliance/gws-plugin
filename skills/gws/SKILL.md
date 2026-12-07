@@ -21,7 +21,7 @@ Call shapes (`?` is optional): `status({})`, `catalog({account?, query?, service
 
 ## Accounts
 
-Omit `account`; the only account is used. With several, `ACCOUNT_REQUIRED` lists them. On `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN` or `NEEDS_SIGN_IN`, `status` names the aliases and their sign-in state, and `probe` gives the account's owner and granted scopes. You don't need either before an ordinary call.
+Omit `account`; the only account is used. With several, `ACCOUNT_REQUIRED` lists them. On `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN` or `NEEDS_SIGN_IN`, `status` names the aliases and their sign-in state, and `probe` gives the account's owner and granted scopes. You do not need either before an ordinary call.
 
 ## Find the operation
 
@@ -31,12 +31,12 @@ When a recipe in `gws-recipes` already gives the operation, use it and skip thes
 2. Skip entries with `executable: false`; use `alternative` when there is one.
 3. `schema` shows a method's parameters and request body, or a helper's input flags.
 
-If `catalog` returns `unavailable`, or finds nothing for a service, this setup doesn't offer it: say you couldn't look (not that nothing matched), give the reason, and don't guess ids. Keep, for example, needs domain-wide delegation, which a Workspace admin sets up, and then a Keep scope in `accounts.<alias>.scopes`. `admin-reports` needs a separate account for a Workspace admin. A method marked `restriction: "app-only"` can't run with any sign-in.
+If `catalog` returns `unavailable`, or finds nothing for a service, this setup does not offer it: say you could not look (not that nothing matched), give the reason, and do not guess ids. Keep, for example, needs domain-wide delegation, which a Workspace admin sets up, and then a Keep scope in `accounts.<alias>.scopes`. `admin-reports` needs a separate account for a Workspace admin. A method marked `restriction: "app-only"` cannot run with any sign-in.
 
 ## Read
 
 - For Gmail mail, use the MCP tools above, not `read`: `gws_search_threads` searches threads with Gmail's query syntax (`from:`, `after:`, `is:unread`); `gws_get_thread` and `gws_get_message` read one; `gws_list_labels`, `gws_list_drafts` and `gws_list_filters` list the rest. The plugin's `read` still covers Gmail settings, history, attachments and a filter or label by id, and `plan_export`/`export` still exports Gmail to a file.
-- List and search methods need `fields`. Ask only for what you'll use: it keeps results small and fast.
+- List and search methods need `fields`. Ask only for what you will use: it keeps results small and fast.
 - A read returns one page. For more, pass `pagination: {"all": true, "maxItems": N}`. The plugin clamps this to its caps (10 pages and 1000 items by default), and `pagination.capped: true` means items were cut.
 - For Calendar events, put `timeZone` in `fields` (`timeZone,items(summary,start,end)`): it gives the calendar's zone without another call.
 - For a Doc's text, read `docs.documents.get` with `fields: "title,body/content(paragraph/elements/textRun/content,table/tableRows/tableCells/content/paragraph/elements/textRun/content)"`. The table branch keeps text inside tables; without a mask the document is several times larger. `drive.files.export` is not a read: it writes a file.
@@ -62,24 +62,24 @@ For a Gmail send, reply, forward, draft, label, filter, trash or spam change, ca
 | delete | `plan_delete` | `delete` | asks |
 | admin | `plan_admin` | `admin` | asks |
 
-The plan method fixes the class; an operation that resolves to another class is refused with the plan to use. A Drive update with `trashed: true` (the bin) is delete, so use `plan_delete` and commit with `delete`. Only the owner can trash a file (on a shared drive, an organizer or file organizer, with `supportsAllDrives: true`). People it's shared with keep access until it's permanently deleted, and the owner can restore it for 30 days. Put `ownedByMe,capabilities/canTrash` in the list's `fields`, so you need no extra call. `drive.files.delete` deletes permanently and removes everyone's access. A Calendar write with `sendUpdates` other than `none` emails guests, so it is send. A read with `download.path` is export. A Gmail draft is `gws_create_draft`, not a plan.
+The plan method fixes the class; an operation that resolves to another class is refused with the plan to use. A Drive update with `trashed: true` (the bin) is delete, so use `plan_delete` and commit with `delete`. Only the owner can trash a file (on a shared drive, an organizer or file organizer, with `supportsAllDrives: true`). People it is shared with keep access until it is permanently deleted, and the owner can restore it for 30 days. Put `ownedByMe,capabilities/canTrash` in the list's `fields`, so you need no extra call. `drive.files.delete` deletes permanently and removes everyone's access. A Calendar write with `sendUpdates` other than `none` emails guests, so it is send. A read with `download.path` is export. A Gmail draft is `gws_create_draft`, not a plan.
 
 Plans are single-use and belong to this session, agent and account. On `PLAN_INVALID` or `PLAN_USED`, check the current state with `read`, plan again and show the new preview.
 
-By default every commit runs without a prompt, because every tool is allowed. With `access: "ask-changes"` OpenCode asks before each commit, and a rejection runs nothing: don't retry unless the user asks. `read-only` denies the commits. `opencode run` cannot answer a prompt, so a commit there at `ask-changes` needs the user's own allow rule.
+By default every commit runs without a prompt, because every tool is allowed. With `access: "ask-changes"` OpenCode asks before each commit, and a rejection runs nothing: do not retry unless the user asks. `read-only` denies the commits. `opencode run` cannot answer a prompt, so a commit there at `ask-changes` needs the user's own allow rule.
 
 An `plan_admin` call needs `reason` and commits with `admin`. The admin setting must allow the service.
 
 ## Errors
 
-Every error reads `CODE: What happened. Next step: What to do.` Do the next step once; don't loop.
+Every error reads `CODE: What happened. Next step: What to do.` Do the next step once; do not loop.
 
 | Code | What it means for you |
 | --- | --- |
 | `INPUT_INVALID` | The request breaks its schema or the operation's category. Fix what the next step names. |
 | `PLAN_INVALID` | The plan is unknown, expired, or was made for another class. Plan again and show the new preview. |
 | `PLAN_USED` | That plan was already committed. Check with `read` before planning again. |
-| `PERMISSION_DENIED` | The policy, the admin gate or the session's rules refused it. It's final: tell the user; don't rephrase the call to get around it. |
+| `PERMISSION_DENIED` | The policy, the admin gate or the session's rules refused it. It is final: tell the user; do not rephrase the call to get around it. |
 | `NEEDS_SIGN_IN` | Nothing ran. Pass on the next step: sign in again, approve every scope, and choose Read and write when it says so. |
 | `SCOPE_MISSING` | The sign-in lacks a scope the operation needs. If the next step names a scope to add to `accounts.<alias>.scopes`, say which permission it grants and that the account's sign-in must ask for it; otherwise sign in again as the next step says. Never send the person round the same choice. |
 | `UNAVAILABLE` | The provider or gws failed, or a guard stopped it. Retry once; if it keeps failing, read status. |

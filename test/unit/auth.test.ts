@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { TOQAN_BRAND } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { NAMES } from "../../scripts/brand-guard.mjs"
+import { GOOGLE_WORKSPACE_BRAND } from "../../src/provider/auth/brand.js"
 import { readAnswer } from "../../src/provider/auth/form.js"
 import {
   GOOGLE_AUTHORIZE_ENDPOINT,
@@ -410,10 +411,10 @@ describe("callback answers", () => {
     expect(page).toContain(`<title>${title}</title>`)
     expect(page).toContain(`<h1>${title}</h1>`)
     expect(page).toContain(`<p>${sentence}</p>`)
-    expect(page).toContain(TOQAN_BRAND.name)
-    expect(page).toContain(TOQAN_BRAND.markLight)
-    expect(page).toContain(TOQAN_BRAND.markDark)
-    expect(page.toLowerCase()).not.toContain("jelly")
+    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.name)
+    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markLight)
+    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markDark)
+    for (const name of NAMES) expect(page.toLowerCase(), name).not.toContain(name)
     // Self-contained: no script, no image, no link, and nothing fetched.
     expect(page).not.toMatch(/<script|<img\b|<link\b|@import|\ssrc=|\shref=/i)
   }
