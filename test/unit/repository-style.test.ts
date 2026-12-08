@@ -7,7 +7,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 
 type Step = { run?: string; uses?: string; env?: Record<string, string> }
 type Job = { if?: unknown; needs?: unknown; steps?: Step[]; uses?: string; with?: Record<string, unknown>; permissions?: Record<string, string> }
-type Workflow = { jobs?: Record<string, Job>; on?: unknown }
+type Workflow = { jobs?: Record<string, Job>; on?: unknown; env?: Record<string, string> }
 
 const workflow = (path: string): Workflow => parse(read(path)) as Workflow
 
@@ -95,6 +95,10 @@ describe("the repository's style", () => {
     const deploy = workflow("../../.github/workflows/docs.yml").jobs?.deploy
     expect(deploy?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
     expect(deploy?.steps?.some((step) => step.uses?.startsWith("actions/deploy-pages@"))).toBe(true)
+  })
+
+  it("trusts the runner's TLS in the Pages workflow, for configure-pages", () => {
+    expect(workflow("../../.github/workflows/docs.yml").env?.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt")
   })
 
   it("calls the organisation's reusable plugin release, and keeps no hand-written release job", () => {

@@ -1,5 +1,5 @@
 import { GwsError, throwIfCancelled } from "../domain/errors.js"
-import { IMAGE_MAX_BYTES, IMAGE_MIMES, IMAGE_URL_MAX, type ImageMime, driveFileId, imageAccount, imageAnswer, imageUrl, isDriveLink, tooLarge } from "../domain/images.js"
+import { IMAGE_MAX_BYTES, IMAGE_MIMES, type ImageMime, driveFileId, imageAccount, imageAnswer, imageUrl, isDriveLink, tooLarge } from "../domain/images.js"
 import { fetchImage } from "../process/image-fetch.js"
 import type { Runtime } from "../index.js"
 
@@ -23,23 +23,6 @@ import type { Runtime } from "../index.js"
 export const IMAGE_DEADLINE_MS = 8_000
 /** How many pictures are read at once; one more is `IMAGE_UNAVAILABLE`, so a UI of hundreds cannot flood Google. */
 export const IMAGE_CONCURRENCY = 4
-
-/** The picture snapshot's reader; the contract source declares its output shape. */
-export const IMAGE_INPUT = {
-  type: "object",
-  additionalProperties: false,
-  required: ["url"],
-  properties: { url: { type: "string", minLength: 9, maxLength: IMAGE_URL_MAX } },
-} as const
-export const IMAGE_OUTPUT = {
-  type: "object",
-  additionalProperties: false,
-  required: ["mime", "base64"],
-  properties: {
-    mime: { type: "string", enum: [...IMAGE_MIMES] },
-    base64: { type: "string", minLength: 1, maxLength: Math.ceil((IMAGE_MAX_BYTES * 4) / 3) + 8 },
-  },
-} as const
 
 export interface ImageAnswer {
   mime: ImageMime

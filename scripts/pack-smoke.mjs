@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * `npm run test:pack`: pack the plugin the way a release does, install the tarball with no dependency, and load the
- * installed copy in the real OpenCode 2.4.1 host through the contract's host harness. With `OPENCODE_BIN_2_4_1` set, it
- * also starts that stock CLI and checks the plugin becomes active and answers `status` over RPC.
+ * installed copy in the contract's host harness at the oldest OpenCode the plugin supports, so the floor the host range
+ * promises is proven. With `OPENCODE_BIN_2_4_1` set, it also starts that stock CLI and checks the plugin becomes active
+ * and answers `status` over RPC.
  *
  * The tarball carries no gws binary and no runtime dependency; the plugin downloads its pinned executable on first use.
  */
@@ -101,7 +102,7 @@ async function kitHostLoad(installed, version) {
     options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
   })
   try {
-    if (runHost.refusal !== undefined) throw new Error(`the plugin refused 2.4.1: ${runHost.refusal}`)
+    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.4.1: ${runHost.refusal}`)
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
@@ -117,7 +118,7 @@ async function kitHostLoad(installed, version) {
     check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `events_list without an account answered ${missing.ok ? "a page" : missing.code}`)
     const unknown = await runHost.call("events_list", { account: "nobodyhere" })
     check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `events_list with an unknown alias answered ${unknown.ok ? "a page" : unknown.code}`)
-    console.log("ok contract host harness 2.4.1: 25 tools, one RPC id, status and two-account refusals")
+    console.log("ok contract host harness at the range floor 2.4.1: 25 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }

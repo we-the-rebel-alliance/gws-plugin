@@ -19,14 +19,8 @@ import { each } from "./each.js"
  * - A message deleted between the list and the read is skipped; any other failure is the read's failure.
  */
 
-/** The `source` value that names this snapshot. */
-export const GMAIL_ATTENTION_SOURCE = "gmail-attention"
-
 /** The Gmail search the feed reads: unread inbox mail that asks the person, without the automated categories. */
 export const GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates"
-
-/** Every operation this source reads. The tool asserts gws.read on each before the read runs. */
-export const GMAIL_ATTENTION_READS = ["gmail.users.messages.list", "gmail.users.messages.get"] as const
 
 /** One item of the inbox snapshot. */
 export interface AttentionItem {

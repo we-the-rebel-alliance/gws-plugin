@@ -61,7 +61,7 @@ The research behind the endpoint, the tool classes and the client settings is in
 
 ## OpenCode APIs
 
-The plugin uses `@opencode/plugin` 2.4.1 only: `ctx.mcp` for the Gmail server per alias, `ctx.integration` for the
+The plugin uses `@opencode/plugin` 2.4.5 only: `ctx.mcp` for the Gmail server per alias, `ctx.integration` for the
 sign-in methods, credentials and auth-state reports on each server's integration, `ctx.options`, `ctx.app.version`,
 `ctx.location.directory`, `ctx.skill.transform` for the packaged skills, and `ctx.agent.list()` through the contract's
 `unguardedAgents`. Every door (agent tool, Code Mode, RPC) and every permission rule comes from the contract's

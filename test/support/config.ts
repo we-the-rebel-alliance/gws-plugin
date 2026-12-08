@@ -78,21 +78,6 @@ export const ALL_SCOPES: readonly string[] = [
   ]),
 ]
 
-export const STORED_TOKEN = ["ya29", "stored-access-token-never-shown"].join(".")
-export const STORED_REFRESH = "1//stored-refresh-token-never-shown"
-
-/** A stored Google sign-in, as the host's `connection.resolve` returns it. */
-export function storedSignIn(access: AccessLevel, grantedScopes: readonly string[], clientSource = "pasted") {
-  return {
-    type: "oauth" as const,
-    methodID: "google",
-    access: STORED_TOKEN,
-    refresh: STORED_REFRESH,
-    expires: Date.now() + 3_600_000,
-    metadata: { clientId: TEST_CLIENT.clientId, clientSecret: TEST_CLIENT.clientSecret, clientSource, access, requestedScopes: [...grantedScopes], grantedScopes: [...grantedScopes] },
-  }
-}
-
 /** A token provider that signs every account in with the same fake token and grant. */
 export function fakeTokens(value = ["ya29", "fake-test-token"].join("."), grantedScopes: readonly string[] = ALL_SCOPES): NonNullable<RuntimeOptions["tokenProvider"]> {
   return async () => ({ access: value, grantedScopes })
