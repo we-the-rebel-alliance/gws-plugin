@@ -1,7 +1,34 @@
 # Changelog
 
 All notable changes to the Google Workspace plugin are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the release line starts at `v0.0.0`.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## 0.0.3 (2026-12-08)
+
+Moves the plugin to OpenCode 2.4.5 and plugin-contract v0.4.3. It also ships the `v0.0.0` wave that master carried
+unreleased: a clean release of `gws` on plugin-contract v0, declared actions for every write, no product brand in what
+it ships, and its documentation set in OpenMono.
+
+- **OpenCode 2.4.5:** `@opencode/plugin` and `@opencode/sdk` move from 2.4.1 to 2.4.5, and
+  `capabilities.plugin.host.tested` names `2.4.5`. The host range stays `>=2.4.1 <2.5.0`, so a 2.4.1 install still
+  starts. CI and the `native` build set `NODE_EXTRA_CA_CERTS` to the runner's CA bundle because the `boxd-public` runner
+  intercepts TLS.
+- **plugin-contract v0.4.3:** the pin moves from `v0.4.1` to `v0.4.3`, commit
+  `a1c2ddc6f4337d061285081cb70a884ce8891f90`, over `git+https://`. That wave trusts RPC output schemas with `pattern`
+  keywords (0.4.1), makes a declined change final (0.4.2, P0-4), names a commit `commit_<action>` (0.4.2, P1-3, a
+  convention), keeps a `share_*` method that only previews as class `read` (0.4.3) and adds `AutomationApi.run` for
+  2.4.5. `PERMISSION_DENIED` now states the refusal is final, and the generated tables write `none` in an empty cell
+  instead of an em dash. None of those rules changes this plugin's code, plan or commit.
+- **The `v0.0.0` wave, uncommitted to a release until now:** Gmail on Google's MCP server with its 30 tools classified
+  one by one; one pipeline for Calendar, Drive, Docs, Sheets, Tasks, Chat, Meet, Classroom, Forms, Keep, Slides, People
+  and Admin Reports over the pinned `gws` 0.22.5 catalogue; six plan and commit classes, each with a declared action; the
+  attention feed with `gws.mail.reply` and `gws.mail.archive`; and fresh docs, skills and `AGENTS.md`.
+- **The reusable workflows:** `reusable-actionlint.yml` and `reusable-plugin-release.yml` pin `.github` at
+  `9845d9676dc7424f09171cec82ebefa97e77b88a`.
+- **The version is read, not restated:** the release-line, version, capabilities and pack tests read `package.json` or
+  the recorded answer, so the next bump changes one line. `manifest/native.json` keeps its native run's tag and the
+  release writes its copy for the tag it publishes, so its test accepts any release tag.
+- `package.json`, `package-lock.json`, the built `dist/index.js`, `NOTICE` and this changelog name version 0.0.3.
 
 ## 0.0.0 (2026-12-06)
 

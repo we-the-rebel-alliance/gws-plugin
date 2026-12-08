@@ -8,7 +8,7 @@ afterAll(async () => {
 })
 
 describe("access: all", () => {
-  it("allows the base block, reads and writes on the real 2.4.1 host", async () => {
+  it("allows the base block, reads and writes on the real 2.4.5 host", async () => {
     run = await accessHost("all")
     expect(run.refusal).toBeUndefined()
     expect(run.failure).toBeUndefined()

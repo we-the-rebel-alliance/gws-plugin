@@ -16,7 +16,7 @@ describe("capabilities", () => {
     expect(manifest.plugin.name).toBe("gws")
     expect(installed.value.package).toBe("@we-the-rebel-alliance/gws-plugin")
     expect(manifest.plugin.summary.length).toBeLessThanOrEqual(300)
-    expect(manifest.plugin.host).toEqual({ opencode: ">=2.4.1 <2.5.0", tested: ["2.4.1"] })
+    expect(manifest.plugin.host).toEqual({ opencode: ">=2.4.1 <2.5.0", tested: ["2.4.5"] })
   })
 
   it("declares the 25 register methods and Google's 30 Gmail MCP tools", () => {

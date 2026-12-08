@@ -7,7 +7,7 @@ import { OpenCode } from "@opencode/sdk"
 import { expect, it } from "vitest"
 
 /**
- * The built bundle in the real OpenCode 2.4.1 host: one Gmail MCP server per alias, and the plugin's Google sign-in on
+ * The built bundle in the real OpenCode 2.4.5 host: one Gmail MCP server per alias, and the plugin's Google sign-in on
  * the integration the host gives each server. The host does not reach Google in a test; it only has to create the
  * server and its integration, which is where the sign-in lives.
  */
@@ -23,7 +23,7 @@ async function isolatedHost(content: string) {
   await mkdir(config)
   const host = await OpenCode.create({
     config: { content, directory: config, project: false },
-    app: { name: "opencode", version: "2.4.1" },
+    app: { name: "opencode", version: "2.4.5" },
     models: { fetch: false },
     fs: { filewatcher: false },
     log: { level: "error", emit: () => undefined },
