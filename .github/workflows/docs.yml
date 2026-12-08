@@ -16,6 +16,12 @@ permissions:
   pages: write
   id-token: write
 
+# The public runner intercepts TLS, so Node and curl need the system trust store to reach GitHub. `actions/configure-pages`
+# runs on Node and otherwise refuses the runner's certificate. The file exists on the Ubuntu runner and nowhere else, so a
+# runner without it is unaffected.
+env:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+
 concurrency:
   group: pages
   cancel-in-progress: false

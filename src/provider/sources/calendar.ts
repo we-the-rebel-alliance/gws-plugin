@@ -1,4 +1,4 @@
-import { CALENDAR_MAX_EVENTS, type CalendarEvent, type CalendarToday, EVENT_FIELDS, calendarAccount, dayKey, fitAnswer, iso, knownZone, todayBounds, todayEvents } from "../domain/calendar.js"
+import { type CalendarEvent, type CalendarToday, EVENT_FIELDS, calendarAccount, dayKey, fitAnswer, iso, knownZone, todayBounds, todayEvents } from "../domain/calendar.js"
 import { GwsError } from "../domain/errors.js"
 import type { Runtime } from "../index.js"
 
@@ -24,40 +24,6 @@ export const READ_DEADLINE_MS = 8_000
 /** How many events one `events.list` page asks for: today's ended events and declines can come first. */
 const PAGE_SIZE = 250
 
-const text = (min: number, max: number) => ({ type: "string", minLength: min, maxLength: max }) as const
-const INSTANT = text(1, 80)
-
-/** The agenda snapshot's reader; the contract source declares its output shape. */
-export const TODAY_INPUT = { type: "object", properties: {}, additionalProperties: false } as const
-export const TODAY_OUTPUT = {
-  type: "object",
-  additionalProperties: false,
-  required: ["account", "at", "state", "events"],
-  properties: {
-    account: text(1, 120),
-    at: INSTANT,
-    state: { type: "string", enum: ["ready", "stale"] },
-    events: {
-      type: "array",
-      maxItems: CALENDAR_MAX_EVENTS,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["id", "title", "start", "end"],
-        properties: {
-          id: text(1, 128),
-          title: text(1, 200),
-          start: INSTANT,
-          end: INSTANT,
-          allDay: { type: "boolean" },
-          location: text(1, 200),
-          url: text(1, 2048),
-          joinUrl: text(1, 2048),
-        },
-      },
-    },
-  },
-} as const
 type Reader = Pick<Runtime, "config" | "read"> & { readonly audit?: Pick<Runtime["audit"], "emit"> }
 type Kept = { account: string; zone: string; day: string; at: number; events: CalendarEvent[] }
 

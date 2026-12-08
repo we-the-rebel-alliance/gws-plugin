@@ -86,11 +86,7 @@ export const GMAIL_SOURCE = "gmail"
 /** The scope keys this source declares: the Gmail search a read narrows to, and the order it reads in. */
 export const GMAIL_SCOPE_KEYS: readonly string[] = ["query", "order"]
 
-/** Every read events_list makes for Gmail. The tool asserts gws.read on `<account>:<operation>` for each before it runs any. */
-export const GMAIL_READS = ["gmail.users.getProfile", "gmail.users.history.list", "gmail.users.messages.list", "gmail.users.messages.get"] as const
-
-/** The operation `gws.events_list` is asserted on: the history the listing follows. */
-export const GMAIL_FOLLOW = "gmail.users.history.list"
+/** Every read events_list makes for Gmail is the manifest's `gws.gmail` row: the register derives each one's rule. */
 
 /** Ids per messages.list or history.list page. */
 const PAGE_SIZE = 500

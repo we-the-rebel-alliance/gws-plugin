@@ -19,12 +19,12 @@ Read `AGENTS.md` first; it lists the layout, the rules and the contract wiring.
 | `npm run check` | fetch the pinned gws, lint, typecheck, bundle, unit, `plugin-kit check`, host, pack, docs drift |
 | `npx plugin-kit check` | manifest, methods, accounts, sources, bus, status, T0 and T1 |
 | `npx plugin-kit docs --check` | generated sections are current |
-| `npm run test:host` | the built bundle on the real OpenCode 2.4.1 host |
+| `npm run test:host` | the built bundle on the real OpenCode 2.4.5 host |
 | `npm run test:pack` | the packed tarball installs and starts |
 | `npm run docs` | regenerates the generated doc sections |
 | `.venv/bin/mkdocs build --strict` | the docs site builds as CI's `docs` job does |
 
-Set `OPENCODE_BIN_2_4_1` to a stock OpenCode 2.4.1 binary to run the pack test against it.
+Set `OPENCODE_BIN_2_4_1` to a stock OpenCode 2.4.1 binary, the range floor, to run the pack test against it.
 
 ## Fixtures
 

@@ -134,11 +134,7 @@ import { CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
 /** The `source` input that names Calendar. */
 export const CALENDAR_SOURCE = "calendar"
 
-/** Every read events_list makes for Calendar. The tool asserts gws.read on `<account>:<operation>` for each before it runs any. */
-export const CALENDAR_READS = ["calendar.calendarList.get", "calendar.events.list"] as const
-
-/** The operation `gws.events_list` is asserted on: the one the listing follows. */
-export const CALENDAR_FOLLOW = "calendar.events.list"
+/** Every read events_list makes for Calendar is the manifest's `gws.calendar` row: the register derives each one's rule. */
 
 /** The one scope key this source declares. */
 export const CALENDAR_SCOPE_KEYS: readonly string[] = ["calendars"]

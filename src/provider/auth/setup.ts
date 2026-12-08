@@ -1,6 +1,6 @@
 /**
  * Onboarding for people the organisation's OAuth client does not cover:
- * the Google Cloud links status posts and status points to.
+ * one link that enables the APIs a service's reads call.
  */
 
 /** The Google APIs each service calls. A composite service needs its parts' APIs. */
@@ -30,13 +30,3 @@ export function enableApisUrl(services: readonly string[]): string {
   const apis = [...new Set(services.flatMap((service) => SERVICE_APIS[service] ?? []))]
   return `https://console.cloud.google.com/flows/enableapi?apiid=${apis.join(",")}`
 }
-
-/** Google Auth platform pages in the Cloud console, and Google's own guidance. */
-export const GOOGLE_LINKS = {
-  branding: "https://console.developers.google.com/auth/branding",
-  audience: "https://console.developers.google.com/auth/audience",
-  clients: "https://console.developers.google.com/auth/clients",
-  desktopClientGuide: "https://developers.google.com/workspace/guides/create-credentials#desktop-app",
-  /** External apps in Testing get refresh tokens that expire after 7 days. */
-  refreshTokenExpiry: "https://developers.google.com/identity/protocols/oauth2#expiration",
-} as const

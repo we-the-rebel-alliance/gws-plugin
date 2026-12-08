@@ -2,8 +2,8 @@ import { type EventsListRequest, type EventsListResult, SOURCE_PATTERN, parseEve
 import { GwsError } from "../domain/errors.js"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
-import { CALENDAR_FOLLOW, CALENDAR_READS, CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, calendarEvents } from "./calendar-events.js"
-import { GMAIL_FOLLOW, GMAIL_READS, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, gmailEvents } from "./gmail-events.js"
+import { CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, calendarEvents } from "./calendar-events.js"
+import { GMAIL_SCOPE_KEYS, GMAIL_SOURCE, gmailEvents } from "./gmail-events.js"
 
 /**
  * The sources `events_list` serves, one module each: Gmail's messages and Calendar's events, as `package.json`
@@ -17,10 +17,6 @@ import { GMAIL_FOLLOW, GMAIL_READS, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, gmailEvents 
 export interface EventSource {
   /** The `source` value that names it. */
   readonly id: string
-  /** Every operation it reads; the tool asserts gws.read on each before any runs. */
-  readonly reads: readonly string[]
-  /** The operation `gws.events_list` is asserted on: the one the listing follows. */
-  readonly follow: string
   /** The scope keys it declares; none for a source that reads the whole account. */
   readonly scopeKeys: readonly string[]
   /** Lists the source for `account`, as the source contract describes. */
@@ -28,8 +24,8 @@ export interface EventSource {
 }
 
 const SOURCES: readonly EventSource[] = [
-  { id: GMAIL_SOURCE, reads: GMAIL_READS, follow: GMAIL_FOLLOW, scopeKeys: GMAIL_SCOPE_KEYS, run: gmailEvents },
-  { id: CALENDAR_SOURCE, reads: CALENDAR_READS, follow: CALENDAR_FOLLOW, scopeKeys: CALENDAR_SCOPE_KEYS, run: calendarEvents },
+  { id: GMAIL_SOURCE, scopeKeys: GMAIL_SCOPE_KEYS, run: gmailEvents },
+  { id: CALENDAR_SOURCE, scopeKeys: CALENDAR_SCOPE_KEYS, run: calendarEvents },
 ]
 
 /** The sources events_list serves; the first is the one a call without `source` lists. */
