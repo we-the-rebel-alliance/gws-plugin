@@ -277,12 +277,12 @@
     ],
     "status": {
       "name": "gws",
-      "version": "0.0.0",
+      "version": "0.0.3",
       "host": {
-        "version": "2.4.1",
+        "version": "2.4.5",
         "range": ">=2.4.1 <2.5.0",
         "tested": [
-          "2.4.1"
+          "2.4.5"
         ]
       },
       "state": "ready",

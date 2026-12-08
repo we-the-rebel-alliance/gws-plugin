@@ -13,15 +13,15 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 }
 
 /**
- * The built bundle in the real OpenCode 2.4.1 host: every method is a tool and an RPC method, the two-account refusals
+ * The built bundle in the real OpenCode 2.4.5 host: every method is a tool and an RPC method, the two-account refusals
  * come from the contract, and status answers its declared shape. `plugin-kit check` runs the same host for T1; this
  * suite proves the plugin-specific answers on it.
  */
-describe("OpenCode 2.4.1 host", () => {
+describe("OpenCode 2.4.5 host", () => {
   it("loads the built bundle, registers the methods, and answers status and the account refusals", async () => {
     const run = await createHost({
       directory: root,
-      version: "2.4.1",
+      version: "2.4.5",
       pluginId: pkg.capabilities.plugin.name,
       options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
     })
@@ -37,7 +37,7 @@ describe("OpenCode 2.4.1 host", () => {
       const status = await run.call("status", {})
       expect(status.ok).toBe(true)
       if (status.ok) {
-        expect(status.output).toMatchObject({ name: "gws", host: { version: "2.4.1", range: ">=2.4.1 <2.5.0", tested: ["2.4.1"] } })
+        expect(status.output).toMatchObject({ name: "gws", host: { version: "2.4.5", range: ">=2.4.1 <2.5.0", tested: ["2.4.5"] } })
         expect((status.output as { accounts: unknown[] }).accounts).toHaveLength(2)
       }
 
@@ -65,7 +65,7 @@ describe("OpenCode 2.4.1 host", () => {
     try {
       const run = await createHost({
         directory: root,
-        version: "2.4.1",
+        version: "2.4.5",
         pluginId: pkg.capabilities.plugin.name,
         options: {
           accounts: { work: { mode: "access_token", enabledServices: ["gmail"], tokenEnv: "GWS_HOST_TOKEN" } },
@@ -96,7 +96,7 @@ describe("OpenCode 2.4.1 host", () => {
   it("takes the only account when schema and read name none", async () => {
     const run = await createHost({
       directory: root,
-      version: "2.4.1",
+      version: "2.4.5",
       pluginId: pkg.capabilities.plugin.name,
       options: { accounts: { work: {} }, audit: { enabled: false } },
     })

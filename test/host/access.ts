@@ -12,7 +12,7 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 export async function accessHost(access: AccessLevel): Promise<HostRun> {
   return createHost({
     directory: root,
-    version: "2.4.1",
+    version: "2.4.5",
     pluginId: "gws",
     options: { accounts: { work: {}, personal: {} }, audit: { enabled: false }, access },
   })

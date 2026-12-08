@@ -58,7 +58,7 @@ const call = (overrides: Partial<MethodCall> = {}): MethodCall =>
     ...overrides,
   }) as MethodCall
 
-const handlers = (runtime: Record<string, unknown>, state = { hostVersion: "2.4.1", accountProblems: [] as string[] }) =>
+const handlers = (runtime: Record<string, unknown>, state = { hostVersion: "2.4.5", accountProblems: [] as string[] }) =>
   createHandlers({ runtime: { config: testConfig(), ...runtime } as never, manifest, version: "0.0.0", state })
 
 describe("handler table", () => {
@@ -80,7 +80,7 @@ describe("status", () => {
   })
 
   it("reports a registration problem as an error with its next step", async () => {
-    const table = handlers({ status: async () => status }, { hostVersion: "2.4.1", accountProblems: ["accounts.work: the integration could not be registered"] })
+    const table = handlers({ status: async () => status }, { hostVersion: "2.4.5", accountProblems: ["accounts.work: the integration could not be registered"] })
     const answer = (await table.status.run({}, call())) as Record<string, unknown>
     expect(answer).toMatchObject({ state: "error", nextStep: "accounts.work: the integration could not be registered" })
   })

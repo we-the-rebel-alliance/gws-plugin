@@ -80,7 +80,7 @@ describe("the repository's style", () => {
     const parsed = workflow("../../.github/workflows/ci.yml")
     expect(JSON.stringify(parsed.on)).toContain("merge_group")
     expect(parsed.jobs?.actionlint?.uses).toBe(
-      "we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@494b0603415be54b4028b4c33e4f64b1a3d98266",
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@9845d9676dc7424f09171cec82ebefa97e77b88a",
     )
     expect(parsed.jobs?.brand?.steps?.some((step) => step.run === "npm run check:brand")).toBe(true)
     expect(parsed.jobs?.ci?.needs).toContain("brand")
@@ -101,7 +101,7 @@ describe("the repository's style", () => {
     const parsed = workflow("../../.github/workflows/release.yml")
     const release = parsed.jobs?.release
     expect(release?.uses).toBe(
-      "we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@494b0603415be54b4028b4c33e4f64b1a3d98266",
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@9845d9676dc7424f09171cec82ebefa97e77b88a",
     )
     expect(release?.with).toEqual({ runner: "boxd-public" })
     expect(release?.permissions).toEqual({ contents: "write" })

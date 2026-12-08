@@ -44,12 +44,12 @@ const scratch = mkdtempSync(join(tmpdir(), "gws-skills-host-"))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 /**
- * The built bundle in the real OpenCode 2.4.1 host, loaded through the host's package resolver in an empty temp
+ * The built bundle in the real OpenCode 2.4.5 host, loaded through the host's package resolver in an empty temp
  * project. The plugin's setup must register every `skills/<id>/SKILL.md` through `ctx.skill.transform`; stock
  * discovery cannot find them, because the project is empty and is not the package. A probe plugin captures the same
  * host context so `ctx.skill.list` is checked as well as the host's `skill.list`.
  */
-describe("skills on OpenCode 2.4.1", () => {
+describe("skills on OpenCode 2.4.5", () => {
   it("registers every skills/<id>/SKILL.md with the YAML description", async () => {
     const project = join(scratch, "project")
     const home = join(scratch, "home")
@@ -96,7 +96,7 @@ describe("skills on OpenCode 2.4.1", () => {
     const host = await OpenCode.create({
       plugins: [definition!, probe],
       config: { directory: project },
-      app: { name: "opencode", version: "2.4.1" },
+      app: { name: "opencode", version: "2.4.5" },
       log: { level: "error", emit: () => {} },
     })
     try {
