@@ -1,3 +1,4 @@
+import { stripTraceHeaders } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { GwsError, throwIfCancelled } from "../domain/errors.js"
 import { IMAGE_MAX_BYTES, imageUrl, tooLarge, tokenHost } from "../domain/images.js"
 
@@ -32,12 +33,16 @@ export async function fetchImage(address: string, options: ImageFetchOptions = {
   if (!tokenHost(url.hostname)) throw new GwsError("IMAGE_HOST_REFUSED", "only Google's image servers are fetched")
   const headers: Record<string, string> = { accept: ACCEPT }
   if (options.token !== undefined) headers["authorization"] = `Bearer ${options.token}`
+  const outboundHeaders: Record<string, string> = {}
+  stripTraceHeaders(headers).forEach((value, key) => {
+    outboundHeaders[key] = value
+  })
   throwIfCancelled(options.signal)
   let response: Response
   try {
     response = await (options.fetchImpl ?? fetch)(url.href, {
       method: "GET",
-      headers,
+      headers: outboundHeaders,
       redirect: "manual",
       credentials: "omit",
       referrerPolicy: "no-referrer",

@@ -22,6 +22,8 @@ export function readHandler(runtime: Runtime): MethodHandler {
           signal: call.signal,
           progress: (update) => void call.progress(update as unknown as Record<string, unknown>),
           ...(call.door === "rpc" ? { caller: "rpc" as const } : {}),
+          traceparent: call.traceparent,
+          ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
         })
       } catch (error) {
         return throwRefusal(error, "read")

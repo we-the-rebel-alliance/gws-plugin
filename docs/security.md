@@ -6,7 +6,8 @@ Only calls the user makes: through OpenCode's MCP client to Google's Gmail MCP s
 executable to Google's API endpoints and Google's image servers. Setup registers the server and makes no network call
 of its own and downloads nothing: when the native manifest is present, the binary is fetched on the first call that
 needs it, under the access rules. The package carries that manifest, and its release assets carry the verified gzips.
-The plugin sends no telemetry.
+The plugin sends no telemetry directly: it writes validated CloudEvents (`plugin.*@1`, `account.*@1`, `audit.record@1`,
+and `plugin.gws.*@1` from `telemetry/catalogue.json`) to its local telemetry spool for the host to ship.
 
 ## Scopes
 

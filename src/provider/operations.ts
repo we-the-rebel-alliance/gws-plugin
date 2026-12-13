@@ -303,6 +303,8 @@ export class Operations {
         operation: entry.id,
         durationMs: Date.now() - started,
         caller: ctx.caller,
+        traceparent: ctx.traceparent,
+        tracestate: ctx.tracestate,
       })
       return {
         ok: true,
@@ -315,7 +317,7 @@ export class Operations {
         trust: "untrusted",
       }
     } catch (error) {
-      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller })
+      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
       throw error
     }
   }
@@ -342,10 +344,10 @@ export class Operations {
         throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes)
       }
       const bytes = await stage.readCapped(IMAGE_OUTPUT, maxBytes)
-      this.runtime.audit.emit({ event: "operation.read", outcome: "success", account: request.account, category: "read", operation: entry.id, durationMs: Date.now() - started, caller: ctx.caller })
+      this.runtime.audit.emit({ event: "operation.read", outcome: "success", account: request.account, category: "read", operation: entry.id, durationMs: Date.now() - started, caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
       return bytes
     } catch (error) {
-      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller })
+      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
       throw error
     } finally {
       await stage?.dispose().catch(() => undefined)
@@ -377,6 +379,8 @@ export class Operations {
       operation: entry.id,
       durationMs: Date.now() - started,
       caller: ctx.caller,
+      traceparent: ctx.traceparent,
+      tracestate: ctx.tracestate,
     })
     return {
       ok: true,
@@ -510,6 +514,8 @@ export class Operations {
         operation: plan.operation,
         durationMs: Date.now() - started,
         caller: ctx.caller,
+        traceparent: ctx.traceparent,
+        tracestate: ctx.tracestate,
       })
       const answer = plan.files?.output ? (attachment ? attachment.answer : parsed.data) : withoutSavedBody(parsed.data)
       receipt = { ok: true, planId: plan.id, category, operation: plan.operation, result: answer ?? parsed.raw, trust: "untrusted", file, ...(delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}) }
@@ -525,6 +531,8 @@ export class Operations {
         durationMs: Date.now() - started,
         errorCode: auditErrorCode(error),
         caller: ctx.caller,
+        traceparent: ctx.traceparent,
+        tracestate: ctx.tracestate,
       })
       if (ctx.signal?.aborted) {
         throw new GwsError(

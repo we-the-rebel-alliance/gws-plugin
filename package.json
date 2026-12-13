@@ -25,6 +25,7 @@
     "skills",
     "assets",
     "manifest",
+    "telemetry",
     "licenses/gws",
     "README.md",
     "LICENSE",
@@ -52,7 +53,7 @@
     "@opencode/plugin": "2.4.5",
     "@opencode/sdk": "2.4.5",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.4.3",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.5.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -3645,6 +3646,10 @@
         }
       }
     ],
+    "telemetry": {
+      "catalogue": "telemetry/catalogue.json",
+      "sha256": "28819a5af2e53bdc30ca87473e966982b79794cc893d4a28ea91b7b12d6747f4"
+    },
     "events": {
       "changed": {}
     }
