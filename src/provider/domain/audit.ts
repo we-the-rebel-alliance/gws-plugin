@@ -1,9 +1,98 @@
 import { mkdir, rename, stat, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { type BrickCatalogue, createEvent, isTraceparent, isTracestate, startTraceparent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { GwsError, isErrorCode } from "./errors.js"
 import { commandIndex } from "./manifest.js"
 
-const EVENTS = new Set(["plugin.loaded", "operation.read", "helper.read", "operation.plan", "operation.commit", "calendar_today", "images_read"])
+const EVENT_MAP: Readonly<Record<string, string>> = {
+  "plugin.loaded": "plugin.gws.plugin_loaded@1",
+  "operation.read": "plugin.gws.operation_read@1",
+  "helper.read": "plugin.gws.helper_read@1",
+  "operation.plan": "plugin.gws.operation_plan@1",
+  "operation.commit": "plugin.gws.operation_commit@1",
+  calendar_today: "plugin.gws.calendar_today@1",
+  images_read: "plugin.gws.images_read@1",
+}
+
+const CALL_FIELDS = [
+  { pointer: "/outcome", type: "string", class: "metadata" },
+  { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
+  { pointer: "/category", type: "string", class: "metadata" },
+  { pointer: "/operation", type: "string", class: "metadata" },
+  { pointer: "/duration_ms", type: "number", class: "metadata" },
+  { pointer: "/error_code", type: "string", class: "metadata" },
+  { pointer: "/caller", type: "string", class: "metadata" },
+] as const
+
+/** The brick telemetry catalogue matching `telemetry/catalogue.json`. */
+export const GWS_TELEMETRY_CATALOGUE: BrickCatalogue = {
+  format: 1,
+  namespace: "plugin.gws",
+  events: [
+    {
+      type: "plugin.gws.plugin_loaded@1",
+      stage: "s1",
+      summary: "The plugin finished setup and registered its handlers.",
+      fields: [{ pointer: "/outcome", type: "string", class: "metadata" }],
+    },
+    {
+      type: "plugin.gws.operation_read@1",
+      stage: "s1",
+      summary: "One Workspace CLI read completed or failed.",
+      fields: [...CALL_FIELDS],
+    },
+    {
+      type: "plugin.gws.helper_read@1",
+      stage: "s1",
+      summary: "One Workspace CLI read helper completed or failed.",
+      fields: [...CALL_FIELDS],
+    },
+    {
+      type: "plugin.gws.operation_plan@1",
+      stage: "s1",
+      summary: "One Workspace dry-run plan was prepared.",
+      fields: [...CALL_FIELDS],
+    },
+    {
+      type: "plugin.gws.operation_commit@1",
+      stage: "s1",
+      summary: "One Workspace planned commit completed or failed.",
+      fields: [...CALL_FIELDS],
+    },
+    {
+      type: "plugin.gws.calendar_today@1",
+      stage: "s1",
+      summary: "One calendar snapshot omitted late events to fit its size cap.",
+      fields: [
+        { pointer: "/outcome", type: "string", class: "metadata" },
+        { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
+        { pointer: "/category", type: "string", class: "metadata" },
+        { pointer: "/omitted", type: "number", class: "metadata" },
+      ],
+    },
+    {
+      type: "plugin.gws.images_read@1",
+      stage: "s1",
+      summary: "One image snapshot fetch completed or failed.",
+      fields: [
+        { pointer: "/outcome", type: "string", class: "metadata" },
+        { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
+        { pointer: "/category", type: "string", class: "metadata" },
+        { pointer: "/duration_ms", type: "number", class: "metadata" },
+        { pointer: "/error_code", type: "string", class: "metadata" },
+        { pointer: "/caller", type: "string", class: "metadata" },
+      ],
+    },
+  ],
+}
+
+/** The default CloudEvents JSON Lines spool path matching `plugin-contract` (`$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl`). */
+export function defaultTelemetryPath(): string {
+  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share")
+  return join(data, "opencode", "plugin-data", "gws", "events.jsonl")
+}
+
 const CATEGORIES = new Set(["read", "write", "send", "share", "delete", "export", "admin"])
 /** Recorded for an error that is not a plugin error. */
 const UNKNOWN_ERROR = "UNKNOWN_ERROR"
@@ -25,6 +114,8 @@ interface AuditEvent {
   caller?: "rpc"
   /** `calendar_today`: how many of today's events were left out so the answer fits the agenda snapshot's cap. */
   omitted?: number
+  traceparent?: string
+  tracestate?: string
 }
 
 type Writer = (line: string, signal: AbortSignal) => Promise<void>
@@ -38,7 +129,7 @@ export const AUDIT_MAX_BYTES = 5 * 1024 * 1024
 const MAX_QUEUE = 64
 const WRITE_TIMEOUT_MS = 100
 
-/** Nonblocking, bounded audit. A stalled sink is quarantined until runtime reload. */
+/** Nonblocking, bounded telemetry spool writer for `plugin.gws.*@1` CloudEvents. A stalled sink is quarantined until runtime reload. */
 export class Audit {
   degraded = false
   private closed = false
@@ -64,22 +155,43 @@ export class Audit {
 
   emit(event: AuditEvent): void {
     if (!this.config.enabled || this.closed || this.stalled) return
-    if (!EVENTS.has(event.event) || !["success", "error", "denied"].includes(event.outcome)) { this.degraded = true; return }
+    const type = EVENT_MAP[event.event]
+    if (type === undefined || !["success", "error", "denied"].includes(event.outcome)) { this.degraded = true; return }
     if (this.queue.length >= MAX_QUEUE) { this.degraded = true; return }
     const index = commandIndex()
-    // Explicit projection: extra properties, reasons, parameters and error text never reach storage.
-    this.queue.push(`${JSON.stringify({
-      timestamp: new Date().toISOString(), plugin: "gws", version: this.version,
-      event: event.event, outcome: event.outcome,
-      account: event.account && /^[a-zA-Z0-9_-]{1,64}$/.test(event.account) ? event.account : undefined,
-      category: event.category && CATEGORIES.has(event.category) ? event.category : undefined,
-      operation: event.operation && (index.methods.has(event.operation) || index.helpers.has(event.operation)) ? event.operation : undefined,
-      durationMs: Number.isFinite(event.durationMs) && event.durationMs! >= 0 ? Math.round(event.durationMs!) : undefined,
-      errorCode: event.errorCode === undefined ? undefined : isErrorCode(event.errorCode) ? event.errorCode : UNKNOWN_ERROR,
-      caller: event.caller === "rpc" ? event.caller : undefined,
-      omitted: Number.isSafeInteger(event.omitted) && event.omitted! > 0 ? event.omitted : undefined,
-    })}\n`)
-    this.pump()
+    const account = event.account && /^[a-zA-Z0-9_-]{1,64}$/.test(event.account) ? event.account : undefined
+    const category = event.category && CATEGORIES.has(event.category) ? event.category : undefined
+    const operation = event.operation && (index.methods.has(event.operation) || index.helpers.has(event.operation)) ? event.operation : undefined
+    const duration_ms = Number.isFinite(event.durationMs) && event.durationMs! >= 0 ? Math.round(event.durationMs!) : undefined
+    const error_code = event.errorCode === undefined ? undefined : isErrorCode(event.errorCode) ? event.errorCode : UNKNOWN_ERROR
+    const caller = event.caller === "rpc" ? event.caller : undefined
+    const omitted = Number.isSafeInteger(event.omitted) && event.omitted! > 0 ? event.omitted : undefined
+    const traceparent = event.traceparent !== undefined && isTraceparent(event.traceparent) ? event.traceparent : startTraceparent()
+    const tracestate = event.tracestate !== undefined && isTracestate(event.tracestate) ? event.tracestate : undefined
+    try {
+      // Explicit projection + contract catalogue validation: extra properties, reasons, parameters and secrets never reach storage.
+      const ce = createEvent({
+        type,
+        source: { component: "gws", version: this.version },
+        traceparent,
+        ...(tracestate === undefined ? {} : { tracestate }),
+        catalogue: GWS_TELEMETRY_CATALOGUE,
+        fields: {
+          outcome: event.outcome,
+          ...(account === undefined ? {} : { account }),
+          ...(category === undefined ? {} : { category }),
+          ...(operation === undefined ? {} : { operation }),
+          ...(duration_ms === undefined ? {} : { duration_ms }),
+          ...(error_code === undefined ? {} : { error_code }),
+          ...(caller === undefined ? {} : { caller }),
+          ...(omitted === undefined ? {} : { omitted }),
+        },
+      })
+      this.queue.push(`${JSON.stringify(ce)}\n`)
+      this.pump()
+    } catch {
+      this.degraded = true
+    }
   }
 
   private pump(): void {

@@ -53,6 +53,7 @@ const call = (overrides: Partial<MethodCall> = {}): MethodCall =>
     progress: async () => undefined,
     account: "work",
     door: "tool",
+    traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
     bus: { name: "gws", emit: async () => ({ ok: true }) as const },
     unguardedAgents: async () => ({ ok: true, agents: [] }) as const,
     ...overrides,
@@ -118,8 +119,8 @@ describe("status", () => {
 
 describe("status account events", () => {
   const event = (line: Record<string, unknown>) => {
-    const data = line["data"] as Record<string, { value: unknown }>
-    return { type: line["type"], source: line["source"], account: data["account"]?.value, state: data["state"]?.value }
+    const data = line["data"] as Record<string, unknown>
+    return { type: line["type"], source: line["source"], account: data["account"], state: data["state"] }
   }
 
   it("writes one event per account whose state changed, in the contract's envelope, and nothing when it has not", async () => {
@@ -129,8 +130,8 @@ describe("status account events", () => {
 
     await table.status.run({}, call())
     expect(eventLines().slice(from).map(event)).toEqual([
-      { type: "account.signed_in.v1", source: "plugin://gws/0.0.0/local", account: "work", state: "ready" },
-      { type: "account.needs_sign_in.v1", source: "plugin://gws/0.0.0/local", account: "personal", state: "needs_sign_in" },
+      { type: "account.signed_in@1", source: "plugin://gws/0.0.0", account: "work", state: "ready" },
+      { type: "account.needs_sign_in@1", source: "plugin://gws/0.0.0", account: "personal", state: "needs_sign_in" },
     ])
 
     await table.status.run({}, call())
@@ -145,8 +146,8 @@ describe("status account events", () => {
     }
     await table.status.run({}, call())
     expect(eventLines().slice(from + 2).map(event)).toEqual([
-      { type: "account.signed_out.v1", source: "plugin://gws/0.0.0/local", account: "work", state: "needs_sign_in" },
-      { type: "account.signed_in.v1", source: "plugin://gws/0.0.0/local", account: "personal", state: "ready" },
+      { type: "account.signed_out@1", source: "plugin://gws/0.0.0", account: "work", state: "needs_sign_in" },
+      { type: "account.signed_in@1", source: "plugin://gws/0.0.0", account: "personal", state: "ready" },
     ])
   })
 })

@@ -40,6 +40,8 @@ export interface CallContext {
   progress?: (update: Progress) => void
   /** Set when a script made the call through the tools RPC rather than a tool call; the audit records it. */
   caller?: "rpc"
+  readonly traceparent?: string
+  readonly tracestate?: string
   /**
    * Called only when this call must download the gws binary first. It throws to refuse, so the access rules decide
    * whether a download happens on a model's call; without it the download is refused.
@@ -384,7 +386,7 @@ export class Accounts {
     try {
       const result = await this.run(probeArgv(target), target.account, target.operation, ctx)
       const outcome = probeOutcome(target, result)
-      this.runtime.audit.emit({ event: "operation.read", outcome: outcome.status === "OK" ? "success" : "error", account: target.account, category: "read", operation: target.operation, durationMs: Date.now() - started })
+      this.runtime.audit.emit({ event: "operation.read", outcome: outcome.status === "OK" ? "success" : "error", account: target.account, category: "read", operation: target.operation, durationMs: Date.now() - started, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
       return outcome
     } catch (error) {
       throwIfCancelled(ctx.signal)

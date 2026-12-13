@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Audit } from "./domain/audit.js"
+import { Audit, defaultTelemetryPath } from "./domain/audit.js"
 import { GWS_VERSION } from "./domain/backend.js"
 import type { CommitOutput, PlanOutput, ReadOutput, RequestInput, SchemaOutput } from "./domain/contract.js"
 import { ImageSources } from "./domain/images.js"
@@ -124,7 +124,7 @@ export class Runtime {
   ) {
     this.paths = options.paths ?? pluginPaths()
     this.workDir = createWorkDir()
-    this.audit = new Audit({ ...config.audit, path: config.audit.path ?? join(this.paths.stateDir, "audit.jsonl") }, options.pluginVersion)
+    this.audit = new Audit({ ...config.audit, path: config.audit.path ?? defaultTelemetryPath() }, options.pluginVersion)
     this.schema = new SchemaClient(() => this.requireBinary(), this.workDir, localEnv(this.workDir, ownedDir(join(this.paths.cacheDir, "discovery"))), SCHEMA_TIMEOUT_MS)
     this.accounts = new Accounts(this)
     this.operations = new Operations(this, this.accounts)

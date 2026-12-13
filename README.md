@@ -37,8 +37,8 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
   0.22.5 executable for `darwin-arm64`, `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gws-<target>.gz`,
   `native.json` (schema 1) and `native-provenance.json` (the `gws` provenance record, with its SLSA provenance v1
   attestation).
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.4.3`, pinned to commit
-  `a1c2ddc6f4337d061285081cb70a884ce8891f90`; OpenCode `>=2.4.1 <2.5.0` through `@opencode/plugin` 2.4.5; Google's
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.5.0`, pinned to commit
+  `998140ecede77730e394dbde4dbdbc5fdb253557`; OpenCode `>=2.4.1 <2.5.0` through `@opencode/plugin` 2.4.5; Google's
   Gmail MCP server at `https://gmailmcp.googleapis.com/mcp/v1` (API `v1`); and the `gws` 0.22.5 executable from
   `googleworkspace/cli`, pinned by version and the SHA-256 digests in `native/provenance.json` and
   `manifest/native.json`.

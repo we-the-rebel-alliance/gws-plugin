@@ -66,7 +66,7 @@ function checkTarball(tarball, version) {
     .split("\n")
     .filter(Boolean)
     .map((path) => path.replace(/^package\//, ""))
-  const required = ["package.json", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "NOTICE", "licenses/gws/LICENSE", "licenses/gws/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
+  const required = ["package.json", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "telemetry/catalogue.json", "NOTICE", "licenses/gws/LICENSE", "licenses/gws/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
   for (const path of required) check(listing.includes(path), `the tarball lacks ${path}`)
   const notice = run("tar", ["-xOzf", tarball, "package/NOTICE"])
   check(notice.includes("## yaml 2.9.1 (ISC)") && notice.includes("Copyright Eemeli Aro <eemeli@gmail.com>"), "NOTICE lacks the bundled yaml ISC notice")

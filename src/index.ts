@@ -37,7 +37,9 @@ export default Plugin.define({
         hostVersion: ctx.app.version,
         accountProblems: [...accounts.problems()],
       }
-      registration = await register(ctx, manifest, createHandlers({ runtime, manifest, version: packageVersion, state }))
+      registration = await register(ctx, manifest, createHandlers({ runtime, manifest, version: packageVersion, state }), {
+        telemetry: { version: packageVersion },
+      })
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })
       return async () => {
         await skillsRegistration?.dispose().catch(() => undefined)

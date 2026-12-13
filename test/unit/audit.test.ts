@@ -1,8 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { validateBrickCatalogue, validateEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { AUDIT_MAX_BYTES, Audit, auditErrorCode } from "../../src/provider/domain/audit.js"
+import { AUDIT_MAX_BYTES, Audit, GWS_TELEMETRY_CATALOGUE, auditErrorCode } from "../../src/provider/domain/audit.js"
 import { GwsError } from "../../src/provider/domain/errors.js"
 
 const cleanup: (() => void)[] = []
@@ -14,19 +15,30 @@ function audit(write?: (line: string, signal: AbortSignal) => Promise<void>) {
   return { sink, path }
 }
 
+describe("brick telemetry catalogue", () => {
+  it("matches telemetry/catalogue.json and validates under plugin.gws", () => {
+    const file = JSON.parse(readFileSync(new URL("../../telemetry/catalogue.json", import.meta.url), "utf8"))
+    expect(GWS_TELEMETRY_CATALOGUE).toEqual(file)
+    expect(validateBrickCatalogue(file, { allowPluginNamespace: "gws" })).toEqual({ ok: true })
+  })
+})
+
 describe("audit sink", () => {
-  it("projects known fields and fixed error codes instead of arbitrary error text", async () => {
+  it("projects known fields and fixed error codes into validated CloudEvents instead of arbitrary error text", async () => {
     // The same freeze as the rotation test: the sink's 100 ms write budget must not drop the first line under suite load.
     // vi.waitFor would advance the faked timers, so the waits use real timers from node:timers/promises.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const { sink, path } = audit()
     sink.emit({ event: "operation.read", outcome: "error", operation: "drive.files.get", errorCode: "AUTH_REQUIRED: PRIVATE_TOKEN", body: "PRIVATE_BODY", reason: "PRIVATE_REASON" } as never)
     const { setTimeout: pause } = await import("node:timers/promises")
-    for (let i = 0; i < 2000 && !(existsSync(path) && readFileSync(path, "utf8").includes("operation.read")); i++) await pause(5)
+    for (let i = 0; i < 2000 && !(existsSync(path) && readFileSync(path, "utf8").includes("plugin.gws.operation_read@1")); i++) await pause(5)
     const text = readFileSync(path, "utf8")
-    expect(text).toContain("operation.read")
+    const parsed = JSON.parse(text)
+    expect(parsed.type).toBe("plugin.gws.operation_read@1")
+    expect(parsed.source).toBe("plugin://gws/test")
+    expect(validateEvent(parsed, [GWS_TELEMETRY_CATALOGUE])).toMatchObject({ ok: true })
     expect(text).not.toContain("PRIVATE_")
-    expect(JSON.parse(text).errorCode).toBe("UNKNOWN_ERROR")
+    expect(parsed.data.error_code).toBe("UNKNOWN_ERROR")
     sink.emit({ event: "PRIVATE_EVENT", outcome: "error", operation: "PRIVATE_OPERATION" } as never)
     await pause(20)
     expect(readFileSync(path, "utf8")).not.toContain("PRIVATE_")
@@ -41,8 +53,8 @@ describe("audit sink", () => {
     const { setTimeout: pause } = await import("node:timers/promises")
     for (let i = 0; i < 2000 && !(existsSync(path) && readFileSync(path, "utf8").trim().split("\n").length >= 2); i++) await pause(5)
     const [rpc, other] = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line))
-    expect(rpc.caller).toBe("rpc")
-    expect(other).not.toHaveProperty("caller")
+    expect(rpc.data.caller).toBe("rpc")
+    expect(other.data).not.toHaveProperty("caller")
   })
 
   it("makes a failed sink observably degraded without throwing into successful work", async () => {
@@ -79,7 +91,7 @@ describe("audit sink", () => {
     sink.emit({ event: "operation.read", outcome: "error", errorCode: "GWS_DISCOVERY_ERROR" })
     sink.emit({ event: "operation.read", outcome: "error", errorCode: "NOT_A_CODE" })
     await vi.waitFor(() => expect(lines).toHaveLength(2), { timeout: 5000 })
-    expect(lines.map((line) => JSON.parse(line).errorCode)).toEqual(["GWS_DISCOVERY_ERROR", "UNKNOWN_ERROR"])
+    expect(lines.map((line) => JSON.parse(line).data.error_code)).toEqual(["GWS_DISCOVERY_ERROR", "UNKNOWN_ERROR"])
   })
 
   it("does not start queued or future writes after close, even when the in-flight sink settles late", async () => {
@@ -110,7 +122,7 @@ describe("audit file rotation", () => {
     writeFileSync(`${path}.1`, "older\n")
     sink.emit({ event: "plugin.loaded", outcome: "success" })
     const { setTimeout: pause } = await import("node:timers/promises")
-    for (let i = 0; i < 2000 && !(existsSync(path) && readFileSync(path, "utf8").includes("plugin.loaded")); i++) await pause(5)
+    for (let i = 0; i < 2000 && !(existsSync(path) && readFileSync(path, "utf8").includes("plugin.gws.plugin_loaded@1")); i++) await pause(5)
     expect(readFileSync(path, "utf8").split("\n").filter(Boolean)).toHaveLength(1)
     expect(statSync(`${path}.1`).size).toBe(AUDIT_MAX_BYTES - 9)
     expect(statSync(path).mode & 0o777).toBe(0o600)

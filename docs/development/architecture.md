@@ -54,8 +54,9 @@ The research behind the endpoint, the tool classes and the client settings is in
 - Plans live in memory, bound to the session, agent and account, for `policy.planTtlSeconds` (15 minutes by default).
   A plan commits once; a failed handler uses it up, and a refused permission releases it.
 - The account's own address and the calendar day's read are kept in memory for a short time. Nothing else is cached.
-- The audit log is one JSON line per call, under the plugin's state directory unless `audit.path` names a file. It
-  records codes, accounts, categories, operations and durations, never a body, token or URL query.
+- The telemetry log writes one CloudEvent (`plugin.gws.*@1`, catalogued in `telemetry/catalogue.json`) per operational
+  call into the plugin's telemetry spool (`$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl`) unless `audit.path`
+  names another file. It records codes, accounts, categories, operations and durations, never a body, token or URL query.
 - The gws binary and its Discovery cache live under the plugin's cache directory. A headless credentials-file account
   gets its own gws directory there.
 

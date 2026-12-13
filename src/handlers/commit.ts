@@ -49,6 +49,8 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
           signal: call.signal,
           progress: (update) => void call.progress(update as unknown as Record<string, unknown>),
           ...(call.door === "rpc" ? { caller: "rpc" as const } : {}),
+          traceparent: call.traceparent,
+          ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
         })
         // A read with a destination is an export and changes nothing; sharing or administering changes access, not
         // the source's content. Only a write, send or delete can change a declared source.
