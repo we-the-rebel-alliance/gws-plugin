@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { Credential, Plugin } from "@opencode/plugin"
 import { GMAIL_MCP_URL } from "../../src/provider/auth/mcp.js"
-import { registerMcpAccounts } from "../../src/accounts.js"
+import { integrationConnection, integrationTokenProvider, registerMcpAccounts } from "../../src/accounts.js"
+import { accountSignInStatus } from "../../src/provider/auth/status.js"
+import { CONNECTOR_TOKEN_SYMBOL, createBrokerCredentialCache, resolveBrokerCredential } from "../../src/provider/auth/broker.js"
+import { testConfig, testRuntime } from "../support/config.js"
 import { manifest } from "../../src/manifest.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
 
@@ -167,6 +170,200 @@ describe("accounts", () => {
       }
     } finally {
       await accounts.dispose()
+    }
+  })
+
+  it("resolves broker-mode credentials in memory without clientSecret or refresh in opencode.db", async () => {
+    let nowMs = 1_000_000
+    let brokerCalls = 0
+    const acc1 = ["gws", "broker", "one"].join("-")
+    const acc2 = ["gws", "broker", "two"].join("-")
+    const fetchStub = (async (url: string) => {
+      expect(url).toBe("http://127.0.0.1:4099/connector-tokens")
+      brokerCalls += 1
+      const chosen = brokerCalls === 1 ? acc1 : acc2
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            accessToken: chosen,
+            expiresAt: Math.floor((nowMs + 120_000) / 1000),
+            grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+            email: "ada@corp.example",
+            domain: "corp.example",
+          }),
+      }
+    }) as unknown as typeof globalThis.fetch
+
+    const config = loadConfig({
+      accounts: {
+        corp: {
+          mode: "broker",
+          enabledServices: ["gmail"],
+          broker: { endpoint: "http://127.0.0.1:4099/connector-tokens" },
+        },
+      },
+    })
+    const cached = createBrokerCredentialCache({
+      endpointFor: (alias) => config.accounts[alias]?.brokerEndpoint,
+      fetch: fetchStub,
+      now: () => nowMs,
+    })
+    const first = await cached("corp", config.accounts.corp!)
+    expect(first?.access).toBe(acc1)
+    expect(first?.email).toBe("ada@corp.example")
+    expect(brokerCalls).toBe(1)
+
+    nowMs += 30_000
+    const second = await cached("corp", config.accounts.corp!)
+    expect(second?.access).toBe(acc1)
+    expect(brokerCalls).toBe(1)
+
+    nowMs += 70_000
+    const third = await cached("corp", config.accounts.corp!)
+    expect(third?.access).toBe(acc2)
+    expect(brokerCalls).toBe(2)
+
+    // D210 clientSecret-less integration fallback when no broker endpoint is configured
+    const d210Config = loadConfig({ accounts: { corp: { mode: "broker", enabledServices: ["gmail"] } } })
+    const fake = fakeContext({ accounts: { corp: { mode: "broker", enabledServices: ["gmail"] } } })
+    const resolveFake = {
+      ...fake.context,
+      integration: {
+        ...fake.context.integration,
+        connection: {
+          active: async () => ({ type: "credential", id: "cred-d210" }),
+          resolve: async () => ({
+            type: "oauth",
+            access: acc1,
+            refresh: "",
+            expires: Date.now() + 300_000,
+            metadata: {
+              access: "read",
+              requestedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              email: "ada@corp.example",
+              domain: "corp.example",
+            },
+          }),
+        },
+      },
+    } as unknown as Parameters<typeof integrationTokenProvider>[0]
+    const ids = new Map([["corp", "gws-corp"]])
+    const prevEnv = process.env["OPENCODE_CONNECTOR_TOKEN_URL"]
+    delete process.env["OPENCODE_CONNECTOR_TOKEN_URL"]
+    try {
+      const provided = await integrationTokenProvider(resolveFake, d210Config, ids)("corp")
+      expect(provided).toEqual({
+        access: acc1,
+        grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      })
+      const conn = await integrationConnection(resolveFake, ids, d210Config)("corp")
+      expect(conn).toMatchObject({
+        connected: true,
+        needsAuth: false,
+        signIn: { access: "read", email: "ada@corp.example", domain: "corp.example" },
+      })
+      const view = accountSignInStatus({
+        alias: "corp",
+        name: "Google Workspace",
+        integrationID: "gws-corp",
+        profile: d210Config.accounts.corp!,
+        connection: conn,
+      })
+      expect(view.connected).toBe(true)
+      expect(view.email).toBe("ada@corp.example")
+    } finally {
+      if (prevEnv !== undefined) process.env["OPENCODE_CONNECTOR_TOKEN_URL"] = prevEnv
+    }
+  })
+
+  it("strips generic host OAuth methods and records the real integrationID for broker accounts", async () => {
+    const brokerOptions = { accounts: { corp: { mode: "broker", enabledServices: ["gmail"] } } }
+    const fake = fakeContext(brokerOptions)
+    const config = loadConfig(brokerOptions)
+    const accounts = await registerMcpAccounts(fake.context, { manifest, config })
+    try {
+      await wait()
+      expect(accounts.integrations.get("corp")).toBe("mcp_gws-corp")
+      const methods = fake.integrations.get("mcp_gws-corp")?.methods ?? []
+      expect(methods.map((method) => method.id)).not.toContain("host-oauth")
+      expect(methods.map((method) => method.id)).not.toContain("google")
+    } finally {
+      await accounts.dispose()
+    }
+  })
+
+  it("preserves GWS_UNAVAILABLE and PERMISSION_DENIED from broker and uses broker remediation without /connect", async () => {
+    const brokerAccounts = {
+      corp: {
+        mode: "broker",
+        enabledServices: ["gmail"],
+        broker: { endpoint: "http://127.0.0.1:4099/connector-tokens" },
+      },
+    }
+    const config = testConfig({ accounts: brokerAccounts })
+    const unavailableRuntime = await testRuntime(
+      { accounts: brokerAccounts },
+      {
+        tokenProvider: async () => {
+          throw new Error("GWS_UNAVAILABLE: The host connector-token broker could not be reached for 'corp'. Next step: Check that the host broker is running and try again.")
+        },
+      },
+    )
+    try {
+      await expect(
+        unavailableRuntime.read({ account: "corp", operation: "gmail.users.messages.list", fields: "messages(id)" }, { sessionId: "s", agentId: "build" }),
+      ).rejects.toThrow(/^GWS_UNAVAILABLE:/)
+    } finally {
+      await unavailableRuntime.close()
+    }
+
+    const deniedRuntime = await testRuntime(
+      { accounts: brokerAccounts },
+      {
+        tokenProvider: async () => {
+          throw new Error("PERMISSION_DENIED: The host denied a Google Workspace connector token for 'corp'. Next step: Ask your workspace administrator to allow Google Workspace access.")
+        },
+      },
+    )
+    try {
+      await expect(
+        deniedRuntime.read({ account: "corp", operation: "gmail.users.messages.list", fields: "messages(id)" }, { sessionId: "s", agentId: "build" }),
+      ).rejects.toThrow(/^PERMISSION_DENIED:/)
+    } finally {
+      await deniedRuntime.close()
+    }
+
+    const emptyRuntime = await testRuntime(
+      { accounts: brokerAccounts },
+      {
+        tokenProvider: async () => undefined,
+      },
+    )
+    try {
+      await expect(
+        emptyRuntime.read({ account: "corp", operation: "gmail.users.messages.list", fields: "messages(id)" }, { sessionId: "s", agentId: "build" }),
+      ).rejects.toThrow(/workspace connector settings/)
+    } finally {
+      await emptyRuntime.close()
+    }
+
+    const sym = Symbol.for(CONNECTOR_TOKEN_SYMBOL)
+    const prevBridge = (globalThis as Record<symbol, unknown>)[sym]
+    const ba = ["gws", "bridge", "ok"].join("-")
+    ;(globalThis as Record<symbol, unknown>)[sym] = {
+      connectorToken: async () => ({
+        accessToken: ba,
+        grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      }),
+    }
+    try {
+      const resolved = await resolveBrokerCredential("corp", config.accounts.corp!, { env: {} })
+      expect(resolved?.access).toBe(ba)
+    } finally {
+      if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
+      else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
     }
   })
 })

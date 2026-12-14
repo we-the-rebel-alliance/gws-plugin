@@ -129,10 +129,11 @@
                 "enum": [
                   "interactive",
                   "credentials_file",
-                  "access_token"
+                  "access_token",
+                  "broker"
                 ],
                 "default": "interactive",
-                "description": "interactive signs in through OpenCode; credentials_file reads GOOGLE_APPLICATION_CREDENTIALS from an environment variable; access_token reads a token from an environment variable."
+                "description": "interactive signs in through OpenCode; credentials_file reads GOOGLE_APPLICATION_CREDENTIALS from an environment variable; access_token reads a token from an environment variable; broker fetches short-lived tokens from the host connector-token broker."
               },
               "enabledServices": {
                 "type": "array",
@@ -275,6 +276,29 @@
                 "type": "string",
                 "pattern": "^[A-Z_][A-Z0-9_]*$",
                 "description": "An environment variable name; its value is read at call time and never stored."
+              },
+              "redirectUri": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Per-account OAuth redirect URL overriding the top-level redirectUri."
+              },
+              "callbackPort": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Local callback port for this account's redirectUri."
+              },
+              "broker": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Explicit http: or https: host connector-token broker URL for this account."
+                  }
+                },
+                "description": "Host connector-token broker settings when mode is broker."
               }
             }
           },
@@ -393,6 +417,12 @@
           "maximum": 65535,
           "description": "The local port the redirect reaches.",
           "title": "Callback port"
+        },
+        "connectorTokenEndpoint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional host connector-token broker URL for broker-mode accounts.",
+          "title": "Connector token endpoint"
         },
         "policy": {
           "type": "object",

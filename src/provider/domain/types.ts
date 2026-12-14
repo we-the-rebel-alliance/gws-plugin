@@ -87,7 +87,7 @@ export interface RedirectConfig {
 }
 
 export interface AccountProfile {
-  mode: "interactive" | "credentials_file" | "access_token"
+  mode: "interactive" | "credentials_file" | "access_token" | "broker"
   enabledServices: string[]
   /**
    * The account's own email domains, lowercased: for allowExternalRecipients,
@@ -106,12 +106,16 @@ export interface AccountProfile {
    * `"read"` does not offer write.
    */
   accessSpecified?: boolean
-  /** Interactive accounts: extra scope URLs every sign-in requests and shows. */
+  /** Interactive and broker accounts: extra scope URLs every sign-in requests and shows. */
   scopes: string[]
   /** Interactive accounts: the OAuth client for this account, over the plugin-level one. */
   oauthClient?: OAuthClient
+  /** Interactive accounts: per-account redirect overriding the plugin-level redirect. */
+  redirect?: RedirectConfig
   credentialsFileEnv?: string
   tokenEnv?: string
+  /** Broker accounts: optional explicit connector-token broker endpoint URL. */
+  brokerEndpoint?: string
 }
 
 export interface PolicyRule {
@@ -182,6 +186,8 @@ export interface PluginConfig {
   oauthClient?: OAuthClient
   /** The sign-in redirect and callback port; unset means a loopback redirect on a random port. */
   redirect: RedirectConfig
+  /** Optional host connector-token broker endpoint URL for `mode: "broker"` accounts. */
+  connectorTokenEndpoint?: string
   binary: BinaryConfig
   /** Continue on an OpenCode host outside the tested range, with a status warning. */
   allowUntestedHost: boolean

@@ -22597,13 +22597,76 @@ function gmailMcpServer() {
   return { type: "remote", url: GMAIL_MCP_URL, oauth: {} };
 }
 
-// src/provider/auth/client.ts
-function resolveClient(candidates) {
-  if (candidates.account) return { client: candidates.account, source: "account" };
-  if (candidates.plugin) return { client: candidates.plugin, source: "plugin" };
-  if (candidates.pasted) return { client: candidates.pasted, source: "pasted" };
-  return candidates.previous?.source === "pasted" ? candidates.previous : void 0;
+// src/provider/domain/restricted.ts
+var PREFIX = "https://www.googleapis.com/auth/";
+var APP_ONLY_SCOPES = ["chat.bot", "chat.import", "classroom.addons.student", "classroom.addons.teacher"].map((name) => `${PREFIX}${name}`);
+var DELEGATION_SCOPES = ["keep", "keep.readonly"].map((name) => `${PREFIX}${name}`);
+var APP_ONLY_METHODS = [
+  // chat: a Chat app's own credentials
+  "chat.spaces.completeImport",
+  "chat.spaces.messages.attachments.get",
+  "chat.spaces.messages.replaceCards",
+  // classroom: a Classroom add-on's own credentials
+  "classroom.courses.announcements.addOnAttachments.create",
+  "classroom.courses.announcements.addOnAttachments.delete",
+  "classroom.courses.announcements.addOnAttachments.get",
+  "classroom.courses.announcements.addOnAttachments.list",
+  "classroom.courses.announcements.addOnAttachments.patch",
+  "classroom.courses.announcements.getAddOnContext",
+  "classroom.courses.courseWork.addOnAttachments.create",
+  "classroom.courses.courseWork.addOnAttachments.delete",
+  "classroom.courses.courseWork.addOnAttachments.get",
+  "classroom.courses.courseWork.addOnAttachments.list",
+  "classroom.courses.courseWork.addOnAttachments.patch",
+  "classroom.courses.courseWork.addOnAttachments.studentSubmissions.patch",
+  "classroom.courses.courseWork.getAddOnContext",
+  "classroom.courses.courseWorkMaterials.addOnAttachments.create",
+  "classroom.courses.courseWorkMaterials.addOnAttachments.delete",
+  "classroom.courses.courseWorkMaterials.addOnAttachments.get",
+  "classroom.courses.courseWorkMaterials.addOnAttachments.list",
+  "classroom.courses.courseWorkMaterials.addOnAttachments.patch",
+  "classroom.courses.courseWorkMaterials.getAddOnContext",
+  "classroom.courses.posts.addOnAttachments.create",
+  "classroom.courses.posts.addOnAttachments.delete",
+  "classroom.courses.posts.addOnAttachments.get",
+  "classroom.courses.posts.addOnAttachments.list",
+  "classroom.courses.posts.addOnAttachments.patch",
+  "classroom.courses.posts.addOnAttachments.studentSubmissions.patch",
+  "classroom.courses.posts.getAddOnContext"
+];
+var DELEGATION_METHODS = [
+  "keep.media.download",
+  "keep.notes.create",
+  "keep.notes.delete",
+  "keep.notes.get",
+  "keep.notes.list",
+  "keep.notes.permissions.batchCreate",
+  "keep.notes.permissions.batchDelete"
+];
+var DELEGATION_SERVICES = ["keep"];
+var RESTRICTIONS = new Map([
+  ...APP_ONLY_METHODS.map((id) => [id, "app-only"]),
+  ...DELEGATION_METHODS.map((id) => [id, "domain-wide-delegation"])
+]);
+function restriction(operation) {
+  return RESTRICTIONS.get(operation);
 }
+function addsDelegationScope(scopes) {
+  return scopes.some((scope2) => DELEGATION_SCOPES.includes(scope2));
+}
+function delegationRequired(services, scopes) {
+  return addsDelegationScope(scopes) ? [] : services.filter((service2) => DELEGATION_SERVICES.includes(service2));
+}
+function restrictionMarks(operation) {
+  const reason = restriction(operation);
+  if (!reason) return {};
+  return reason === "app-only" ? { appOnly: true, restriction: reason } : { restriction: reason };
+}
+
+// src/provider/domain/manifest.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+import { dirname as dirname2, join as join2 } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // node_modules/zod/v4/core/util.js
 var util_exports2 = {};
@@ -29143,389 +29206,6 @@ function preprocess2(fn, schema) {
   });
 }
 
-// src/provider/domain/config.ts
-import { isAbsolute as isAbsolute3 } from "node:path";
-
-// src/provider/domain/access.ts
-var ACCESS_VALUES = ["all", "ask-changes", "read-only"];
-
-// src/provider/domain/errors.ts
-var ErrorCode = {
-  // ── Requests ──────────────────────────────────────────────────────────
-  ACCOUNT_REQUIRED: {
-    meaning: "More than one account is configured and the call named none.",
-    next: "Pass account with one of the configured aliases; status lists them."
-  },
-  ACCOUNT_UNKNOWN: {
-    meaning: "The account alias is not configured.",
-    next: "Pass a configured alias; status lists them."
-  },
-  OPERATION_UNKNOWN: {
-    meaning: "The operation id is not in the gws manifest.",
-    next: "Find the exact method or helper id with catalog, then retry."
-  },
-  HELPER_UNSUPPORTED: {
-    meaning: "The helper is in the catalog but cannot run.",
-    next: "Use the Discovery method catalog names as the helper's alternative."
-  },
-  GWS_VALIDATION_ERROR: {
-    meaning: "The request is malformed: a schema violation, a field helpers do not take, a missing field mask on list or search, a relative path, a download on read, or arguments gws rejected.",
-    next: "Fix the request as the message says; schema shows the parameters and request body."
-  },
-  CURSOR_INVALID: {
-    meaning: "The events_list cursor was not issued by events_list for this source, account and scope: another account's, source's or calendar's cursor, one from before the account signed in as another address, or a malformed one. Nothing ran.",
-    next: "Call events_list without cursor, with since where the listing should start; the consumer drops events it already has."
-  },
-  INPUT_INVALID: {
-    meaning: "A source read refused its input: an unknown source, a malformed cursor, or a value its declaration does not allow.",
-    next: "Compare the input with the source's declaration (package.json sources) and the installed plugin, then retry."
-  },
-  SOURCE_UNKNOWN: {
-    meaning: "A source read was asked for a source this plugin does not declare: events_list for one it does not list, or probe for one it does not know. Nothing ran.",
-    next: "Pass a source the plugin declares: gmail or calendar for events_list, and also gmail-attention, calendar-today or image for probe."
-  },
-  TOO_LARGE: {
-    meaning: "A source read's answer exceeds its size limit: 1 MiB for the Sheets snapshot, or 1 MiB less 4 KiB for a picture's data URI. Nothing is cut short.",
-    next: "Read a smaller range or picture, such as the file's thumbnail."
-  },
-  FIELDS_INVALID: {
-    meaning: "The fields mask's parentheses do not balance, so gws was not called.",
-    next: "Give each '(' one ')' after it, or write a single path with slashes, such as body/content(paragraph/elements/textRun/content), then retry."
-  },
-  POLICY_DENIED: {
-    meaning: "Plugin policy refused the call: a deny rule, a category the plugin never runs (deploy, watch), the service, recipients, public sharing, the admin gate, or a path outside the allowed roots. A deny is final.",
-    next: "Do not work around it; tell the user, who can change the plugin policy."
-  },
-  RECIPIENTS_UNKNOWN: {
-    meaning: "A policy rule limits recipients, and the plugin could not tell who this send or share reaches: a raw message without readable To, Cc or Bcc headers, a draft, message or event it could not read, a draft that names no recipient, or a method whose recipients it does not know. Nothing ran.",
-    next: "Name the recipients in the request (to, cc and bcc, or the To, Cc and Bcc headers of raw), or tell the user the policy rule refuses this method."
-  },
-  ACCOUNT_DOMAIN_UNKNOWN: {
-    meaning: "A policy rule sets allowExternalRecipients to false, and the account's own email domain is unknown: accounts.<alias>.domains is unset and the signed-in address could not be read. Nothing ran.",
-    next: "Ask the user to set accounts.<alias>.domains to the account's email domains, or to enable Gmail, Drive or Calendar for the account so the plugin can read its address."
-  },
-  // ── Plans ─────────────────────────────────────────────────────────────
-  PLAN_NOT_FOUND: {
-    meaning: "No plan has this planId: it never existed, or its time limit passed and it was removed.",
-    next: "Create a plan with plan, then commit its planId."
-  },
-  PLAN_ALREADY_USED: {
-    meaning: "The plan was committed, or is being committed. Plans are single-use.",
-    next: "Check the result of the earlier commit with read before planning the change again."
-  },
-  PLAN_EXPIRED: {
-    meaning: "The plan's time limit passed, or a failed commit expired it.",
-    next: "Check the current state with read, then plan again and show the new preview."
-  },
-  PLAN_CALLER_MISMATCH: {
-    meaning: "Another session, agent, or account created the plan.",
-    next: "Plan again from the session and agent that will commit it."
-  },
-  CATEGORY_MISMATCH: {
-    meaning: "The tool does not match the operation's or the plan's category: a change sent to read, a read sent to plan, or a plan committed with another category's tool.",
-    next: "Call the tool the message names."
-  },
-  MCP_HANDOFF: {
-    meaning: "The Gmail operation is served by Google's Gmail MCP server, so the plugin's own read or plan does not run it. This applies to an interactive account; a headless profile keeps the plugin's own Gmail operations.",
-    next: "Call the Gmail MCP tool the message names; it returns the same data and asks before a change."
-  },
-  // ── Scripts (the tools RPC) ───────────────────────────────────────────
-  PERMISSION_DENIED: {
-    meaning: "The session's permission rules denied the call or require an approval a script cannot give.",
-    next: "Add an allow rule for the tool to the session's agent or to the session, or use a session whose agent allows it."
-  },
-  // ── Sign-in ───────────────────────────────────────────────────────────
-  AUTH_REQUIRED: {
-    meaning: "The account is not signed in, its sign-in expired or was revoked, or a headless credential variable is unset. A call that fails this way before gws runs changes nothing.",
-    next: "Ask the user to sign in as the message says, then retry."
-  },
-  AUTH_SCOPE_MISSING: {
-    meaning: "The sign-in has not granted a scope this operation needs. The plugin checks before gws runs, so nothing ran.",
-    next: "Ask the user to sign in again with the access the message names, or to add the scope to the account's scopes, then retry. For a method only an app's credentials can run, use another method."
-  },
-  ADMIN_PRIVILEGE_REQUIRED: {
-    meaning: "The sign-in is valid, but an Admin SDK service (admin-reports) refused the call because the account lacks a Workspace admin privilege the API needs, such as Reports. Signing in again as the same account does not help, and the sign-in is not marked as needing renewal. Another service's refusal is never this code.",
-    next: "Ask the user to add a separate account alias for a Workspace admin who has the needed privilege (Reports for admin-reports) and sign in to it, or to remove the service from enabledServices."
-  },
-  AUTH_CLIENT_REQUIRED: {
-    meaning: "No OAuth client is configured for the sign-in, none was entered in the form, and no earlier sign-in has one.",
-    next: "Run /connect and choose Google Workspace, then enter your Desktop OAuth client ID and secret, or ask your administrator."
-  },
-  AUTH_CLIENT_INVALID: {
-    meaning: "The sign-in form has only one of the client ID and secret, a value in the wrong format, or a client JSON that is not Google's downloaded client JSON.",
-    next: "Enter both the client ID and the secret of the same Desktop app OAuth client, then sign in again."
-  },
-  AUTH_REDIRECT_INVALID: {
-    meaning: "The sign-in's redirectUri is not an absolute https (or loopback http) URL, or callbackPort is missing or not a port.",
-    next: "Set redirectUri to an absolute https URL and callbackPort to a port from 1 to 65535, or leave both unset for a loopback redirect."
-  },
-  AUTH_REDIRECT_MISMATCH: {
-    meaning: "Google would refuse the redirect for this client: a Desktop app client accepts only a loopback redirect, and a Web application client accepts only a redirect URI registered on it, exactly. Nothing was opened in the browser.",
-    next: "Use a Web application client that lists the redirect, as its downloaded client JSON, or leave redirectUri unset for a Desktop app client."
-  },
-  AUTH_WRITE_UNCONFIRMED: {
-    meaning: "Read and write access was chosen in the sign-in form without confirming the write scopes.",
-    next: "Sign in again and confirm the write scopes, or choose Read-only."
-  },
-  // ── Google and gws ────────────────────────────────────────────────────
-  API_DISABLED: {
-    meaning: "The Google API is not enabled in the Google Cloud project of the OAuth client.",
-    next: "Ask the user to enable the API in the Google Cloud console, wait about a minute, and retry."
-  },
-  GWS_API_ERROR: {
-    meaning: "Google returned an error or an unexpected response. The message may include Google's text.",
-    next: "Fix the ids or parameters once from the message; if it fails again, tell the user Google's message."
-  },
-  CALENDAR_UNAVAILABLE: {
-    meaning: "The agenda snapshot (calendar_today) has no answer: no configured account enables calendar, or Google's answer for the primary calendar named no time zone.",
-    next: "Add calendar to an account's enabledServices; if it is enabled, retry later."
-  },
-  IMAGE_HOST_REFUSED: {
-    meaning: "The picture images_read was asked for has an address the plugin does not take: not https, a user name, password, port or IP address in it, a host other than drive.google.com or Google's image servers (lh3 to lh7 under googleusercontent.com; any other googleusercontent.com name can be anyone's), or a Drive link that names no file. Nothing was fetched.",
-    next: "Show the picture from a Drive file link or an address Google returned, such as a file's thumbnailLink."
-  },
-  IMAGE_TYPE_REFUSED: {
-    meaning: "The picture's first bytes are not a PNG, JPEG, GIF or WebP; SVG and every other kind are refused. The image source (images_read) also refuses a GIF, which the contract's image output does not take.",
-    next: "Show a PNG, JPEG, GIF or WebP picture instead; for images_read, a PNG, JPEG or WebP."
-  },
-  IMAGE_TOO_LARGE: {
-    meaning: "The picture is over 1 MB, the most one read takes; the plugin stops reading at that size and answers nothing.",
-    next: "Show the file's thumbnail (its thumbnailLink) instead."
-  },
-  IMAGE_UNAVAILABLE: {
-    meaning: "The picture could not be read: Google answered with an error or a redirect (never followed), a Drive file is not a picture and has no thumbnail, or too many pictures are being read at once.",
-    next: "Check that the account can open the file; retry later."
-  },
-  IMAGE_ACCOUNT_AMBIGUOUS: {
-    meaning: "No single account can read the picture: no account enables drive, or several could and none is the default account. The plugin never tries each account in turn.",
-    next: "Add drive to one account's enabledServices, or name an account default."
-  },
-  GWS_DISCOVERY_ERROR: {
-    meaning: "gws could not load the API description (the Discovery document) it builds requests from.",
-    next: "Check that this machine can reach www.googleapis.com, then retry."
-  },
-  GWS_INTERNAL_ERROR: {
-    meaning: "gws failed unexpectedly.",
-    next: "Retry once; if it fails again, report the message."
-  },
-  TIMEOUT: {
-    meaning: "gws did not finish within execution.timeoutMs.",
-    next: "Narrow the request with fields, a smaller page size, maxPages, or maxItems, then retry."
-  },
-  OUTPUT_LIMIT: {
-    meaning: "gws output exceeded execution.maxStdoutBytes or execution.maxStderrBytes.",
-    next: "Narrow the request with fields, a smaller page size, maxPages, or maxItems, then retry."
-  },
-  CANCELLED: {
-    meaning: "The call was cancelled and the gws process stopped. A commit stopped while gws ran may or may not have been applied.",
-    next: "Do not retry unless the user asks; check the state with read before planning again."
-  },
-  SCHEMA_INVALID: {
-    meaning: "gws schema returned no usable JSON.",
-    next: "Retry once; if it fails again, report the message."
-  },
-  SCHEMA_NOT_FOUND: {
-    meaning: "gws schema does not know this method.",
-    next: "Check the operation id with catalog."
-  },
-  // ── Local files ───────────────────────────────────────────────────────
-  UPLOAD_INVALID: {
-    meaning: "An upload or attachment path is not absolute, does not exist, or is not a regular file.",
-    next: "Use the absolute path of an existing regular file."
-  },
-  UPLOAD_LIMIT: {
-    meaning: "The upload is larger than execution.maxUploadBytes.",
-    next: "Use a smaller file, or ask the user to raise execution.maxUploadBytes."
-  },
-  UPLOAD_CHANGED: {
-    meaning: "An upload or attachment changed between the plan and the commit, so the plan expired.",
-    next: "Plan again and show the new preview."
-  },
-  DOWNLOAD_EXISTS: {
-    meaning: "The download destination exists and download.overwrite is not true.",
-    next: "Choose another path, or plan again with download.overwrite set to true after the user agrees."
-  },
-  DOWNLOAD_INVALID: {
-    meaning: "The destination is not absolute, its directory does not exist, it is a directory, or gws wrote no file.",
-    next: "Fix the destination path; if gws wrote no file, tell the user."
-  },
-  DOWNLOAD_LIMIT: {
-    meaning: "The download is larger than execution.maxDownloadBytes; nothing was written to the destination.",
-    next: "Tell the user; they can raise execution.maxDownloadBytes. The plan is used up."
-  },
-  // ── Setup: these stop the plugin from loading ────────────────────────
-  HOST_UNTESTED: {
-    meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.4.5 <2.6.0).",
-    next: 'Use OpenCode 2.4.5 or a later release in the supported range, or set "allowUntestedHost": true.'
-  },
-  OPTIONS_INVALID: {
-    meaning: "The plugin options are not valid: an unknown key, a wrong type, an unknown service, an access value that is not all, ask-changes or read-only, or scopes that name something the account does not enable.",
-    next: "Fix the plugin options in opencode.json; the message names the option."
-  },
-  SKILLS_INVALID: {
-    meaning: "A packaged skill is invalid: a missing file or body, a frontmatter name that does not match its directory, or a description that uses a YAML block scalar.",
-    next: "Fix skills/<id>/SKILL.md; put the description on one line after `description:` and do not use > or |."
-  },
-  GWS_UNAVAILABLE: {
-    meaning: "No gws binary is available: this platform has no release binary, the binary is not installed yet, or binary.path does not exist.",
-    next: "Call the method again so the first-use download can run, or set binary.path to a gws 0.22.5 executable."
-  },
-  GWS_VERSION_MISMATCH: {
-    meaning: "The gws version check failed, or gws is not the version the manifest was generated from.",
-    next: "Reinstall the plugin, or point binary.path at gws 0.22.5."
-  },
-  BINARY_TRUST_FAILED: {
-    meaning: "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, or a checksum mismatch.",
-    next: "Follow the step the message names: remove the named cached copy and call the tool again, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release."
-  }
-};
-function isErrorCode(value) {
-  return Object.hasOwn(ErrorCode, value);
-}
-var GwsError = class _GwsError extends Error {
-  code;
-  /** What happened, without the code or the next step: the form the tools RPC reports as `what`. */
-  detail;
-  next;
-  enableUrl;
-  /** For GWS_API_ERROR: the HTTP status Google answered with, such as 404 for a message or history id it no longer has. */
-  status;
-  /** On AUTH_SCOPE_MISSING: the alias whose account lacks the scope. */
-  account;
-  /** On AUTH_SCOPE_MISSING: what the account lacks, and what allows it. */
-  shortfall;
-  constructor(code2, detail2, options = {}) {
-    const next = options.next ?? ErrorCode[code2].next;
-    super(`${code2}: ${options.keepCase === true ? ended(detail2) : sentence(detail2)} Next step: ${sentence(next)}`);
-    this.code = code2;
-    this.detail = detail2;
-    this.next = next;
-    if (options.enableUrl) this.enableUrl = options.enableUrl;
-    if (options.status !== void 0) this.status = options.status;
-    if (options.account !== void 0) this.account = options.account;
-    if (options.shortfall !== void 0) this.shortfall = options.shortfall;
-  }
-  /**
-   * The GwsError form of a thrown value: itself, or an Error whose message
-   * starts with a code from the table. Its message keeps its own next step,
-   * or gains the table's, and always ends with a full stop. Anything else
-   * is not a plugin error.
-   */
-  static from(error3) {
-    if (error3 instanceof _GwsError) return error3;
-    if (!(error3 instanceof Error) || "_tag" in error3) return void 0;
-    const match = /^([A-Z][A-Z_]+): ([\s\S]*)$/.exec(error3.message);
-    if (!match || !isErrorCode(match[1])) return void 0;
-    const code2 = match[1];
-    const stated = /^([\s\S]*?)\sNext step: ([\s\S]+)$/.exec(match[2]);
-    const carried2 = carriedOf(error3);
-    return stated ? new _GwsError(code2, stated[1], { next: stated[2], ...carried2 }) : new _GwsError(code2, match[2], carried2);
-  }
-};
-var FIXES = ["sign_in", "settings", "provider_admin", "none"];
-function shortfallOf2(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
-  const record9 = value;
-  const what = record9["what"];
-  const fix = record9["fix"];
-  const signIn = record9["signIn"];
-  if (typeof what !== "string" || !FIXES.includes(fix)) return void 0;
-  if (signIn !== void 0 && (typeof signIn !== "object" || signIn === null || Array.isArray(signIn))) return void 0;
-  return { what, fix, ...signIn === void 0 ? {} : { signIn } };
-}
-function carriedOf(error3) {
-  const record9 = error3;
-  const data = typeof record9["data"] === "object" && record9["data"] !== null ? record9["data"] : {};
-  const account = typeof record9["account"] === "string" ? record9["account"] : typeof data["account"] === "string" ? data["account"] : void 0;
-  const shortfall = shortfallOf2(record9["shortfall"]) ?? shortfallOf2(data["shortfall"]);
-  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
-}
-function sentence(text6) {
-  const trimmed = text6.trim();
-  return ended(trimmed.charAt(0).toUpperCase() + trimmed.slice(1));
-}
-function ended(text6) {
-  const trimmed = text6.trim();
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
-}
-function cancelledError() {
-  return new GwsError("CANCELLED", "the call was cancelled; the gws process was stopped");
-}
-function throwIfCancelled(signal) {
-  if (signal?.aborted) throw cancelledError();
-}
-
-// src/provider/domain/manifest.ts
-import { readFileSync as readFileSync3 } from "node:fs";
-import { dirname as dirname2, join as join2 } from "node:path";
-import { fileURLToPath } from "node:url";
-
-// src/provider/domain/restricted.ts
-var PREFIX = "https://www.googleapis.com/auth/";
-var APP_ONLY_SCOPES = ["chat.bot", "chat.import", "classroom.addons.student", "classroom.addons.teacher"].map((name) => `${PREFIX}${name}`);
-var DELEGATION_SCOPES = ["keep", "keep.readonly"].map((name) => `${PREFIX}${name}`);
-var APP_ONLY_METHODS = [
-  // chat: a Chat app's own credentials
-  "chat.spaces.completeImport",
-  "chat.spaces.messages.attachments.get",
-  "chat.spaces.messages.replaceCards",
-  // classroom: a Classroom add-on's own credentials
-  "classroom.courses.announcements.addOnAttachments.create",
-  "classroom.courses.announcements.addOnAttachments.delete",
-  "classroom.courses.announcements.addOnAttachments.get",
-  "classroom.courses.announcements.addOnAttachments.list",
-  "classroom.courses.announcements.addOnAttachments.patch",
-  "classroom.courses.announcements.getAddOnContext",
-  "classroom.courses.courseWork.addOnAttachments.create",
-  "classroom.courses.courseWork.addOnAttachments.delete",
-  "classroom.courses.courseWork.addOnAttachments.get",
-  "classroom.courses.courseWork.addOnAttachments.list",
-  "classroom.courses.courseWork.addOnAttachments.patch",
-  "classroom.courses.courseWork.addOnAttachments.studentSubmissions.patch",
-  "classroom.courses.courseWork.getAddOnContext",
-  "classroom.courses.courseWorkMaterials.addOnAttachments.create",
-  "classroom.courses.courseWorkMaterials.addOnAttachments.delete",
-  "classroom.courses.courseWorkMaterials.addOnAttachments.get",
-  "classroom.courses.courseWorkMaterials.addOnAttachments.list",
-  "classroom.courses.courseWorkMaterials.addOnAttachments.patch",
-  "classroom.courses.courseWorkMaterials.getAddOnContext",
-  "classroom.courses.posts.addOnAttachments.create",
-  "classroom.courses.posts.addOnAttachments.delete",
-  "classroom.courses.posts.addOnAttachments.get",
-  "classroom.courses.posts.addOnAttachments.list",
-  "classroom.courses.posts.addOnAttachments.patch",
-  "classroom.courses.posts.addOnAttachments.studentSubmissions.patch",
-  "classroom.courses.posts.getAddOnContext"
-];
-var DELEGATION_METHODS = [
-  "keep.media.download",
-  "keep.notes.create",
-  "keep.notes.delete",
-  "keep.notes.get",
-  "keep.notes.list",
-  "keep.notes.permissions.batchCreate",
-  "keep.notes.permissions.batchDelete"
-];
-var DELEGATION_SERVICES = ["keep"];
-var RESTRICTIONS = new Map([
-  ...APP_ONLY_METHODS.map((id) => [id, "app-only"]),
-  ...DELEGATION_METHODS.map((id) => [id, "domain-wide-delegation"])
-]);
-function restriction(operation) {
-  return RESTRICTIONS.get(operation);
-}
-function addsDelegationScope(scopes) {
-  return scopes.some((scope2) => DELEGATION_SCOPES.includes(scope2));
-}
-function delegationRequired(services, scopes) {
-  return addsDelegationScope(scopes) ? [] : services.filter((service2) => DELEGATION_SERVICES.includes(service2));
-}
-function restrictionMarks(operation) {
-  const reason = restriction(operation);
-  if (!reason) return {};
-  return reason === "app-only" ? { appOnly: true, restriction: reason } : { restriction: reason };
-}
-
 // src/provider/domain/helpers.ts
 import { isAbsolute as isAbsolute2 } from "node:path";
 
@@ -29941,6 +29621,312 @@ var ADAPTERS = /* @__PURE__ */ new Map([
 ]);
 function helperAdapter(id) {
   return ADAPTERS.get(id);
+}
+
+// src/provider/domain/errors.ts
+var ErrorCode = {
+  // ── Requests ──────────────────────────────────────────────────────────
+  ACCOUNT_REQUIRED: {
+    meaning: "More than one account is configured and the call named none.",
+    next: "Pass account with one of the configured aliases; status lists them."
+  },
+  ACCOUNT_UNKNOWN: {
+    meaning: "The account alias is not configured.",
+    next: "Pass a configured alias; status lists them."
+  },
+  OPERATION_UNKNOWN: {
+    meaning: "The operation id is not in the gws manifest.",
+    next: "Find the exact method or helper id with catalog, then retry."
+  },
+  HELPER_UNSUPPORTED: {
+    meaning: "The helper is in the catalog but cannot run.",
+    next: "Use the Discovery method catalog names as the helper's alternative."
+  },
+  GWS_VALIDATION_ERROR: {
+    meaning: "The request is malformed: a schema violation, a field helpers do not take, a missing field mask on list or search, a relative path, a download on read, or arguments gws rejected.",
+    next: "Fix the request as the message says; schema shows the parameters and request body."
+  },
+  CURSOR_INVALID: {
+    meaning: "The events_list cursor was not issued by events_list for this source, account and scope: another account's, source's or calendar's cursor, one from before the account signed in as another address, or a malformed one. Nothing ran.",
+    next: "Call events_list without cursor, with since where the listing should start; the consumer drops events it already has."
+  },
+  INPUT_INVALID: {
+    meaning: "A source read refused its input: an unknown source, a malformed cursor, or a value its declaration does not allow.",
+    next: "Compare the input with the source's declaration (package.json sources) and the installed plugin, then retry."
+  },
+  SOURCE_UNKNOWN: {
+    meaning: "A source read was asked for a source this plugin does not declare: events_list for one it does not list, or probe for one it does not know. Nothing ran.",
+    next: "Pass a source the plugin declares: gmail or calendar for events_list, and also gmail-attention, calendar-today or image for probe."
+  },
+  TOO_LARGE: {
+    meaning: "A source read's answer exceeds its size limit: 1 MiB for the Sheets snapshot, or 1 MiB less 4 KiB for a picture's data URI. Nothing is cut short.",
+    next: "Read a smaller range or picture, such as the file's thumbnail."
+  },
+  FIELDS_INVALID: {
+    meaning: "The fields mask's parentheses do not balance, so gws was not called.",
+    next: "Give each '(' one ')' after it, or write a single path with slashes, such as body/content(paragraph/elements/textRun/content), then retry."
+  },
+  POLICY_DENIED: {
+    meaning: "Plugin policy refused the call: a deny rule, a category the plugin never runs (deploy, watch), the service, recipients, public sharing, the admin gate, or a path outside the allowed roots. A deny is final.",
+    next: "Do not work around it; tell the user, who can change the plugin policy."
+  },
+  RECIPIENTS_UNKNOWN: {
+    meaning: "A policy rule limits recipients, and the plugin could not tell who this send or share reaches: a raw message without readable To, Cc or Bcc headers, a draft, message or event it could not read, a draft that names no recipient, or a method whose recipients it does not know. Nothing ran.",
+    next: "Name the recipients in the request (to, cc and bcc, or the To, Cc and Bcc headers of raw), or tell the user the policy rule refuses this method."
+  },
+  ACCOUNT_DOMAIN_UNKNOWN: {
+    meaning: "A policy rule sets allowExternalRecipients to false, and the account's own email domain is unknown: accounts.<alias>.domains is unset and the signed-in address could not be read. Nothing ran.",
+    next: "Ask the user to set accounts.<alias>.domains to the account's email domains, or to enable Gmail, Drive or Calendar for the account so the plugin can read its address."
+  },
+  // ── Plans ─────────────────────────────────────────────────────────────
+  PLAN_NOT_FOUND: {
+    meaning: "No plan has this planId: it never existed, or its time limit passed and it was removed.",
+    next: "Create a plan with plan, then commit its planId."
+  },
+  PLAN_ALREADY_USED: {
+    meaning: "The plan was committed, or is being committed. Plans are single-use.",
+    next: "Check the result of the earlier commit with read before planning the change again."
+  },
+  PLAN_EXPIRED: {
+    meaning: "The plan's time limit passed, or a failed commit expired it.",
+    next: "Check the current state with read, then plan again and show the new preview."
+  },
+  PLAN_CALLER_MISMATCH: {
+    meaning: "Another session, agent, or account created the plan.",
+    next: "Plan again from the session and agent that will commit it."
+  },
+  CATEGORY_MISMATCH: {
+    meaning: "The tool does not match the operation's or the plan's category: a change sent to read, a read sent to plan, or a plan committed with another category's tool.",
+    next: "Call the tool the message names."
+  },
+  MCP_HANDOFF: {
+    meaning: "The Gmail operation is served by Google's Gmail MCP server, so the plugin's own read or plan does not run it. This applies to an interactive account; a headless profile keeps the plugin's own Gmail operations.",
+    next: "Call the Gmail MCP tool the message names; it returns the same data and asks before a change."
+  },
+  // ── Scripts (the tools RPC) ───────────────────────────────────────────
+  PERMISSION_DENIED: {
+    meaning: "The session's permission rules denied the call or require an approval a script cannot give.",
+    next: "Add an allow rule for the tool to the session's agent or to the session, or use a session whose agent allows it."
+  },
+  // ── Sign-in ───────────────────────────────────────────────────────────
+  AUTH_REQUIRED: {
+    meaning: "The account is not signed in, its sign-in expired or was revoked, or a headless credential variable is unset. A call that fails this way before gws runs changes nothing.",
+    next: "Ask the user to sign in as the message says, then retry."
+  },
+  AUTH_SCOPE_MISSING: {
+    meaning: "The sign-in has not granted a scope this operation needs. The plugin checks before gws runs, so nothing ran.",
+    next: "Ask the user to sign in again with the access the message names, or to add the scope to the account's scopes, then retry. For a method only an app's credentials can run, use another method."
+  },
+  ADMIN_PRIVILEGE_REQUIRED: {
+    meaning: "The sign-in is valid, but an Admin SDK service (admin-reports) refused the call because the account lacks a Workspace admin privilege the API needs, such as Reports. Signing in again as the same account does not help, and the sign-in is not marked as needing renewal. Another service's refusal is never this code.",
+    next: "Ask the user to add a separate account alias for a Workspace admin who has the needed privilege (Reports for admin-reports) and sign in to it, or to remove the service from enabledServices."
+  },
+  AUTH_CLIENT_REQUIRED: {
+    meaning: "No OAuth client is configured for the sign-in, none was entered in the form, and no earlier sign-in has one.",
+    next: "Run /connect and choose Google Workspace, then enter your Desktop OAuth client ID and secret, or ask your administrator."
+  },
+  AUTH_CLIENT_INVALID: {
+    meaning: "The sign-in form has only one of the client ID and secret, a value in the wrong format, or a client JSON that is not Google's downloaded client JSON.",
+    next: "Enter both the client ID and the secret of the same Desktop app OAuth client, then sign in again."
+  },
+  AUTH_REDIRECT_INVALID: {
+    meaning: "The sign-in's redirectUri is not an absolute https (or loopback http) URL, or callbackPort is missing or not a port.",
+    next: "Set redirectUri to an absolute https URL and callbackPort to a port from 1 to 65535, or leave both unset for a loopback redirect."
+  },
+  AUTH_REDIRECT_MISMATCH: {
+    meaning: "Google would refuse the redirect for this client: a Desktop app client accepts only a loopback redirect, and a Web application client accepts only a redirect URI registered on it, exactly. Nothing was opened in the browser.",
+    next: "Use a Web application client that lists the redirect, as its downloaded client JSON, or leave redirectUri unset for a Desktop app client."
+  },
+  AUTH_WRITE_UNCONFIRMED: {
+    meaning: "Read and write access was chosen in the sign-in form without confirming the write scopes.",
+    next: "Sign in again and confirm the write scopes, or choose Read-only."
+  },
+  // ── Google and gws ────────────────────────────────────────────────────
+  API_DISABLED: {
+    meaning: "The Google API is not enabled in the Google Cloud project of the OAuth client.",
+    next: "Ask the user to enable the API in the Google Cloud console, wait about a minute, and retry."
+  },
+  GWS_API_ERROR: {
+    meaning: "Google returned an error or an unexpected response. The message may include Google's text.",
+    next: "Fix the ids or parameters once from the message; if it fails again, tell the user Google's message."
+  },
+  CALENDAR_UNAVAILABLE: {
+    meaning: "The agenda snapshot (calendar_today) has no answer: no configured account enables calendar, or Google's answer for the primary calendar named no time zone.",
+    next: "Add calendar to an account's enabledServices; if it is enabled, retry later."
+  },
+  IMAGE_HOST_REFUSED: {
+    meaning: "The picture images_read was asked for has an address the plugin does not take: not https, a user name, password, port or IP address in it, a host other than drive.google.com or Google's image servers (lh3 to lh7 under googleusercontent.com; any other googleusercontent.com name can be anyone's), or a Drive link that names no file. Nothing was fetched.",
+    next: "Show the picture from a Drive file link or an address Google returned, such as a file's thumbnailLink."
+  },
+  IMAGE_TYPE_REFUSED: {
+    meaning: "The picture's first bytes are not a PNG, JPEG, GIF or WebP; SVG and every other kind are refused. The image source (images_read) also refuses a GIF, which the contract's image output does not take.",
+    next: "Show a PNG, JPEG, GIF or WebP picture instead; for images_read, a PNG, JPEG or WebP."
+  },
+  IMAGE_TOO_LARGE: {
+    meaning: "The picture is over 1 MB, the most one read takes; the plugin stops reading at that size and answers nothing.",
+    next: "Show the file's thumbnail (its thumbnailLink) instead."
+  },
+  IMAGE_UNAVAILABLE: {
+    meaning: "The picture could not be read: Google answered with an error or a redirect (never followed), a Drive file is not a picture and has no thumbnail, or too many pictures are being read at once.",
+    next: "Check that the account can open the file; retry later."
+  },
+  IMAGE_ACCOUNT_AMBIGUOUS: {
+    meaning: "No single account can read the picture: no account enables drive, or several could and none is the default account. The plugin never tries each account in turn.",
+    next: "Add drive to one account's enabledServices, or name an account default."
+  },
+  GWS_DISCOVERY_ERROR: {
+    meaning: "gws could not load the API description (the Discovery document) it builds requests from.",
+    next: "Check that this machine can reach www.googleapis.com, then retry."
+  },
+  GWS_INTERNAL_ERROR: {
+    meaning: "gws failed unexpectedly.",
+    next: "Retry once; if it fails again, report the message."
+  },
+  TIMEOUT: {
+    meaning: "gws did not finish within execution.timeoutMs.",
+    next: "Narrow the request with fields, a smaller page size, maxPages, or maxItems, then retry."
+  },
+  OUTPUT_LIMIT: {
+    meaning: "gws output exceeded execution.maxStdoutBytes or execution.maxStderrBytes.",
+    next: "Narrow the request with fields, a smaller page size, maxPages, or maxItems, then retry."
+  },
+  CANCELLED: {
+    meaning: "The call was cancelled and the gws process stopped. A commit stopped while gws ran may or may not have been applied.",
+    next: "Do not retry unless the user asks; check the state with read before planning again."
+  },
+  SCHEMA_INVALID: {
+    meaning: "gws schema returned no usable JSON.",
+    next: "Retry once; if it fails again, report the message."
+  },
+  SCHEMA_NOT_FOUND: {
+    meaning: "gws schema does not know this method.",
+    next: "Check the operation id with catalog."
+  },
+  // ── Local files ───────────────────────────────────────────────────────
+  UPLOAD_INVALID: {
+    meaning: "An upload or attachment path is not absolute, does not exist, or is not a regular file.",
+    next: "Use the absolute path of an existing regular file."
+  },
+  UPLOAD_LIMIT: {
+    meaning: "The upload is larger than execution.maxUploadBytes.",
+    next: "Use a smaller file, or ask the user to raise execution.maxUploadBytes."
+  },
+  UPLOAD_CHANGED: {
+    meaning: "An upload or attachment changed between the plan and the commit, so the plan expired.",
+    next: "Plan again and show the new preview."
+  },
+  DOWNLOAD_EXISTS: {
+    meaning: "The download destination exists and download.overwrite is not true.",
+    next: "Choose another path, or plan again with download.overwrite set to true after the user agrees."
+  },
+  DOWNLOAD_INVALID: {
+    meaning: "The destination is not absolute, its directory does not exist, it is a directory, or gws wrote no file.",
+    next: "Fix the destination path; if gws wrote no file, tell the user."
+  },
+  DOWNLOAD_LIMIT: {
+    meaning: "The download is larger than execution.maxDownloadBytes; nothing was written to the destination.",
+    next: "Tell the user; they can raise execution.maxDownloadBytes. The plan is used up."
+  },
+  // ── Setup: these stop the plugin from loading ────────────────────────
+  HOST_UNTESTED: {
+    meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.4.5 <2.6.0).",
+    next: 'Use OpenCode 2.4.5 or a later release in the supported range, or set "allowUntestedHost": true.'
+  },
+  OPTIONS_INVALID: {
+    meaning: "The plugin options are not valid: an unknown key, a wrong type, an unknown service, an access value that is not all, ask-changes or read-only, or scopes that name something the account does not enable.",
+    next: "Fix the plugin options in opencode.json; the message names the option."
+  },
+  SKILLS_INVALID: {
+    meaning: "A packaged skill is invalid: a missing file or body, a frontmatter name that does not match its directory, or a description that uses a YAML block scalar.",
+    next: "Fix skills/<id>/SKILL.md; put the description on one line after `description:` and do not use > or |."
+  },
+  GWS_UNAVAILABLE: {
+    meaning: "No gws binary is available: this platform has no release binary, the binary is not installed yet, or binary.path does not exist.",
+    next: "Call the method again so the first-use download can run, or set binary.path to a gws 0.22.5 executable."
+  },
+  GWS_VERSION_MISMATCH: {
+    meaning: "The gws version check failed, or gws is not the version the manifest was generated from.",
+    next: "Reinstall the plugin, or point binary.path at gws 0.22.5."
+  },
+  BINARY_TRUST_FAILED: {
+    meaning: "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, or a checksum mismatch.",
+    next: "Follow the step the message names: remove the named cached copy and call the tool again, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release."
+  }
+};
+function isErrorCode(value) {
+  return Object.hasOwn(ErrorCode, value);
+}
+var GwsError = class _GwsError extends Error {
+  code;
+  /** What happened, without the code or the next step: the form the tools RPC reports as `what`. */
+  detail;
+  next;
+  enableUrl;
+  /** For GWS_API_ERROR: the HTTP status Google answered with, such as 404 for a message or history id it no longer has. */
+  status;
+  /** On AUTH_SCOPE_MISSING: the alias whose account lacks the scope. */
+  account;
+  /** On AUTH_SCOPE_MISSING: what the account lacks, and what allows it. */
+  shortfall;
+  constructor(code2, detail2, options = {}) {
+    const next = options.next ?? ErrorCode[code2].next;
+    super(`${code2}: ${options.keepCase === true ? ended(detail2) : sentence(detail2)} Next step: ${sentence(next)}`);
+    this.code = code2;
+    this.detail = detail2;
+    this.next = next;
+    if (options.enableUrl) this.enableUrl = options.enableUrl;
+    if (options.status !== void 0) this.status = options.status;
+    if (options.account !== void 0) this.account = options.account;
+    if (options.shortfall !== void 0) this.shortfall = options.shortfall;
+  }
+  /**
+   * The GwsError form of a thrown value: itself, or an Error whose message
+   * starts with a code from the table. Its message keeps its own next step,
+   * or gains the table's, and always ends with a full stop. Anything else
+   * is not a plugin error.
+   */
+  static from(error3) {
+    if (error3 instanceof _GwsError) return error3;
+    if (!(error3 instanceof Error) || "_tag" in error3) return void 0;
+    const match = /^([A-Z][A-Z_]+): ([\s\S]*)$/.exec(error3.message);
+    if (!match || !isErrorCode(match[1])) return void 0;
+    const code2 = match[1];
+    const stated = /^([\s\S]*?)\sNext step: ([\s\S]+)$/.exec(match[2]);
+    const carried2 = carriedOf(error3);
+    return stated ? new _GwsError(code2, stated[1], { next: stated[2], ...carried2 }) : new _GwsError(code2, match[2], carried2);
+  }
+};
+var FIXES = ["sign_in", "settings", "provider_admin", "none"];
+function shortfallOf2(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+  const record9 = value;
+  const what = record9["what"];
+  const fix = record9["fix"];
+  const signIn = record9["signIn"];
+  if (typeof what !== "string" || !FIXES.includes(fix)) return void 0;
+  if (signIn !== void 0 && (typeof signIn !== "object" || signIn === null || Array.isArray(signIn))) return void 0;
+  return { what, fix, ...signIn === void 0 ? {} : { signIn } };
+}
+function carriedOf(error3) {
+  const record9 = error3;
+  const data = typeof record9["data"] === "object" && record9["data"] !== null ? record9["data"] : {};
+  const account = typeof record9["account"] === "string" ? record9["account"] : typeof data["account"] === "string" ? data["account"] : void 0;
+  const shortfall = shortfallOf2(record9["shortfall"]) ?? shortfallOf2(data["shortfall"]);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
+function sentence(text6) {
+  const trimmed = text6.trim();
+  return ended(trimmed.charAt(0).toUpperCase() + trimmed.slice(1));
+}
+function ended(text6) {
+  const trimmed = text6.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+function cancelledError() {
+  return new GwsError("CANCELLED", "the call was cancelled; the gws process was stopped");
+}
+function throwIfCancelled(signal) {
+  if (signal?.aborted) throw cancelledError();
 }
 
 // src/provider/domain/result.ts
@@ -30472,72 +30458,6 @@ function adminServices() {
   return [...services].sort();
 }
 
-// src/provider/domain/redirect.ts
-var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "[::1]", "localhost"]);
-function parse5(value) {
-  try {
-    return new URL(value);
-  } catch {
-    return void 0;
-  }
-}
-function isLoopback(uri) {
-  const url2 = parse5(uri);
-  return url2 !== void 0 && url2.protocol === "http:" && LOOPBACK_HOSTS.has(url2.hostname);
-}
-function redirectProblem(value) {
-  const url2 = parse5(value.trim());
-  if (!url2 || url2.protocol !== "https:" && url2.protocol !== "http:") return "must be an absolute http or https URL";
-  if (url2.username || url2.password) return "must not carry a user name or password";
-  if (url2.hash) return "must not have a fragment";
-  if (url2.protocol === "http:" && !LOOPBACK_HOSTS.has(url2.hostname)) return "must use https unless it points at 127.0.0.1, [::1], or localhost";
-  return void 0;
-}
-function invalid(detail2) {
-  return new Error(`AUTH_REDIRECT_INVALID: ${detail2}. Next step: Set redirectUri to an absolute https URL and callbackPort to a port from 1 to 65535, or leave both unset for a loopback redirect.`);
-}
-function resolveRedirect(input) {
-  const { redirectUri, callbackPort } = input;
-  if (callbackPort !== void 0 && (!Number.isInteger(callbackPort) || callbackPort < 1 || callbackPort > 65535)) {
-    throw invalid("callbackPort is not a port from 1 to 65535");
-  }
-  if (redirectUri === void 0) {
-    const port = callbackPort ?? 0;
-    return { uri: port ? `http://127.0.0.1:${port}` : "", port, paths: ["/", "/callback"] };
-  }
-  const problem = redirectProblem(redirectUri);
-  if (problem) throw invalid(`The redirectUri ${problem}`);
-  if (callbackPort === void 0) throw invalid("redirectUri is set without callbackPort, so the local listener has no port");
-  const uri = redirectUri.trim();
-  return { uri, port: callbackPort, paths: [new URL(uri).pathname || "/"] };
-}
-function mismatch(detail2, next) {
-  return new Error(`AUTH_REDIRECT_MISMATCH: ${detail2}. Next step: ${next}`);
-}
-function checkClientRedirect(client, uri) {
-  if (client.redirectUris) {
-    if (!uri) {
-      throw mismatch(
-        "A Web application client needs a fixed redirect, and none is set",
-        "Set redirectUri to one of the client's authorised redirect URIs, and callbackPort to the local port it reaches; or use a Desktop app client."
-      );
-    }
-    if (!client.redirectUris.includes(uri)) {
-      throw mismatch(
-        `The redirect ${uri} is not one of the Web client's authorised redirect URIs; Google matches them exactly`,
-        "Add the redirect to the client in Google Cloud console \u2192 Google Auth platform \u2192 Clients, download its JSON again, and use that; or set redirectUri to a URI it lists."
-      );
-    }
-    return;
-  }
-  if (uri && !isLoopback(uri)) {
-    throw mismatch(
-      `A Desktop app client accepts only a loopback redirect, and ${uri} is not one`,
-      "Use a Web application client whose authorised redirect URIs include it, as its downloaded client JSON; or leave redirectUri unset."
-    );
-  }
-}
-
 // src/provider/domain/scopes.ts
 var SCOPE_PREFIX = "https://www.googleapis.com/auth/";
 var IDENTITY_SCOPES = ["openid", `${SCOPE_PREFIX}userinfo.email`, `${SCOPE_PREFIX}userinfo.profile`];
@@ -30687,6 +30607,78 @@ function grants(accepted, granted) {
 }
 
 // src/provider/domain/config.ts
+import { isAbsolute as isAbsolute3 } from "node:path";
+
+// src/provider/domain/access.ts
+var ACCESS_VALUES = ["all", "ask-changes", "read-only"];
+
+// src/provider/domain/redirect.ts
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "[::1]", "localhost"]);
+function parse5(value) {
+  try {
+    return new URL(value);
+  } catch {
+    return void 0;
+  }
+}
+function isLoopback(uri) {
+  const url2 = parse5(uri);
+  return url2 !== void 0 && url2.protocol === "http:" && LOOPBACK_HOSTS.has(url2.hostname);
+}
+function redirectProblem(value) {
+  const url2 = parse5(value.trim());
+  if (!url2 || url2.protocol !== "https:" && url2.protocol !== "http:") return "must be an absolute http or https URL";
+  if (url2.username || url2.password) return "must not carry a user name or password";
+  if (url2.hash) return "must not have a fragment";
+  if (url2.protocol === "http:" && !LOOPBACK_HOSTS.has(url2.hostname)) return "must use https unless it points at 127.0.0.1, [::1], or localhost";
+  return void 0;
+}
+function invalid(detail2) {
+  return new Error(`AUTH_REDIRECT_INVALID: ${detail2}. Next step: Set redirectUri to an absolute https URL and callbackPort to a port from 1 to 65535, or leave both unset for a loopback redirect.`);
+}
+function resolveRedirect(input) {
+  const { redirectUri, callbackPort } = input;
+  if (callbackPort !== void 0 && (!Number.isInteger(callbackPort) || callbackPort < 1 || callbackPort > 65535)) {
+    throw invalid("callbackPort is not a port from 1 to 65535");
+  }
+  if (redirectUri === void 0) {
+    const port = callbackPort ?? 0;
+    return { uri: port ? `http://127.0.0.1:${port}` : "", port, paths: ["/", "/callback"] };
+  }
+  const problem = redirectProblem(redirectUri);
+  if (problem) throw invalid(`The redirectUri ${problem}`);
+  if (callbackPort === void 0) throw invalid("redirectUri is set without callbackPort, so the local listener has no port");
+  const uri = redirectUri.trim();
+  return { uri, port: callbackPort, paths: [new URL(uri).pathname || "/"] };
+}
+function mismatch(detail2, next) {
+  return new Error(`AUTH_REDIRECT_MISMATCH: ${detail2}. Next step: ${next}`);
+}
+function checkClientRedirect(client, uri) {
+  if (client.redirectUris) {
+    if (!uri) {
+      throw mismatch(
+        "A Web application client needs a fixed redirect, and none is set",
+        "Set redirectUri to one of the client's authorised redirect URIs, and callbackPort to the local port it reaches; or use a Desktop app client."
+      );
+    }
+    if (!client.redirectUris.includes(uri)) {
+      throw mismatch(
+        `The redirect ${uri} is not one of the Web client's authorised redirect URIs; Google matches them exactly`,
+        "Add the redirect to the client in Google Cloud console \u2192 Google Auth platform \u2192 Clients, download its JSON again, and use that; or set redirectUri to a URI it lists."
+      );
+    }
+    return;
+  }
+  if (uri && !isLoopback(uri)) {
+    throw mismatch(
+      `A Desktop app client accepts only a loopback redirect, and ${uri} is not one`,
+      "Use a Web application client whose authorised redirect URIs include it, as its downloaded client JSON; or leave redirectUri unset."
+    );
+  }
+}
+
+// src/provider/domain/config.ts
 var absolutePath2 = string4().min(1).refine((value) => isAbsolute3(value), {
   message: "must be an absolute path"
 });
@@ -30715,6 +30707,17 @@ function defaultAccounts() {
 }
 var enabledServices = array2(string4().min(1)).min(1);
 var domains = array2(string4().regex(/^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u, "must be a domain such as example.com")).min(1);
+var brokerEndpoint = string4().min(1).refine(
+  (value) => {
+    try {
+      const url2 = new URL(value.trim());
+      return (url2.protocol === "http:" || url2.protocol === "https:") && !url2.username && !url2.password && !value.includes("#");
+    } catch {
+      return false;
+    }
+  },
+  { message: "must be an http or https URL without credentials or fragment" }
+);
 var accountProfile = preprocess2(
   (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value,
   discriminatedUnion2("mode", [
@@ -30725,7 +30728,9 @@ var accountProfile = preprocess2(
       domains: domains.optional(),
       access: union2([accessLevel2, record3(string4().min(1), accessLevel2)]).optional(),
       scopes: array2(string4().min(1)).optional(),
-      oauthClient: OAuthClientSchema.optional()
+      oauthClient: OAuthClientSchema.optional(),
+      redirectUri: string4().min(1).optional(),
+      callbackPort: number4().int().min(1).max(65535).optional()
     }),
     strictObject2({
       mode: literal2("credentials_file"),
@@ -30738,6 +30743,14 @@ var accountProfile = preprocess2(
       enabledServices,
       domains: domains.optional(),
       tokenEnv: envVarName
+    }),
+    strictObject2({
+      mode: literal2("broker"),
+      enabledServices: enabledServices.optional(),
+      domains: domains.optional(),
+      access: union2([accessLevel2, record3(string4().min(1), accessLevel2)]).optional(),
+      scopes: array2(string4().min(1)).optional(),
+      broker: strictObject2({ endpoint: brokerEndpoint.optional() }).optional()
     })
   ])
 );
@@ -30767,6 +30780,7 @@ var configSchema = strictObject2({
   oauthClient: OAuthClientSchema.optional(),
   redirectUri: string4().min(1).optional(),
   callbackPort: number4().int().min(1).max(65535).optional(),
+  connectorTokenEndpoint: brokerEndpoint.optional(),
   policy: strictObject2({
     planTtlSeconds: number4().int().positive().optional(),
     rules: array2(policyRule).optional()
@@ -30833,19 +30847,25 @@ function loadConfig(raw) {
     for (const service2 of enabled) {
       if (!known.has(service2)) throw invalid2(`Account '${alias2}' enables the unknown service '${service2}'`, `Fix accounts.${alias2}.enabledServices in the plugin options.`);
     }
+    const grantAware = profile.mode === "interactive" || profile.mode === "broker" ? profile : void 0;
     const interactive = profile.mode === "interactive" ? profile : void 0;
-    const accessSpecified = interactive?.access !== void 0 && parsed.accounts !== void 0;
+    if (interactive?.redirectUri !== void 0) {
+      const problem = redirectProblem(interactive.redirectUri);
+      if (problem) throw invalid2(`Account '${alias2}' redirectUri ${problem}`, `Set accounts.${alias2}.redirectUri to the absolute URL Google redirects to, and accounts.${alias2}.callbackPort to the local port.`);
+      if (interactive.callbackPort === void 0) throw invalid2(`Account '${alias2}' sets redirectUri without callbackPort`, `Set accounts.${alias2}.callbackPort to the local port the redirect reaches.`);
+    }
+    const accessSpecified = grantAware?.access !== void 0 && parsed.accounts !== void 0;
     let access = "read";
-    if (typeof interactive?.access === "string") access = interactive.access;
-    else if (interactive?.access) {
+    if (typeof grantAware?.access === "string") access = grantAware.access;
+    else if (grantAware?.access) {
       access = {};
-      for (const [name, level] of Object.entries(interactive.access)) {
+      for (const [name, level] of Object.entries(grantAware.access)) {
         const service2 = canonicalService(name);
         if (!enabled.includes(service2)) throw invalid2(`Account '${alias2}' sets access for '${name}', which it does not enable`, `Fix accounts.${alias2}.access in the plugin options.`);
         access[service2] = level;
       }
     }
-    const scopes = (interactive?.scopes ?? []).map((scope2) => {
+    const scopes = (grantAware?.scopes ?? []).map((scope2) => {
       try {
         return scopeUrl(scope2);
       } catch (error3) {
@@ -30860,8 +30880,15 @@ function loadConfig(raw) {
       ...accessSpecified ? { accessSpecified } : {},
       scopes: [...new Set(scopes)],
       ...interactive?.oauthClient ? { oauthClient: interactive.oauthClient } : {},
+      ...interactive && (interactive.redirectUri !== void 0 || interactive.callbackPort !== void 0) ? {
+        redirect: {
+          ...interactive.redirectUri !== void 0 ? { redirectUri: interactive.redirectUri } : {},
+          ...interactive.callbackPort !== void 0 ? { callbackPort: interactive.callbackPort } : {}
+        }
+      } : {},
       ...profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {},
-      ...profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {}
+      ...profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {},
+      ...profile.mode === "broker" && profile.broker?.endpoint !== void 0 ? { brokerEndpoint: profile.broker.endpoint.trim() } : {}
     };
   }
   const enabledByAccounts = new Set(Object.values(accounts).flatMap((profile) => profile.enabledServices));
@@ -30882,6 +30909,7 @@ function loadConfig(raw) {
       ...parsed.redirectUri !== void 0 ? { redirectUri: parsed.redirectUri } : {},
       ...parsed.callbackPort !== void 0 ? { callbackPort: parsed.callbackPort } : {}
     },
+    ...parsed.connectorTokenEndpoint !== void 0 ? { connectorTokenEndpoint: parsed.connectorTokenEndpoint.trim() } : {},
     binary: {
       path: parsed.binary?.path
     },
@@ -30913,50 +30941,6 @@ function loadConfig(raw) {
       allowedServices: parsed.admin?.allowedServices ?? adminServices()
     }
   };
-}
-
-// src/provider/auth/credential.ts
-var SignInRead = object2({
-  clientId: ClientIdSchema.optional(),
-  clientRedirectUris: array2(string4()).optional(),
-  clientSource: _enum2(["account", "plugin", "pasted"]).optional(),
-  access: _enum2(["read", "write"]),
-  requestedScopes: array2(string4()),
-  grantedScopes: array2(string4()),
-  email: string4().optional(),
-  domain: string4().optional()
-});
-var secretField2 = "clientSecret";
-var SignInRenew = SignInRead.extend({
-  clientId: ClientIdSchema,
-  [secretField2]: ClientSecretSchema,
-  clientSource: _enum2(["account", "plugin", "pasted"])
-});
-function signInMetadata(input) {
-  const { redirectUris } = input.client.client;
-  return {
-    clientId: input.client.client.clientId,
-    clientSecret: input.client.client.clientSecret,
-    ...redirectUris ? { clientRedirectUris: [...redirectUris] } : {},
-    clientSource: input.client.source,
-    access: input.access,
-    requestedScopes: [...input.requestedScopes],
-    grantedScopes: [...input.grantedScopes],
-    ...input.identity?.email ? { email: input.identity.email } : {},
-    ...input.identity?.domain ? { domain: input.identity.domain } : {}
-  };
-}
-function readSignIn(metadata) {
-  const parsed = SignInRead.safeParse(metadata);
-  return parsed.success ? parsed.data : void 0;
-}
-function renewableSignIn(metadata) {
-  const parsed = SignInRenew.safeParse(metadata);
-  return parsed.success ? parsed.data : void 0;
-}
-function signInClient(metadata) {
-  const { clientId, clientSecret, clientRedirectUris } = metadata;
-  return { client: { clientId, clientSecret, ...clientRedirectUris ? { redirectUris: clientRedirectUris } : {} }, source: metadata.clientSource };
 }
 
 // src/provider/domain/words.ts
@@ -31197,6 +31181,248 @@ function readAnswer(answer) {
   return pasted ? { pasted, access, redirect } : { access, redirect };
 }
 
+// src/provider/auth/broker.ts
+var CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
+var CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL";
+var CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
+var TIMEOUT_MS = 1e4;
+var REFRESH_MARGIN_MS = 3e4;
+var MAX_DETAIL = 160;
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function stripControlChars(input) {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code2 = input.charCodeAt(i);
+    out += code2 < 32 || code2 === 127 ? " " : input[i];
+  }
+  return out;
+}
+function safeDetail2(raw) {
+  const text6 = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
+  const line = stripControlChars(text6).replace(/\s+/gu, " ").trim();
+  if (line === "") return "";
+  const secrets = secretKinds(line);
+  if (secrets.length > 0) return `(redacted ${secrets.join(", ")})`;
+  return line.length <= MAX_DETAIL ? line : `${line.slice(0, MAX_DETAIL - 1)}\u2026`;
+}
+function defaultBrokerAccess(profile) {
+  if (typeof profile.access === "string") return profile.access;
+  return Object.values(profile.access).includes("write") ? "write" : "read";
+}
+function defaultBrokerScopes(profile) {
+  return signInScopes(profile, defaultBrokerAccess(profile));
+}
+function parseScopes(payload, fallback) {
+  if (Array.isArray(payload["grantedScopes"])) {
+    return payload["grantedScopes"].filter((item2) => typeof item2 === "string" && item2.trim() !== "");
+  }
+  if (Array.isArray(payload["scopes"])) {
+    return payload["scopes"].filter((item2) => typeof item2 === "string" && item2.trim() !== "");
+  }
+  if (typeof payload["scope"] === "string") {
+    return payload["scope"].split(/\s+/).map((item2) => item2.trim()).filter(Boolean);
+  }
+  return [...fallback];
+}
+function parseBrokerPayload(payload, fallbackScopes, nowMs) {
+  if (typeof payload === "string") {
+    const access2 = payload.trim();
+    return access2 === "" ? void 0 : { access: access2, grantedScopes: [...fallbackScopes] };
+  }
+  if (!isRecord(payload)) return void 0;
+  const raw = typeof payload["accessToken"] === "string" ? payload["accessToken"] : typeof payload["access_token"] === "string" ? payload["access_token"] : typeof payload["token"] === "string" ? payload["token"] : void 0;
+  const access = raw?.trim();
+  if (access === void 0 || access === "") return void 0;
+  let expiresAtMs;
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAtMs = payload["expiresAt"] > 1e12 ? payload["expiresAt"] : payload["expiresAt"] * 1e3;
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAtMs = payload["expires_at"] > 1e12 ? payload["expires_at"] : payload["expires_at"] * 1e3;
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresAtMs = nowMs + Math.max(0, Math.floor(payload["expires_in"])) * 1e3;
+  }
+  const email4 = typeof payload["email"] === "string" && payload["email"].trim() !== "" ? payload["email"].trim() : void 0;
+  const domain2 = typeof payload["domain"] === "string" && payload["domain"].trim() !== "" ? payload["domain"].trim() : void 0;
+  return {
+    access,
+    grantedScopes: parseScopes(payload, fallbackScopes),
+    ...email4 === void 0 ? {} : { email: email4 },
+    ...domain2 === void 0 ? {} : { domain: domain2 },
+    ...expiresAtMs === void 0 ? {} : { expiresAtMs }
+  };
+}
+function readBridge() {
+  try {
+    const found = globalThis[Symbol.for(CONNECTOR_TOKEN_SYMBOL)];
+    if (!isRecord(found)) return void 0;
+    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
+    return found;
+  } catch {
+    return void 0;
+  }
+}
+function hasHostBroker(endpoint, env = process.env) {
+  const url2 = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
+  return url2 !== void 0 && url2 !== "" || readBridge() !== void 0;
+}
+async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
+  const env = options.env ?? process.env;
+  const now = options.now ?? Date.now;
+  const scopes = defaultBrokerScopes(profile);
+  const endpoint = options.endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
+  if (endpoint !== void 0 && endpoint !== "") {
+    let url2;
+    try {
+      url2 = new URL(endpoint);
+    } catch {
+      throw new Error(`GWS_UNAVAILABLE: The host connector-token endpoint for '${alias2}' is not a valid URL. Next step: Fix connectorTokenEndpoint.`);
+    }
+    if (url2.protocol !== "http:" && url2.protocol !== "https:") {
+      throw new Error(`GWS_UNAVAILABLE: The host connector-token endpoint uses unsupported scheme ${url2.protocol}. Next step: Use http:// or https://.`);
+    }
+    const fetchImpl = options.fetch ?? globalThis.fetch;
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const stop = signal === void 0 ? timeout : AbortSignal.any([signal, timeout]);
+    const authBearer = env[CONNECTOR_TOKEN_AUTH_ENV]?.trim();
+    const headers3 = {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...authBearer ? { authorization: `Bearer ${authBearer}` } : {}
+    };
+    let response;
+    try {
+      response = await fetchImpl(url2.toString(), {
+        method: "POST",
+        headers: headers3,
+        body: JSON.stringify({ connector: "google", account: alias2, scopes }),
+        redirect: "error",
+        signal: stop
+      });
+    } catch {
+      throw new Error(`GWS_UNAVAILABLE: The host connector-token broker could not be reached for '${alias2}'. Next step: Check that the host broker is running and try again.`);
+    }
+    const text6 = await response.text().catch(() => "");
+    let body;
+    if (text6.trim() !== "") {
+      try {
+        body = JSON.parse(text6);
+      } catch {
+        body = text6;
+      }
+    }
+    if (response.status === 401) {
+      throw new Error(`AUTH_REQUIRED: '${alias2}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`);
+    }
+    if (response.status === 403) {
+      throw new Error(`PERMISSION_DENIED: The host denied a Google Workspace connector token for '${alias2}'. Next step: Ask your workspace administrator to allow Google Workspace access.`);
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail2 = safeDetail2(isRecord(body) ? body["message"] ?? body["error"] : body);
+      throw new Error(
+        `GWS_UNAVAILABLE: The host connector-token broker answered ${response.status}${detail2 ? `: ${detail2}` : ""}. Next step: Try again; if it keeps failing, check the host broker.`
+      );
+    }
+    const parsed = parseBrokerPayload(body, scopes, now());
+    if (parsed === void 0) {
+      throw new Error(`GWS_UNAVAILABLE: The host connector-token broker returned no access token for '${alias2}'. Next step: Check the host broker response and try again.`);
+    }
+    return parsed;
+  }
+  const bridge = readBridge();
+  if (bridge !== void 0) {
+    let raw;
+    try {
+      raw = typeof bridge.connectorToken === "function" ? await bridge.connectorToken("google", { account: alias2, scopes }) : await bridge.token("google", { account: alias2, scopes });
+    } catch {
+      throw new Error(`AUTH_REQUIRED: '${alias2}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`);
+    }
+    const parsed = parseBrokerPayload(raw, scopes, now());
+    if (parsed === void 0) return void 0;
+    return parsed;
+  }
+  return void 0;
+}
+function createBrokerCredentialCache(options = {}) {
+  const cache2 = /* @__PURE__ */ new Map();
+  const now = options.now ?? Date.now;
+  return async (alias2, profile, signal) => {
+    const cached4 = cache2.get(alias2);
+    if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
+      return cached4;
+    }
+    const endpoint = options.endpointFor?.(alias2);
+    const fresh = await resolveBrokerCredential(
+      alias2,
+      profile,
+      {
+        ...endpoint === void 0 ? {} : { endpoint },
+        ...options.env === void 0 ? {} : { env: options.env },
+        ...options.fetch === void 0 ? {} : { fetch: options.fetch },
+        now
+      },
+      signal
+    );
+    if (fresh !== void 0 && fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+      cache2.set(alias2, fresh);
+    } else {
+      cache2.delete(alias2);
+    }
+    return fresh;
+  };
+}
+
+// src/provider/auth/client.ts
+function resolveClient(candidates) {
+  if (candidates.account) return { client: candidates.account, source: "account" };
+  if (candidates.plugin) return { client: candidates.plugin, source: "plugin" };
+  if (candidates.pasted) return { client: candidates.pasted, source: "pasted" };
+  return candidates.previous?.source === "pasted" ? candidates.previous : void 0;
+}
+
+// src/provider/auth/credential.ts
+var SignInRead = object2({
+  clientId: ClientIdSchema.optional(),
+  clientRedirectUris: array2(string4()).optional(),
+  clientSource: _enum2(["account", "plugin", "pasted"]).optional(),
+  access: _enum2(["read", "write"]),
+  requestedScopes: array2(string4()),
+  grantedScopes: array2(string4()),
+  email: string4().optional(),
+  domain: string4().optional()
+});
+var secretField2 = "clientSecret";
+var SignInRenew = SignInRead.extend({
+  clientId: ClientIdSchema,
+  [secretField2]: ClientSecretSchema,
+  clientSource: _enum2(["account", "plugin", "pasted"])
+});
+function signInMetadata(input) {
+  const { redirectUris } = input.client.client;
+  return {
+    clientId: input.client.client.clientId,
+    clientSecret: input.client.client.clientSecret,
+    ...redirectUris ? { clientRedirectUris: [...redirectUris] } : {},
+    clientSource: input.client.source,
+    access: input.access,
+    requestedScopes: [...input.requestedScopes],
+    grantedScopes: [...input.grantedScopes],
+    ...input.identity?.email ? { email: input.identity.email } : {},
+    ...input.identity?.domain ? { domain: input.identity.domain } : {}
+  };
+}
+function readSignIn(metadata) {
+  const parsed = SignInRead.safeParse(metadata);
+  return parsed.success ? parsed.data : void 0;
+}
+function renewableSignIn(metadata) {
+  const parsed = SignInRenew.safeParse(metadata);
+  return parsed.success ? parsed.data : void 0;
+}
+function signInClient(metadata) {
+  const { clientId, clientSecret, clientRedirectUris } = metadata;
+  return { client: { clientId, clientSecret, ...clientRedirectUris ? { redirectUris: clientRedirectUris } : {} }, source: metadata.clientSource };
+}
+
 // src/provider/auth/google.ts
 import { createHash as createHash6, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -31294,7 +31520,7 @@ function signInInstructions(alias2, access, scopes, hint) {
     hint
   ].join(" ");
 }
-function isRecord(value) {
+function isRecord2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function tokenError(status, json3, secrets) {
@@ -31338,7 +31564,7 @@ async function postToken(endpoint, body, fetchImpl, secrets, expected) {
   if (text6.trim()) {
     try {
       const parsed = JSON.parse(text6);
-      if (isRecord(parsed)) json3 = parsed;
+      if (isRecord2(parsed)) json3 = parsed;
     } catch {
       if (response.ok) throw new Error("Google token endpoint returned an invalid response.");
     }
@@ -31442,6 +31668,32 @@ async function authorizeGoogle(input) {
     else if (credential) resolveCallback(credential);
     else rejectCallback(new Error("Google sign-in failed: no credential was produced."));
   };
+  const exchangeAndFinish = async (code2) => {
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code: code2,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      redirect_uri: redirectUri,
+      code_verifier: pkce.verifier
+    });
+    const token = await postToken(tokenEndpoint, body, fetchImpl, [code2, pkce.verifier, client.clientSecret], { clientId: client.clientId, now: now() });
+    if (!token.refresh) {
+      throw new Error(
+        "Google did not return a refresh token. Remove this app's access at https://myaccount.google.com/permissions and sign in again."
+      );
+    }
+    return {
+      type: "oauth",
+      methodID: GOOGLE_METHOD_ID,
+      refresh: token.refresh,
+      access: token.access,
+      expires: Math.floor(now() + token.expiresIn * 1e3),
+      // Google lists the granted scopes, which can be fewer than requested
+      // when the user unticks some on the consent screen.
+      metadata: signInMetadata({ client: input.client, access: input.access, requestedScopes: scopes, grantedScopes: token.scopes ?? scopes, identity: token.identity })
+    };
+  };
   const handle = async (request, response) => {
     try {
       if (request.method !== "GET") {
@@ -31486,30 +31738,7 @@ async function authorizeGoogle(input) {
       }
       processing = true;
       try {
-        const body = new URLSearchParams({
-          grant_type: "authorization_code",
-          code: code2,
-          client_id: client.clientId,
-          client_secret: client.clientSecret,
-          redirect_uri: redirectUri,
-          code_verifier: pkce.verifier
-        });
-        const token = await postToken(tokenEndpoint, body, fetchImpl, [code2, pkce.verifier, client.clientSecret], { clientId: client.clientId, now: now() });
-        if (!token.refresh) {
-          throw new Error(
-            "Google did not return a refresh token. Remove this app's access at https://myaccount.google.com/permissions and sign in again."
-          );
-        }
-        const credential = {
-          type: "oauth",
-          methodID: GOOGLE_METHOD_ID,
-          refresh: token.refresh,
-          access: token.access,
-          expires: Math.floor(now() + token.expiresIn * 1e3),
-          // Google lists the granted scopes, which can be fewer than requested
-          // when the user unticks some on the consent screen.
-          metadata: signInMetadata({ client: input.client, access: input.access, requestedScopes: scopes, grantedScopes: token.scopes ?? scopes, identity: token.identity })
-        };
+        const credential = await exchangeAndFinish(code2);
         if (!finished) {
           respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.");
         }
@@ -31530,6 +31759,37 @@ async function authorizeGoogle(input) {
         respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.");
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."));
+    }
+  };
+  const submit = async (pastedRedirect) => {
+    if (finished || processing) throw new Error("Google sign-in has already completed.");
+    let parsed;
+    try {
+      parsed = new URL(pastedRedirect.trim());
+    } catch {
+      throw new Error("The pasted redirect is not a valid URL.");
+    }
+    const stateParam = parsed.searchParams.get("state") ?? "";
+    if (!stateMatches(stateParam, state)) {
+      throw new Error("The pasted redirect's OAuth state did not match this sign-in attempt.");
+    }
+    const oauthError = parsed.searchParams.get("error");
+    if (oauthError) {
+      const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed";
+      throw new Error(`Google returned: ${oauthCode}.`);
+    }
+    const code2 = parsed.searchParams.get("code");
+    if (!code2) {
+      throw new Error("The pasted redirect did not include an authorization code.");
+    }
+    processing = true;
+    try {
+      const credential = await exchangeAndFinish(code2);
+      await finish(void 0, credential);
+    } catch (error3) {
+      const err = error3 instanceof Error ? error3 : new Error("Google sign-in failed: the token exchange failed.");
+      await finish(err);
+      throw err;
     }
   };
   const server = createServer((request, response) => {
@@ -31569,7 +31829,8 @@ async function authorizeGoogle(input) {
     instructions: signInInstructions(input.alias, input.access, scopes, mismatchHint(redirectUri, redirect.uri !== "")),
     expiresAt: now() + timeoutMs,
     mode: "auto",
-    callback
+    callback,
+    submit
   };
 }
 async function refreshGoogle(input) {
@@ -31602,6 +31863,7 @@ async function refreshGoogle(input) {
 // src/provider/auth/integration.ts
 function googleIntegration(alias2, profile, integrationID, options = {}) {
   const configured = { account: profile.oauthClient, plugin: options.pluginClient };
+  const accountRedirect = profile.redirect ?? options.redirect;
   const name = "Google Workspace";
   return {
     integrationID,
@@ -31611,13 +31873,13 @@ function googleIntegration(alias2, profile, integrationID, options = {}) {
       id: GOOGLE_METHOD_ID,
       type: "oauth",
       label: "Sign in with Google",
-      form: signInForm(alias2, profile, resolveClient(configured), options.redirect)
+      form: signInForm(alias2, profile, resolveClient(configured), accountRedirect)
     },
     authorize: async (answer) => {
       const { pasted, access, redirect: entered } = readAnswer(answer);
       const redirect = resolveRedirect({
-        redirectUri: entered.redirectUri ?? options.redirect?.redirectUri,
-        callbackPort: entered.callbackPort ?? options.redirect?.callbackPort
+        redirectUri: entered.redirectUri ?? accountRedirect?.redirectUri,
+        callbackPort: entered.callbackPort ?? accountRedirect?.callbackPort
       });
       const previous = pasted ? void 0 : await options.previous?.();
       const client = resolveClient({ ...configured, pasted, previous });
@@ -31732,7 +31994,7 @@ function authFactory(ctx, config3) {
   const resolve4 = connectionResolver(ctx, lifetime);
   return (account, integrationID) => {
     const profile = config3.accounts[account.alias];
-    if (profile === void 0) return [];
+    if (profile === void 0 || profile.mode === "broker") return [];
     const definition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config3.oauthClient,
       redirect: config3.redirect,
@@ -31823,7 +32085,8 @@ async function registerMcpAccounts(ctx, request) {
     const held = attached.get(alias2);
     if (held?.id === id && !await genericReturned(id)) return;
     const methods = authFactory(ctx, request.config)({ alias: alias2 }, id);
-    if (methods.length === 0) return;
+    const isBroker = request.config.accounts[alias2]?.mode === "broker";
+    if (methods.length === 0 && !isBroker) return;
     const next = await ctx.integration.transform((raw) => {
       const editor = raw;
       if (editor.get(id) === void 0) return;
@@ -31896,10 +32159,30 @@ async function registerMcpAccounts(ctx, request) {
 function integrationTokenProvider(ctx, config3, ids) {
   const lifetime = new Lifecycle();
   const resolve4 = connectionResolver(ctx, lifetime);
+  const broker = createBrokerCredentialCache({
+    endpointFor: (account) => config3.accounts[account]?.brokerEndpoint ?? config3.connectorTokenEndpoint
+  });
   return async (account, signal) => {
     if (signal?.aborted) return void 0;
+    const profile = config3.accounts[account];
+    if (!profile) return void 0;
+    if (profile.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? config3.connectorTokenEndpoint;
+      if (hasHostBroker(endpoint)) {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal);
+        if (cred !== void 0) return { access: cred.access, grantedScopes: cred.grantedScopes };
+      }
+      const id2 = ids.get(account);
+      if (!id2) return void 0;
+      const credential2 = await resolve4(id2, signal);
+      if (signal?.aborted || !credential2) return void 0;
+      const signIn2 = readSignIn(credential2.metadata);
+      if (!signIn2) throw new Error(`the stored sign-in for '${account}' has no scope record`);
+      return { access: credential2.access, grantedScopes: signIn2.grantedScopes };
+    }
+    if (profile.mode !== "interactive") return void 0;
     const id = ids.get(account);
-    if (!id || config3.accounts[account]?.mode !== "interactive") return void 0;
+    if (!id) return void 0;
     const credential = await resolve4(id, signal);
     if (signal?.aborted || !credential) return void 0;
     const signIn = readSignIn(credential.metadata);
@@ -31916,9 +32199,37 @@ async function showsNeedsAuth(ctx, integrationID, connectionID) {
     return false;
   }
 }
-function integrationConnection(ctx, ids) {
+function integrationConnection(ctx, ids, config3) {
   const lifetime = new Lifecycle();
+  const broker = createBrokerCredentialCache({
+    endpointFor: (account) => config3?.accounts[account]?.brokerEndpoint ?? config3?.connectorTokenEndpoint
+  });
   return async (account, signal) => {
+    const profile = config3?.accounts[account];
+    if (profile?.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? config3?.connectorTokenEndpoint;
+      if (hasHostBroker(endpoint)) {
+        try {
+          const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal);
+          if (cred !== void 0) {
+            const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read";
+            return {
+              connected: true,
+              needsAuth: false,
+              signIn: {
+                access,
+                grantedScopes: [...cred.grantedScopes],
+                ...cred.email ? { email: cred.email } : {},
+                ...cred.domain ? { domain: cred.domain } : {}
+              }
+            };
+          }
+        } catch (error3) {
+          const message2 = error3 instanceof Error ? error3.message : "";
+          return { connected: false, needsAuth: message2.startsWith("AUTH_REQUIRED:") };
+        }
+      }
+    }
     const id = ids.get(account);
     if (!id) return { connected: false, needsAuth: false };
     const connection = await lifetime.wait(() => ctx.integration.connection.active(id), signal);
@@ -32018,7 +32329,7 @@ function fitAnswer(answer) {
 function calendarAccount(config3) {
   const entries = Object.entries(config3.accounts).filter(([, profile]) => profile.enabledServices.includes("calendar"));
   if (entries.some(([alias2]) => alias2 === "default")) return "default";
-  return (entries.find(([, profile]) => profile.mode === "interactive") ?? entries[0])?.[0];
+  return (entries.find(([, profile]) => profile.mode === "interactive" || profile.mode === "broker") ?? entries[0])?.[0];
 }
 function knownZone(zone) {
   if (typeof zone !== "string" || zone === "") return false;
@@ -32077,7 +32388,7 @@ function todayBounds(now, zone) {
 function iso(instant) {
   return `${new Date(instant).toISOString().slice(0, 19)}Z`;
 }
-var isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function httpsLink(value) {
   if (typeof value !== "string" || value.length > URL_MAX) return void 0;
   try {
@@ -32095,16 +32406,16 @@ function joinLink(event) {
   const meet = httpsLink(event["hangoutLink"]);
   if (meet) return meet;
   const conference = event["conferenceData"];
-  const points = isRecord2(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
+  const points = isRecord3(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
   for (const point of points) {
-    if (!isRecord2(point) || point["entryPointType"] !== "video") continue;
+    if (!isRecord3(point) || point["entryPointType"] !== "video") continue;
     const link2 = httpsLink(point["uri"]);
     if (link2) return link2;
   }
   return void 0;
 }
 function timeOf(value, zone) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord3(value)) return void 0;
   if (typeof value["dateTime"] === "string") {
     if (!/(?:Z|[+-]\d{2}:\d{2})$/u.test(value["dateTime"])) return void 0;
     const instant = Date.parse(value["dateTime"]);
@@ -32118,14 +32429,14 @@ function eventInstant(value, zone) {
 }
 function declined2(event) {
   const attendees = Array.isArray(event["attendees"]) ? event["attendees"] : [];
-  return attendees.some((attendee) => isRecord2(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
+  return attendees.some((attendee) => isRecord3(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
 }
 var EVENT_FIELDS = "items(id,status,eventType,summary,start,end,location,htmlLink,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),attendees(self,responseStatus))";
 function todayEvents(items, zone, now) {
   const { start: dayStart, end: dayEnd } = todayBounds(now, zone);
   const events2 = [];
   for (const item2 of Array.isArray(items) ? items : []) {
-    if (!isRecord2(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
+    if (!isRecord3(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
     const id = eventId(item2["id"]);
     const start = timeOf(item2["start"], zone);
     const end = timeOf(item2["end"], zone);
@@ -35086,6 +35397,10 @@ function shortfallFor(operation, profile, grantedScopes2) {
   const canRead = accepted.some((scope2) => read.includes(scope2));
   const canWrite = accepted.some((scope2) => write4.includes(scope2));
   if (!canRead && !canWrite) return { what, fix: "settings" };
+  if (profile.mode === "broker") {
+    if (!canRead && !offersWrite(profile)) return { what, fix: "settings" };
+    return { what, fix: "provider_admin" };
+  }
   if (canRead) return { what, fix: "sign_in", signIn: { access: "read" } };
   if (!offersWrite(profile)) return { what, fix: "settings" };
   return { what, fix: "sign_in", signIn: { access: "write" } };
@@ -35519,7 +35834,7 @@ var NativeError = class extends Error {
 var HEX64 = /^[a-f0-9]{64}$/;
 var HEX40 = /^[a-f0-9]{40}$/;
 var DEFAULT_STALL_MS = 12e4;
-var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var invalid3 = (what) => {
   throw new NativeError("NATIVE_MANIFEST_INVALID", `the release manifest ${what}`, "Reinstall the plugin from a release whose manifest is valid.");
 };
@@ -35536,23 +35851,23 @@ var digest2 = (value, field2) => {
   return value;
 };
 function parseNativeManifest(raw) {
-  if (!isRecord3(raw)) invalid3("is not an object");
+  if (!isRecord4(raw)) invalid3("is not an object");
   const { schema, plugin: plugin2, repository, tag, built, modules } = raw;
   if (schema !== 1) invalid3("has an unknown schema");
   if (typeof plugin2 !== "string" || typeof tag !== "string" || typeof repository !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     invalid3("names no repository or tag");
   }
-  if (!isRecord3(built) || typeof built.commit !== "string" || !HEX40.test(built.commit) || !Number.isInteger(built.run) || typeof built.workflow !== "string") {
+  if (!isRecord4(built) || typeof built.commit !== "string" || !HEX40.test(built.commit) || !Number.isInteger(built.run) || typeof built.workflow !== "string") {
     invalid3("has a bad build record");
   }
-  if (!isRecord3(modules)) invalid3("has no modules");
+  if (!isRecord4(modules)) invalid3("has no modules");
   const out = {};
   for (const [module, platformsValue] of Object.entries(modules)) {
-    if (!isRecord3(platformsValue)) invalid3(`has a bad module ${module}`);
+    if (!isRecord4(platformsValue)) invalid3(`has a bad module ${module}`);
     const platforms = {};
     out[module] = platforms;
     for (const [key, value] of Object.entries(platformsValue)) {
-      if (!isRecord3(value) || !isRecord3(value.executable)) invalid3(`has a bad entry for ${module} ${key}`);
+      if (!isRecord4(value) || !isRecord4(value.executable)) invalid3(`has a bad entry for ${module} ${key}`);
       const asset = value;
       const exe = asset.executable;
       const name = plain7(asset.name, `${module} ${key}`);
@@ -36221,16 +36536,16 @@ ${result.stderr.toString("utf8")}`;
   return { ...target, status: "ERROR", detail: (error3?.message ?? (result.stderr.toString("utf8").trim() || `gws exited with ${result.exitCode}`)).slice(0, 200) };
 }
 function apiError(data) {
-  const found = Array.isArray(data) ? data.find((item2) => isRecord4(item2) && isRecord4(item2["error"])) : data;
-  if (!isRecord4(found) || !isRecord4(found["error"])) return void 0;
+  const found = Array.isArray(data) ? data.find((item2) => isRecord5(item2) && isRecord5(item2["error"])) : data;
+  if (!isRecord5(found) || !isRecord5(found["error"])) return void 0;
   const error3 = found["error"];
   const reasons = [error3["reason"], error3["status"], ...listOf(error3["errors"]), ...listOf(error3["details"])].filter((value) => typeof value === "string");
   return { code: typeof error3["code"] === "number" ? error3["code"] : void 0, message: typeof error3["message"] === "string" ? error3["message"] : void 0, reasons };
 }
 function listOf(value) {
-  return Array.isArray(value) ? value.map((item2) => isRecord4(item2) ? item2["reason"] : void 0) : [];
+  return Array.isArray(value) ? value.map((item2) => isRecord5(item2) ? item2["reason"] : void 0) : [];
 }
-function isRecord4(value) {
+function isRecord5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -36240,6 +36555,35 @@ function connectStep(name, integrationID) {
 }
 function accountSignInStatus(input) {
   const { name, integrationID, profile, connection } = input;
+  if (profile.mode === "broker") {
+    const access2 = defaultAccess(profile);
+    const signIn2 = connection?.signIn;
+    if (!connection?.connected) {
+      return {
+        connected: false,
+        access: access2,
+        nextStep: `Authorize Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`
+      };
+    }
+    if (connection.needsAuth || !signIn2) {
+      return {
+        connected: false,
+        ...connection.needsAuth ? { needsAuth: true } : {},
+        access: signIn2?.access ?? access2,
+        ...signIn2 ? { grantedScopes: signIn2.grantedScopes, ...identityOf(signIn2) } : {},
+        nextStep: `Re-authorize Google Workspace for '${input.alias}' in your workspace connector settings.`
+      };
+    }
+    const missing2 = signInScopes(profile, signIn2.access).filter((scope2) => !signIn2.grantedScopes.includes(scope2));
+    return {
+      connected: true,
+      access: signIn2.access,
+      grantedScopes: signIn2.grantedScopes,
+      ...identityOf(signIn2),
+      missingScopes: missing2,
+      ...missing2.length > 0 ? { nextStep: `Grant the missing Google Workspace scopes for '${input.alias}' in your workspace connector settings.` } : {}
+    };
+  }
   if (profile.mode !== "interactive") {
     const variable = profile.mode === "credentials_file" ? profile.credentialsFileEnv : profile.tokenEnv;
     if (variable && (input.env ?? process.env)[variable]) return { connected: true };
@@ -36313,7 +36657,7 @@ var Accounts = class {
     const accounts = await Promise.all(
       Object.entries(config3.accounts).map(async ([alias2, profile]) => {
         const integrationID = this.integrationId(alias2);
-        const connection = profile.mode === "interactive" ? await this.connection(alias2, signal) : void 0;
+        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias2, signal) : void 0;
         const signIn = accountSignInStatus({ alias: alias2, name: this.names.get(alias2) ?? "Google Workspace", integrationID, profile, pluginClient: config3.oauthClient, connection });
         return {
           alias: alias2,
@@ -36347,7 +36691,7 @@ var Accounts = class {
     const profile = this.runtime.config.accounts[account];
     if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`);
     throwIfCancelled(ctx.signal);
-    const credential = profile.mode === "interactive" ? await this.credential(account, profile, operation, ctx) : void 0;
+    const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : void 0;
     this.runtime.assertActive(ctx.signal);
     const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, credential?.access);
     report(ctx, { status: "running", operation });
@@ -36395,13 +36739,22 @@ var Accounts = class {
     let credential;
     try {
       credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : void 0;
-    } catch {
+    } catch (error3) {
       this.runtime.assertActive(ctx.signal);
+      if (error3 instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error3.message)) {
+        throw error3;
+      }
       this.observeAuth(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: this.authMessage(account, "AUTH_REQUIRED") });
+      if (error3 instanceof Error && /^AUTH_REQUIRED:/.test(error3.message)) {
+        throw error3;
+      }
       throw new Error(`AUTH_REQUIRED: The Google Workspace sign-in for '${account}' could not be refreshed. Next step: ${capitalize(this.remediation(account).signIn)}.`);
     }
     this.runtime.assertActive(ctx.signal);
     if (!credential) {
+      if (profile.mode === "broker") {
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`);
+      }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`);
     }
     const accepted = acceptedScopes(operation);
@@ -36440,7 +36793,7 @@ var Accounts = class {
         "AUTH_SCOPE_MISSING",
         `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
         {
-          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          next: profile.mode === "broker" ? `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then update the workspace connector.` : `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
           account,
           keepCase: true,
           ...shortfall === void 0 ? {} : { shortfall }
@@ -36448,6 +36801,28 @@ var Accounts = class {
       );
     }
     const connect = this.connect(account);
+    if (profile.mode === "broker") {
+      if (shortfall?.fix === "settings") {
+        const service2 = serviceOf(operation);
+        const next2 = !profile.enabledServices.includes(service2) ? `Ask the user to add ${service2} to accounts.${account}.enabledServices, then update the workspace connector.` : typeof profile.access === "object" ? `Ask the user to allow write for ${serviceName2(service2)} in accounts.${account}.access, then update the workspace connector.` : `Ask the user to set accounts.${account}.access to write, then update the workspace connector.`;
+        return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+          next: next2,
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        });
+      }
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`,
+        {
+          next: capitalize(this.remediation(account, accepted).consent),
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        }
+      );
+    }
     if (shortfall?.fix === "settings") {
       const service2 = serviceOf(operation);
       const next2 = !profile.enabledServices.includes(service2) ? `Ask the user to add ${service2} to accounts.${account}.enabledServices, then sign in again: ${connect}.` : typeof profile.access === "object" ? `Ask the user to allow write for ${serviceName2(service2)} in accounts.${account}.access, then sign in again: ${connect}.` : `Ask the user to set accounts.${account}.access to write, then sign in again: ${connect}.`;
@@ -36492,6 +36867,13 @@ var Accounts = class {
       const source2 = profile.tokenEnv ? `the access token in ${profile.tokenEnv}` : "the access token";
       return { signIn: `refresh ${source2}`, consent: `mint ${source2} with scopes that ${grant}`, privilege: `mint ${source2} for ${admin}, or ${remove}` };
     }
+    if (profile?.mode === "broker") {
+      return {
+        signIn: `re-authorize Google Workspace for '${account}' in your workspace connector settings`,
+        consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
+        privilege: `authorize ${admin} for '${account}' in your workspace connector settings, or ${remove}`
+      };
+    }
     const connect = this.connect(account);
     const extra = named ? `, or add one of ${named} to accounts.${account}.scopes` : "";
     return {
@@ -36517,7 +36899,7 @@ var Accounts = class {
   doctorTargets() {
     this.runtime.assertActive();
     return Object.entries(this.runtime.config.accounts).flatMap(
-      ([alias2, profile]) => profile.enabledServices.map((service2) => doctorTarget(alias2, service2, profile.mode === "interactive" && delegationRequired([service2], profile.scopes).length > 0))
+      ([alias2, profile]) => profile.enabledServices.map((service2) => doctorTarget(alias2, service2, (profile.mode === "interactive" || profile.mode === "broker") && delegationRequired([service2], profile.scopes).length > 0))
     );
   }
   /** Run one status probe as the account. A failure becomes an outcome, never a throw, except cancellation. */
@@ -37918,7 +38300,7 @@ var index_default = Plugin.define({
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
-      connection: integrationConnection(ctx, integrations),
+      connection: integrationConnection(ctx, integrations, config3),
       onAuthState: integrationAuthReporter(ctx, config3, integrations)
     });
     let skillsRegistration;

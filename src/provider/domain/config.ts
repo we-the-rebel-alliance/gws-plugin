@@ -80,7 +80,22 @@ const enabledServices = z.array(z.string().min(1)).min(1)
 /** The account's own email domains: recipients outside them are external. */
 const domains = z.array(z.string().regex(/^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u, "must be a domain such as example.com")).min(1)
 
-/** `mode` may be omitted: an account is interactive unless it names a headless mode. */
+const brokerEndpoint = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => {
+      try {
+        const url = new URL(value.trim())
+        return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password && !value.includes("#")
+      } catch {
+        return false
+      }
+    },
+    { message: "must be an http or https URL without credentials or fragment" },
+  )
+
+/** `mode` may be omitted: an account is interactive unless it names a headless or broker mode. */
 const accountProfile = z.preprocess(
   (value) => (value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value),
   z.discriminatedUnion("mode", [
@@ -92,6 +107,8 @@ const accountProfile = z.preprocess(
       access: z.union([accessLevel, z.record(z.string().min(1), accessLevel)]).optional(),
       scopes: z.array(z.string().min(1)).optional(),
       oauthClient: OAuthClientSchema.optional(),
+      redirectUri: z.string().min(1).optional(),
+      callbackPort: z.number().int().min(1).max(65_535).optional(),
     }),
     z.strictObject({
       mode: z.literal("credentials_file"),
@@ -104,6 +121,14 @@ const accountProfile = z.preprocess(
       enabledServices,
       domains: domains.optional(),
       tokenEnv: envVarName,
+    }),
+    z.strictObject({
+      mode: z.literal("broker"),
+      enabledServices: enabledServices.optional(),
+      domains: domains.optional(),
+      access: z.union([accessLevel, z.record(z.string().min(1), accessLevel)]).optional(),
+      scopes: z.array(z.string().min(1)).optional(),
+      broker: z.strictObject({ endpoint: brokerEndpoint.optional() }).optional(),
     }),
   ]),
 )
@@ -136,6 +161,7 @@ const configSchema = z.strictObject({
   oauthClient: OAuthClientSchema.optional(),
   redirectUri: z.string().min(1).optional(),
   callbackPort: z.number().int().min(1).max(65_535).optional(),
+  connectorTokenEndpoint: brokerEndpoint.optional(),
   policy: z
     .strictObject({
       planTtlSeconds: z.number().int().positive().optional(),
@@ -217,19 +243,25 @@ export function loadConfig(raw: unknown): PluginConfig {
     for (const service of enabled) {
       if (!known.has(service)) throw invalid(`Account '${alias}' enables the unknown service '${service}'`, `Fix accounts.${alias}.enabledServices in the plugin options.`)
     }
+    const grantAware = profile.mode === "interactive" || profile.mode === "broker" ? profile : undefined
     const interactive = profile.mode === "interactive" ? profile : undefined
-    const accessSpecified = interactive?.access !== undefined && parsed.accounts !== undefined
+    if (interactive?.redirectUri !== undefined) {
+      const problem = redirectProblem(interactive.redirectUri)
+      if (problem) throw invalid(`Account '${alias}' redirectUri ${problem}`, `Set accounts.${alias}.redirectUri to the absolute URL Google redirects to, and accounts.${alias}.callbackPort to the local port.`)
+      if (interactive.callbackPort === undefined) throw invalid(`Account '${alias}' sets redirectUri without callbackPort`, `Set accounts.${alias}.callbackPort to the local port the redirect reaches.`)
+    }
+    const accessSpecified = grantAware?.access !== undefined && parsed.accounts !== undefined
     let access: AccountProfile["access"] = "read"
-    if (typeof interactive?.access === "string") access = interactive.access
-    else if (interactive?.access) {
+    if (typeof grantAware?.access === "string") access = grantAware.access
+    else if (grantAware?.access) {
       access = {}
-      for (const [name, level] of Object.entries(interactive.access)) {
+      for (const [name, level] of Object.entries(grantAware.access)) {
         const service = canonicalService(name)
         if (!enabled.includes(service)) throw invalid(`Account '${alias}' sets access for '${name}', which it does not enable`, `Fix accounts.${alias}.access in the plugin options.`)
         access[service] = level
       }
     }
-    const scopes = (interactive?.scopes ?? []).map((scope) => {
+    const scopes = (grantAware?.scopes ?? []).map((scope) => {
       try {
         return scopeUrl(scope)
       } catch (error) {
@@ -244,8 +276,17 @@ export function loadConfig(raw: unknown): PluginConfig {
       ...(accessSpecified ? { accessSpecified } : {}),
       scopes: [...new Set(scopes)],
       ...(interactive?.oauthClient ? { oauthClient: interactive.oauthClient } : {}),
+      ...(interactive && (interactive.redirectUri !== undefined || interactive.callbackPort !== undefined)
+        ? {
+            redirect: {
+              ...(interactive.redirectUri !== undefined ? { redirectUri: interactive.redirectUri } : {}),
+              ...(interactive.callbackPort !== undefined ? { callbackPort: interactive.callbackPort } : {}),
+            },
+          }
+        : {}),
       ...(profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {}),
       ...(profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {}),
+      ...(profile.mode === "broker" && profile.broker?.endpoint !== undefined ? { brokerEndpoint: profile.broker.endpoint.trim() } : {}),
     }
   }
 
@@ -268,6 +309,7 @@ export function loadConfig(raw: unknown): PluginConfig {
       ...(parsed.redirectUri !== undefined ? { redirectUri: parsed.redirectUri } : {}),
       ...(parsed.callbackPort !== undefined ? { callbackPort: parsed.callbackPort } : {}),
     },
+    ...(parsed.connectorTokenEndpoint !== undefined ? { connectorTokenEndpoint: parsed.connectorTokenEndpoint.trim() } : {}),
     binary: {
       path: parsed.binary?.path,
     },

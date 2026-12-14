@@ -59,6 +59,16 @@ describe("a shortfall", () => {
     const calendar = profile({ services: ["calendar"] })
     expect(shortfallFor("calendar.events.insert", calendar, requestedScopes(["calendar"], "write"))).toBeUndefined()
   })
+
+  it("maps broker missing scopes to provider_admin instead of sign_in", () => {
+    const broker = testConfig({
+      accounts: { corp: { mode: "broker", enabledServices: ["calendar"], access: "write" } },
+    }).accounts.corp!
+    expect(shortfallFor("calendar.events.insert", broker, requestedScopes(["calendar"], "read"))).toEqual({
+      what: "Google Calendar: change your events",
+      fix: "provider_admin",
+    })
+  })
 })
 
 describe("status shortfalls", () => {

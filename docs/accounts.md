@@ -9,7 +9,7 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 
 | Field | Type | Required |
 |---|---|---|
-| `mode` | `interactive` \| `credentials_file` \| `access_token` | no |
+| `mode` | `interactive` \| `credentials_file` \| `access_token` \| `broker` | no |
 | `enabledServices` | array | no |
 | `domains` | array | no |
 | `access` | value | no |
@@ -17,6 +17,9 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 | `oauthClient` | value | no |
 | `credentialsFileEnv` | string | no |
 | `tokenEnv` | string | no |
+| `redirectUri` | string | no |
+| `callbackPort` | integer | no |
+| `broker` | object | no |
 <!-- /generated:accounts -->
 
 ## Sign in

@@ -56,6 +56,35 @@ export function connectStep(name: string, integrationID: string): string {
 
 export function accountSignInStatus(input: StatusInputs): AccountSignInStatus {
   const { name, integrationID, profile, connection } = input
+  if (profile.mode === "broker") {
+    const access = defaultAccess(profile)
+    const signIn = connection?.signIn
+    if (!connection?.connected) {
+      return {
+        connected: false,
+        access,
+        nextStep: `Authorize Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`,
+      }
+    }
+    if (connection.needsAuth || !signIn) {
+      return {
+        connected: false,
+        ...(connection.needsAuth ? { needsAuth: true as const } : {}),
+        access: signIn?.access ?? access,
+        ...(signIn ? { grantedScopes: signIn.grantedScopes, ...identityOf(signIn) } : {}),
+        nextStep: `Re-authorize Google Workspace for '${input.alias}' in your workspace connector settings.`,
+      }
+    }
+    const missing = signInScopes(profile, signIn.access).filter((scope) => !signIn.grantedScopes.includes(scope))
+    return {
+      connected: true,
+      access: signIn.access,
+      grantedScopes: signIn.grantedScopes,
+      ...identityOf(signIn),
+      missingScopes: missing,
+      ...(missing.length > 0 ? { nextStep: `Grant the missing Google Workspace scopes for '${input.alias}' in your workspace connector settings.` } : {}),
+    }
+  }
   if (profile.mode !== "interactive") {
     const variable = profile.mode === "credentials_file" ? profile.credentialsFileEnv : profile.tokenEnv
     if (variable && (input.env ?? process.env)[variable]) return { connected: true }

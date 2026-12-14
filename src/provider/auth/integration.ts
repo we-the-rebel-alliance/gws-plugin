@@ -35,6 +35,7 @@ export function googleIntegration(
   options: GoogleIntegrationOptions = {},
 ): GoogleIntegrationDefinition {
   const configured = { account: profile.oauthClient, plugin: options.pluginClient }
+  const accountRedirect = profile.redirect ?? options.redirect
   const name = "Google Workspace"
   return {
     integrationID,
@@ -44,14 +45,14 @@ export function googleIntegration(
       id: GOOGLE_METHOD_ID,
       type: "oauth",
       label: "Sign in with Google",
-      form: signInForm(alias, profile, resolveClient(configured), options.redirect),
+      form: signInForm(alias, profile, resolveClient(configured), accountRedirect),
     },
     authorize: async (answer) => {
       const { pasted, access, redirect: entered } = readAnswer(answer)
       // Each field the host filled in wins over its option, which is only the field's default.
       const redirect = resolveRedirect({
-        redirectUri: entered.redirectUri ?? options.redirect?.redirectUri,
-        callbackPort: entered.callbackPort ?? options.redirect?.callbackPort,
+        redirectUri: entered.redirectUri ?? accountRedirect?.redirectUri,
+        callbackPort: entered.callbackPort ?? accountRedirect?.callbackPort,
       })
       const previous = pasted ? undefined : await options.previous?.()
       const client = resolveClient({ ...configured, pasted, previous })

@@ -65,6 +65,7 @@ export interface GoogleOAuthAuthorization {
   expiresAt: number
   mode: "auto"
   callback: Promise<OAuthCredential>
+  submit: (redirect: string) => Promise<void>
 }
 
 interface GoogleRefreshInput {
@@ -337,6 +338,33 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
     else rejectCallback(new Error("Google sign-in failed: no credential was produced."))
   }
 
+  const exchangeAndFinish = async (code: string): Promise<OAuthCredential> => {
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      redirect_uri: redirectUri,
+      code_verifier: pkce.verifier,
+    })
+    const token = await postToken(tokenEndpoint, body, fetchImpl, [code, pkce.verifier, client.clientSecret], { clientId: client.clientId, now: now() })
+    if (!token.refresh) {
+      throw new Error(
+        "Google did not return a refresh token. Remove this app's access at https://myaccount.google.com/permissions and sign in again.",
+      )
+    }
+    return {
+      type: "oauth",
+      methodID: GOOGLE_METHOD_ID,
+      refresh: token.refresh,
+      access: token.access,
+      expires: Math.floor(now() + token.expiresIn * 1000),
+      // Google lists the granted scopes, which can be fewer than requested
+      // when the user unticks some on the consent screen.
+      metadata: signInMetadata({ client: input.client, access: input.access, requestedScopes: scopes, grantedScopes: token.scopes ?? scopes, identity: token.identity }),
+    }
+  }
+
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
       if (request.method !== "GET") {
@@ -381,30 +409,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
       }
       processing = true
       try {
-        const body = new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          client_id: client.clientId,
-          client_secret: client.clientSecret,
-          redirect_uri: redirectUri,
-          code_verifier: pkce.verifier,
-        })
-        const token = await postToken(tokenEndpoint, body, fetchImpl, [code, pkce.verifier, client.clientSecret], { clientId: client.clientId, now: now() })
-        if (!token.refresh) {
-          throw new Error(
-            "Google did not return a refresh token. Remove this app's access at https://myaccount.google.com/permissions and sign in again.",
-          )
-        }
-        const credential: OAuthCredential = {
-          type: "oauth",
-          methodID: GOOGLE_METHOD_ID,
-          refresh: token.refresh,
-          access: token.access,
-          expires: Math.floor(now() + token.expiresIn * 1000),
-          // Google lists the granted scopes, which can be fewer than requested
-          // when the user unticks some on the consent screen.
-          metadata: signInMetadata({ client: input.client, access: input.access, requestedScopes: scopes, grantedScopes: token.scopes ?? scopes, identity: token.identity }),
-        }
+        const credential = await exchangeAndFinish(code)
         if (!finished) {
           respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
         }
@@ -425,6 +430,38 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
         respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.")
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."))
+    }
+  }
+
+  const submit = async (pastedRedirect: string): Promise<void> => {
+    if (finished || processing) throw new Error("Google sign-in has already completed.")
+    let parsed: URL
+    try {
+      parsed = new URL(pastedRedirect.trim())
+    } catch {
+      throw new Error("The pasted redirect is not a valid URL.")
+    }
+    const stateParam = parsed.searchParams.get("state") ?? ""
+    if (!stateMatches(stateParam, state)) {
+      throw new Error("The pasted redirect's OAuth state did not match this sign-in attempt.")
+    }
+    const oauthError = parsed.searchParams.get("error")
+    if (oauthError) {
+      const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed"
+      throw new Error(`Google returned: ${oauthCode}.`)
+    }
+    const code = parsed.searchParams.get("code")
+    if (!code) {
+      throw new Error("The pasted redirect did not include an authorization code.")
+    }
+    processing = true
+    try {
+      const credential = await exchangeAndFinish(code)
+      await finish(undefined, credential)
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error("Google sign-in failed: the token exchange failed.")
+      await finish(err)
+      throw err
     }
   }
 
@@ -471,6 +508,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
     expiresAt: now() + timeoutMs,
     mode: "auto",
     callback,
+    submit,
   }
 }
 

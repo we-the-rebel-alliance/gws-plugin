@@ -172,4 +172,35 @@ describe("accounts", () => {
   ])("rejects the removed %s option", (_name, overrides) => {
     expect(() => testConfig(overrides)).toThrow()
   })
+
+  it("supports per-account redirectUri/callbackPort overrides and broker mode", () => {
+    const config = testConfig({
+      connectorTokenEndpoint: "https://broker.example.test/connector-tokens",
+      accounts: {
+        org: {
+          mode: "interactive",
+          enabledServices: ["gmail"],
+          redirectUri: "https://vm.example.test/oauth/google",
+          callbackPort: 8766,
+        },
+        managed: {
+          mode: "broker",
+          enabledServices: ["gmail", "drive"],
+          access: "write",
+          broker: { endpoint: "http://127.0.0.1:4099/connector-tokens" },
+        },
+      },
+    })
+    expect(config.connectorTokenEndpoint).toBe("https://broker.example.test/connector-tokens")
+    expect(config.accounts.org?.redirect).toEqual({ redirectUri: "https://vm.example.test/oauth/google", callbackPort: 8766 })
+    expect(config.accounts.managed).toMatchObject({
+      mode: "broker",
+      enabledServices: ["gmail", "drive"],
+      access: "write",
+      brokerEndpoint: "http://127.0.0.1:4099/connector-tokens",
+    })
+    expect(() =>
+      testConfig({ accounts: { org: { mode: "interactive", enabledServices: ["gmail"], redirectUri: "https://vm.example.test/oauth/google" } } }),
+    ).toThrow(/callbackPort/)
+  })
 })

@@ -143,7 +143,7 @@ export class Accounts {
     const accounts = await Promise.all(
       Object.entries(config.accounts).map(async ([alias, profile]) => {
         const integrationID = this.integrationId(alias)
-        const connection = profile.mode === "interactive" ? await this.connection(alias, signal) : undefined
+        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal) : undefined
         const signIn = accountSignInStatus({ alias, name: this.names.get(alias) ?? "Google Workspace", integrationID, profile, pluginClient: config.oauthClient, connection })
         return {
           alias,
@@ -179,7 +179,7 @@ export class Accounts {
     const profile = this.runtime.config.accounts[account]
     if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`)
     throwIfCancelled(ctx.signal)
-    const credential = profile.mode === "interactive" ? await this.credential(account, profile, operation, ctx) : undefined
+    const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : undefined
     this.runtime.assertActive(ctx.signal)
     const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, credential?.access)
     report(ctx, { status: "running", operation })
@@ -235,13 +235,22 @@ export class Accounts {
     let credential: AccountCredential | undefined
     try {
       credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : undefined
-    } catch {
+    } catch (error) {
       this.runtime.assertActive(ctx.signal)
+      if (error instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error.message)) {
+        throw error
+      }
       this.observeAuth(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: this.authMessage(account, "AUTH_REQUIRED") })
+      if (error instanceof Error && /^AUTH_REQUIRED:/.test(error.message)) {
+        throw error
+      }
       throw new Error(`AUTH_REQUIRED: The Google Workspace sign-in for '${account}' could not be refreshed. Next step: ${capitalize(this.remediation(account).signIn)}.`)
     }
     this.runtime.assertActive(ctx.signal)
     if (!credential) {
+      if (profile.mode === "broker") {
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`)
+      }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`)
     }
     const accepted = acceptedScopes(operation)
@@ -282,7 +291,10 @@ export class Accounts {
         "AUTH_SCOPE_MISSING",
         `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
         {
-          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          next:
+            profile.mode === "broker"
+              ? `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then update the workspace connector.`
+              : `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
           account,
           keepCase: true,
           ...(shortfall === undefined ? {} : { shortfall }),
@@ -290,6 +302,32 @@ export class Accounts {
       )
     }
     const connect = this.connect(account)
+    if (profile.mode === "broker") {
+      if (shortfall?.fix === "settings") {
+        const service = serviceOf(operation)
+        const next = !profile.enabledServices.includes(service)
+          ? `Ask the user to add ${service} to accounts.${account}.enabledServices, then update the workspace connector.`
+          : typeof profile.access === "object"
+            ? `Ask the user to allow write for ${serviceName(service)} in accounts.${account}.access, then update the workspace connector.`
+            : `Ask the user to set accounts.${account}.access to write, then update the workspace connector.`
+        return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+          next,
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        })
+      }
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`,
+        {
+          next: capitalize(this.remediation(account, accepted).consent),
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        },
+      )
+    }
     // A profile that neither choice can widen needs its options changed before any sign-in can ask for the scope.
     if (shortfall?.fix === "settings") {
       const service = serviceOf(operation)
@@ -346,6 +384,13 @@ export class Accounts {
       const source = profile.tokenEnv ? `the access token in ${profile.tokenEnv}` : "the access token"
       return { signIn: `refresh ${source}`, consent: `mint ${source} with scopes that ${grant}`, privilege: `mint ${source} for ${admin}, or ${remove}` }
     }
+    if (profile?.mode === "broker") {
+      return {
+        signIn: `re-authorize Google Workspace for '${account}' in your workspace connector settings`,
+        consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
+        privilege: `authorize ${admin} for '${account}' in your workspace connector settings, or ${remove}`,
+      }
+    }
     const connect = this.connect(account)
     const extra = named ? `, or add one of ${named} to accounts.${account}.scopes` : ""
     return {
@@ -375,7 +420,7 @@ export class Accounts {
   doctorTargets(): DoctorTarget[] {
     this.runtime.assertActive()
     return Object.entries(this.runtime.config.accounts).flatMap(([alias, profile]) =>
-      profile.enabledServices.map((service) => doctorTarget(alias, service, profile.mode === "interactive" && delegationRequired([service], profile.scopes).length > 0)),
+      profile.enabledServices.map((service) => doctorTarget(alias, service, (profile.mode === "interactive" || profile.mode === "broker") && delegationRequired([service], profile.scopes).length > 0)),
     )
   }
 
