@@ -30,7 +30,11 @@ export function statusHandler(input: {
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
       // Contract §19: every status list goes to the one recorder, which writes the account's change and nothing else.
-      input.accountTelemetry.record(accounts)
+      // The call's W3C trace continues into the account event, so a sign-in or sign-out joins the call that saw it.
+      input.accountTelemetry.record(accounts, {
+        traceparent: call.traceparent,
+        ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
+      })
       return statusAnswer({
         manifest: input.manifest,
         version: input.version,

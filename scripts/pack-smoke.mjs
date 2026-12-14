@@ -2,7 +2,7 @@
 /**
  * `npm run test:pack`: pack the plugin the way a release does, install the tarball with no dependency, and load the
  * installed copy in the contract's host harness at the oldest OpenCode the plugin supports, so the floor the host range
- * promises is proven. With `OPENCODE_BIN_2_4_1` set, it also starts that stock CLI and checks the plugin becomes active
+ * promises is proven. With `OPENCODE_BIN_2_4_5` set, it also starts that stock CLI and checks the plugin becomes active
  * and answers `status` over RPC.
  *
  * The tarball carries no gws binary and no runtime dependency; the plugin downloads its pinned executable on first use.
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const MAIN = "@we-the-rebel-alliance/gws-plugin"
 const PLUGIN_ID = "gws"
-const HOST_RANGE = ">=2.4.1 <2.5.0"
+const HOST_RANGE = ">=2.4.5 <2.6.0"
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
 
 function check(condition, message) {
@@ -97,12 +97,12 @@ async function kitHostLoad(installed, version) {
   const { createHost } = await import("@we-the-rebel-alliance/plugin-contract/kit")
   const runHost = await createHost({
     directory: installed,
-    version: "2.4.1",
+    version: "2.4.5",
     pluginId: PLUGIN_ID,
     options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
   })
   try {
-    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.4.1: ${runHost.refusal}`)
+    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.4.5: ${runHost.refusal}`)
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
@@ -118,7 +118,7 @@ async function kitHostLoad(installed, version) {
     check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `events_list without an account answered ${missing.ok ? "a page" : missing.code}`)
     const unknown = await runHost.call("events_list", { account: "nobodyhere" })
     check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `events_list with an unknown alias answered ${unknown.ok ? "a page" : unknown.code}`)
-    console.log("ok contract host harness at the range floor 2.4.1: 25 tools, one RPC id, status and two-account refusals")
+    console.log("ok contract host harness at the range floor 2.4.5: 25 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }
@@ -152,7 +152,7 @@ async function poll(read, done, what, timeoutMs = 120_000) {
 
 async function stockLoad(binary, installed, version, root) {
   const reported = run(binary, ["--version"]).trim()
-  check(/2\.4\.1$/.test(reported), `${binary} reports ${reported}, not 2.4.1`)
+  check(/2\.4\.5$/.test(reported), `${binary} reports ${reported}, not 2.4.5`)
   const project = join(root, "project")
   mkdirSync(project, { recursive: true })
   writeFileSync(join(project, "opencode.json"), JSON.stringify({ plugins: [{ package: installed, options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } } }] }))
@@ -212,9 +212,9 @@ async function main() {
     check(main.version === version, "the installed copy's version differs")
     check(main.exports?.["./server"] === "./dist/index.js", "the installed package has no ./server export")
     await kitHostLoad(installed, version)
-    const binary = process.env.OPENCODE_BIN_2_4_1
+    const binary = process.env.OPENCODE_BIN_2_4_5
     if (binary) await stockLoad(binary, installed, version, join(root, "stock"))
-    else console.log("skip stock OpenCode: set OPENCODE_BIN_2_4_1 to a stock 2.4.1 binary to run it")
+    else console.log("skip stock OpenCode: set OPENCODE_BIN_2_4_5 to a stock 2.4.5 binary to run it")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

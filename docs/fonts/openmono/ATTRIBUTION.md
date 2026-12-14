@@ -1,6 +1,6 @@
 # OpenMono
 
-The plugin's documentation sets every code block, inline code span, key, JSON or log snippet and API example in
+This documentation sets every code block, inline code span, key, JSON or log snippet and API example in
 [OpenMono](https://github.com/anomalyco/openmono) 1.001, self-hosted in this directory. Normal text is set in
 [Inter](../inter/ATTRIBUTION.md), also self-hosted here, and the site keeps its existing theme tokens. No page fetches
 a font from another host: the browser reads these files.
@@ -8,7 +8,7 @@ a font from another host: the browser reads these files.
 The faces below are the four the site uses, copied unchanged from the `OpenMono-1.001.zip` asset of
 [`anomalyco/openmono` `v1.001`](https://github.com/anomalyco/openmono/releases/tag/v1.001) (SIL OFL 1.1). The archive
 itself is SHA-256 `9432b508cb1e7a839262616e6967c58cdafcf18d1ef6dba46d11ac3695637477`. Each face is pinned to the bytes
-the release published; a replaced file fails the gate.
+the release published, so a replaced file fails the gate.
 
 | Face | Weight | Style | SHA-256 |
 |---|---|---|---|
@@ -19,7 +19,7 @@ the release published; a replaced file fails the gate.
 
 The licence is [OFL.txt](OFL.txt), shipped beside the faces. Its three copyright lines are:
 
-```
+```text
 Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
 Copyright (c) 2025, Ahmed Hatem (https://github.com/ahatem).
 Copyright (c) 2026, Anomaly.

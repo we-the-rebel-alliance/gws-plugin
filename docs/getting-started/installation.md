@@ -1,15 +1,15 @@
 # Installation
 
-You need OpenCode `>=2.4.1 <2.5.0`, the plugin's tested range, and Node 24. The plugin has no runtime dependency and
+You need OpenCode `>=2.4.5 <2.6.0`, the plugin's tested range, and Node 24. The plugin has no runtime dependency and
 the built entry is committed, so the install needs no build step.
 
 ## Add the plugin
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.4
 ```
 
-The tag is the release you install. `v0.0.3` is the latest release.
+The tag is the release you install. `v0.0.4` is the latest release.
 
 ## Sign in
 

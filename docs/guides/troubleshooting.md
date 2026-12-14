@@ -5,8 +5,8 @@ has the shape of every code.
 
 ## The plugin does not start
 
-- **`HOST_UNTESTED`**: the running OpenCode is outside `>=2.4.1 <2.5.0`. Install a supported release, or set
-  `allowUntestedHost: true` if you accept an untested host. An in-range release such as 2.4.2 starts, and `status`
+- **`HOST_UNTESTED`**: the running OpenCode is outside `>=2.4.5 <2.6.0`. Install a supported release, or set
+  `allowUntestedHost: true` if you accept an untested host. An in-range release such as 2.5.2 starts, and `status`
   reports it as untested.
 - **`OPTIONS_INVALID`**: the options do not match their schema. The next step names the option; compare it with
   [Configuration](../configuration.md).

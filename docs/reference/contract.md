@@ -30,7 +30,7 @@ GitHub Releases are the only publication. There is no npm package. A release is 
 commit's CI passed, and the tag names `package.json`'s version. A consumer installs the tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.4
 ```
 
 Each release carries:
@@ -52,8 +52,8 @@ calls the organisation's reusable plugin release, which packs the package files 
 
 | What | From | Pin |
 | --- | --- | --- |
-| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.5.0` in `package.json`, commit `998140ecede77730e394dbde4dbdbc5fdb253557` in `package-lock.json` |
-| OpenCode | OpenCode | `>=2.4.1 <2.5.0`, through `@opencode/plugin` 2.4.5 and `@opencode/sdk` 2.4.5 |
+| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.6.0` in `package.json`, commit `b3af392c48abf670a85706b13230af0db119d63e` in `package-lock.json` |
+| OpenCode | OpenCode | `>=2.4.5 <2.6.0`, through `@opencode/plugin` 2.5.1 and `@opencode/sdk` 2.5.1 |
 | Google's Gmail MCP server | Google | API `v1` at `https://gmailmcp.googleapis.com/mcp/v1` |
 | Google Workspace APIs | Google | the operations and their API versions in the pinned `gws` 0.22.5 catalogue |
 | the `gws` executable | [`googleworkspace/cli`](https://github.com/googleworkspace/cli) | 0.22.5 at commit `705fb0ecac6f4249679958f6325b809b63fdde17`, with the archive and binary SHA-256 digests in [`native/provenance.json`](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/native/provenance.json) |
