@@ -188,7 +188,8 @@ export async function registerMcpAccounts(
     const held = attached.get(alias)
     if (held?.id === id && !(await genericReturned(id))) return
     const methods = authFactory(ctx, request.config)({ alias }, id)
-    if (methods.length === 0) return
+    const isBroker = request.config.accounts[alias]?.mode === "broker"
+    if (methods.length === 0 && !isBroker) return
     const next = await ctx.integration.transform((raw: unknown) => {
       const editor = raw as IntegrationEditor
       // The host creates the server's integration after setup; the poller retries until it exists.

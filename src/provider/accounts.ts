@@ -235,13 +235,22 @@ export class Accounts {
     let credential: AccountCredential | undefined
     try {
       credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : undefined
-    } catch {
+    } catch (error) {
       this.runtime.assertActive(ctx.signal)
+      if (error instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error.message)) {
+        throw error
+      }
       this.observeAuth(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: this.authMessage(account, "AUTH_REQUIRED") })
+      if (error instanceof Error && /^AUTH_REQUIRED:/.test(error.message)) {
+        throw error
+      }
       throw new Error(`AUTH_REQUIRED: The Google Workspace sign-in for '${account}' could not be refreshed. Next step: ${capitalize(this.remediation(account).signIn)}.`)
     }
     this.runtime.assertActive(ctx.signal)
     if (!credential) {
+      if (profile.mode === "broker") {
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`)
+      }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`)
     }
     const accepted = acceptedScopes(operation)
@@ -282,7 +291,10 @@ export class Accounts {
         "AUTH_SCOPE_MISSING",
         `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
         {
-          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          next:
+            profile.mode === "broker"
+              ? `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then update the workspace connector.`
+              : `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
           account,
           keepCase: true,
           ...(shortfall === undefined ? {} : { shortfall }),
@@ -290,6 +302,32 @@ export class Accounts {
       )
     }
     const connect = this.connect(account)
+    if (profile.mode === "broker") {
+      if (shortfall?.fix === "settings") {
+        const service = serviceOf(operation)
+        const next = !profile.enabledServices.includes(service)
+          ? `Ask the user to add ${service} to accounts.${account}.enabledServices, then update the workspace connector.`
+          : typeof profile.access === "object"
+            ? `Ask the user to allow write for ${serviceName(service)} in accounts.${account}.access, then update the workspace connector.`
+            : `Ask the user to set accounts.${account}.access to write, then update the workspace connector.`
+        return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+          next,
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        })
+      }
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`,
+        {
+          next: capitalize(this.remediation(account, accepted).consent),
+          account,
+          keepCase: true,
+          ...(shortfall === undefined ? {} : { shortfall }),
+        },
+      )
+    }
     // A profile that neither choice can widen needs its options changed before any sign-in can ask for the scope.
     if (shortfall?.fix === "settings") {
       const service = serviceOf(operation)

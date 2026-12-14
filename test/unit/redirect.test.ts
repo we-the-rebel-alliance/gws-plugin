@@ -303,6 +303,8 @@ describe("plugin options", () => {
       access: "read",
     })
     await expect(authorization.submit(`${PUBLIC}?code=c1&state=wrong-state`)).rejects.toThrow(/state/)
+    await expect(authorization.submit(`${PUBLIC}?error=access_denied&state=${stateOf(authorization)}`)).rejects.toThrow(/access_denied/)
+    await expect(authorization.submit(`${PUBLIC}?state=${stateOf(authorization)}`)).rejects.toThrow(/authorization code/)
     await expect(authorization.submit("not a url")).rejects.toThrow(/valid URL/)
     await authorization.submit(`${PUBLIC}?code=pasted-code-1&state=${stateOf(authorization)}`)
     const cred = await authorization.callback

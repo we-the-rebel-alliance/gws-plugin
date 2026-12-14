@@ -32085,7 +32085,8 @@ async function registerMcpAccounts(ctx, request) {
     const held = attached.get(alias2);
     if (held?.id === id && !await genericReturned(id)) return;
     const methods = authFactory(ctx, request.config)({ alias: alias2 }, id);
-    if (methods.length === 0) return;
+    const isBroker = request.config.accounts[alias2]?.mode === "broker";
+    if (methods.length === 0 && !isBroker) return;
     const next = await ctx.integration.transform((raw) => {
       const editor = raw;
       if (editor.get(id) === void 0) return;
@@ -35396,6 +35397,10 @@ function shortfallFor(operation, profile, grantedScopes2) {
   const canRead = accepted.some((scope2) => read.includes(scope2));
   const canWrite = accepted.some((scope2) => write4.includes(scope2));
   if (!canRead && !canWrite) return { what, fix: "settings" };
+  if (profile.mode === "broker") {
+    if (!canRead && !offersWrite(profile)) return { what, fix: "settings" };
+    return { what, fix: "provider_admin" };
+  }
   if (canRead) return { what, fix: "sign_in", signIn: { access: "read" } };
   if (!offersWrite(profile)) return { what, fix: "settings" };
   return { what, fix: "sign_in", signIn: { access: "write" } };
@@ -36734,13 +36739,22 @@ var Accounts = class {
     let credential;
     try {
       credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : void 0;
-    } catch {
+    } catch (error3) {
       this.runtime.assertActive(ctx.signal);
+      if (error3 instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error3.message)) {
+        throw error3;
+      }
       this.observeAuth(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: this.authMessage(account, "AUTH_REQUIRED") });
+      if (error3 instanceof Error && /^AUTH_REQUIRED:/.test(error3.message)) {
+        throw error3;
+      }
       throw new Error(`AUTH_REQUIRED: The Google Workspace sign-in for '${account}' could not be refreshed. Next step: ${capitalize(this.remediation(account).signIn)}.`);
     }
     this.runtime.assertActive(ctx.signal);
     if (!credential) {
+      if (profile.mode === "broker") {
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`);
+      }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`);
     }
     const accepted = acceptedScopes(operation);
@@ -36779,7 +36793,7 @@ var Accounts = class {
         "AUTH_SCOPE_MISSING",
         `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
         {
-          next: `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
+          next: profile.mode === "broker" ? `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then update the workspace connector.` : `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
           account,
           keepCase: true,
           ...shortfall === void 0 ? {} : { shortfall }
@@ -36787,6 +36801,28 @@ var Accounts = class {
       );
     }
     const connect = this.connect(account);
+    if (profile.mode === "broker") {
+      if (shortfall?.fix === "settings") {
+        const service2 = serviceOf(operation);
+        const next2 = !profile.enabledServices.includes(service2) ? `Ask the user to add ${service2} to accounts.${account}.enabledServices, then update the workspace connector.` : typeof profile.access === "object" ? `Ask the user to allow write for ${serviceName2(service2)} in accounts.${account}.access, then update the workspace connector.` : `Ask the user to set accounts.${account}.access to write, then update the workspace connector.`;
+        return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
+          next: next2,
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        });
+      }
+      return new GwsError(
+        "AUTH_SCOPE_MISSING",
+        `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`,
+        {
+          next: capitalize(this.remediation(account, accepted).consent),
+          account,
+          keepCase: true,
+          ...shortfall === void 0 ? {} : { shortfall }
+        }
+      );
+    }
     if (shortfall?.fix === "settings") {
       const service2 = serviceOf(operation);
       const next2 = !profile.enabledServices.includes(service2) ? `Ask the user to add ${service2} to accounts.${account}.enabledServices, then sign in again: ${connect}.` : typeof profile.access === "object" ? `Ask the user to allow write for ${serviceName2(service2)} in accounts.${account}.access, then sign in again: ${connect}.` : `Ask the user to set accounts.${account}.access to write, then sign in again: ${connect}.`;

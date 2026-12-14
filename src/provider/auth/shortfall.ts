@@ -24,6 +24,10 @@ export function shortfallFor(operation: string, profile: AccountProfile, granted
   const canWrite = accepted.some((scope) => write.includes(scope))
   // Neither choice asks for the scope: the account's profile does not allow it, so a sign-in cannot.
   if (!canRead && !canWrite) return { what, fix: "settings" }
+  if (profile.mode === "broker") {
+    if (!canRead && !offersWrite(profile)) return { what, fix: "settings" }
+    return { what, fix: "provider_admin" }
+  }
   if (canRead) return { what, fix: "sign_in", signIn: { access: "read" } }
   // Write is what is missing, but only a profile that offers it can ask for it.
   if (!offersWrite(profile)) return { what, fix: "settings" }
