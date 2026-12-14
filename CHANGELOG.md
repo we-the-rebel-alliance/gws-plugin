@@ -3,6 +3,27 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.4 (2026-12-14)
+
+Moves the plugin to OpenCode 2.5.1 and plugin-contract v0.6.0, and adopts the organisation's repository standards
+check. No rule is loosened and no manifest method changes.
+
+- **OpenCode 2.5.1.** `@opencode/plugin` and `@opencode/sdk` move from 2.4.5 to 2.5.1, and
+  `capabilities.plugin.host` becomes `>=2.4.5 <2.6.0` with `tested: ["2.5.1"]`. The host suite and the pack check run
+  on 2.5.1, the pack check proves the range floor at 2.4.5, and its stock binary comes from `OPENCODE_BIN_2_4_5`. The
+  recorded status answer is 0.0.4 on host 2.5.1.
+- **`plugin-contract` 0.6.0.** The pin moves from the tag `v0.5.0` to the tag `v0.6.0`, which names the commit
+  `b3af392c48abf670a85706b13230af0db119d63e`, and `NOTICE` names the new version. The account recorder continues the
+  call's W3C trace, so `status` passes `call.traceparent` and `call.tracestate` into `accountTelemetry.record`, and the
+  register's `telemetry` wiring names the package version.
+- **The organisation's reusable workflows.** `ci.yml` calls `reusable-actionlint.yml` at `master` and adds the
+  `repo-check` job, which calls `reusable-repository-check.yml` at `master` with `kind: plugin`; the required `ci`
+  check needs it too. `release.yml` keeps its pinned commit and now pins
+  `df619fa03ec7fcd69cf0c415170edc204c6418b9`.
+- **Decision 0058's house style.** `LICENSE` names `we-the-rebel-alliance` as the copyright holder, `AGENTS.md` stays
+  inside its line budget with no stale release literal, and the README carries the managed header. The install pins
+  are `#v0.0.4`.
+
 ## 0.0.3 (2026-12-08)
 
 Moves the plugin to OpenCode 2.4.5 and plugin-contract v0.4.3. It also ships the `v0.0.0` wave that master carried

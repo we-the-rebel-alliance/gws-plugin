@@ -1,10 +1,11 @@
 name: CI
 
-# Five jobs. `docs` builds the MkDocs site strictly and proves the built site carries the faces it sets text in,
+# Six jobs. `docs` builds the MkDocs site strictly and proves the built site carries the faces it sets text in,
 # `brand` guards the product names, `check` runs the whole gate (lint, typecheck, bundle, tests, conformance, the pack
-# check and the generated docs), and `actionlint` lints the workflows. `ci` is the required check: it needs all four,
-# runs even when one of them fails (`if: always()`), and fails unless each succeeded. A skipped required check would
-# report a pass, so the aggregate must run and test the results itself.
+# check and the generated docs), `actionlint` lints the workflows, and `repo-check` runs the organisation's repository
+# standards check. `ci` is the required check: it needs all five, runs even when one of them fails (`if: always()`), and
+# fails unless each succeeded. A skipped required check would report a pass, so the aggregate must run and test the
+# results itself.
 #
 # They run locally too: npm ci --ignore-scripts && npm run check, and the docs job's mkdocs build --strict.
 #
@@ -80,9 +81,19 @@ jobs:
 
   actionlint:
     name: actionlint
-    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@9845d9676dc7424f09171cec82ebefa97e77b88a
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@master
     with:
       runner: boxd-public
+
+  # The organisation's repository standards check (decision 0058): the README's sections and managed header, the
+  # AGENTS.md baseline and its budget, CODEOWNERS, the docs' OpenMono pins, the workflows' pins and runner labels, and
+  # the house style. It runs the same check the owner runs locally with `repo-check --local`.
+  repo-check:
+    name: repo-check
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master
+    with:
+      runner: boxd-public
+      kind: plugin
 
   ci:
     name: ci
@@ -92,6 +103,7 @@ jobs:
       - brand
       - check
       - docs
+      - repo-check
     runs-on: boxd-public
     timeout-minutes: 5
     steps:
@@ -101,9 +113,11 @@ jobs:
           BRAND: ${{ needs.brand.result }}
           CHECK: ${{ needs.check.result }}
           DOCS: ${{ needs.docs.result }}
+          REPO_CHECK: ${{ needs.repo-check.result }}
         run: |
           set -euo pipefail
           test "$ACTIONLINT" = "success"
           test "$BRAND" = "success"
           test "$CHECK" = "success"
           test "$DOCS" = "success"
+          test "$REPO_CHECK" = "success"

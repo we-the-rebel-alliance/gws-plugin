@@ -62,25 +62,27 @@ describe("the repository's style", () => {
   it("fails the required check closed: ci always runs and tests every job", () => {
     const job = workflow("../../.github/workflows/ci.yml").jobs?.ci
     expect(job?.if).toBe("always()")
-    expect(job?.needs).toEqual(["actionlint", "brand", "check", "docs"])
+    expect(job?.needs).toEqual(["actionlint", "brand", "check", "docs", "repo-check"])
     const aggregate = job?.steps?.find((step) => step.env?.CHECK !== undefined)
     expect(aggregate?.env).toEqual({
       ACTIONLINT: `\${{ needs.actionlint.result }}`,
       BRAND: `\${{ needs.brand.result }}`,
       CHECK: `\${{ needs.check.result }}`,
       DOCS: `\${{ needs.docs.result }}`,
+      REPO_CHECK: `\${{ needs.repo-check.result }}`,
     })
     expect(aggregate?.run).toContain('test "$ACTIONLINT" = "success"')
     expect(aggregate?.run).toContain('test "$BRAND" = "success"')
     expect(aggregate?.run).toContain('test "$CHECK" = "success"')
     expect(aggregate?.run).toContain('test "$DOCS" = "success"')
+    expect(aggregate?.run).toContain('test "$REPO_CHECK" = "success"')
   })
 
   it("runs on the merge queue, lints its workflows and guards its brand", () => {
     const parsed = workflow("../../.github/workflows/ci.yml")
     expect(JSON.stringify(parsed.on)).toContain("merge_group")
     expect(parsed.jobs?.actionlint?.uses).toBe(
-      "we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@9845d9676dc7424f09171cec82ebefa97e77b88a",
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@master",
     )
     expect(parsed.jobs?.brand?.steps?.some((step) => step.run === "npm run check:brand")).toBe(true)
     expect(parsed.jobs?.ci?.needs).toContain("brand")
@@ -105,7 +107,7 @@ describe("the repository's style", () => {
     const parsed = workflow("../../.github/workflows/release.yml")
     const release = parsed.jobs?.release
     expect(release?.uses).toBe(
-      "we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@9845d9676dc7424f09171cec82ebefa97e77b88a",
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-plugin-release.yml@df619fa03ec7fcd69cf0c415170edc204c6418b9",
     )
     expect(release?.with).toEqual({ runner: "boxd-public" })
     expect(release?.permissions).toEqual({ contents: "write" })
@@ -113,6 +115,33 @@ describe("the repository's style", () => {
       expect(scripts("../../.github/workflows/release.yml").join("\n")).not.toContain(handWritten)
     }
     expect(parsed.jobs?.native?.needs).toBe("release")
+  })
+
+  it("names the release it carries: the package, the contract and the host it runs on", () => {
+    const pkg = JSON.parse(read("../../package.json")) as {
+      version: string
+      devDependencies?: Record<string, string>
+      capabilities: { plugin: { host: { opencode: string; tested: string[] } } }
+    }
+    expect(pkg.version).toBe("0.0.4")
+    expect(pkg.devDependencies?.["@we-the-rebel-alliance/plugin-contract"]).toBe(
+      "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0",
+    )
+    const lock = JSON.parse(read("../../package-lock.json")) as {
+      packages?: Record<string, { resolved?: string }>
+    }
+    expect(lock.packages?.["node_modules/@we-the-rebel-alliance/plugin-contract"]?.resolved).toContain(
+      "b3af392c48abf670a85706b13230af0db119d63e",
+    )
+    expect(pkg.capabilities.plugin.host).toEqual({ opencode: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
+  })
+
+  it("calls the organisation's repository standards check, on the public runner", () => {
+    const standards = workflow("../../.github/workflows/ci.yml").jobs?.["repo-check"]
+    expect(standards?.uses).toBe(
+      "we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master",
+    )
+    expect(standards?.with).toEqual({ runner: "boxd-public", kind: "plugin" })
   })
 
   it("checks the native files against the manifest before it attaches them", () => {

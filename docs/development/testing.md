@@ -18,7 +18,7 @@ npm run check
 | `npm test` | the unit tests under `test/unit` |
 | `npx plugin-kit check` | the manifest, methods, accounts, sources, bus, status, and conformance T0 and T1 |
 | `npx plugin-kit record --check` | `fixtures/conformance.json` matches what the handlers answer |
-| `npm run test:host` | the built bundle in the real OpenCode 2.4.5 host |
+| `npm run test:host` | the built bundle in the real OpenCode 2.5.1 host |
 | `npm run test:pack` | the packed tarball installs and starts |
 | `npx plugin-kit docs --check` | every generated doc section is current |
 
@@ -30,7 +30,7 @@ npm run check
 | Suite | Proves |
 | --- | --- |
 | `test/unit` | the manifest's shape, the handlers and their refusals, the operation pipeline, the policy and recipient rules, the plans, the executable's provenance, the sources and every error code |
-| `test/host` | the built bundle in the real OpenCode 2.4.5 host through the contract's harness: id, namespace, tools, RPC, status, the access rules and the skills |
+| `test/host` | the built bundle in the real OpenCode 2.5.1 host through the contract's harness: id, namespace, tools, RPC, status, the access rules and the skills |
 | `test/support` | the shared config and request helpers the other suites use |
 | `scripts/pack-smoke.mjs` | the tarball `npm pack` builds, and that its entry loads |
 
@@ -49,7 +49,7 @@ committing it: the fixture must carry no credential and no person's data.
 
 ## The contract pin
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.5.0`. Move the
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0`. Move the
 pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
 
 The lock records the contract's repository over `git+https`, so a runner needs no SSH key.
