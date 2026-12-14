@@ -143,7 +143,7 @@ export class Accounts {
     const accounts = await Promise.all(
       Object.entries(config.accounts).map(async ([alias, profile]) => {
         const integrationID = this.integrationId(alias)
-        const connection = profile.mode === "interactive" ? await this.connection(alias, signal) : undefined
+        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal) : undefined
         const signIn = accountSignInStatus({ alias, name: this.names.get(alias) ?? "Google Workspace", integrationID, profile, pluginClient: config.oauthClient, connection })
         return {
           alias,
@@ -179,7 +179,7 @@ export class Accounts {
     const profile = this.runtime.config.accounts[account]
     if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`)
     throwIfCancelled(ctx.signal)
-    const credential = profile.mode === "interactive" ? await this.credential(account, profile, operation, ctx) : undefined
+    const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : undefined
     this.runtime.assertActive(ctx.signal)
     const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, credential?.access)
     report(ctx, { status: "running", operation })
@@ -346,6 +346,13 @@ export class Accounts {
       const source = profile.tokenEnv ? `the access token in ${profile.tokenEnv}` : "the access token"
       return { signIn: `refresh ${source}`, consent: `mint ${source} with scopes that ${grant}`, privilege: `mint ${source} for ${admin}, or ${remove}` }
     }
+    if (profile?.mode === "broker") {
+      return {
+        signIn: `re-authorize Google Workspace for '${account}' in your workspace connector settings`,
+        consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
+        privilege: `authorize ${admin} for '${account}' in your workspace connector settings, or ${remove}`,
+      }
+    }
     const connect = this.connect(account)
     const extra = named ? `, or add one of ${named} to accounts.${account}.scopes` : ""
     return {
@@ -375,7 +382,7 @@ export class Accounts {
   doctorTargets(): DoctorTarget[] {
     this.runtime.assertActive()
     return Object.entries(this.runtime.config.accounts).flatMap(([alias, profile]) =>
-      profile.enabledServices.map((service) => doctorTarget(alias, service, profile.mode === "interactive" && delegationRequired([service], profile.scopes).length > 0)),
+      profile.enabledServices.map((service) => doctorTarget(alias, service, (profile.mode === "interactive" || profile.mode === "broker") && delegationRequired([service], profile.scopes).length > 0)),
     )
   }
 

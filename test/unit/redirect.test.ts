@@ -292,4 +292,44 @@ describe("plugin options", () => {
     })
     expect(JSON.stringify(status)).not.toContain(webClientValue)
   })
+
+  it("supports submit(redirect) paste-back for remote VMs and ignores invalid state without killing the listener", async () => {
+    const tokens = await tokenServer()
+    const port = await freePort()
+    const authorization = await integration({ auth: { tokenEndpoint: tokens.url } }).authorize({
+      clientJson: webJson(),
+      redirectUri: PUBLIC,
+      callbackPort: port,
+      access: "read",
+    })
+    await expect(authorization.submit(`${PUBLIC}?code=c1&state=wrong-state`)).rejects.toThrow(/state/)
+    await expect(authorization.submit("not a url")).rejects.toThrow(/valid URL/)
+    await authorization.submit(`${PUBLIC}?code=pasted-code-1&state=${stateOf(authorization)}`)
+    const cred = await authorization.callback
+    expect(cred.access).toBe("access-1")
+    expect(cred.refresh).toBe("refresh-1")
+    expect(tokens.requests[0]?.get("code")).toBe("pasted-code-1")
+    expect(await portIsFree(port)).toBe(true)
+  })
+
+  it("uses per-account redirectUri and callbackPort when configured on the profile", async () => {
+    const accountRedirect = "https://alias.example.test/oauth/return"
+    const customProfile = loadConfig({
+      accounts: {
+        corp: {
+          mode: "interactive",
+          enabledServices: ["gmail"],
+          redirectUri: accountRedirect,
+          callbackPort: 8911,
+        },
+      },
+    }).accounts.corp!
+    const method = googleIntegration("corp", customProfile, "gws-corp", {
+      pluginClient: web([accountRedirect]),
+      redirect: { redirectUri: PUBLIC, callbackPort: 8080 },
+    })
+    const form = method.method.form
+    expect(form[5]).toMatchObject({ default: accountRedirect })
+    expect(form[6]).toMatchObject({ default: 8911 })
+  })
 })

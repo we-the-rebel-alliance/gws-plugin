@@ -2,6 +2,7 @@ import type { Credential, Plugin } from "@opencode/plugin"
 import { accountLabel, registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { gmailMcpServer } from "./provider/auth/mcp.js"
+import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
 import { readSignIn, renewableSignIn, signInClient } from "./provider/auth/credential.js"
 import type { ConnectionView } from "./provider/auth/status.js"
@@ -48,7 +49,7 @@ export function authFactory(ctx: Plugin.Context, config: PluginConfig): (account
   const resolve = connectionResolver(ctx, lifetime)
   return (account, integrationID) => {
     const profile = config.accounts[account.alias]
-    if (profile === undefined) return []
+    if (profile === undefined || profile.mode === "broker") return []
     const definition: GoogleIntegrationDefinition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config.oauthClient,
       redirect: config.redirect,
@@ -263,8 +264,9 @@ export async function registerMcpAccounts(
 }
 
 /**
- * Resolve an interactive account's current sign-in at call time: the access token, which goes only into the gws child
- * environment, and the scopes Google granted.
+ * Resolve an interactive or broker account's current sign-in at call time: the access token, which goes only into the
+ * gws child environment, and the scopes Google granted. Broker accounts fetch short-lived tokens from the host
+ * connector-token broker first, falling back to an injected D210 clientSecret-less integration credential if present.
  */
 export function integrationTokenProvider(
   ctx: Plugin.Context,
@@ -273,10 +275,30 @@ export function integrationTokenProvider(
 ): (account: string, signal?: AbortSignal) => Promise<AccountCredential | undefined> {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
+  const broker = createBrokerCredentialCache({
+    endpointFor: (account) => config.accounts[account]?.brokerEndpoint ?? config.connectorTokenEndpoint,
+  })
   return async (account, signal) => {
     if (signal?.aborted) return undefined
+    const profile = config.accounts[account]
+    if (!profile) return undefined
+    if (profile.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
+      if (hasHostBroker(endpoint)) {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
+        if (cred !== undefined) return { access: cred.access, grantedScopes: cred.grantedScopes }
+      }
+      const id = ids.get(account)
+      if (!id) return undefined
+      const credential = await resolve(id, signal)
+      if (signal?.aborted || !credential) return undefined
+      const signIn = readSignIn(credential.metadata)
+      if (!signIn) throw new Error(`the stored sign-in for '${account}' has no scope record`)
+      return { access: credential.access, grantedScopes: signIn.grantedScopes }
+    }
+    if (profile.mode !== "interactive") return undefined
     const id = ids.get(account)
-    if (!id || config.accounts[account]?.mode !== "interactive") return undefined
+    if (!id) return undefined
     const credential = await resolve(id, signal)
     if (signal?.aborted || !credential) return undefined
     const signIn = readSignIn(credential.metadata)
@@ -299,10 +321,42 @@ async function showsNeedsAuth(ctx: Plugin.Context, integrationID: string, connec
   }
 }
 
-/** An interactive account's connection for status; never a token or a client secret. */
-export function integrationConnection(ctx: Plugin.Context, ids: ReadonlyMap<string, string>): (account: string, signal?: AbortSignal) => Promise<ConnectionView> {
+/** An interactive or broker account's connection for status; never a token or a client secret. */
+export function integrationConnection(
+  ctx: Plugin.Context,
+  ids: ReadonlyMap<string, string>,
+  config?: PluginConfig,
+): (account: string, signal?: AbortSignal) => Promise<ConnectionView> {
   const lifetime = new Lifecycle()
+  const broker = createBrokerCredentialCache({
+    endpointFor: (account) => config?.accounts[account]?.brokerEndpoint ?? config?.connectorTokenEndpoint,
+  })
   return async (account, signal) => {
+    const profile = config?.accounts[account]
+    if (profile?.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? config?.connectorTokenEndpoint
+      if (hasHostBroker(endpoint)) {
+        try {
+          const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
+          if (cred !== undefined) {
+            const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read"
+            return {
+              connected: true,
+              needsAuth: false,
+              signIn: {
+                access,
+                grantedScopes: [...cred.grantedScopes],
+                ...(cred.email ? { email: cred.email } : {}),
+                ...(cred.domain ? { domain: cred.domain } : {}),
+              },
+            }
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ""
+          return { connected: false, needsAuth: message.startsWith("AUTH_REQUIRED:") }
+        }
+      }
+    }
     const id = ids.get(account)
     if (!id) return { connected: false, needsAuth: false }
     const connection = await lifetime.wait(() => ctx.integration.connection.active(id), signal)

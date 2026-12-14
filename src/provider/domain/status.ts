@@ -6,7 +6,7 @@ import type { AccessLevel } from "./types.js"
  */
 export interface AccountView {
   alias: string
-  mode: "interactive" | "credentials_file" | "access_token"
+  mode: "interactive" | "credentials_file" | "access_token" | "broker"
   services: string[]
   /** Interactive: signed in and usable. Headless: its environment variable is set. */
   connected: boolean

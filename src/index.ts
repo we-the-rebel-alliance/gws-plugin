@@ -23,7 +23,7 @@ export default Plugin.define({
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config, integrations),
-      connection: integrationConnection(ctx, integrations),
+      connection: integrationConnection(ctx, integrations, config),
       onAuthState: integrationAuthReporter(ctx, config, integrations),
     })
 

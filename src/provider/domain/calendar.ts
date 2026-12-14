@@ -59,7 +59,7 @@ export interface CalendarToday {
 export function calendarAccount(config: Pick<PluginConfig, "accounts">): string | undefined {
   const entries = Object.entries(config.accounts).filter(([, profile]) => profile.enabledServices.includes("calendar"))
   if (entries.some(([alias]) => alias === "default")) return "default"
-  return (entries.find(([, profile]) => profile.mode === "interactive") ?? entries[0])?.[0]
+  return (entries.find(([, profile]) => profile.mode === "interactive" || profile.mode === "broker") ?? entries[0])?.[0]
 }
 
 /** Whether `zone` is a time zone this runtime knows. */
