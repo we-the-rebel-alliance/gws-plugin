@@ -434,7 +434,7 @@ describe("accounts", () => {
         },
       } as unknown as Parameters<typeof integrationTokenProvider>[0]
       const noCredProvider = integrationTokenProvider(absentCtx, config, new Map([["corp", "mcp_gws-corp"]]))
-      await expect(noCredProvider("corp")).resolves.toBeUndefined()
+      await expect(noCredProvider("corp")).rejects.toThrow(/^AUTH_REQUIRED:/)
 
       // Even if ctx.integration holds a local OAuth refresh token, mode: "broker" refuses it
       const leakedRefreshCtx = {
@@ -463,6 +463,7 @@ describe("accounts", () => {
       await expect(integrationConnection(leakedRefreshCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
         connected: false,
         needsAuth: true,
+        nextStep: "Authorise Google Workspace in your workspace connector settings and try again.",
       })
 
       // Even if refresh === "" and clientId/clientSource are omitted, persisted clientSecret in metadata is refused
@@ -494,10 +495,107 @@ describe("accounts", () => {
       await expect(integrationConnection(leakedSecretCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
         connected: false,
         needsAuth: true,
+        nextStep: "Authorise Google Workspace in your workspace connector settings and try again.",
+      })
+
+      // When connectorToken returns NEEDS_SIGN_IN with a host-supplied sign-in URL, preserve result.what and result.next across provider, connection, and status
+      const signInUrl = "https://id.example.test/v1/connectors/gws/authorize?account=corp"
+      ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+        connectorToken: async () => ({
+          ok: false,
+          code: "NEEDS_SIGN_IN",
+          what: "not_connected: Google Workspace connector requires sign-in",
+          next: `Open ${signInUrl} to authorise Google Workspace.`,
+        }),
+      })
+      await expect(resolveBrokerCredential("corp", config.accounts.corp!, { env: {} })).rejects.toThrow(
+        `AUTH_REQUIRED: not_connected: Google Workspace connector requires sign-in. Next step: Open ${signInUrl} to authorise Google Workspace.`,
+      )
+      await expect(integrationTokenProvider(leakedSecretCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
+        signInUrl,
+      )
+      const needsConn = await integrationConnection(leakedSecretCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")
+      expect(needsConn).toEqual({
+        connected: false,
+        needsAuth: true,
+        nextStep: `Open ${signInUrl} to authorise Google Workspace.`,
+      })
+      const brokerStatus = accountSignInStatus({
+        alias: "corp",
+        name: "Google Workspace",
+        integrationID: "mcp_gws-corp",
+        profile: config.accounts.corp!,
+        connection: needsConn,
+      })
+      expect(brokerStatus).toMatchObject({
+        connected: false,
+        needsAuth: true,
+        nextStep: `Open ${signInUrl} to authorise Google Workspace.`,
       })
     } finally {
       if (prevBridge !== undefined) (globalThis as Record<symbol, unknown>)[sym] = prevBridge
+      else delete (globalThis as Record<symbol, unknown>)[sym]
       if (prevEnv !== undefined) process.env["OPENCODE_CONNECTOR_TOKEN_URL"] = prevEnv
+    }
+
+    // Google 401 / UNAUTHENTICATED triggers cache eviction + one forceRefresh: true retry via connectorToken
+    const prevGwsFail = process.env["FAKE_GWS_FAIL"]
+    const s1 = ["gws", "stale", "value"].join("-")
+    const s2 = ["gws", "fresh", "value"].join("-")
+    const seenForceRefresh: Array<boolean | undefined> = []
+    ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+      connectorToken: async (_kind: string, callOpts?: Record<string, unknown>) => {
+        const forced = callOpts?.["forceRefresh"] === true
+        seenForceRefresh.push(forced ? true : undefined)
+        if (forced) delete process.env["FAKE_GWS_FAIL"]
+        return {
+          accessToken: forced ? s2 : s1,
+          expiresIn: 600,
+          grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        }
+      },
+    })
+    process.env["FAKE_GWS_FAIL"] = "auth"
+    const retryFake = fakeContext(rawOptions)
+    const retryConfig = testConfig(rawOptions)
+    const retryRuntime = await testRuntime(rawOptions, {
+      tokenProvider: integrationTokenProvider(retryFake.context, retryConfig, new Map([["corp", "mcp_gws-corp"]])),
+    })
+    try {
+      const readResult = await retryRuntime.read(
+        { account: "corp", operation: "gmail.users.messages.list", fields: "messages(id)" },
+        { sessionId: "s", agentId: "build" },
+      )
+      expect(readResult.data).toBeDefined()
+      expect(seenForceRefresh).toEqual([undefined, true])
+
+      // When Google still returns 401 after the single forceRefresh retry, Accounts.run stops and emits broker remediation without /connect
+      process.env["FAKE_GWS_FAIL"] = "auth"
+      ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+        connectorToken: async (_kind: string, callOpts?: Record<string, unknown>) => {
+          seenForceRefresh.push(callOpts?.["forceRefresh"] === true ? true : undefined)
+          return {
+            accessToken: s1,
+            expiresIn: 600,
+            grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+          }
+        },
+      })
+      const authErr = await retryRuntime
+        .read({ account: "corp", operation: "gmail.users.messages.list", fields: "messages(id)" }, { sessionId: "s", agentId: "build" })
+        .then(
+          () => undefined,
+          (error: Error) => error,
+        )
+      expect(authErr?.message).toMatch(/^AUTH_REQUIRED:/)
+      expect(authErr?.message).not.toContain("/connect")
+      expect(seenForceRefresh).toEqual([undefined, true, true])
+    } finally {
+      await retryRuntime.close()
+      if (prevGwsFail === undefined) delete process.env["FAKE_GWS_FAIL"]
+      else process.env["FAKE_GWS_FAIL"] = prevGwsFail
+      if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
+      else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
     }
 
     const tmpBase = process.env["TMPDIR"] ?? tmpdir()

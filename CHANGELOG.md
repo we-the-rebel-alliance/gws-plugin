@@ -3,6 +3,15 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.6 (2026-12-15)
+
+Hardens `mode: "broker"` error guidance, single-retry refresh on `401` / `UNAUTHENTICATED`, and `connectorToken` routing:
+
+- **Preserved host sign-in guidance:** `src/provider/auth/broker.ts` preserves `result.what` and `result.next` (including host-supplied sign-in URLs) on `NEEDS_SIGN_IN`, and `src/accounts.ts` (`integrationConnection`) plus `src/provider/auth/status.ts` surface `nextStep` through `status` and `probe`.
+- **Broker retry on `401` / `UNAUTHENTICATED`:** `src/provider/auth/broker.ts` (`createBrokerCredentialCache`), `src/accounts.ts` (`integrationTokenProvider`), and `src/provider/accounts.ts` (`Accounts.run`) evict the cached broker token and perform a single `forceRefresh: true` retry via `connectorToken` when Google returns `401` / `UNAUTHENTICATED`.
+- **Clean `connectorToken` routing and probe remediation:** `src/accounts.ts` always calls `connectorToken` first in `mode: "broker"` instead of bypassing it via `hasHostBroker` into persisted `ctx.integration` credentials, enforces `refresh`/`clientSecret` refusal in both `integrationTokenProvider` and `integrationConnection`, and `src/handlers/probe.ts` emits broker connector remediation instead of `/connect`.
+- `package.json`, `package-lock.json`, the built `dist/index.js`, `fixtures/conformance.json`, `CHANGELOG.md`, and install pins name version `0.0.6`.
+
 ## 0.0.5 (2026-12-15)
 
 Adopts `@we-the-rebel-alliance/plugin-contract` `v0.7.0` (`5d923a0523b0aed03313f5882d7735cef458f382`) and wires Wave A host-brokered `connectorToken("gws", ...)` authentication for `mode: "broker"` accounts:

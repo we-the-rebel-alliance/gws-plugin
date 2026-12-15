@@ -32065,7 +32065,9 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   });
   if (!result.ok) {
     if (result.code === "NEEDS_SIGN_IN") {
-      throw new Error(`AUTH_REQUIRED: '${alias2}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`);
+      const what = result.what.replace(/[.\s]+$/u, "").trim() || `'${alias2}' is not authorised in the host connector-token broker`;
+      const next = result.next.trim() !== "" ? result.next : "Authorise Google Workspace in your workspace connector settings and try again.";
+      throw new Error(`AUTH_REQUIRED: ${what}. Next step: ${next}`);
     }
     if (result.code === "PERMISSION_DENIED") {
       throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`);
@@ -32084,11 +32086,18 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
 }
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
+  const invalidated = /* @__PURE__ */ new Set();
   const now = options.now ?? Date.now;
-  return async (alias2, profile, signal) => {
-    const cached4 = cache2.get(alias2);
-    if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
-      return cached4;
+  const resolve4 = async (alias2, profile, signal, callOptions) => {
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(alias2);
+    if (forceRefresh) {
+      cache2.delete(alias2);
+      invalidated.delete(alias2);
+    } else {
+      const cached4 = cache2.get(alias2);
+      if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
+        return cached4;
+      }
     }
     const endpoint = options.endpointFor?.(alias2) ?? profile.brokerEndpoint;
     const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
@@ -32102,6 +32111,7 @@ function createBrokerCredentialCache(options = {}) {
         ...endpoint === void 0 ? {} : { endpoint },
         ...options.env === void 0 ? {} : { env: options.env },
         ...options.fetch === void 0 ? {} : { fetch: options.fetch },
+        ...forceRefresh ? { forceRefresh: true } : {},
         now
       },
       signal
@@ -32113,6 +32123,12 @@ function createBrokerCredentialCache(options = {}) {
     }
     return fresh;
   };
+  return Object.assign(resolve4, {
+    invalidate(alias2) {
+      cache2.delete(alias2);
+      invalidated.add(alias2);
+    }
+  });
 }
 
 // src/provider/auth/client.ts
@@ -32911,32 +32927,47 @@ function hasPersistedBrokerSecret(credential) {
     return typeof value === "string" ? value.trim() !== "" : value !== void 0 && value !== null;
   });
 }
+function nextStepFromError(error3) {
+  const message2 = error3 instanceof Error ? error3.message : "";
+  const marker = " Next step: ";
+  const index2 = message2.indexOf(marker);
+  if (index2 < 0) return void 0;
+  const step2 = message2.slice(index2 + marker.length).trim();
+  return step2 === "" ? void 0 : step2;
+}
 function integrationTokenProvider(ctx, config3, ids) {
   const lifetime = new Lifecycle();
   const resolve4 = connectionResolver(ctx, lifetime);
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config3.accounts[account]?.brokerEndpoint ?? config3.connectorTokenEndpoint
   });
-  return async (account, signal) => {
+  return async (account, signal, callOptions) => {
     if (signal?.aborted) return void 0;
     const profile = config3.accounts[account];
     if (!profile) return void 0;
     if (profile.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? config3.connectorTokenEndpoint;
-      if (hasHostBroker(endpoint)) {
-        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal);
-        if (cred !== void 0) return { access: cred.access, grantedScopes: cred.grantedScopes };
+      try {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled, callOptions), signal);
+        return { access: cred.access, grantedScopes: cred.grantedScopes };
+      } catch (error3) {
+        if (signal?.aborted) throw error3;
+        const message2 = error3 instanceof Error ? error3.message : "";
+        if (!hasHostBroker(endpoint) && message2.startsWith("AUTH_REQUIRED:")) {
+          const id2 = ids.get(account);
+          const credential2 = id2 ? await resolve4(id2, signal) : void 0;
+          if (signal?.aborted) return void 0;
+          if (credential2) {
+            if (hasPersistedBrokerSecret(credential2)) {
+              throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorise Google Workspace in your workspace connector settings and try again.`);
+            }
+            const signIn2 = readSignIn(credential2.metadata);
+            if (!signIn2) throw new Error(`the stored sign-in for '${account}' has no scope record`);
+            return { access: credential2.access, grantedScopes: signIn2.grantedScopes };
+          }
+        }
+        throw error3;
       }
-      const id2 = ids.get(account);
-      if (!id2) return void 0;
-      const credential2 = await resolve4(id2, signal);
-      if (signal?.aborted || !credential2) return void 0;
-      if (hasPersistedBrokerSecret(credential2)) {
-        throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`);
-      }
-      const signIn2 = readSignIn(credential2.metadata);
-      if (!signIn2) throw new Error(`the stored sign-in for '${account}' has no scope record`);
-      return { access: credential2.access, grantedScopes: signIn2.grantedScopes };
     }
     if (profile.mode !== "interactive") return void 0;
     const id = ids.get(account);
@@ -32966,26 +32997,61 @@ function integrationConnection(ctx, ids, config3) {
     const profile = config3?.accounts[account];
     if (profile?.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? config3?.connectorTokenEndpoint;
-      if (hasHostBroker(endpoint)) {
-        try {
-          const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal);
-          if (cred !== void 0) {
-            const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read";
+      try {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal);
+        const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read";
+        return {
+          connected: true,
+          needsAuth: false,
+          signIn: {
+            access,
+            grantedScopes: [...cred.grantedScopes],
+            ...cred.email ? { email: cred.email } : {},
+            ...cred.domain ? { domain: cred.domain } : {}
+          }
+        };
+      } catch (error3) {
+        const message2 = error3 instanceof Error ? error3.message : "";
+        const nextStep = nextStepFromError(error3);
+        if (!hasHostBroker(endpoint) && message2.startsWith("AUTH_REQUIRED:")) {
+          const id2 = ids.get(account);
+          const connection2 = id2 ? await lifetime.wait(() => ctx.integration.connection.active(id2), signal) : void 0;
+          if (connection2) {
+            const needsAuth2 = connection2.type === "credential" && await lifetime.wait(() => showsNeedsAuth(ctx, id2, connection2.id), signal);
+            let credential2;
+            try {
+              credential2 = await lifetime.wait(() => ctx.integration.connection.resolve(connection2), signal);
+            } catch {
+              return { connected: true, needsAuth: true, ...nextStep ? { nextStep } : {} };
+            }
+            if (credential2?.type === "oauth" && hasPersistedBrokerSecret(credential2)) {
+              return {
+                connected: false,
+                needsAuth: true,
+                nextStep: "Authorise Google Workspace in your workspace connector settings and try again."
+              };
+            }
+            const signIn2 = credential2?.type === "oauth" ? readSignIn(credential2.metadata) : void 0;
             return {
               connected: true,
-              needsAuth: false,
-              signIn: {
-                access,
-                grantedScopes: [...cred.grantedScopes],
-                ...cred.email ? { email: cred.email } : {},
-                ...cred.domain ? { domain: cred.domain } : {}
-              }
+              needsAuth: needsAuth2,
+              ...signIn2 ? {
+                signIn: {
+                  access: signIn2.access,
+                  ...signIn2.clientSource ? { clientSource: signIn2.clientSource } : {},
+                  grantedScopes: signIn2.grantedScopes,
+                  ...signIn2.email ? { email: signIn2.email } : {},
+                  ...signIn2.domain ? { domain: signIn2.domain } : {}
+                }
+              } : {}
             };
           }
-        } catch (error3) {
-          const message2 = error3 instanceof Error ? error3.message : "";
-          return { connected: false, needsAuth: message2.startsWith("AUTH_REQUIRED:") };
         }
+        return {
+          connected: false,
+          needsAuth: message2.startsWith("AUTH_REQUIRED:"),
+          ...nextStep ? { nextStep } : {}
+        };
       }
     }
     const id = ids.get(account);
@@ -32998,9 +33064,6 @@ function integrationConnection(ctx, ids, config3) {
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal);
     } catch {
       return { connected: true, needsAuth: true };
-    }
-    if (profile?.mode === "broker" && credential?.type === "oauth" && hasPersistedBrokerSecret(credential)) {
-      return { connected: false, needsAuth: true };
     }
     const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : void 0;
     return {
@@ -36085,9 +36148,10 @@ function probeHandler(runtimeStatus) {
       const status = await runtimeStatus();
       const account = status.accounts.find((entry) => entry.alias === call.account);
       if (account === void 0 || !account.connected || account.email === void 0) {
+        const next = account?.mode === "broker" ? account.nextStep ?? `Authorise Google Workspace for '${call.account}' in your workspace connector settings, then try again.` : "Sign the account in through /connect again, and approve every scope Google lists.";
         throwRefusal(
           new GwsError("AUTH_REQUIRED", `the account '${call.account}' has no verified sign-in email for the probe to name`, {
-            next: "Sign the account in through /connect again, and approve every scope Google lists."
+            next
           }),
           "probe"
         );
@@ -37322,8 +37386,9 @@ function accountSignInStatus(input) {
     if (!connection?.connected) {
       return {
         connected: false,
+        ...connection?.needsAuth ? { needsAuth: true } : {},
         access: access2,
-        nextStep: `Authorize Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`
+        nextStep: connection?.nextStep ?? `Authorise Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`
       };
     }
     if (connection.needsAuth || !signIn2) {
@@ -37332,7 +37397,7 @@ function accountSignInStatus(input) {
         ...connection.needsAuth ? { needsAuth: true } : {},
         access: signIn2?.access ?? access2,
         ...signIn2 ? { grantedScopes: signIn2.grantedScopes, ...identityOf(signIn2) } : {},
-        nextStep: `Re-authorize Google Workspace for '${input.alias}' in your workspace connector settings.`
+        nextStep: connection.nextStep ?? `Re-authorise Google Workspace for '${input.alias}' in your workspace connector settings.`
       };
     }
     const missing2 = signInScopes(profile, signIn2.access).filter((scope2) => !signIn2.grantedScopes.includes(scope2));
@@ -37454,30 +37519,39 @@ var Accounts = class {
     throwIfCancelled(ctx.signal);
     const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : void 0;
     this.runtime.assertActive(ctx.signal);
-    const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, credential?.access);
     report(ctx, { status: "running", operation });
-    const scratch = options.cwd ? void 0 : await mkdtemp(join9(this.runtime.workDir, "call-"));
-    let result;
-    try {
-      result = await this.spawn(argv, env, operation, ctx, options.paged === true, options.cwd ?? scratch);
-    } finally {
-      if (scratch) await rm2(scratch, { recursive: true, force: true }).catch(() => void 0);
-    }
+    let result = await this.runProcess(argv, account, profile, operation, ctx, options, credential?.access);
     if (credential) {
       const structured = options.nativeErrors === "structured";
-      const parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes }) : void 0;
-      const problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors);
+      let parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes }) : void 0;
+      let problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors);
+      if (profile.mode === "broker" && problem === "AUTH_REQUIRED") {
+        const refreshed = await this.credential(account, profile, operation, ctx, { forceRefresh: true });
+        this.runtime.assertActive(ctx.signal);
+        result = await this.runProcess(argv, account, profile, operation, ctx, options, refreshed.access);
+        parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes }) : void 0;
+        problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors);
+      }
       if (problem) this.observeAuth(account, { status: "needs_auth", code: problem, message: this.authMessage(account, problem, options.scopes) });
       else if (result.exitCode === 0 && options.dryRun !== true && (!structured || parsed?.ok === true)) this.observeAuth(account, { status: "ok" });
     }
     return result;
+  }
+  async runProcess(argv, account, profile, operation, ctx, options, accessToken) {
+    const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, accessToken);
+    const scratch = options.cwd ? void 0 : await mkdtemp(join9(this.runtime.workDir, "call-"));
+    try {
+      return await this.spawn(argv, env, operation, ctx, options.paged === true, options.cwd ?? scratch);
+    } finally {
+      if (scratch) await rm2(scratch, { recursive: true, force: true }).catch(() => void 0);
+    }
   }
   /**
    * The account's access token for `images.read`'s fetch from Google's image servers, checked as a call of `operation`
    * would be: no sign-in is AUTH_REQUIRED, a grant without a scope the operation accepts is AUTH_SCOPE_MISSING.
    * Undefined for a credentials-file account, whose token only gws holds.
    */
-  async bearer(account, operation, ctx) {
+  async bearer(account, operation, ctx, options) {
     const profile = this.runtime.config.accounts[account];
     if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`);
     throwIfCancelled(ctx.signal);
@@ -37487,7 +37561,7 @@ var Accounts = class {
       if (!value) throw new Error(`AUTH_REQUIRED: ${profile.tokenEnv ?? "The access token variable"} is not set. Next step: Set it to a current access token and restart OpenCode.`);
       return value;
     }
-    return (await this.credential(account, profile, operation, ctx)).access;
+    return (await this.credential(account, profile, operation, ctx, options)).access;
   }
   /**
    * The interactive account's credential, checked against the operation
@@ -37495,11 +37569,11 @@ var Accounts = class {
    * grant without any scope the operation accepts fails with
    * AUTH_SCOPE_MISSING.
    */
-  async credential(account, profile, operation, ctx) {
+  async credential(account, profile, operation, ctx, options) {
     const provider = this.runtime.options.tokenProvider;
     let credential;
     try {
-      credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : void 0;
+      credential = provider ? await this.runtime.wait((signal) => provider(account, signal, options), ctx.signal) : void 0;
     } catch (error3) {
       this.runtime.assertActive(ctx.signal);
       if (error3 instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error3.message)) {
@@ -37514,7 +37588,7 @@ var Accounts = class {
     this.runtime.assertActive(ctx.signal);
     if (!credential) {
       if (profile.mode === "broker") {
-        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`);
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorised in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`);
       }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`);
     }
@@ -37630,9 +37704,9 @@ var Accounts = class {
     }
     if (profile?.mode === "broker") {
       return {
-        signIn: `re-authorize Google Workspace for '${account}' in your workspace connector settings`,
+        signIn: `re-authorise Google Workspace for '${account}' in your workspace connector settings`,
         consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
-        privilege: `authorize ${admin} for '${account}' in your workspace connector settings, or ${remove}`
+        privilege: `authorise ${admin} for '${account}' in your workspace connector settings, or ${remove}`
       };
     }
     const connect = this.connect(account);

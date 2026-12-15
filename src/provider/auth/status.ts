@@ -14,6 +14,8 @@ export interface ConnectionView {
   connected: boolean
   /** The host marked the connection as needing sign-in again. */
   needsAuth: boolean
+  /** Optional remediation step returned by a host connector-token broker. */
+  nextStep?: string
   /** The stored sign-in; absent when the credential could not be read. */
   signIn?: Pick<SignIn, "access" | "clientSource" | "grantedScopes" | "email" | "domain">
 }
@@ -62,8 +64,11 @@ export function accountSignInStatus(input: StatusInputs): AccountSignInStatus {
     if (!connection?.connected) {
       return {
         connected: false,
+        ...(connection?.needsAuth ? { needsAuth: true as const } : {}),
         access,
-        nextStep: `Authorize Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`,
+        nextStep:
+          connection?.nextStep ??
+          `Authorise Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`,
       }
     }
     if (connection.needsAuth || !signIn) {
@@ -72,7 +77,9 @@ export function accountSignInStatus(input: StatusInputs): AccountSignInStatus {
         ...(connection.needsAuth ? { needsAuth: true as const } : {}),
         access: signIn?.access ?? access,
         ...(signIn ? { grantedScopes: signIn.grantedScopes, ...identityOf(signIn) } : {}),
-        nextStep: `Re-authorize Google Workspace for '${input.alias}' in your workspace connector settings.`,
+        nextStep:
+          connection.nextStep ??
+          `Re-authorise Google Workspace for '${input.alias}' in your workspace connector settings.`,
       }
     }
     const missing = signInScopes(profile, signIn.access).filter((scope) => !signIn.grantedScopes.includes(scope))

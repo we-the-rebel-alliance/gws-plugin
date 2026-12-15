@@ -277,41 +277,58 @@ function hasPersistedBrokerSecret(credential: Credential.OAuth): boolean {
   })
 }
 
+function nextStepFromError(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : ""
+  const marker = " Next step: "
+  const index = message.indexOf(marker)
+  if (index < 0) return undefined
+  const step = message.slice(index + marker.length).trim()
+  return step === "" ? undefined : step
+}
+
 /**
  * Resolve an interactive or broker account's current sign-in at call time: the access token, which goes only into the
- * gws child environment, and the scopes Google granted. Broker accounts fetch short-lived tokens from the host
- * connector-token broker first, falling back to an injected D210 clientSecret-less integration credential if present.
+ * gws child environment, and the scopes Google granted. Broker accounts always call `connectorToken` first, falling
+ * back to an injected D210 clientSecret-less integration credential only when no host broker is configured while
+ * rejecting any persisted `refresh` or `clientSecret`.
  */
 export function integrationTokenProvider(
   ctx: Plugin.Context,
   config: PluginConfig,
   ids: ReadonlyMap<string, string>,
-): (account: string, signal?: AbortSignal) => Promise<AccountCredential | undefined> {
+): (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean }) => Promise<AccountCredential | undefined> {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config.accounts[account]?.brokerEndpoint ?? config.connectorTokenEndpoint,
   })
-  return async (account, signal) => {
+  return async (account, signal, callOptions) => {
     if (signal?.aborted) return undefined
     const profile = config.accounts[account]
     if (!profile) return undefined
     if (profile.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
-      if (hasHostBroker(endpoint)) {
-        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
-        if (cred !== undefined) return { access: cred.access, grantedScopes: cred.grantedScopes }
+      try {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled, callOptions), signal)
+        return { access: cred.access, grantedScopes: cred.grantedScopes }
+      } catch (error) {
+        if (signal?.aborted) throw error
+        const message = error instanceof Error ? error.message : ""
+        if (!hasHostBroker(endpoint) && message.startsWith("AUTH_REQUIRED:")) {
+          const id = ids.get(account)
+          const credential = id ? await resolve(id, signal) : undefined
+          if (signal?.aborted) return undefined
+          if (credential) {
+            if (hasPersistedBrokerSecret(credential)) {
+              throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorise Google Workspace in your workspace connector settings and try again.`)
+            }
+            const signIn = readSignIn(credential.metadata)
+            if (!signIn) throw new Error(`the stored sign-in for '${account}' has no scope record`)
+            return { access: credential.access, grantedScopes: signIn.grantedScopes }
+          }
+        }
+        throw error
       }
-      const id = ids.get(account)
-      if (!id) return undefined
-      const credential = await resolve(id, signal)
-      if (signal?.aborted || !credential) return undefined
-      if (hasPersistedBrokerSecret(credential)) {
-        throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`)
-      }
-      const signIn = readSignIn(credential.metadata)
-      if (!signIn) throw new Error(`the stored sign-in for '${account}' has no scope record`)
-      return { access: credential.access, grantedScopes: signIn.grantedScopes }
     }
     if (profile.mode !== "interactive") return undefined
     const id = ids.get(account)
@@ -352,25 +369,62 @@ export function integrationConnection(
     const profile = config?.accounts[account]
     if (profile?.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? config?.connectorTokenEndpoint
-      if (hasHostBroker(endpoint)) {
-        try {
-          const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
-          if (cred !== undefined) {
-            const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read"
+      try {
+        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
+        const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read"
+        return {
+          connected: true,
+          needsAuth: false,
+          signIn: {
+            access,
+            grantedScopes: [...cred.grantedScopes],
+            ...(cred.email ? { email: cred.email } : {}),
+            ...(cred.domain ? { domain: cred.domain } : {}),
+          },
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ""
+        const nextStep = nextStepFromError(error)
+        if (!hasHostBroker(endpoint) && message.startsWith("AUTH_REQUIRED:")) {
+          const id = ids.get(account)
+          const connection = id ? await lifetime.wait(() => ctx.integration.connection.active(id), signal) : undefined
+          if (connection) {
+            const needsAuth = connection.type === "credential" && (await lifetime.wait(() => showsNeedsAuth(ctx, id!, connection.id), signal))
+            let credential: Credential.Value | undefined
+            try {
+              credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal)
+            } catch {
+              return { connected: true, needsAuth: true, ...(nextStep ? { nextStep } : {}) }
+            }
+            if (credential?.type === "oauth" && hasPersistedBrokerSecret(credential)) {
+              return {
+                connected: false,
+                needsAuth: true,
+                nextStep: "Authorise Google Workspace in your workspace connector settings and try again.",
+              }
+            }
+            const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : undefined
             return {
               connected: true,
-              needsAuth: false,
-              signIn: {
-                access,
-                grantedScopes: [...cred.grantedScopes],
-                ...(cred.email ? { email: cred.email } : {}),
-                ...(cred.domain ? { domain: cred.domain } : {}),
-              },
+              needsAuth,
+              ...(signIn
+                ? {
+                    signIn: {
+                      access: signIn.access,
+                      ...(signIn.clientSource ? { clientSource: signIn.clientSource } : {}),
+                      grantedScopes: signIn.grantedScopes,
+                      ...(signIn.email ? { email: signIn.email } : {}),
+                      ...(signIn.domain ? { domain: signIn.domain } : {}),
+                    },
+                  }
+                : {}),
             }
           }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : ""
-          return { connected: false, needsAuth: message.startsWith("AUTH_REQUIRED:") }
+        }
+        return {
+          connected: false,
+          needsAuth: message.startsWith("AUTH_REQUIRED:"),
+          ...(nextStep ? { nextStep } : {}),
         }
       }
     }
@@ -384,9 +438,6 @@ export function integrationConnection(
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal)
     } catch {
       return { connected: true, needsAuth: true }
-    }
-    if (profile?.mode === "broker" && credential?.type === "oauth" && hasPersistedBrokerSecret(credential)) {
-      return { connected: false, needsAuth: true }
     }
     const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : undefined
     return {

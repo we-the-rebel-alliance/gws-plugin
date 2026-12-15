@@ -36,9 +36,13 @@ export function probeHandler(runtimeStatus: () => Promise<RuntimeStatus>): Metho
       const status = await runtimeStatus()
       const account = status.accounts.find((entry) => entry.alias === call.account)
       if (account === undefined || !account.connected || account.email === undefined) {
+        const next =
+          account?.mode === "broker"
+            ? (account.nextStep ?? `Authorise Google Workspace for '${call.account}' in your workspace connector settings, then try again.`)
+            : "Sign the account in through /connect again, and approve every scope Google lists."
         throwRefusal(
           new GwsError("AUTH_REQUIRED", `the account '${call.account}' has no verified sign-in email for the probe to name`, {
-            next: "Sign the account in through /connect again, and approve every scope Google lists.",
+            next,
           }),
           "probe",
         )

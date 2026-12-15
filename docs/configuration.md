@@ -27,7 +27,7 @@ One interactive account with the default services:
 
 ```json
 {
-  "plugins": [{ "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.5" }]
+  "plugins": [{ "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.6" }]
 }
 ```
 
@@ -37,7 +37,7 @@ Two accounts, a narrower service list, and changes that ask first:
 {
   "plugins": [
     {
-      "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.5",
+      "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.6",
       "options": {
         "access": "ask-changes",
         "services": ["gmail", "calendar", "drive"],

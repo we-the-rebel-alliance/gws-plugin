@@ -166,6 +166,33 @@ describe("probe", () => {
     await expect(table.probe.run({ source: "sheets" }, call())).rejects.toThrow(/^SOURCE_UNKNOWN: /)
     await expect(table.probe.run({ source: "gmail" }, call({ account: "personal" }))).rejects.toThrow(/^NEEDS_SIGN_IN: /)
   })
+
+  it("emits broker connector remediation without /connect for disconnected broker accounts", async () => {
+    const signInUrl = "https://id.example.test/v1/connectors/gws/authorize?account=corp"
+    const brokerStatus: RuntimeStatus = {
+      ...status,
+      accounts: [
+        { alias: "corp", mode: "broker", services: ["gmail"], connected: false, needsAuth: true, nextStep: `Open ${signInUrl} to authorise.` },
+        { alias: "fallback", mode: "broker", services: ["gmail"], connected: false, needsAuth: true },
+      ],
+    }
+    const table = handlers({ status: async () => brokerStatus })
+    const errWithUrl = await table.probe.run({ source: "gmail" }, call({ account: "corp" })).then(
+      () => undefined,
+      (error: Error) => error,
+    )
+    expect(errWithUrl?.message).toMatch(/^NEEDS_SIGN_IN: /)
+    expect(errWithUrl?.message).toContain(signInUrl)
+    expect(errWithUrl?.message).not.toMatch(/\/connect\b/)
+
+    const errFallback = await table.probe.run({ source: "gmail" }, call({ account: "fallback" })).then(
+      () => undefined,
+      (error: Error) => error,
+    )
+    expect(errFallback?.message).toMatch(/^NEEDS_SIGN_IN: /)
+    expect(errFallback?.message).toContain("Authorise Google Workspace for 'fallback'")
+    expect(errFallback?.message).not.toContain("/connect")
+  })
 })
 
 describe("plan and commit", () => {
