@@ -362,16 +362,16 @@ describe("accounts", () => {
         return {
           accessToken: ba,
           expiresIn: 600,
-          orgId: "org_prosus",
+          orgId: "org_acme",
           grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
         }
       },
     })
     try {
-      const resolved = await resolveBrokerCredential("corp", { ...config.accounts.corp!, brokerOrgId: "org_prosus" }, { env: {} })
+      const resolved = await resolveBrokerCredential("corp", { ...config.accounts.corp!, brokerOrgId: "org_acme" }, { env: {} })
       expect(resolved?.access).toBe(ba)
       expect(seenBridge[0]?.kind).toBe("gws")
-      expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["orgId"]).toBe("org_prosus")
+      expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["orgId"]).toBe("org_acme")
       expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["account"]).toBe("corp")
     } finally {
       if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
@@ -385,7 +385,7 @@ describe("accounts", () => {
         corp: {
           mode: "broker" as const,
           enabledServices: ["gmail"],
-          broker: { orgId: "org_prosus", connectorKind: "gws" },
+          broker: { orgId: "org_acme", connectorKind: "gws" },
         },
       },
     }
@@ -459,7 +459,7 @@ describe("accounts", () => {
       connectorToken: async () => ({
         accessToken: ephemeral,
         expiresIn: 600,
-        orgId: "org_prosus",
+        orgId: "org_acme",
         grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
       }),
     })
