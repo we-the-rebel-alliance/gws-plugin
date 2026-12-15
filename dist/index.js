@@ -32051,12 +32051,13 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   const scope2 = scopes.length > 0 ? scopes.join(" ") : void 0;
   const kind = options.kind ?? profile.brokerConnectorKind ?? "gws";
   const orgId = options.orgId ?? profile.brokerOrgId;
+  const endpoint = options.endpoint ?? profile.brokerEndpoint;
   const result = await connectorToken(kind, {
     account: alias2,
     ...orgId === void 0 ? {} : { orgId },
     ...scope2 === void 0 ? {} : { scope: scope2 },
     scopes,
-    ...options.endpoint === void 0 ? {} : { endpoint: options.endpoint },
+    ...endpoint === void 0 ? {} : { endpoint },
     env,
     ...options.fetch === void 0 ? {} : { fetch: options.fetch },
     ...options.forceRefresh === true ? { forceRefresh: true } : {},
@@ -32072,7 +32073,7 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
     throw new Error(`GWS_UNAVAILABLE: ${result.what}. Next step: ${result.next}`);
   }
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now());
-  const grantedScopes2 = result.value.grantedScopes !== void 0 && result.value.grantedScopes.length > 0 ? [...result.value.grantedScopes] : [...scopes];
+  const grantedScopes2 = result.value.grantedScopes !== void 0 ? [...result.value.grantedScopes] : [...scopes];
   return {
     access: result.value.accessToken,
     grantedScopes: grantedScopes2,
@@ -32089,7 +32090,7 @@ function createBrokerCredentialCache(options = {}) {
     if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
       return cached4;
     }
-    const endpoint = options.endpointFor?.(alias2);
+    const endpoint = options.endpointFor?.(alias2) ?? profile.brokerEndpoint;
     const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
     const kind = options.kindFor?.(alias2) ?? profile.brokerConnectorKind;
     const fresh = await resolveBrokerCredential(
@@ -32899,6 +32900,17 @@ async function registerMcpAccounts(ctx, request) {
     }
   };
 }
+var BROKER_FORBIDDEN_METADATA_KEYS = ["clientSecret", "client_secret", "refresh_token", "refreshToken"];
+function hasPersistedBrokerSecret(credential) {
+  if (credential.refresh !== "") return true;
+  if (renewableSignIn(credential.metadata) !== void 0) return true;
+  const metadata = credential.metadata;
+  if (!metadata || typeof metadata !== "object") return false;
+  return BROKER_FORBIDDEN_METADATA_KEYS.some((key) => {
+    const value = metadata[key];
+    return typeof value === "string" ? value.trim() !== "" : value !== void 0 && value !== null;
+  });
+}
 function integrationTokenProvider(ctx, config3, ids) {
   const lifetime = new Lifecycle();
   const resolve4 = connectionResolver(ctx, lifetime);
@@ -32919,7 +32931,7 @@ function integrationTokenProvider(ctx, config3, ids) {
       if (!id2) return void 0;
       const credential2 = await resolve4(id2, signal);
       if (signal?.aborted || !credential2) return void 0;
-      if (credential2.refresh !== "" || renewableSignIn(credential2.metadata) !== void 0) {
+      if (hasPersistedBrokerSecret(credential2)) {
         throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`);
       }
       const signIn2 = readSignIn(credential2.metadata);
@@ -32986,6 +32998,9 @@ function integrationConnection(ctx, ids, config3) {
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal);
     } catch {
       return { connected: true, needsAuth: true };
+    }
+    if (profile?.mode === "broker" && credential?.type === "oauth" && hasPersistedBrokerSecret(credential)) {
+      return { connected: false, needsAuth: true };
     }
     const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : void 0;
     return {

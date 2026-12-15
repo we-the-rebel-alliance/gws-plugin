@@ -264,6 +264,19 @@ export async function registerMcpAccounts(
   }
 }
 
+const BROKER_FORBIDDEN_METADATA_KEYS = ["clientSecret", "client_secret", "refresh_token", "refreshToken"] as const
+
+function hasPersistedBrokerSecret(credential: Credential.OAuth): boolean {
+  if (credential.refresh !== "") return true
+  if (renewableSignIn(credential.metadata) !== undefined) return true
+  const metadata = credential.metadata
+  if (!metadata || typeof metadata !== "object") return false
+  return BROKER_FORBIDDEN_METADATA_KEYS.some((key) => {
+    const value = (metadata as Record<string, unknown>)[key]
+    return typeof value === "string" ? value.trim() !== "" : value !== undefined && value !== null
+  })
+}
+
 /**
  * Resolve an interactive or broker account's current sign-in at call time: the access token, which goes only into the
  * gws child environment, and the scopes Google granted. Broker accounts fetch short-lived tokens from the host
@@ -293,7 +306,7 @@ export function integrationTokenProvider(
       if (!id) return undefined
       const credential = await resolve(id, signal)
       if (signal?.aborted || !credential) return undefined
-      if (credential.refresh !== "" || renewableSignIn(credential.metadata) !== undefined) {
+      if (hasPersistedBrokerSecret(credential)) {
         throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`)
       }
       const signIn = readSignIn(credential.metadata)
@@ -371,6 +384,9 @@ export function integrationConnection(
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal)
     } catch {
       return { connected: true, needsAuth: true }
+    }
+    if (profile?.mode === "broker" && credential?.type === "oauth" && hasPersistedBrokerSecret(credential)) {
+      return { connected: false, needsAuth: true }
     }
     const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : undefined
     return {

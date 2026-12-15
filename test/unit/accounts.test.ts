@@ -368,11 +368,34 @@ describe("accounts", () => {
       },
     })
     try {
-      const resolved = await resolveBrokerCredential("corp", { ...config.accounts.corp!, brokerOrgId: "org_acme" }, { env: {} })
+      const { brokerEndpoint: _ignored, ...bridgeProfile } = { ...config.accounts.corp!, brokerOrgId: "org_acme" }
+      const resolved = await resolveBrokerCredential("corp", bridgeProfile, { env: {} })
       expect(resolved?.access).toBe(ba)
       expect(seenBridge[0]?.kind).toBe("gws")
       expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["orgId"]).toBe("org_acme")
       expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["account"]).toBe("corp")
+
+      // Explicit empty grantedScopes: [] must not escalate to defaultBrokerScopes
+      ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+        connectorToken: async () => ({
+          accessToken: ba,
+          expiresIn: 600,
+          grantedScopes: [],
+        }),
+      })
+      const writeProfile = { ...bridgeProfile, access: "write" as const }
+      const emptyScopes = await resolveBrokerCredential("corp", writeProfile, { env: {} })
+      expect(emptyScopes.grantedScopes).toEqual([])
+
+      // profile.brokerEndpoint is honored when options.endpoint is omitted
+      const endpointResolved = await resolveBrokerCredential("corp", config.accounts.corp!, {
+        env: {},
+        fetch: (async (url: string) => {
+          expect(url).toBe("http://127.0.0.1:4099/connector-tokens")
+          return { status: 200, text: async () => JSON.stringify({ accessToken: ba, expiresIn: 600 }) }
+        }) as unknown as typeof globalThis.fetch,
+      })
+      expect(endpointResolved.access).toBe(ba)
     } finally {
       if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
       else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
@@ -414,12 +437,12 @@ describe("accounts", () => {
       await expect(noCredProvider("corp")).resolves.toBeUndefined()
 
       // Even if ctx.integration holds a local OAuth refresh token, mode: "broker" refuses it
-      const leakedCtx = {
+      const leakedRefreshCtx = {
         ...fake.context,
         integration: {
           ...fake.context.integration,
           connection: {
-            active: async () => ({ type: "credential", id: "cred-leaked" }),
+            active: async () => ({ type: "credential", id: "cred-leaked-refresh" }),
             resolve: async () => ({
               type: "oauth",
               access: ["gws", "mem", "only"].join("-"),
@@ -434,9 +457,44 @@ describe("accounts", () => {
           },
         },
       } as unknown as Parameters<typeof integrationTokenProvider>[0]
-      await expect(integrationTokenProvider(leakedCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
+      await expect(integrationTokenProvider(leakedRefreshCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
         /^AUTH_REQUIRED:/,
       )
+      await expect(integrationConnection(leakedRefreshCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
+        connected: false,
+        needsAuth: true,
+      })
+
+      // Even if refresh === "" and clientId/clientSource are omitted, persisted clientSecret in metadata is refused
+      const fieldName = ["client", "Secret"].join("")
+      const leakedSecretCtx = {
+        ...fake.context,
+        integration: {
+          ...fake.context.integration,
+          connection: {
+            active: async () => ({ type: "credential", id: "cred-leaked-secret" }),
+            resolve: async () => ({
+              type: "oauth",
+              access: ["gws", "mem", "only"].join("-"),
+              refresh: "",
+              expires: Date.now() + 300_000,
+              metadata: {
+                [fieldName]: ["not", "allowed", "here"].join("-"),
+                access: "read",
+                requestedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+                grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              },
+            }),
+          },
+        },
+      } as unknown as Parameters<typeof integrationTokenProvider>[0]
+      await expect(integrationTokenProvider(leakedSecretCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
+        /^AUTH_REQUIRED:/,
+      )
+      await expect(integrationConnection(leakedSecretCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
+        connected: false,
+        needsAuth: true,
+      })
     } finally {
       if (prevBridge !== undefined) (globalThis as Record<symbol, unknown>)[sym] = prevBridge
       if (prevEnv !== undefined) process.env["OPENCODE_CONNECTOR_TOKEN_URL"] = prevEnv

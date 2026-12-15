@@ -92,13 +92,14 @@ export async function resolveBrokerCredential(
   const scope = scopes.length > 0 ? scopes.join(" ") : undefined
   const kind = options.kind ?? profile.brokerConnectorKind ?? "gws"
   const orgId = options.orgId ?? profile.brokerOrgId
+  const endpoint = options.endpoint ?? profile.brokerEndpoint
 
   const result = await connectorToken(kind, {
     account: alias,
     ...(orgId === undefined ? {} : { orgId }),
     ...(scope === undefined ? {} : { scope }),
     scopes,
-    ...(options.endpoint === undefined ? {} : { endpoint: options.endpoint }),
+    ...(endpoint === undefined ? {} : { endpoint }),
     env,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
@@ -116,10 +117,7 @@ export async function resolveBrokerCredential(
   }
 
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now())
-  const grantedScopes =
-    result.value.grantedScopes !== undefined && result.value.grantedScopes.length > 0
-      ? [...result.value.grantedScopes]
-      : [...scopes]
+  const grantedScopes = result.value.grantedScopes !== undefined ? [...result.value.grantedScopes] : [...scopes]
 
   return {
     access: result.value.accessToken,
@@ -146,7 +144,7 @@ export function createBrokerCredentialCache(options: {
     if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
       return cached
     }
-    const endpoint = options.endpointFor?.(alias)
+    const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
     const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
     const kind = options.kindFor?.(alias) ?? profile.brokerConnectorKind
     const fresh = await resolveBrokerCredential(
