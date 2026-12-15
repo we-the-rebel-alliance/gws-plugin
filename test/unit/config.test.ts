@@ -187,7 +187,7 @@ describe("accounts", () => {
           mode: "broker",
           enabledServices: ["gmail", "drive"],
           access: "write",
-          broker: { endpoint: "http://127.0.0.1:4099/connector-tokens" },
+          broker: { endpoint: "http://127.0.0.1:4099/connector-tokens", orgId: "org_acme", connectorKind: "gws" },
         },
       },
     })
@@ -198,7 +198,15 @@ describe("accounts", () => {
       enabledServices: ["gmail", "drive"],
       access: "write",
       brokerEndpoint: "http://127.0.0.1:4099/connector-tokens",
+      brokerOrgId: "org_acme",
+      brokerConnectorKind: "gws",
     })
+    expect(() =>
+      testConfig({ accounts: { managed: { mode: "broker", broker: { connectorKind: "Bad!" } } } }),
+    ).toThrow(/OPTIONS_INVALID/)
+    expect(() =>
+      testConfig({ accounts: { managed: { mode: "broker", broker: { orgId: "   " } } } }),
+    ).toThrow(/OPTIONS_INVALID/)
     expect(() =>
       testConfig({ accounts: { org: { mode: "interactive", enabledServices: ["gmail"], redirectUri: "https://vm.example.test/oauth/google" } } }),
     ).toThrow(/callbackPort/)

@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { Credential, Plugin } from "@opencode/plugin"
 import { GMAIL_MCP_URL } from "../../src/provider/auth/mcp.js"
@@ -352,18 +355,203 @@ describe("accounts", () => {
     const sym = Symbol.for(CONNECTOR_TOKEN_SYMBOL)
     const prevBridge = (globalThis as Record<symbol, unknown>)[sym]
     const ba = ["gws", "bridge", "ok"].join("-")
-    ;(globalThis as Record<symbol, unknown>)[sym] = {
-      connectorToken: async () => ({
-        accessToken: ba,
-        grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
-      }),
-    }
+    const seenBridge: { kind: string; opts: unknown }[] = []
+    ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+      connectorToken: async (kind: string, callOpts?: unknown) => {
+        seenBridge.push({ kind, opts: callOpts })
+        return {
+          accessToken: ba,
+          expiresIn: 600,
+          orgId: "org_acme",
+          grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        }
+      },
+    })
     try {
-      const resolved = await resolveBrokerCredential("corp", config.accounts.corp!, { env: {} })
+      const { brokerEndpoint: _ignored, ...bridgeProfile } = { ...config.accounts.corp!, brokerOrgId: "org_acme" }
+      const resolved = await resolveBrokerCredential("corp", bridgeProfile, { env: {} })
       expect(resolved?.access).toBe(ba)
+      expect(seenBridge[0]?.kind).toBe("gws")
+      expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["orgId"]).toBe("org_acme")
+      expect((seenBridge[0]?.opts as Record<string, unknown> | undefined)?.["account"]).toBe("corp")
+
+      // Explicit empty grantedScopes: [] must not escalate to defaultBrokerScopes
+      ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+        connectorToken: async () => ({
+          accessToken: ba,
+          expiresIn: 600,
+          grantedScopes: [],
+        }),
+      })
+      const writeProfile = { ...bridgeProfile, access: "write" as const }
+      const emptyScopes = await resolveBrokerCredential("corp", writeProfile, { env: {} })
+      expect(emptyScopes.grantedScopes).toEqual([])
+
+      // profile.brokerEndpoint is honored when options.endpoint is omitted
+      const endpointResolved = await resolveBrokerCredential("corp", config.accounts.corp!, {
+        env: {},
+        fetch: (async (url: string) => {
+          expect(url).toBe("http://127.0.0.1:4099/connector-tokens")
+          return { status: 200, text: async () => JSON.stringify({ accessToken: ba, expiresIn: 600 }) }
+        }) as unknown as typeof globalThis.fetch,
+      })
+      expect(endpointResolved.access).toBe(ba)
     } finally {
       if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
       else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
+    }
+  })
+
+  it("refuses absent host bridge cleanly, rejects persisted refresh/clientSecret in broker mode, and writes zero secrets on disk", async () => {
+    const rawOptions = {
+      accounts: {
+        corp: {
+          mode: "broker" as const,
+          enabledServices: ["gmail"],
+          broker: { orgId: "org_acme", connectorKind: "gws" },
+        },
+      },
+    }
+    const config = loadConfig(rawOptions)
+    const sym = Symbol.for(CONNECTOR_TOKEN_SYMBOL)
+    const prevBridge = (globalThis as Record<symbol, unknown>)[sym]
+    const prevEnv = process.env["OPENCODE_CONNECTOR_TOKEN_URL"]
+    delete (globalThis as Record<symbol, unknown>)[sym]
+    delete process.env["OPENCODE_CONNECTOR_TOKEN_URL"]
+
+    try {
+      await expect(resolveBrokerCredential("corp", config.accounts.corp!, { env: {} })).rejects.toThrow(/^AUTH_REQUIRED:/)
+
+      const fake = fakeContext(rawOptions)
+      const absentCtx = {
+        ...fake.context,
+        integration: {
+          ...fake.context.integration,
+          connection: {
+            active: async () => undefined,
+            resolve: async () => undefined,
+          },
+        },
+      } as unknown as Parameters<typeof integrationTokenProvider>[0]
+      const noCredProvider = integrationTokenProvider(absentCtx, config, new Map([["corp", "mcp_gws-corp"]]))
+      await expect(noCredProvider("corp")).resolves.toBeUndefined()
+
+      // Even if ctx.integration holds a local OAuth refresh token, mode: "broker" refuses it
+      const leakedRefreshCtx = {
+        ...fake.context,
+        integration: {
+          ...fake.context.integration,
+          connection: {
+            active: async () => ({ type: "credential", id: "cred-leaked-refresh" }),
+            resolve: async () => ({
+              type: "oauth",
+              access: ["gws", "mem", "only"].join("-"),
+              refresh: ["refresh", "not", "allowed"].join("-"),
+              expires: Date.now() + 300_000,
+              metadata: {
+                access: "read",
+                requestedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+                grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              },
+            }),
+          },
+        },
+      } as unknown as Parameters<typeof integrationTokenProvider>[0]
+      await expect(integrationTokenProvider(leakedRefreshCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
+        /^AUTH_REQUIRED:/,
+      )
+      await expect(integrationConnection(leakedRefreshCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
+        connected: false,
+        needsAuth: true,
+      })
+
+      // Even if refresh === "" and clientId/clientSource are omitted, persisted clientSecret in metadata is refused
+      const fieldName = ["client", "Secret"].join("")
+      const leakedSecretCtx = {
+        ...fake.context,
+        integration: {
+          ...fake.context.integration,
+          connection: {
+            active: async () => ({ type: "credential", id: "cred-leaked-secret" }),
+            resolve: async () => ({
+              type: "oauth",
+              access: ["gws", "mem", "only"].join("-"),
+              refresh: "",
+              expires: Date.now() + 300_000,
+              metadata: {
+                [fieldName]: ["not", "allowed", "here"].join("-"),
+                access: "read",
+                requestedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+                grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              },
+            }),
+          },
+        },
+      } as unknown as Parameters<typeof integrationTokenProvider>[0]
+      await expect(integrationTokenProvider(leakedSecretCtx, config, new Map([["corp", "mcp_gws-corp"]]))("corp")).rejects.toThrow(
+        /^AUTH_REQUIRED:/,
+      )
+      await expect(integrationConnection(leakedSecretCtx, new Map([["corp", "mcp_gws-corp"]]), config)("corp")).resolves.toEqual({
+        connected: false,
+        needsAuth: true,
+      })
+    } finally {
+      if (prevBridge !== undefined) (globalThis as Record<symbol, unknown>)[sym] = prevBridge
+      if (prevEnv !== undefined) process.env["OPENCODE_CONNECTOR_TOKEN_URL"] = prevEnv
+    }
+
+    const tmpBase = process.env["TMPDIR"] ?? tmpdir()
+    mkdirSync(tmpBase, { recursive: true })
+    const sandbox = mkdtempSync(join(tmpBase, "gws-broker-zero-"))
+    const prevHome = process.env["HOME"]
+    const prevXdgData = process.env["XDG_DATA_HOME"]
+    const prevXdgConfig = process.env["XDG_CONFIG_HOME"]
+    process.env["HOME"] = sandbox
+    process.env["XDG_DATA_HOME"] = join(sandbox, "data")
+    process.env["XDG_CONFIG_HOME"] = join(sandbox, "config")
+    mkdirSync(process.env["XDG_DATA_HOME"], { recursive: true })
+    mkdirSync(process.env["XDG_CONFIG_HOME"], { recursive: true })
+
+    const ephemeral = ["gws", "ephemeral", "600s"].join("-")
+    ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+      connectorToken: async () => ({
+        accessToken: ephemeral,
+        expiresIn: 600,
+        orgId: "org_acme",
+        grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      }),
+    })
+    try {
+      const fake = fakeContext(rawOptions)
+      const accounts = await registerMcpAccounts(fake.context, { manifest, config })
+      try {
+        await wait()
+        const provided = await integrationTokenProvider(fake.context, config, accounts.integrations)("corp")
+        expect(provided?.access).toBe(ephemeral)
+      } finally {
+        await accounts.dispose()
+      }
+      const walkFiles = (dir: string): string[] => {
+        if (!existsSync(dir)) return []
+        return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+          entry.isDirectory() ? walkFiles(join(dir, entry.name)) : [join(dir, entry.name)],
+        )
+      }
+      for (const file of walkFiles(sandbox)) {
+        const content = readFileSync(file, "utf8")
+        expect(content.includes(ephemeral), `${file} persisted broker access token`).toBe(false)
+        expect(/clientSecret|client_secret|refresh_token/.test(content), `${file} persisted OAuth secret`).toBe(false)
+      }
+    } finally {
+      if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
+      else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
+      if (prevHome === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = prevHome
+      if (prevXdgData === undefined) delete process.env["XDG_DATA_HOME"]
+      else process.env["XDG_DATA_HOME"] = prevXdgData
+      if (prevXdgConfig === undefined) delete process.env["XDG_CONFIG_HOME"]
+      else process.env["XDG_CONFIG_HOME"] = prevXdgConfig
+      rmSync(sandbox, { recursive: true, force: true })
     }
   })
 })
