@@ -71,7 +71,7 @@ export interface RuntimeOptions {
    * The current sign-in of an interactive account: undefined when it has
    * none. A rejection means the sign-in exists but could not be refreshed.
    */
-  tokenProvider?: (account: string, signal?: AbortSignal) => Promise<AccountCredential | undefined>
+  tokenProvider?: (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean }) => Promise<AccountCredential | undefined>
   /** An interactive account's connection, for status. */
   connection?: (account: string, signal?: AbortSignal) => Promise<ConnectionView>
   /**
@@ -181,29 +181,49 @@ export class Accounts {
     throwIfCancelled(ctx.signal)
     const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : undefined
     this.runtime.assertActive(ctx.signal)
-    const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, credential?.access)
     report(ctx, { status: "running", operation })
-    // gws saves a body that is not JSON to a file in its working directory:
-    // a call without its own staging directory runs in a private one, removed after.
-    const scratch = options.cwd ? undefined : await mkdtemp(join(this.runtime.workDir, "call-"))
-    let result: ProcessResult
-    try {
-      result = await this.spawn(argv, env, operation, ctx, options.paged === true, options.cwd ?? scratch!)
-    } finally {
-      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
-    }
+    let result = await this.runProcess(argv, account, profile, operation, ctx, options, credential?.access)
     // Only a call that used the integration credential says anything about
     // that connection; headless credentials have no connection to mark.
     if (credential) {
       const structured = options.nativeErrors === "structured"
-      const parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut
+      let parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut
         ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
         : undefined
-      const problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors)
+      let problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors)
+      if (profile.mode === "broker" && problem === "AUTH_REQUIRED") {
+        const refreshed = await this.credential(account, profile, operation, ctx, { forceRefresh: true })
+        this.runtime.assertActive(ctx.signal)
+        result = await this.runProcess(argv, account, profile, operation, ctx, options, refreshed.access)
+        parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut
+          ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
+          : undefined
+        problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors)
+      }
       if (problem) this.observeAuth(account, { status: "needs_auth", code: problem, message: this.authMessage(account, problem, options.scopes) })
       else if (result.exitCode === 0 && options.dryRun !== true && (!structured || parsed?.ok === true)) this.observeAuth(account, { status: "ok" })
     }
     return result
+  }
+
+  private async runProcess(
+    argv: string[],
+    account: string,
+    profile: AccountProfile,
+    operation: string,
+    ctx: CallContext,
+    options: RunOptions,
+    accessToken?: string,
+  ): Promise<ProcessResult> {
+    const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, accessToken)
+    // gws saves a body that is not JSON to a file in its working directory:
+    // a call without its own staging directory runs in a private one, removed after.
+    const scratch = options.cwd ? undefined : await mkdtemp(join(this.runtime.workDir, "call-"))
+    try {
+      return await this.spawn(argv, env, operation, ctx, options.paged === true, options.cwd ?? scratch!)
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
+    }
   }
 
   /**
@@ -211,7 +231,7 @@ export class Accounts {
    * would be: no sign-in is AUTH_REQUIRED, a grant without a scope the operation accepts is AUTH_SCOPE_MISSING.
    * Undefined for a credentials-file account, whose token only gws holds.
    */
-  async bearer(account: string, operation: string, ctx: CallContext): Promise<string | undefined> {
+  async bearer(account: string, operation: string, ctx: CallContext, options?: { readonly forceRefresh?: boolean }): Promise<string | undefined> {
     const profile = this.runtime.config.accounts[account]
     if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`)
     throwIfCancelled(ctx.signal)
@@ -221,7 +241,7 @@ export class Accounts {
       if (!value) throw new Error(`AUTH_REQUIRED: ${profile.tokenEnv ?? "The access token variable"} is not set. Next step: Set it to a current access token and restart OpenCode.`)
       return value
     }
-    return (await this.credential(account, profile, operation, ctx)).access
+    return (await this.credential(account, profile, operation, ctx, options)).access
   }
 
   /**
@@ -230,11 +250,17 @@ export class Accounts {
    * grant without any scope the operation accepts fails with
    * AUTH_SCOPE_MISSING.
    */
-  private async credential(account: string, profile: AccountProfile, operation: string, ctx: CallContext): Promise<AccountCredential> {
+  private async credential(
+    account: string,
+    profile: AccountProfile,
+    operation: string,
+    ctx: CallContext,
+    options?: { readonly forceRefresh?: boolean },
+  ): Promise<AccountCredential> {
     const provider = this.runtime.options.tokenProvider
     let credential: AccountCredential | undefined
     try {
-      credential = provider ? await this.runtime.wait((signal) => provider(account, signal), ctx.signal) : undefined
+      credential = provider ? await this.runtime.wait((signal) => provider(account, signal, options), ctx.signal) : undefined
     } catch (error) {
       this.runtime.assertActive(ctx.signal)
       if (error instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error.message)) {
@@ -249,7 +275,7 @@ export class Accounts {
     this.runtime.assertActive(ctx.signal)
     if (!credential) {
       if (profile.mode === "broker") {
-        throw new Error(`AUTH_REQUIRED: '${account}' is not authorized in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`)
+        throw new Error(`AUTH_REQUIRED: '${account}' is not authorised in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`)
       }
       throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`)
     }
@@ -386,9 +412,9 @@ export class Accounts {
     }
     if (profile?.mode === "broker") {
       return {
-        signIn: `re-authorize Google Workspace for '${account}' in your workspace connector settings`,
+        signIn: `re-authorise Google Workspace for '${account}' in your workspace connector settings`,
         consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
-        privilege: `authorize ${admin} for '${account}' in your workspace connector settings, or ${remove}`,
+        privilege: `authorise ${admin} for '${account}' in your workspace connector settings, or ${remove}`,
       }
     }
     const connect = this.connect(account)

@@ -108,7 +108,12 @@ export async function resolveBrokerCredential(
 
   if (!result.ok) {
     if (result.code === "NEEDS_SIGN_IN") {
-      throw new Error(`AUTH_REQUIRED: '${alias}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`)
+      const what = result.what.replace(/[.\s]+$/u, "").trim() || `'${alias}' is not authorised in the host connector-token broker`
+      const next =
+        result.next.trim() !== ""
+          ? result.next
+          : "Authorise Google Workspace in your workspace connector settings and try again."
+      throw new Error(`AUTH_REQUIRED: ${what}. Next step: ${next}`)
     }
     if (result.code === "PERMISSION_DENIED") {
       throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`)
@@ -128,6 +133,16 @@ export async function resolveBrokerCredential(
   }
 }
 
+export interface BrokerCredentialCache {
+  (
+    alias: string,
+    profile: AccountProfile,
+    signal?: AbortSignal,
+    callOptions?: { readonly forceRefresh?: boolean },
+  ): Promise<BrokerCredential>
+  invalidate(alias: string): void
+}
+
 /** In-memory cache of short-lived broker credentials per alias, bounded by `expiresAtMs - 30s`. */
 export function createBrokerCredentialCache(options: {
   readonly endpointFor?: (alias: string) => string | undefined
@@ -136,13 +151,25 @@ export function createBrokerCredentialCache(options: {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly fetch?: typeof globalThis.fetch
   readonly now?: () => number
-} = {}): (alias: string, profile: AccountProfile, signal?: AbortSignal) => Promise<BrokerCredential> {
+} = {}): BrokerCredentialCache {
   const cache = new Map<string, BrokerCredential>()
+  const invalidated = new Set<string>()
   const now = options.now ?? Date.now
-  return async (alias, profile, signal) => {
-    const cached = cache.get(alias)
-    if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
-      return cached
+  const resolve = async (
+    alias: string,
+    profile: AccountProfile,
+    signal?: AbortSignal,
+    callOptions?: { readonly forceRefresh?: boolean },
+  ): Promise<BrokerCredential> => {
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(alias)
+    if (forceRefresh) {
+      cache.delete(alias)
+      invalidated.delete(alias)
+    } else {
+      const cached = cache.get(alias)
+      if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
+        return cached
+      }
     }
     const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
     const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
@@ -156,6 +183,7 @@ export function createBrokerCredentialCache(options: {
         ...(endpoint === undefined ? {} : { endpoint }),
         ...(options.env === undefined ? {} : { env: options.env }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+        ...(forceRefresh ? { forceRefresh: true } : {}),
         now,
       },
       signal,
@@ -167,4 +195,10 @@ export function createBrokerCredentialCache(options: {
     }
     return fresh
   }
+  return Object.assign(resolve, {
+    invalidate(alias: string) {
+      cache.delete(alias)
+      invalidated.add(alias)
+    },
+  })
 }
