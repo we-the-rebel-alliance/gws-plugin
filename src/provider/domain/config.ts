@@ -95,6 +95,15 @@ const brokerEndpoint = z
     { message: "must be an http or https URL without credentials or fragment" },
   )
 
+const brokerConnectorKind = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, { message: "must be a lowercase connector kind such as gws" })
+
+const brokerOrgId = z
+  .string()
+  .trim()
+  .min(1, { message: "must be a non-empty organisation identifier" })
+
 /** `mode` may be omitted: an account is interactive unless it names a headless or broker mode. */
 const accountProfile = z.preprocess(
   (value) => (value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value),
@@ -128,7 +137,13 @@ const accountProfile = z.preprocess(
       domains: domains.optional(),
       access: z.union([accessLevel, z.record(z.string().min(1), accessLevel)]).optional(),
       scopes: z.array(z.string().min(1)).optional(),
-      broker: z.strictObject({ endpoint: brokerEndpoint.optional() }).optional(),
+      broker: z
+        .strictObject({
+          endpoint: brokerEndpoint.optional(),
+          orgId: brokerOrgId.optional(),
+          connectorKind: brokerConnectorKind.optional(),
+        })
+        .optional(),
     }),
   ]),
 )
@@ -287,6 +302,8 @@ export function loadConfig(raw: unknown): PluginConfig {
       ...(profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {}),
       ...(profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {}),
       ...(profile.mode === "broker" && profile.broker?.endpoint !== undefined ? { brokerEndpoint: profile.broker.endpoint.trim() } : {}),
+      ...(profile.mode === "broker" && profile.broker?.orgId !== undefined ? { brokerOrgId: profile.broker.orgId.trim() } : {}),
+      ...(profile.mode === "broker" && profile.broker?.connectorKind !== undefined ? { brokerConnectorKind: profile.broker.connectorKind } : {}),
     }
   }
 

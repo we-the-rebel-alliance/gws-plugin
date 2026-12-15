@@ -123,15 +123,15 @@ describe("the repository's style", () => {
       devDependencies?: Record<string, string>
       capabilities: { plugin: { host: { opencode: string; tested: string[] } } }
     }
-    expect(pkg.version).toBe("0.0.4")
+    expect(pkg.version).toBe("0.0.5")
     expect(pkg.devDependencies?.["@we-the-rebel-alliance/plugin-contract"]).toBe(
-      "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0",
+      "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.7.0",
     )
     const lock = JSON.parse(read("../../package-lock.json")) as {
       packages?: Record<string, { resolved?: string }>
     }
     expect(lock.packages?.["node_modules/@we-the-rebel-alliance/plugin-contract"]?.resolved).toContain(
-      "b3af392c48abf670a85706b13230af0db119d63e",
+      "5d923a0523b0aed03313f5882d7735cef458f382",
     )
     expect(pkg.capabilities.plugin.host).toEqual({ opencode: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
   })

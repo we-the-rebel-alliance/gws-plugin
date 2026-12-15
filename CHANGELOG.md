@@ -3,6 +3,14 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.5 (2026-12-15)
+
+Adopts `@we-the-rebel-alliance/plugin-contract` `v0.7.0` (`5d923a0523b0aed03313f5882d7735cef458f382`) and wires Wave A host-brokered `connectorToken("gws", ...)` authentication for `mode: "broker"` accounts:
+
+- **Host connector-token broker (`mode: "broker"`):** `src/provider/auth/broker.ts` delegates to `plugin-contract`'s `connectorToken(kind, options)` (`Symbol.for("opencode.plugin.connectorToken")` or `OPENCODE_CONNECTOR_TOKEN_URL`) with default connector kind `"gws"`, optional `accounts.<alias>.broker.orgId` and `connectorKind`, zero `clientSecret` / `refresh_token` persistence in `opencode.db` / `opencode.json` / disk, and clean `AUTH_REQUIRED` refusal when the host bridge is absent.
+- **Standalone personal modes preserved:** interactive OAuth (`accounts.<alias>.oauthClient` / `redirectUri` / `callbackPort`), `credentials_file`, and `access_token` behave identically when `mode !== "broker"`.
+- `package.json`, `package-lock.json`, the built `dist/index.js`, `NOTICE`, `fixtures/conformance.json`, and the install pins name version `0.0.5`.
+
 ## 0.0.4 (2026-12-14)
 
 Moves the plugin to OpenCode 2.5.1 and plugin-contract v0.6.0, and adopts the organisation's repository standards

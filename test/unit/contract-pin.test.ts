@@ -24,8 +24,8 @@ interface Installed {
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as T
 
 const NAME = "@we-the-rebel-alliance/plugin-contract"
-const TAG = "v0.6.0"
-const COMMIT = "b3af392c48abf670a85706b13230af0db119d63e"
+const TAG = "v0.7.0"
+const COMMIT = "5d923a0523b0aed03313f5882d7735cef458f382"
 const PIN = `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#${TAG}`
 const RESOLVED = new RegExp(`^git\\+https://github\\.com/we-the-rebel-alliance/plugin-contract\\.git#${COMMIT}$`)
 

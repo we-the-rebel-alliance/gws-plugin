@@ -293,6 +293,9 @@ export function integrationTokenProvider(
       if (!id) return undefined
       const credential = await resolve(id, signal)
       if (signal?.aborted || !credential) return undefined
+      if (credential.refresh !== "" || renewableSignIn(credential.metadata) !== undefined) {
+        throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`)
+      }
       const signIn = readSignIn(credential.metadata)
       if (!signIn) throw new Error(`the stored sign-in for '${account}' has no scope record`)
       return { access: credential.access, grantedScopes: signIn.grantedScopes }

@@ -116,6 +116,10 @@ export interface AccountProfile {
   tokenEnv?: string
   /** Broker accounts: optional explicit connector-token broker endpoint URL. */
   brokerEndpoint?: string
+  /** Broker accounts: optional organisation identifier forwarded to connectorToken. */
+  brokerOrgId?: string
+  /** Broker accounts: optional connector kind passed to connectorToken (default: gws). */
+  brokerConnectorKind?: string
 }
 
 export interface PolicyRule {

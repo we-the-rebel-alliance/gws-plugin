@@ -7373,7 +7373,7 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-M3MLTHAK.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7HAVKPVU.js
 import { randomBytes } from "node:crypto";
 var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
 var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
@@ -7429,7 +7429,7 @@ function stripTraceHeaders(headers3) {
   return result;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SCC75W7U.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JJZRLYWT.js
 var MANIFEST_VERSION = 1;
 var OPENCODE_RANGE = ">=2.4.5 <2.6.0";
 var TESTED_OPENCODE = "2.5.1";
@@ -7465,7 +7465,7 @@ var OWNER_ORGS_LIMIT = 5;
 var THUMBNAIL_URL_MAX = 2048;
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4K3SASVI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-56ZQCDWT.js
 var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 var SHAPED = Object.freeze([
   // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
@@ -7582,7 +7582,7 @@ function secretKinds(text6) {
   return [...new Set(secretFindings(text6).map((finding) => finding.kind))];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-R2IIDSOU.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RT5K33KH.js
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -7607,8 +7607,12 @@ var DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken";
 var LEGACY_IDENTITY_ACCESSOR_SYMBOL = "metal.identity";
 var RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL";
 var RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH";
+var DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
+var CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL";
+var CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
 var DEFAULT_TIMEOUT_MS = 1e4;
 var MAX_ERROR_TEXT = 200;
+var CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function fail(code2, what, next) {
   const cleanWhat = what.replace(/[.\s]+$/u, "");
@@ -7942,6 +7946,308 @@ async function resourceToken(audience, options = {}) {
     "Run /connect to sign in, or configure a host resource token accessor."
   );
 }
+function connectorScopeString(options) {
+  const explicit = nonEmptyString(options.scope);
+  if (explicit !== void 0) return explicit;
+  if (Array.isArray(options.scopes) && options.scopes.length > 0) {
+    const joined = options.scopes.map((item2) => item2.trim()).filter(Boolean).join(" ");
+    return joined === "" ? void 0 : joined;
+  }
+  return void 0;
+}
+function connectorBrokerEndpoint(options, account) {
+  if (options === void 0) return void 0;
+  const accounts = options["accounts"];
+  if (plain(accounts) && plain(accounts[account])) {
+    const broker = accounts[account]["broker"];
+    if (plain(broker)) {
+      const endpoint = nonEmptyString(broker["endpoint"]);
+      if (endpoint !== void 0) return endpoint;
+    }
+  }
+  return nonEmptyString(options["connectorTokenEndpoint"]);
+}
+function parseConnectorPayload(payload, kind, source2, nowMs) {
+  if (typeof payload === "string") {
+    const token = payload.trim();
+    if (token === "") return void 0;
+    return { ok: true, value: { accessToken: token, tokenType: "Bearer", kind, source: source2 } };
+  }
+  if (!plain(payload)) return void 0;
+  const rawToken = nonEmptyString(payload["accessToken"]) ?? nonEmptyString(payload["access_token"]) ?? nonEmptyString(payload["token"]);
+  if (rawToken === void 0) return void 0;
+  const nowSec = Math.floor(nowMs / 1e3);
+  let expiresAt;
+  let expiresIn;
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAt = payload["expiresAt"];
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAt = payload["expires_at"];
+  }
+  if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expiresIn"]));
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expires_in"]));
+  }
+  if (expiresAt === void 0 && expiresIn !== void 0) {
+    expiresAt = nowSec + expiresIn;
+  } else if (expiresAt !== void 0 && expiresIn === void 0) {
+    const expiresSec = expiresAt > 1e12 ? Math.floor(expiresAt / 1e3) : expiresAt;
+    expiresIn = Math.max(0, Math.floor(expiresSec - nowSec));
+  }
+  const orgId = nonEmptyString(payload["orgId"]) ?? nonEmptyString(payload["org_id"]);
+  const scope2 = nonEmptyString(payload["scope"]);
+  const rawScopes = Array.isArray(payload["grantedScopes"]) ? payload["grantedScopes"] : Array.isArray(payload["scopes"]) ? payload["scopes"] : void 0;
+  const grantedScopes2 = rawScopes !== void 0 ? rawScopes.filter((item2) => typeof item2 === "string" && item2.trim() !== "") : scope2 !== void 0 ? scope2.split(/[,\s]+/).map((item2) => item2.trim()).filter(Boolean) : void 0;
+  const email4 = nonEmptyString(payload["email"]);
+  const domain2 = nonEmptyString(payload["domain"]);
+  return {
+    ok: true,
+    value: {
+      accessToken: rawToken,
+      tokenType: "Bearer",
+      kind,
+      source: source2,
+      ...expiresAt === void 0 ? {} : { expiresAt },
+      ...expiresIn === void 0 ? {} : { expiresIn },
+      ...orgId === void 0 ? {} : { orgId },
+      ...scope2 === void 0 ? {} : { scope: scope2 },
+      ...grantedScopes2 === void 0 ? {} : { grantedScopes: grantedScopes2 },
+      ...email4 === void 0 ? {} : { email: email4 },
+      ...domain2 === void 0 ? {} : { domain: domain2 }
+    }
+  };
+}
+function readConnectorBridge(name) {
+  try {
+    const found = globalThis[Symbol.for(name)];
+    if (typeof found === "function") return found;
+    if (!plain(found)) return void 0;
+    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
+    return found;
+  } catch {
+    return void 0;
+  }
+}
+function classifyConnectorError(error3, kind) {
+  const codeField = plain(error3) && typeof error3["code"] === "string" ? error3["code"] : void 0;
+  const detail2 = safeDetail(error3);
+  const lower = detail2.toLowerCase();
+  const prefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : detail2.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403") ? "PERMISSION_DENIED" : detail2.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400") ? "INPUT_INVALID" : detail2.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503") ? "UNAVAILABLE" : "NEEDS_SIGN_IN";
+  switch (prefix) {
+    case "PERMISSION_DENIED":
+      return fail("PERMISSION_DENIED", detail2 === "" ? `the host denied a connector token for ${kind}` : detail2, "Ask your workspace administrator to allow this connector.");
+    case "INPUT_INVALID":
+      return fail("INPUT_INVALID", detail2 === "" ? `the connector token request for ${kind} was invalid` : detail2, "Check the connector kind and requested scopes.");
+    case "UNAVAILABLE":
+      return fail("UNAVAILABLE", detail2 === "" ? `the host connector token service is unavailable for ${kind}` : detail2, "Try again; if it keeps failing, check the host connector broker.");
+    case "NEEDS_SIGN_IN":
+      return fail(
+        "NEEDS_SIGN_IN",
+        detail2 === "" ? `the host could not issue a connector token for ${kind}` : detail2,
+        `Authorize ${kind} in your workspace connector settings, then try again.`
+      );
+  }
+}
+async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
+  let url2;
+  try {
+    url2 = new URL(endpoint);
+  } catch {
+    return fail("UNAVAILABLE", `the host connector token endpoint is not a valid URL`, "Configure a valid http:// or https:// connector token URL.");
+  }
+  if (url2.protocol !== "http:" && url2.protocol !== "https:") {
+    return fail("UNAVAILABLE", `the host connector token endpoint uses unsupported scheme ${url2.protocol}`, "Use http:// or https:// for the connector token endpoint.");
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs);
+  const signal = options.signal === void 0 ? timeoutController.signal : AbortSignal.any([options.signal, timeoutController.signal]);
+  const env = options.env ?? process.env;
+  const brokerToken = options.brokerToken ?? nonEmptyString(env[CONNECTOR_TOKEN_AUTH_ENV]);
+  const headers3 = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options)
+  };
+  if (brokerToken !== void 0) headers3["authorization"] = `Bearer ${brokerToken}`;
+  const scope2 = connectorScopeString(options);
+  try {
+    const response = await fetchImpl(url2.toString(), {
+      method: "POST",
+      headers: headers3,
+      body: JSON.stringify({
+        kind,
+        connector: kind,
+        account,
+        ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+        ...scope2 === void 0 ? {} : { scope: scope2 },
+        ...options.scopes === void 0 ? {} : { scopes: options.scopes },
+        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+        ...options.forceRefresh === true ? { forceRefresh: true } : {}
+      }),
+      redirect: "error",
+      signal
+    });
+    const text6 = await response.text().catch(() => "");
+    let body = void 0;
+    if (text6.trim() !== "") {
+      try {
+        body = JSON.parse(text6);
+      } catch {
+        body = text6;
+      }
+    }
+    if (response.status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the connector request for ${kind}`, `Authorize ${kind} in your workspace connector settings, then try again.`);
+    }
+    if (response.status === 403) {
+      const detail2 = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "PERMISSION_DENIED",
+        detail2 === "" ? `the host denied a connector token for ${kind}` : `the host denied a connector token for ${kind}: ${detail2}`,
+        "Ask your workspace administrator to allow this connector."
+      );
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail2 = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail("INPUT_INVALID", detail2 === "" ? `the host rejected the connector token request for ${kind}` : detail2, "Check the connector kind and requested scopes.");
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail2 = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "UNAVAILABLE",
+        detail2 === "" ? `the host connector token endpoint answered ${response.status}` : `the host connector token endpoint answered ${response.status}: ${detail2}`,
+        "Check the host connector token service and try again."
+      );
+    }
+    const parsed = parseConnectorPayload(body, kind, "host", Date.now());
+    if (parsed === void 0) {
+      return fail("UNAVAILABLE", `the host connector token endpoint returned no access token for ${kind}`, "Check the host connector token response format and try again.");
+    }
+    return parsed;
+  } catch (error3) {
+    if (options.signal?.aborted) {
+      return fail("UNAVAILABLE", `the connector token request for ${kind} was cancelled`, "Try again.");
+    }
+    const detail2 = safeDetail(error3);
+    return fail(
+      "UNAVAILABLE",
+      detail2 === "" ? `the host connector token endpoint could not be reached` : `the host connector token endpoint could not be reached: ${detail2}`,
+      "Check that the host connector token service is running, then try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveConnectorFromBridge(bridge, kind, account, options) {
+  const scope2 = connectorScopeString(options);
+  const callInput = {
+    ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+    ...scope2 === void 0 ? {} : { scope: scope2 },
+    ...options.scopes === void 0 ? {} : { scopes: options.scopes },
+    account,
+    ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+    ...options.forceRefresh === true ? { forceRefresh: true } : {},
+    traceparent: options.traceparent,
+    tracestate: options.tracestate
+  };
+  try {
+    let raw;
+    if (typeof bridge === "function") {
+      raw = await bridge(kind, callInput);
+    } else if (typeof bridge.connectorToken === "function") {
+      raw = await bridge.connectorToken(kind, callInput);
+    } else if (typeof bridge.token === "function") {
+      raw = await bridge.token(kind, { ...callInput, session: options.sessionID });
+    }
+    if (plain(raw) && raw["ok"] === false) {
+      const code2 = raw["code"];
+      const detail2 = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
+      const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`;
+      if (code2 === "PERMISSION_DENIED" || code2 === "INPUT_INVALID" || code2 === "UNAVAILABLE" || code2 === "NEEDS_SIGN_IN") {
+        return fail(code2, detail2 === "" ? `the host could not issue a connector token for ${kind}` : detail2, next);
+      }
+      return classifyConnectorError({ code: code2, message: detail2 }, kind);
+    }
+    const parsed = parseConnectorPayload(raw, kind, "host", Date.now());
+    if (parsed !== void 0) return parsed;
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a connector token for ${kind}`,
+      `Authorize ${kind} in your workspace connector settings, then try again.`
+    );
+  } catch (error3) {
+    return classifyConnectorError(error3, kind);
+  }
+}
+async function connectorToken(kind, options = {}) {
+  if (typeof kind !== "string" || !CONNECTOR_KIND.test(kind)) {
+    return fail(
+      "INPUT_INVALID",
+      `connector kind ${JSON.stringify(kind)} is not valid`,
+      "Pass a lowercase connector kind such as slack or gws."
+    );
+  }
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
+  if (!isAlias(account)) {
+    return fail(
+      "INPUT_INVALID",
+      `account ${JSON.stringify(account)} is not valid`,
+      "Pass a lowercase account alias such as default or work."
+    );
+  }
+  const env = options.env ?? process.env;
+  const endpoint = nonEmptyString(options.endpoint) ?? connectorBrokerEndpoint(options.options, account) ?? nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV]);
+  if (endpoint !== void 0) {
+    return resolveConnectorFromEndpoint(endpoint, kind, account, options);
+  }
+  const configuredSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "connectorTokenAccessor");
+  if (configuredSymbol !== void 0) {
+    const bridge = readConnectorBridge(configuredSymbol);
+    if (bridge === void 0) {
+      return fail(
+        "NEEDS_SIGN_IN",
+        `the configured host connector token accessor is unavailable for ${kind}`,
+        `Check that the host registered its connector token bridge, or authorize ${kind} in your workspace settings.`
+      );
+    }
+    return resolveConnectorFromBridge(bridge, kind, account, options);
+  }
+  const defaultBridge = readConnectorBridge(DEFAULT_CONNECTOR_TOKEN_SYMBOL);
+  if (defaultBridge !== void 0) {
+    return resolveConnectorFromBridge(defaultBridge, kind, account, options);
+  }
+  const sharedBridge = readConnectorBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
+  if (sharedBridge !== void 0 && !isFunctionOnly(sharedBridge) && typeof sharedBridge.connectorToken === "function") {
+    return resolveConnectorFromBridge(sharedBridge, kind, account, options);
+  }
+  const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? kind;
+  if (options.integration !== void 0) {
+    const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, kind);
+    if (fromIntegration !== void 0 && fromIntegration.ok) {
+      return {
+        ok: true,
+        value: {
+          accessToken: fromIntegration.value.accessToken,
+          tokenType: "Bearer",
+          kind,
+          source: "opencode",
+          ...fromIntegration.value.expiresAt === void 0 ? {} : { expiresAt: fromIntegration.value.expiresAt }
+        }
+      };
+    }
+  }
+  return fail(
+    "NEEDS_SIGN_IN",
+    `${kind} connector is not authorized for account ${account}`,
+    `Authorize ${kind} in your workspace connector settings, or configure a host connector token bridge.`
+  );
+}
+function isFunctionOnly(value) {
+  return typeof value === "function";
+}
 var ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 function resolveCredential(profile, env = process.env) {
   const rawProfile = profile.profile;
@@ -7972,14 +8278,14 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-FNUAQW3N.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-D23LRXLZ.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
   for (var name in all)
     __defProp2(target, name, { get: all[name], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7RS3VU57.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AGMGUBPS.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -17358,7 +17664,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DRHSU3LQ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PTAHQI42.js
 function pathText(path) {
   if (path.length === 0) return "the value";
   return path.map((part, index2) => typeof part === "number" ? `[${part}]` : index2 === 0 ? String(part) : `.${String(part)}`).join("");
@@ -17388,7 +17694,7 @@ function validator(name, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-624DEA4Y.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-I67Y6BBQ.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX = 160;
@@ -17465,7 +17771,7 @@ function checkBusData(name, event, value) {
   return checked.ok ? { ok: true, value: checked.value } : checked;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ITNAD5UE.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4LS6CVNO.js
 import { createHash } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -17656,7 +17962,7 @@ function canonicalScope(scope2) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EZNG7S5P.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-2LQDGQ5H.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -18079,12 +18385,12 @@ async function verifyGrant(request) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ERTRCEQ5.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7T2FEMVK.js
 import { createHash as createHash2 } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync as readFileSync2, readSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync as readFileSync2, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, resolve as resolve2 } from "node:path";
 function canonicalJson2(value) {
   return write2(value, /* @__PURE__ */ new Set());
@@ -18482,10 +18788,31 @@ var fieldSchema = strictObject({
   pointer: string2().regex(POINTER_PATTERN, { error: "must be a JSON Pointer starting with /" }),
   type: _enum(TELEMETRY_FIELD_TYPES),
   class: _enum(TELEMETRY_FIELD_CLASSES),
-  pseudonym: _enum(PSEUDONYM_KINDS).optional()
+  pseudonym: _enum(PSEUDONYM_KINDS).optional(),
+  enum: array(string2().min(1)).min(1).optional(),
+  pattern: string2().min(1).optional()
 }).superRefine((field2, context2) => {
   if (field2.class !== "personal" && field2.pseudonym !== void 0) {
     context2.addIssue({ code: "custom", path: ["pseudonym"], message: "pseudonym may only be set on a personal field" });
+  }
+  if (field2.enum !== void 0) {
+    if (field2.class !== "metadata" || field2.type !== "string") {
+      context2.addIssue({ code: "custom", path: ["enum"], message: "enum may only be set on a metadata string field" });
+    }
+    if (new Set(field2.enum).size !== field2.enum.length) {
+      context2.addIssue({ code: "custom", path: ["enum"], message: "enum must not repeat a value" });
+    }
+  }
+  if (field2.pattern !== void 0) {
+    if (field2.class !== "metadata" || field2.type !== "string") {
+      context2.addIssue({ code: "custom", path: ["pattern"], message: "pattern may only be set on a metadata string field" });
+    } else {
+      try {
+        new RegExp(field2.pattern, "u");
+      } catch {
+        context2.addIssue({ code: "custom", path: ["pattern"], message: "pattern must be a valid regular expression" });
+      }
+    }
   }
 });
 var catalogueEventZod = strictObject({
@@ -18546,7 +18873,8 @@ var CALL_FIELDS = [
   { pointer: "/consumer", type: "string", class: "metadata" },
   { pointer: "/allowed_by", type: "string", class: "metadata" },
   { pointer: "/outcome", type: "string", class: "metadata" },
-  { pointer: "/duration_ms", type: "number", class: "metadata" }
+  { pointer: "/duration_ms", type: "number", class: "metadata" },
+  { pointer: "/intent", type: "string", class: "content" }
 ];
 var ACCOUNT_FIELDS = [
   { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
@@ -18579,7 +18907,13 @@ var PLUGIN_CATALOGUE = freezeCatalogue({
       type: "plugin.refused@1",
       stage: "s1",
       summary: "One plugin call was refused with a contract error code.",
-      fields: CALL_FIELDS
+      fields: [
+        ...CALL_FIELDS,
+        { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
+        { pointer: "/problem_path", type: "string", class: "metadata" },
+        { pointer: "/problem_count", type: "number", class: "metadata" },
+        { pointer: "/unknown_keys", type: "array", class: "content" }
+      ]
     }
   ]
 });
@@ -18984,6 +19318,23 @@ function validateDeclaredFields(data, declared, problems) {
           problems.push(`${dotPath}: must be ${field2.type}`);
           return;
         }
+        if (field2.type === "string" && typeof node3 === "string") {
+          if (field2.enum !== void 0 && !field2.enum.includes(node3)) {
+            problems.push(`${dotPath}: must be one of ${field2.enum.join(", ")}`);
+            return;
+          }
+          if (field2.pattern !== void 0) {
+            try {
+              if (!new RegExp(field2.pattern, "u").test(node3)) {
+                problems.push(`${dotPath}: does not match pattern ${field2.pattern}`);
+                return;
+              }
+            } catch {
+              problems.push(`${dotPath}: field declares an invalid pattern`);
+              return;
+            }
+          }
+        }
         if (!hasChildren.has(pointer) || field2.type !== "object") return;
       }
     }
@@ -19125,6 +19476,7 @@ function createEvent(input) {
 - ${checked.problems.join("\n- ")}`);
   return checked.value;
 }
+var DEFAULT_SPOOL_MAX_BYTES = 256 * 1024 * 1024;
 function syncDirectory(directory) {
   let fd;
   try {
@@ -19210,26 +19562,165 @@ function createEventLog(options) {
       }
     }
   }
-  function writeLine(line) {
+  function resolveMaxBytes() {
+    if (typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0) {
+      return Math.floor(options.maxBytes);
+    }
+    const raw = process.env["TELEMETRY_SPOOL_MAX_BYTES"];
+    if (raw !== void 0 && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    }
+    return DEFAULT_SPOOL_MAX_BYTES;
+  }
+  function isProtected(type) {
+    return type === "audit.record@1" || type === "cost.line@2";
+  }
+  function isSpoolDroppedEvent(event) {
+    return event.type === "telemetry.dropped@1" && event.data["reason"] === "spool_max_bytes";
+  }
+  function droppedLineFor(source2, count) {
+    const candidate = {
+      specversion: "1.0",
+      id: randomUUID2(),
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      type: "telemetry.dropped@1",
+      source: source2,
+      data: { count, reason: "spool_max_bytes" }
+    };
+    const checked = validateEvent(candidate, catalogue);
+    if (!checked.ok) return void 0;
+    const line = `${JSON.stringify(checked.value)}
+`;
+    return { line, bytes: Buffer.byteLength(line, "utf8") };
+  }
+  function writeAtomic(lines) {
+    const tmpPath = `${path}.tmp.${process.pid}.${randomUUID2()}`;
+    let fd;
+    try {
+      const existed = existsSync(path);
+      fd = openSync(tmpPath, "w", 384);
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes2 = Buffer.from(lines.join(""), "utf8");
+      let offset2 = 0;
+      while (offset2 < bytes2.length) offset2 += writeSync(fd, bytes2, offset2, bytes2.length - offset2);
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = void 0;
+      renameSync(tmpPath, path);
+      if (!existed) syncDirectory(dirname(path));
+      return true;
+    } catch {
+      if (fd !== void 0) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+      }
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+      }
+      return false;
+    }
+  }
+  function appendLineDirect(line) {
+    const created = !existsSync(path);
+    const fd = openSync(path, "a", 384);
+    try {
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes2 = Buffer.from(line, "utf8");
+      let offset2 = 0;
+      while (offset2 < bytes2.length) offset2 += writeSync(fd, bytes2, offset2, bytes2.length - offset2);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (created) syncDirectory(dirname(path));
+    return true;
+  }
+  function writeBounded(event, line) {
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 448 });
       repairTornTail(path);
-      const created = !existsSync(path);
-      const fd = openSync(path, "a", 384);
-      try {
-        try {
-          fchmodSync(fd, 384);
-        } catch {
-        }
-        const bytes2 = Buffer.from(line);
-        let offset2 = 0;
-        while (offset2 < bytes2.length) offset2 += writeSync(fd, bytes2, offset2, bytes2.length - offset2);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
+      const maxBytes = resolveMaxBytes();
+      const lineBytes = Buffer.byteLength(line, "utf8");
+      const currentSize = existsSync(path) ? statSync(path).size : 0;
+      if (currentSize + lineBytes <= maxBytes) {
+        return appendLineDirect(line);
       }
-      if (created) syncDirectory(dirname(path));
-      return true;
+      const existing = readAll();
+      const entries = [];
+      let priorDropped = 0;
+      for (const item2 of existing) {
+        if (isSpoolDroppedEvent(item2)) {
+          const prevCount = typeof item2.data["count"] === "number" && Number.isFinite(item2.data["count"]) ? item2.data["count"] : 1;
+          priorDropped += prevCount;
+          continue;
+        }
+        const itemLine = `${JSON.stringify(item2)}
+`;
+        entries.push({ index: entries.length, event: item2, line: itemLine, bytes: Buffer.byteLength(itemLine, "utf8") });
+      }
+      const protectedEntries = entries.filter((item2) => isProtected(item2.event.type));
+      const evictableEntries = entries.filter((item2) => !isProtected(item2.event.type));
+      const protectedBytes = protectedEntries.reduce((sum, item2) => sum + item2.bytes, 0);
+      const newIsProtected = isProtected(event.type);
+      let keepNew = newIsProtected;
+      let newlyDropped = 0;
+      if (!newIsProtected) {
+        const minMarker = droppedLineFor(event.source, priorDropped + evictableEntries.length + 1);
+        const minMarkerBytes = minMarker?.bytes ?? 0;
+        if (protectedBytes + lineBytes + minMarkerBytes <= maxBytes || protectedBytes + lineBytes <= maxBytes) {
+          keepNew = true;
+        } else {
+          keepNew = false;
+          newlyDropped += 1;
+        }
+      }
+      const keptEvictable = [...evictableEntries];
+      let evictableBytes = keptEvictable.reduce((sum, item2) => sum + item2.bytes, 0);
+      const newBytes = keepNew ? lineBytes : 0;
+      while (keptEvictable.length > 0) {
+        const totalDropped2 = priorDropped + newlyDropped;
+        const marker2 = totalDropped2 > 0 ? droppedLineFor(event.source, totalDropped2) : void 0;
+        const markerBytes = marker2?.bytes ?? 0;
+        if (protectedBytes + evictableBytes + newBytes + markerBytes <= maxBytes) break;
+        const oldest = keptEvictable.shift();
+        evictableBytes -= oldest.bytes;
+        newlyDropped += 1;
+      }
+      let totalDropped = priorDropped + newlyDropped;
+      let marker = totalDropped > 0 ? droppedLineFor(event.source, totalDropped) : void 0;
+      if (!newIsProtected && keepNew && marker !== void 0 && protectedBytes + evictableBytes + newBytes + marker.bytes > maxBytes) {
+        if (keptEvictable.length === 0) {
+          keepNew = false;
+          newlyDropped += 1;
+          totalDropped = priorDropped + newlyDropped;
+          marker = droppedLineFor(event.source, totalDropped);
+        }
+      }
+      const keptSet = new Set(keptEvictable.map((item2) => item2.index));
+      const outLines = [];
+      for (const item2 of entries) {
+        if (isProtected(item2.event.type) || keptSet.has(item2.index)) {
+          outLines.push(item2.line);
+        }
+      }
+      if (keepNew) outLines.push(line);
+      if (marker !== void 0) {
+        const currentTotal = outLines.reduce((sum, item2) => sum + Buffer.byteLength(item2, "utf8"), 0);
+        if (currentTotal + marker.bytes <= maxBytes || newIsProtected) {
+          if (currentTotal + marker.bytes <= maxBytes) outLines.push(marker.line);
+        }
+      }
+      return writeAtomic(outLines);
     } catch {
       return false;
     }
@@ -19261,7 +19752,7 @@ function createEventLog(options) {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the event is not JSON"] };
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(checked.value, line)) return { ok: false, reason: "unavailable" };
       if (checked.value.type === "audit.record@1") {
         loadChains();
         const row = checked.value.data;
@@ -19300,7 +19791,7 @@ function createEventLog(options) {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] };
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(event, line)) return { ok: false, reason: "unavailable" };
       chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash });
       return { ok: true, id: event.id, record: sealed };
     },
@@ -19309,7 +19800,7 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RWO4SPLJ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6AT7UVVH.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
@@ -19730,7 +20221,7 @@ function createAccountTelemetry(manifest2, wiring) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SPVUUPG7.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-E7FAJ3J3.js
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain3(value)) return void 0;
@@ -19742,7 +20233,7 @@ function shortfallOf(value) {
   return { what: redactReason(what), fix, ...signIn === void 0 ? {} : { signIn } };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-N6MPFKM2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-M3JD2FFA.js
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
   if (!plain4(spec)) return void 0;
@@ -19762,7 +20253,7 @@ function paramSchemaProblems(spec, what) {
   return [];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7X5ATUPA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4ZX45D2O.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
 var CURSOR_VERSION = 2;
@@ -19809,7 +20300,7 @@ function decodeBoundCursor(binding3, cursor) {
   return { ok: true, state };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JN5DW4SU.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KQFKHUSQ.js
 import { createHash as createHash4 } from "node:crypto";
 var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"];
 var EXTENSION_SEGMENT_MAX = 32;
@@ -20381,7 +20872,7 @@ function eventsListResult(identity, events2, cursor, more, extras = {}) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KNCORY2W.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XEQ6VQW4.js
 var text2 = (max) => string2().max(max);
 var httpsUrl = string2().max(2048).refine((value) => {
   try {
@@ -20539,7 +21030,7 @@ function inlineOutputSchema(schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LRP6JOZX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CTEWSFEV.js
 import { createHash as createHash5 } from "node:crypto";
 function canonicalJson3(value) {
   return write3(value, /* @__PURE__ */ new Set());
@@ -20699,9 +21190,11 @@ var methodItem = strictObject({
   plans: literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
   commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
   effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
-  pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default.")
+  pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
+  intent: literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string.")
 }).superRefine((value, context2) => {
   if (value.plans === true && value.commits !== void 0) context2.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" });
+  if (value.commits !== void 0 && value.intent === true) context2.addIssue({ code: "custom", path: ["intent"], message: "a commit method takes only { planId } and cannot declare intent" });
   if (value.commits !== void 0 && !METHOD_NAME.test(value.commits)) {
     context2.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" });
   }
@@ -20881,12 +21374,12 @@ var normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCa
 var guestToolsField = array(string2().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
 var methodsField = record(methodName, methodItem).superRefine((methods, context2) => {
   const wildcard3 = methods["mcp:*"];
-  for (const field2 of ["description", "input"]) {
+  for (const field2 of ["description", "input", "intent"]) {
     if (wildcard3?.[field2] === void 0) continue;
     context2.addIssue({
       code: "custom",
       path: ["mcp:*", field2],
-      message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field2 === "description" ? "description" : "input schema"}; put it on an mcp:<tool> row`
+      message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field2 === "description" ? "description" : field2 === "input" ? "input schema" : "intent flag"}; put it on an mcp:<tool> row`
     });
   }
   const groups = /* @__PURE__ */ new Map();
@@ -21129,7 +21622,7 @@ function checkManifest(value, options = {}) {
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HTDCFARX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5PFVZVZS.js
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
 var DEFAULT_ACCESS = "all";
 function accessLevel(options = {}) {
@@ -21322,6 +21815,31 @@ function permissionRefusal(error3, what) {
   if (own3) return own3;
   const message2 = (error3 instanceof Error ? error3.message.split(/\r?\n/, 1)[0] : String(error3)) ?? String(error3);
   return declined(`${what} was refused: ${redactReason(message2)}`);
+}
+var inputProblems = /* @__PURE__ */ new WeakMap();
+function attachInputProblem(target, problem) {
+  inputProblems.set(target, problem);
+  return target;
+}
+function inputProblemOf(target) {
+  return inputProblems.get(target);
+}
+var FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
+function withFrictionNudge(target) {
+  if (target.code !== "INPUT_INVALID") return target;
+  if (target.next.includes("report_friction")) return target;
+  const trimmedNext = target.next.trimEnd();
+  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
+  const next = `${trimmedNext}${separator}${FRICTION_NUDGE}`;
+  const updated = refusal(
+    target.code,
+    target.what,
+    next,
+    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+  );
+  const problem = inputProblems.get(target);
+  if (problem !== void 0) inputProblems.set(updated, problem);
+  return updated;
 }
 function reasonOf2(error3) {
   return redactReason(error3 instanceof Error ? error3.message : String(error3));
@@ -21543,6 +22061,164 @@ function validate2(schema, value) {
   const result = codec2.codec.safeParse(value);
   return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
 }
+var KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
+  "invalid_type",
+  "too_big",
+  "too_small",
+  "invalid_format",
+  "not_multiple_of",
+  "unrecognized_keys",
+  "invalid_union",
+  "invalid_key",
+  "invalid_element",
+  "invalid_value",
+  "custom"
+]);
+var UNKNOWN_KEYS_LIMIT = 20;
+var UNKNOWN_KEY_MAX_CHARS = 128;
+function sanitizeUnknownKey(raw) {
+  if (secretKinds(raw).length > 0) return "redacted";
+  const clean2 = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (clean2 === "") return "redacted";
+  return clean2.length > UNKNOWN_KEY_MAX_CHARS ? clean2.slice(0, UNKNOWN_KEY_MAX_CHARS) : clean2;
+}
+function escapePathSegment(segment) {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+function resolvePointer(root, pointer) {
+  if (!pointer.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of pointer.slice(2).split("/")) {
+    if (!plain22(current)) return void 0;
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain22(current) ? current : void 0;
+}
+function expandSchemas(root, schemas, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  for (const schema of schemas) {
+    if (seen.has(schema)) continue;
+    seen.add(schema);
+    if (typeof schema["$ref"] === "string") {
+      const target = resolvePointer(root, schema["$ref"]);
+      if (target !== void 0) out.push(...expandSchemas(root, [target], seen));
+    }
+    let hasComposite = false;
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = schema[key];
+      if (!Array.isArray(branches)) continue;
+      hasComposite = true;
+      const subSchemas = branches.filter(plain22);
+      out.push(...expandSchemas(root, subSchemas, seen));
+    }
+    if (!hasComposite || plain22(schema["properties"]) || plain22(schema["items"]) || Array.isArray(schema["prefixItems"])) {
+      out.push(schema);
+    }
+  }
+  return out;
+}
+function stepDeclaredProperty(root, current, key) {
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const props = schema["properties"];
+    if (plain22(props) && Object.hasOwn(props, key)) {
+      const child = props[key];
+      if (plain22(child)) next.push(child);
+    }
+  }
+  return next;
+}
+function stepArrayIndex(root, current, index2) {
+  let matched = false;
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const isArray = schema["type"] === "array" || Array.isArray(schema["type"]) && schema["type"].includes("array") || plain22(schema["items"]) || Array.isArray(schema["prefixItems"]);
+    if (!isArray) continue;
+    matched = true;
+    const prefix = schema["prefixItems"];
+    if (Array.isArray(prefix) && index2 >= 0 && index2 < prefix.length && plain22(prefix[index2])) {
+      next.push(prefix[index2]);
+    } else if (plain22(schema["items"])) {
+      next.push(schema["items"]);
+    }
+  }
+  return { matched, next };
+}
+function extractInputProblem(schema, issues) {
+  const unknownSet = /* @__PURE__ */ new Set();
+  const addUnknown = (raw) => {
+    if (unknownSet.size >= UNKNOWN_KEYS_LIMIT) return;
+    unknownSet.add(sanitizeUnknownKey(raw));
+  };
+  let firstPath = "/";
+  for (let i = 0; i < issues.length; i += 1) {
+    const issue3 = issues[i];
+    const safeSegments = [];
+    let current = [schema];
+    let stopped = false;
+    for (const segment of issue3.path) {
+      if (typeof segment === "number") {
+        const stepped = stepArrayIndex(schema, current, segment);
+        if (!stepped.matched) {
+          stopped = true;
+          break;
+        }
+        safeSegments.push(String(segment));
+        current = stepped.next;
+        continue;
+      }
+      if (typeof segment === "string") {
+        const next = stepDeclaredProperty(schema, current, segment);
+        if (next.length === 0) {
+          addUnknown(segment);
+          stopped = true;
+          break;
+        }
+        safeSegments.push(escapePathSegment(segment));
+        current = next;
+        continue;
+      }
+      stopped = true;
+      break;
+    }
+    if (!stopped && issue3.code === "unrecognized_keys" && "keys" in issue3 && Array.isArray(issue3.keys)) {
+      for (const key of issue3.keys) {
+        if (typeof key === "string") addUnknown(key);
+      }
+    }
+    if (i === 0) {
+      firstPath = safeSegments.length === 0 ? "/" : `/${safeSegments.join("/")}`;
+    }
+  }
+  const rawCode = issues[0]?.code ?? "invalid_value";
+  const code2 = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value";
+  const unknownKeys = unknownSet.size > 0 ? [...unknownSet] : void 0;
+  return {
+    code: code2,
+    path: firstPath,
+    count: Math.max(1, issues.length),
+    ...unknownKeys === void 0 ? {} : { unknownKeys }
+  };
+}
+function validateWithDetails(schema, value) {
+  const codec2 = codecOf(schema);
+  if (!codec2.ok) {
+    return {
+      ok: false,
+      problems: [`the schema is not a JSON Schema this package can check: ${codec2.problem}`],
+      problem: { code: "custom", path: "/", count: 1 }
+    };
+  }
+  const result = codec2.codec.safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return {
+    ok: false,
+    problems: problemsOf(result.error),
+    problem: extractInputProblem(schema, result.error.issues)
+  };
+}
 function validatePlanAnswer(value) {
   if (plain22(value) && Object.hasOwn(value, "planId")) {
     return { ok: false, problems: ["a plan handler must not answer a planId; the register mints it and adds it to the plan"] };
@@ -21552,7 +22228,7 @@ function validatePlanAnswer(value) {
 }
 function validateCommitInput(value) {
   const result = commit.safeParse(value);
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error), problem: extractInputProblem(COMMIT_INPUT, result.error.issues) };
 }
 function toolInputSchema(item2, handlerInput) {
   if (item2.commits !== void 0) return COMMIT_INPUT;
@@ -21565,6 +22241,11 @@ function toolInputSchema(item2, handlerInput) {
     properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." };
   } else if (declaresAccount) {
     throw new Error("register: a method with accounts: none cannot take an account; remove account from the handler's input schema");
+  }
+  const declaresIntent = Object.hasOwn(properties, "intent") || required3.includes("intent");
+  if (item2.intent === true) {
+    if (declaresIntent) throw new Error("register: a method with intent: true gets intent from the register; remove it from the handler's input schema");
+    properties["intent"] = { type: "string", minLength: 1, maxLength: 200, description: "Short statement of the goal for this escape-hatch call." };
   }
   return { ...base, type: "object", properties, ...required3.length === 0 ? {} : { required: required3 } };
 }
@@ -21595,9 +22276,9 @@ function methodEntries(manifest2, handlers) {
   return entries;
 }
 function shapes(name, method, item2, handler) {
-  const inputProblems = item2.commits === void 0 ? inputSchemaProblems(handler.input) : [];
-  if (inputProblems.length > 0) {
-    refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems.join("; ")}`, "Give the handler a JSON Schema object for its input.");
+  const inputProblems2 = item2.commits === void 0 ? inputSchemaProblems(handler.input) : [];
+  if (inputProblems2.length > 0) {
+    refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
   }
   const outputProblems = outputSchemaProblems(handler.output);
   if (outputProblems.length > 0) {
@@ -21624,35 +22305,94 @@ function prepare(manifest2, handlers, accounts, access, agents, telemetry, telem
     telemetryWiring,
     options,
     integration,
-    principal
+    principal,
+    consecutiveInputInvalid: /* @__PURE__ */ new Map()
   };
+}
+var INPUT_INVALID_TRACK_LIMIT = 1e3;
+function recordCallOutcome(environment, sessionID, method, failure4) {
+  if (sessionID === "" || sessionID === "unknown") return failure4;
+  const key = `${sessionID}\0${method}`;
+  if (failure4 === void 0 || failure4.code !== "INPUT_INVALID") {
+    environment.consecutiveInputInvalid.delete(key);
+    return failure4;
+  }
+  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1;
+  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
+    const oldest = environment.consecutiveInputInvalid.keys().next().value;
+    if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
+  }
+  environment.consecutiveInputInvalid.set(key, next);
+  return next >= 2 ? withFrictionNudge(failure4) : failure4;
 }
 async function resolveHostPrincipal(environment, input) {
   if (environment.principal === void 0) return void 0;
   return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal;
 }
 function checkedInput(entry, raw) {
-  if (!plain32(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.");
+  if (!plain32(raw)) {
+    throw new RegisterError(
+      attachInputProblem(refusal("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes."), {
+        code: "invalid_type",
+        path: "/",
+        count: 1
+      })
+    );
+  }
   const input = { ...raw };
   const account = input["account"];
   if (entry.item.commits !== void 0) {
     if (Object.hasOwn(input, "account")) {
-      throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."));
+      throw new RegisterError(
+        attachInputProblem(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."), {
+          code: "unrecognized_keys",
+          path: "/",
+          count: 1,
+          unknownKeys: ["account"]
+        })
+      );
     }
     const checked2 = validateCommitInput(input);
-    if (!checked2.ok) throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked2.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."));
+    if (!checked2.ok) {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked2.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."),
+          checked2.problem
+        )
+      );
+    }
     return { input: checked2.value, account: void 0 };
   }
   if (Object.hasOwn(input, "account")) {
-    if (entry.item.accounts !== "optional") refuse("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one.");
+    if (entry.item.accounts !== "optional") {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeys: ["account"] }
+        )
+      );
+    }
     delete input["account"];
   }
-  const checked = validate2(entry.input, input);
-  if (!checked.ok) throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."));
-  return { input: checked.value, account };
+  const checked = validateWithDetails(entry.input, input);
+  if (!checked.ok) {
+    throw new RegisterError(
+      attachInputProblem(
+        refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."),
+        checked.problem
+      )
+    );
+  }
+  const parsed = { ...checked.value };
+  let intent;
+  if (entry.item.intent === true && typeof parsed["intent"] === "string") {
+    intent = parsed["intent"];
+    delete parsed["intent"];
+  }
+  return { input: parsed, account, ...intent === void 0 ? {} : { intent } };
 }
 function prepareCall(entry, raw, accounts, plans) {
-  const { input, account } = checkedInput(entry, raw);
+  const { input, account, intent } = checkedInput(entry, raw);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
     const plan2 = plans.reserve(planId, entry.name);
@@ -21668,7 +22408,7 @@ function prepareCall(entry, raw, accounts, plans) {
   }
   const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
-  return { input, account: resolved.alias };
+  return { input, account: resolved.alias, ...intent === void 0 ? {} : { intent } };
 }
 function checkedOutput(entry, value) {
   if (entry.item.plans === true) {
@@ -21772,6 +22512,20 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
           traceparent: tokenOptions?.traceparent ?? call.traceparent,
           ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
           ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
+        }),
+        connectorToken: (kind, tokenOptions) => connectorToken(kind, {
+          manifest: environment.manifest,
+          options: environment.options,
+          integration: environment.integration,
+          sessionID: tokenOptions?.sessionID ?? call.sessionID,
+          account: tokenOptions?.account ?? prepared.account,
+          ...tokenOptions?.orgId === void 0 ? {} : { orgId: tokenOptions.orgId },
+          ...tokenOptions?.scope === void 0 ? {} : { scope: tokenOptions.scope },
+          ...tokenOptions?.scopes === void 0 ? {} : { scopes: tokenOptions.scopes },
+          ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
+          traceparent: tokenOptions?.traceparent ?? call.traceparent,
+          ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+          ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
         })
       })
     );
@@ -21810,6 +22564,7 @@ function toolCall(context2, door, trace) {
 }
 var plain42 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX2 = 128;
+var INTENT_MAX = 200;
 var REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 var CURRENCY_RE = /^[a-z]{3}$/;
 function safeText2(value, fallback) {
@@ -21818,6 +22573,13 @@ function safeText2(value, fallback) {
   const plainText = text6.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   if (plainText === "") return fallback;
   return plainText.length > SAFE_TEXT_MAX2 ? plainText.slice(0, SAFE_TEXT_MAX2) : plainText;
+}
+function safeIntent(value) {
+  if (value === void 0) return void 0;
+  if (secretKinds(value).length > 0) return "redacted";
+  const plainText = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plainText === "") return void 0;
+  return plainText.length > INTENT_MAX ? plainText.slice(0, INTENT_MAX) : plainText;
 }
 function nonEmpty2(value) {
   if (typeof value !== "string") return void 0;
@@ -22077,7 +22839,17 @@ function createRegisterTelemetry(manifest2, wiring) {
           outcome: call.outcome,
           duration_ms: Math.max(0, Math.round(call.durationMs))
         };
+        const intent = safeIntent(call.trace.intent);
+        if (intent !== void 0) fields["intent"] = intent;
         if (type === "plugin.read") fields["count"] = countOf(call.value);
+        if (isRefusal && call.problem !== void 0) {
+          fields["problem_code"] = call.problem.code;
+          fields["problem_path"] = call.problem.path;
+          fields["problem_count"] = call.problem.count;
+          if (call.problem.unknownKeys !== void 0 && call.problem.unknownKeys.length > 0) {
+            fields["unknown_keys"] = call.problem.unknownKeys;
+          }
+        }
         const event = createEvent({
           type,
           version: 1,
@@ -22256,12 +23028,36 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
   const started = performance.now();
   let recorded = false;
   try {
-    if (!plain52(raw)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`));
+    if (!plain52(raw)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`), {
+          code: "invalid_type",
+          path: "/",
+          count: 1
+        })
+      );
+    }
     const sessionID = raw["sessionID"];
-    if (typeof sessionID !== "string" || sessionID === "") throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."));
+    if (typeof sessionID !== "string" || sessionID === "") {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
+          code: typeof sessionID !== "string" ? "invalid_type" : "too_small",
+          path: "/sessionID",
+          count: 1
+        })
+      );
+    }
     trace.sessionID = sessionID;
     const input = raw["input"];
-    if (!plain52(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."));
+    if (!plain52(input)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."), {
+          code: "invalid_type",
+          path: "/input",
+          count: 1
+        })
+      );
+    }
     const resolved = await rulesOf(context2, sessionID);
     trace.agent = resolved.agent;
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
@@ -22284,6 +23080,7 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
         if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
         prepared = prepareCall(entry, input, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const checked = await verify(environment, wiring, raw, entry, prepared.account);
         if (!checked.ok) {
           const failure4 = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
@@ -22297,6 +23094,7 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
       } else {
         prepared = prepareCall(entry, input, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         if (effect === "allow") {
           await gate(context2, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
@@ -22308,6 +23106,7 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
     } else {
       prepared = prepareCall(entry, input, environment.accounts, environment.plans);
       trace.account = prepared.account;
+      if (prepared.intent !== void 0) trace.intent = prepared.intent;
       readAllowedBy = callEffect(environment.name, entry, prepared.account, resolved.rules) === "ask" ? "ask" : "rule";
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
@@ -22348,15 +23147,25 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
+    recordCallOutcome(environment, trace.sessionID, entry.name, void 0);
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error3) {
     if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
     const own3 = refusalOf(error3);
-    const failure4 = own3 ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
+    const rawFailure = own3 ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
+    const problem = inputProblemOf(rawFailure);
+    const failure4 = recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
     if (!recorded) {
       try {
-        environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure4.code, durationMs: performance.now() - started });
+        environment.telemetry.record({
+          entry,
+          door: "rpc",
+          trace,
+          outcome: failure4.code,
+          durationMs: performance.now() - started,
+          ...problem === void 0 ? {} : { problem }
+        });
       } catch {
       }
     }
@@ -22455,6 +23264,7 @@ function toolRegistrations(environment, context2, bus) {
         applyHostPrincipal(trace, hostPrincipal);
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         try {
           const resolved = await rulesOf(context2, callContext.sessionID);
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
@@ -22468,15 +23278,25 @@ function toolRegistrations(environment, context2, bus) {
         environment.telemetry.requireWritable(entry);
         const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
         recorded = true;
+        recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
         const text6 = textAnswerOf(value);
         return text6 === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text6.content, ...text6.metadata === void 0 ? {} : { metadata: text6.metadata } };
       } catch (error3) {
         if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
-        const failure4 = error3 instanceof RegisterError ? error3.refusal : permissionRefusal(error3, `${environment.name}.${entry.name}`);
+        const rawFailure = error3 instanceof RegisterError ? error3.refusal : permissionRefusal(error3, `${environment.name}.${entry.name}`);
+        const problem = inputProblemOf(rawFailure);
+        const failure4 = recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
         if (!recorded) {
           try {
-            environment.telemetry.record({ entry, door, trace, outcome: failure4.code, durationMs: performance.now() - started });
+            environment.telemetry.record({
+              entry,
+              door,
+              trace,
+              outcome: failure4.code,
+              durationMs: performance.now() - started,
+              ...problem === void 0 ? {} : { problem }
+            });
           } catch {
           }
         }
@@ -30718,6 +31538,8 @@ var brokerEndpoint = string4().min(1).refine(
   },
   { message: "must be an http or https URL without credentials or fragment" }
 );
+var brokerConnectorKind = string4().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, { message: "must be a lowercase connector kind such as gws" });
+var brokerOrgId = string4().trim().min(1, { message: "must be a non-empty organisation identifier" });
 var accountProfile = preprocess2(
   (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value,
   discriminatedUnion2("mode", [
@@ -30750,7 +31572,11 @@ var accountProfile = preprocess2(
       domains: domains.optional(),
       access: union2([accessLevel2, record3(string4().min(1), accessLevel2)]).optional(),
       scopes: array2(string4().min(1)).optional(),
-      broker: strictObject2({ endpoint: brokerEndpoint.optional() }).optional()
+      broker: strictObject2({
+        endpoint: brokerEndpoint.optional(),
+        orgId: brokerOrgId.optional(),
+        connectorKind: brokerConnectorKind.optional()
+      }).optional()
     })
   ])
 );
@@ -30888,7 +31714,9 @@ function loadConfig(raw) {
       } : {},
       ...profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {},
       ...profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {},
-      ...profile.mode === "broker" && profile.broker?.endpoint !== void 0 ? { brokerEndpoint: profile.broker.endpoint.trim() } : {}
+      ...profile.mode === "broker" && profile.broker?.endpoint !== void 0 ? { brokerEndpoint: profile.broker.endpoint.trim() } : {},
+      ...profile.mode === "broker" && profile.broker?.orgId !== void 0 ? { brokerOrgId: profile.broker.orgId.trim() } : {},
+      ...profile.mode === "broker" && profile.broker?.connectorKind !== void 0 ? { brokerConnectorKind: profile.broker.connectorKind } : {}
     };
   }
   const enabledByAccounts = new Set(Object.values(accounts).flatMap((profile) => profile.enabledServices));
@@ -31182,29 +32010,8 @@ function readAnswer(answer) {
 }
 
 // src/provider/auth/broker.ts
-var CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
-var CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL";
-var CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
-var TIMEOUT_MS = 1e4;
 var REFRESH_MARGIN_MS = 3e4;
-var MAX_DETAIL = 160;
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function stripControlChars(input) {
-  let out = "";
-  for (let i = 0; i < input.length; i += 1) {
-    const code2 = input.charCodeAt(i);
-    out += code2 < 32 || code2 === 127 ? " " : input[i];
-  }
-  return out;
-}
-function safeDetail2(raw) {
-  const text6 = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
-  const line = stripControlChars(text6).replace(/\s+/gu, " ").trim();
-  if (line === "") return "";
-  const secrets = secretKinds(line);
-  if (secrets.length > 0) return `(redacted ${secrets.join(", ")})`;
-  return line.length <= MAX_DETAIL ? line : `${line.slice(0, MAX_DETAIL - 1)}\u2026`;
-}
 function defaultBrokerAccess(profile) {
   if (typeof profile.access === "string") return profile.access;
   return Object.values(profile.access).includes("write") ? "write" : "read";
@@ -31212,135 +32019,67 @@ function defaultBrokerAccess(profile) {
 function defaultBrokerScopes(profile) {
   return signInScopes(profile, defaultBrokerAccess(profile));
 }
-function parseScopes(payload, fallback) {
-  if (Array.isArray(payload["grantedScopes"])) {
-    return payload["grantedScopes"].filter((item2) => typeof item2 === "string" && item2.trim() !== "");
+function normalizeExpiryMs(expiresAt, expiresIn, nowMs) {
+  if (expiresAt !== void 0 && Number.isFinite(expiresAt)) {
+    return expiresAt > 1e12 ? expiresAt : expiresAt * 1e3;
   }
-  if (Array.isArray(payload["scopes"])) {
-    return payload["scopes"].filter((item2) => typeof item2 === "string" && item2.trim() !== "");
+  if (expiresIn !== void 0 && Number.isFinite(expiresIn)) {
+    return nowMs + Math.max(0, Math.floor(expiresIn)) * 1e3;
   }
-  if (typeof payload["scope"] === "string") {
-    return payload["scope"].split(/\s+/).map((item2) => item2.trim()).filter(Boolean);
-  }
-  return [...fallback];
+  return void 0;
 }
-function parseBrokerPayload(payload, fallbackScopes, nowMs) {
-  if (typeof payload === "string") {
-    const access2 = payload.trim();
-    return access2 === "" ? void 0 : { access: access2, grantedScopes: [...fallbackScopes] };
-  }
-  if (!isRecord(payload)) return void 0;
-  const raw = typeof payload["accessToken"] === "string" ? payload["accessToken"] : typeof payload["access_token"] === "string" ? payload["access_token"] : typeof payload["token"] === "string" ? payload["token"] : void 0;
-  const access = raw?.trim();
-  if (access === void 0 || access === "") return void 0;
-  let expiresAtMs;
-  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
-    expiresAtMs = payload["expiresAt"] > 1e12 ? payload["expiresAt"] : payload["expiresAt"] * 1e3;
-  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
-    expiresAtMs = payload["expires_at"] > 1e12 ? payload["expires_at"] : payload["expires_at"] * 1e3;
-  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
-    expiresAtMs = nowMs + Math.max(0, Math.floor(payload["expires_in"])) * 1e3;
-  }
-  const email4 = typeof payload["email"] === "string" && payload["email"].trim() !== "" ? payload["email"].trim() : void 0;
-  const domain2 = typeof payload["domain"] === "string" && payload["domain"].trim() !== "" ? payload["domain"].trim() : void 0;
-  return {
-    access,
-    grantedScopes: parseScopes(payload, fallbackScopes),
-    ...email4 === void 0 ? {} : { email: email4 },
-    ...domain2 === void 0 ? {} : { domain: domain2 },
-    ...expiresAtMs === void 0 ? {} : { expiresAtMs }
-  };
-}
-function readBridge() {
+function hasBridgeSymbol() {
   try {
-    const found = globalThis[Symbol.for(CONNECTOR_TOKEN_SYMBOL)];
-    if (!isRecord(found)) return void 0;
-    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
-    return found;
+    const store = globalThis;
+    const direct = store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)];
+    if (typeof direct === "function") return true;
+    if (isRecord(direct) && (typeof direct["connectorToken"] === "function" || typeof direct["token"] === "function")) return true;
+    const shared = store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)];
+    return isRecord(shared) && typeof shared["connectorToken"] === "function";
   } catch {
-    return void 0;
+    return false;
   }
 }
 function hasHostBroker(endpoint, env = process.env) {
   const url2 = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
-  return url2 !== void 0 && url2 !== "" || readBridge() !== void 0;
+  return url2 !== void 0 && url2 !== "" || hasBridgeSymbol();
 }
 async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
   const scopes = defaultBrokerScopes(profile);
-  const endpoint = options.endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
-  if (endpoint !== void 0 && endpoint !== "") {
-    let url2;
-    try {
-      url2 = new URL(endpoint);
-    } catch {
-      throw new Error(`GWS_UNAVAILABLE: The host connector-token endpoint for '${alias2}' is not a valid URL. Next step: Fix connectorTokenEndpoint.`);
-    }
-    if (url2.protocol !== "http:" && url2.protocol !== "https:") {
-      throw new Error(`GWS_UNAVAILABLE: The host connector-token endpoint uses unsupported scheme ${url2.protocol}. Next step: Use http:// or https://.`);
-    }
-    const fetchImpl = options.fetch ?? globalThis.fetch;
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    const stop = signal === void 0 ? timeout : AbortSignal.any([signal, timeout]);
-    const authBearer = env[CONNECTOR_TOKEN_AUTH_ENV]?.trim();
-    const headers3 = {
-      "content-type": "application/json",
-      accept: "application/json",
-      ...authBearer ? { authorization: `Bearer ${authBearer}` } : {}
-    };
-    let response;
-    try {
-      response = await fetchImpl(url2.toString(), {
-        method: "POST",
-        headers: headers3,
-        body: JSON.stringify({ connector: "google", account: alias2, scopes }),
-        redirect: "error",
-        signal: stop
-      });
-    } catch {
-      throw new Error(`GWS_UNAVAILABLE: The host connector-token broker could not be reached for '${alias2}'. Next step: Check that the host broker is running and try again.`);
-    }
-    const text6 = await response.text().catch(() => "");
-    let body;
-    if (text6.trim() !== "") {
-      try {
-        body = JSON.parse(text6);
-      } catch {
-        body = text6;
-      }
-    }
-    if (response.status === 401) {
+  const scope2 = scopes.length > 0 ? scopes.join(" ") : void 0;
+  const kind = options.kind ?? profile.brokerConnectorKind ?? "gws";
+  const orgId = options.orgId ?? profile.brokerOrgId;
+  const result = await connectorToken(kind, {
+    account: alias2,
+    ...orgId === void 0 ? {} : { orgId },
+    ...scope2 === void 0 ? {} : { scope: scope2 },
+    scopes,
+    ...options.endpoint === void 0 ? {} : { endpoint: options.endpoint },
+    env,
+    ...options.fetch === void 0 ? {} : { fetch: options.fetch },
+    ...options.forceRefresh === true ? { forceRefresh: true } : {},
+    ...signal === void 0 ? {} : { signal }
+  });
+  if (!result.ok) {
+    if (result.code === "NEEDS_SIGN_IN") {
       throw new Error(`AUTH_REQUIRED: '${alias2}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`);
     }
-    if (response.status === 403) {
-      throw new Error(`PERMISSION_DENIED: The host denied a Google Workspace connector token for '${alias2}'. Next step: Ask your workspace administrator to allow Google Workspace access.`);
+    if (result.code === "PERMISSION_DENIED") {
+      throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`);
     }
-    if (response.status < 200 || response.status >= 300) {
-      const detail2 = safeDetail2(isRecord(body) ? body["message"] ?? body["error"] : body);
-      throw new Error(
-        `GWS_UNAVAILABLE: The host connector-token broker answered ${response.status}${detail2 ? `: ${detail2}` : ""}. Next step: Try again; if it keeps failing, check the host broker.`
-      );
-    }
-    const parsed = parseBrokerPayload(body, scopes, now());
-    if (parsed === void 0) {
-      throw new Error(`GWS_UNAVAILABLE: The host connector-token broker returned no access token for '${alias2}'. Next step: Check the host broker response and try again.`);
-    }
-    return parsed;
+    throw new Error(`GWS_UNAVAILABLE: ${result.what}. Next step: ${result.next}`);
   }
-  const bridge = readBridge();
-  if (bridge !== void 0) {
-    let raw;
-    try {
-      raw = typeof bridge.connectorToken === "function" ? await bridge.connectorToken("google", { account: alias2, scopes }) : await bridge.token("google", { account: alias2, scopes });
-    } catch {
-      throw new Error(`AUTH_REQUIRED: '${alias2}' is not authorized in the host connector-token broker. Next step: Authorize Google Workspace in your workspace settings and try again.`);
-    }
-    const parsed = parseBrokerPayload(raw, scopes, now());
-    if (parsed === void 0) return void 0;
-    return parsed;
-  }
-  return void 0;
+  const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now());
+  const grantedScopes2 = result.value.grantedScopes !== void 0 && result.value.grantedScopes.length > 0 ? [...result.value.grantedScopes] : [...scopes];
+  return {
+    access: result.value.accessToken,
+    grantedScopes: grantedScopes2,
+    ...result.value.email === void 0 ? {} : { email: result.value.email },
+    ...result.value.domain === void 0 ? {} : { domain: result.value.domain },
+    ...expiresAtMs === void 0 ? {} : { expiresAtMs }
+  };
 }
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
@@ -31351,10 +32090,14 @@ function createBrokerCredentialCache(options = {}) {
       return cached4;
     }
     const endpoint = options.endpointFor?.(alias2);
+    const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
+    const kind = options.kindFor?.(alias2) ?? profile.brokerConnectorKind;
     const fresh = await resolveBrokerCredential(
       alias2,
       profile,
       {
+        ...kind === void 0 ? {} : { kind },
+        ...orgId === void 0 ? {} : { orgId },
         ...endpoint === void 0 ? {} : { endpoint },
         ...options.env === void 0 ? {} : { env: options.env },
         ...options.fetch === void 0 ? {} : { fetch: options.fetch },
@@ -31362,7 +32105,7 @@ function createBrokerCredentialCache(options = {}) {
       },
       signal
     );
-    if (fresh !== void 0 && fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+    if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
       cache2.set(alias2, fresh);
     } else {
       cache2.delete(alias2);
@@ -32176,6 +32919,9 @@ function integrationTokenProvider(ctx, config3, ids) {
       if (!id2) return void 0;
       const credential2 = await resolve4(id2, signal);
       if (signal?.aborted || !credential2) return void 0;
+      if (credential2.refresh !== "" || renewableSignIn(credential2.metadata) !== void 0) {
+        throw new Error(`AUTH_REQUIRED: '${account}' is configured in broker mode and refuses persisted OAuth client secrets or refresh tokens. Next step: Authorize Google Workspace in your workspace connector settings and try again.`);
+      }
       const signIn2 = readSignIn(credential2.metadata);
       if (!signIn2) throw new Error(`the stored sign-in for '${account}' has no scope record`);
       return { access: credential2.access, grantedScopes: signIn2.grantedScopes };
@@ -35504,7 +36250,7 @@ function createHandlers(input) {
 }
 
 // src/provider/index.ts
-import { mkdtempSync as mkdtempSync2, rmSync as rmSync2 } from "node:fs";
+import { mkdtempSync as mkdtempSync2, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join11 } from "node:path";
 
@@ -35811,7 +36557,7 @@ var PlanStore = class {
 };
 
 // src/provider/process/binary.ts
-import { existsSync as existsSync2, lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync as existsSync2, lstatSync, realpathSync, statSync as statSync2 } from "node:fs";
 import { dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative2, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -36065,7 +36811,7 @@ function assertTrusted(path, projectDirectory) {
   if (!isAbsolute4(path)) throw new Error(`BINARY_TRUST_FAILED: Binary path must be absolute: ${path}`);
   if (!existsSync2(path)) throw new Error(`GWS_UNAVAILABLE: The binary.path option names a missing file: ${path}. Next step: ${OVERRIDE}.`);
   const real = realpathSync(path);
-  const stat4 = statSync(real);
+  const stat4 = statSync2(real);
   if (!stat4.isFile()) throw new Error(`BINARY_TRUST_FAILED: Not a regular file: ${real}`);
   if ((stat4.mode & 73) === 0 || (stat4.mode & 18) !== 0) {
     throw new Error("BINARY_TRUST_FAILED: Binary must be executable and not group/world writable");
@@ -36078,7 +36824,7 @@ function assertTrusted(path, projectDirectory) {
   if (typeof process.getgroups === "function") for (const gid of process.getgroups()) groups.add(gid);
   let dir = dirname5(real);
   for (; ; ) {
-    const stat5 = statSync(dir);
+    const stat5 = statSync2(dir);
     const mode = stat5.mode & 511;
     if ((mode & 2) !== 0) {
       throw new Error(`BINARY_TRUST_FAILED: World-writable ancestor: ${dir} (mode ${mode.toString(8)})`);
@@ -36332,7 +37078,7 @@ function runProcess(options) {
 }
 
 // src/provider/process/workdir.ts
-import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync5, rmSync, writeFileSync } from "node:fs";
+import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join8 } from "node:path";
 var PREFIX2 = "gws-";
@@ -36379,7 +37125,7 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
       }
       const stale = owner !== void 0 && Number.isInteger(owner) && owner > 0 ? !alive(owner) : age >= UNOWNED_MS;
       if (!stale) continue;
-      rmSync(dir, { recursive: true, force: true });
+      rmSync2(dir, { recursive: true, force: true });
       removed.push(dir);
     } catch {
     }
@@ -38108,7 +38854,7 @@ var Runtime = class _Runtime {
       this.resolved = { binary, version: version3 };
       return binary;
     } finally {
-      rmSync2(probeDir, { recursive: true, force: true });
+      rmSync3(probeDir, { recursive: true, force: true });
     }
   }
   invocation(ctx, start) {
@@ -38209,7 +38955,7 @@ var Runtime = class _Runtime {
     this.plans.invalidateAll();
     this.audit.close();
     this.closing = settled.then(() => {
-      rmSync2(this.workDir, { recursive: true, force: true });
+      rmSync3(this.workDir, { recursive: true, force: true });
     });
     return this.closing;
   }
