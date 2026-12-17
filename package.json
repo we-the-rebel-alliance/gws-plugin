@@ -3693,6 +3693,11 @@
     },
     "events": {
       "changed": {}
+    },
+    "x-memory2": {
+      "capture_kind": {
+        "gws.gmail": "email"
+      }
     }
   },
   "engines": {
