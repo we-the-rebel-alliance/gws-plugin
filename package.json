@@ -53,7 +53,7 @@
     "@opencode/plugin": "2.5.1",
     "@opencode/sdk": "2.5.1",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.7.0",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -665,6 +665,10 @@
     },
     "methods": {
       "status": {
+        "class": "read",
+        "accounts": "none"
+      },
+      "accounts_list": {
         "class": "read",
         "accounts": "none"
       },
@@ -2108,6 +2112,17 @@
           "gmail.users.threads.modify"
         ],
         "effect": "deny"
+      },
+      "plan_revoke": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true
+      },
+      "revoke": {
+        "class": "write",
+        "commits": "plan_revoke",
+        "accounts": "optional",
+        "effect": "ask"
       }
     },
     "sources": [
@@ -3682,6 +3697,36 @@
           "required": [
             "operation",
             "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.revoke",
+        "effect": "local",
+        "preview": "plan_revoke",
+        "commit": "revoke",
+        "input": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Account"
+            },
+            "revoked": {
+              "type": "boolean",
+              "title": "Revoked"
+            }
+          },
+          "required": [
+            "account",
+            "revoked"
           ],
           "additionalProperties": false
         }

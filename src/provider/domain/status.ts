@@ -15,6 +15,8 @@ export interface AccountView {
   grantedScopes?: string[]
   /** The signed-in account's verified email address, from the sign-in's id_token. */
   email?: string
+  /** The signed-in account's display name, from the sign-in's id_token. */
+  name?: string
   domain?: string
   integrationID?: string
   nextStep?: string

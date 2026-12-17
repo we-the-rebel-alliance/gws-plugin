@@ -19,10 +19,10 @@ describe("capabilities", () => {
     expect(manifest.plugin.host).toEqual({ opencode: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
   })
 
-  it("declares the 25 register methods and Google's 30 Gmail MCP tools", () => {
-    const register = ["status", "catalog", "schema", "read", "events_list", "calendar_today", "gmail_attention", "images_read", "probe",
-      "plan_write", "plan_send", "plan_share", "plan_delete", "plan_export", "plan_admin", "plan_reply_mail", "plan_archive_mail",
-      "write", "send", "share", "delete", "export", "admin", "reply_mail", "archive_mail"]
+  it("declares the 28 register methods and Google's 30 Gmail MCP tools", () => {
+    const register = ["status", "accounts_list", "catalog", "schema", "read", "events_list", "calendar_today", "gmail_attention", "images_read", "probe",
+      "plan_write", "plan_send", "plan_share", "plan_delete", "plan_export", "plan_admin", "plan_reply_mail", "plan_archive_mail", "plan_revoke",
+      "write", "send", "share", "delete", "export", "admin", "reply_mail", "archive_mail", "revoke"]
     const tools = ["apply_sensitive_message_label", "apply_sensitive_thread_label", "create_draft", "create_filter",
       "create_label", "forward", "get_draft", "get_message", "get_thread", "label_message", "label_thread",
       "list_drafts", "list_filters", "list_labels", "mark_message_spam", "mark_thread_spam", "reply",
@@ -64,7 +64,7 @@ describe("capabilities", () => {
     })
     expect(manifest.methods["gmail_attention"]).toMatchObject({ class: "read", accounts: "optional" })
 
-    expect(manifest.actions.map((action) => action.id)).toEqual(["gws.mail.reply", "gws.mail.archive", "gws.write", "gws.send", "gws.share", "gws.delete", "gws.export", "gws.admin"])
+    expect(manifest.actions.map((action) => action.id)).toEqual(["gws.mail.reply", "gws.mail.archive", "gws.write", "gws.send", "gws.share", "gws.delete", "gws.export", "gws.admin", "gws.revoke"])
     const reply = manifest.actions.find((action) => action.id === "gws.mail.reply")
     expect(reply).toMatchObject({ effect: "notify", preview: "plan_reply_mail", commit: "reply_mail", input: MAIL_REPLY_INPUT, output: MAIL_REPLY_OUTPUT })
     const archive = manifest.actions.find((action) => action.id === "gws.mail.archive")

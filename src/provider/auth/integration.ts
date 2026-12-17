@@ -1,7 +1,7 @@
 import { resolveClient, type ClientChoice } from "./client.js"
 import { readSignIn } from "./credential.js"
 import { readAnswer, signInForm, signInScopes, type SignInForm } from "./form.js"
-import { GOOGLE_METHOD_ID, authorizeGoogle, refreshGoogle, type GoogleAuthOptions, type GoogleOAuthAuthorization, type OAuthCredential } from "./google.js"
+import { GOOGLE_METHOD_ID, authorizeGoogle, refreshGoogle, revokeGoogle, type GoogleAuthOptions, type GoogleOAuthAuthorization, type OAuthCredential } from "./google.js"
 import { resolveRedirect } from "../domain/redirect.js"
 import type { AccountProfile, OAuthClient, RedirectConfig } from "../domain/types.js"
 
@@ -25,6 +25,7 @@ export interface GoogleIntegrationDefinition {
   method: { id: string; type: "oauth"; label: string; form: SignInForm }
   authorize: (answer: Record<string, unknown>) => Promise<GoogleOAuthAuthorization>
   refresh: (credential: OAuthCredential) => Promise<OAuthCredential>
+  revoke: (credential: OAuthCredential) => Promise<void>
   label: (credential: OAuthCredential) => string | undefined
 }
 
@@ -64,6 +65,7 @@ export function googleIntegration(
       return authorizeGoogle({ alias, client, access, scopes: signInScopes(profile, access), redirect, options: options.auth })
     },
     refresh: (credential) => refreshGoogle({ alias, name, credential, options: options.auth }),
+    revoke: (credential) => revokeGoogle({ credential, options: options.auth }),
     // The account's name in /connect: the verified email the sign-in returned, else the alias.
     label: (credential) => readSignIn(credential.metadata)?.email ?? alias,
   }

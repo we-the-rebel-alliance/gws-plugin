@@ -740,4 +740,67 @@ describe("scope preflight", () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it("revokes an alias's OAuth token via Google's revocation endpoint and isolates Gmail/Calendar/Drive/Docs/Sheets tokens per alias", async () => {
+    const revokeBodies: string[] = []
+    const allServices = ["gmail", "calendar", "drive", "docs", "sheets"]
+    const workProfile = loadConfig({ accounts: { work: account({ services: allServices }) } }).accounts.work!
+    const integration = googleIntegration("work", workProfile, "gws-work", {
+      auth: {
+        revokeEndpoint: "https://revoke.example.test/revoke",
+        fetch: (async (_url: string, init?: RequestInit) => {
+          revokeBodies.push(String(init?.body ?? ""))
+          return new Response("", { status: 200 })
+        }) as unknown as typeof fetch,
+      },
+    })
+    await integration.revoke({
+      type: "oauth",
+      methodID: GOOGLE_METHOD_ID,
+      refresh: "1//refresh-work",
+      access: "ya29.access-work",
+      expires: Date.now() + 60_000,
+    })
+    expect(revokeBodies).toEqual(["token=1%2F%2Frefresh-work"])
+
+    const seenAliases: string[] = []
+    const runtime = await testRuntime(
+      {
+        accounts: {
+          work: account({ services: allServices }),
+          personal: account({ services: allServices }),
+        },
+      },
+      {
+        tokenProvider: async (alias) => {
+          seenAliases.push(alias)
+          return {
+            access: `ya29.token.${alias}`,
+            grantedScopes: requestedScopes(allServices, "read"),
+          }
+        },
+      },
+    )
+    runtimes.push(runtime)
+    for (const op of [
+      "gmail.users.getProfile",
+      "calendar.calendarList.list",
+      "drive.files.list",
+      "docs.documents.get",
+      "sheets.spreadsheets.get",
+    ]) {
+      const params = op === "gmail.users.getProfile" ? { userId: "me" } : op === "docs.documents.get" ? { documentId: "d1" } : op === "sheets.spreadsheets.get" ? { spreadsheetId: "s1" } : {}
+      const fields = op === "calendar.calendarList.list" ? "items(id)" : op === "drive.files.list" ? "files(id)" : undefined
+      await runtime.read(request(op, { account: "work", params, ...(fields ? { fields } : {}) }), call)
+      await runtime.read(request(op, { account: "personal", params, ...(fields ? { fields } : {}) }), call)
+    }
+    expect(seenAliases.filter((alias) => alias === "work")).toHaveLength(5)
+    expect(seenAliases.filter((alias) => alias === "personal")).toHaveLength(5)
+    const workLog = readFileSync(join(accountDir(runtime.paths, "work"), "invocations.jsonl"), "utf8").trim().split("\n")
+    const personalLog = readFileSync(join(accountDir(runtime.paths, "personal"), "invocations.jsonl"), "utf8").trim().split("\n")
+    expect(workLog).toHaveLength(5)
+    expect(personalLog).toHaveLength(5)
+    expect(workLog.map((line) => (JSON.parse(line) as string[])[0])).toEqual(["gmail", "calendar", "drive", "docs", "sheets"])
+    expect(personalLog.map((line) => (JSON.parse(line) as string[])[0])).toEqual(["gmail", "calendar", "drive", "docs", "sheets"])
+  })
 })

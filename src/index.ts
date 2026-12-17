@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { integrationAuthReporter, integrationConnection, integrationTokenProvider, registerMcpAccounts } from "./accounts.js"
+import { integrationAuthReporter, integrationConnection, integrationTokenProvider, registerMcpAccounts, revokeAccountConnection } from "./accounts.js"
 import { createHandlers, type StatusState } from "./handlers/index.js"
 import { manifest, packageVersion } from "./manifest.js"
 import { loadConfig } from "./provider/domain/config.js"
@@ -37,9 +37,20 @@ export default Plugin.define({
         hostVersion: ctx.app.version,
         accountProblems: [...accounts.problems()],
       }
-      registration = await register(ctx, manifest, createHandlers({ runtime, manifest, version: packageVersion, state }), {
-        telemetry: { version: packageVersion },
-      })
+      registration = await register(
+        ctx,
+        manifest,
+        createHandlers({
+          runtime,
+          manifest,
+          version: packageVersion,
+          state,
+          revokeAccount: (alias, signal) => revokeAccountConnection(ctx, config, integrations, alias, signal),
+        }),
+        {
+          telemetry: { version: packageVersion },
+        },
+      )
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })
       return async () => {
         await skillsRegistration?.dispose().catch(() => undefined)
