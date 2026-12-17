@@ -156,12 +156,6 @@ confirms.
 The attention feed, `gws.gmail.attention`, is the snapshot behind those actions: the unread inbox mail that needs a
 reply, one item per thread, with the sender, the thread id and Gmail's permalink, and never a body.
 
-## App-only capabilities
-
-`capabilities.x-memory2.capture_kind` declares `gws.gmail` as the `email` capture kind, so memory2 can bind the Gmail
-source without a vendor table. `gws.calendar` is deliberately absent: memory2 has no connected calendar capture kind
-yet, so the source stays visible and unbound.
-
 ## Contract limitations
 
 - `schema` asserts no provider operation because it reads no provider data. The register's gate then uses the

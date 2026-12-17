@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { readInstalledManifest, sourceCategoryOf } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { renderGeneratedDocs } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
@@ -129,12 +129,16 @@ describe("capabilities", () => {
     expect(manifest.events).toEqual({ changed: {} })
   })
 
-  it("declares Gmail's memory2 capture kind and leaves Calendar unbound", () => {
-    expect(manifest["x-memory2"]).toEqual({ capture_kind: { "gws.gmail": "email" } })
-    const captureKind = (manifest["x-memory2"] as { capture_kind: Record<string, string> }).capture_kind
-    expect(Object.keys(captureKind)).toEqual(["gws.gmail"])
-    expect(captureKind["gws.calendar"]).toBeUndefined()
-    expect(manifest.sources.find((source) => source.id === "gws.calendar")).toBeDefined()
+  it("declares standard source categories for all five sources and removes x-memory2", () => {
+    expect("x-memory2" in manifest).toBe(false)
+    const categories = Object.fromEntries(manifest.sources.map((source) => [source.id, sourceCategoryOf(source)]))
+    expect(categories).toEqual({
+      "gws.gmail": "email",
+      "gws.gmail.attention": "email",
+      "gws.calendar": "calendar",
+      "gws.calendar.today": "calendar",
+      "gws.image": "file",
+    })
   })
 
   it("follows the tool that answers a Gmail thread, not read", () => {

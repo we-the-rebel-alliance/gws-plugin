@@ -2129,6 +2129,7 @@
       {
         "id": "gws.gmail",
         "kind": "events",
+        "category": "email",
         "reads": "message",
         "method": "events_list",
         "input": {
@@ -2170,6 +2171,7 @@
       {
         "id": "gws.gmail.attention",
         "kind": "snapshot",
+        "category": "email",
         "output": "inbox",
         "method": "gmail_attention",
         "input": {
@@ -2198,6 +2200,7 @@
       {
         "id": "gws.calendar",
         "kind": "events",
+        "category": "calendar",
         "reads": "meeting",
         "method": "events_list",
         "input": {
@@ -2236,6 +2239,7 @@
       {
         "id": "gws.calendar.today",
         "kind": "snapshot",
+        "category": "calendar",
         "output": "agenda",
         "method": "calendar_today",
         "input": {
@@ -2264,6 +2268,7 @@
       {
         "id": "gws.image",
         "kind": "snapshot",
+        "category": "file",
         "output": "image",
         "method": "images_read",
         "input": {
@@ -3738,11 +3743,6 @@
     },
     "events": {
       "changed": {}
-    },
-    "x-memory2": {
-      "capture_kind": {
-        "gws.gmail": "email"
-      }
     }
   },
   "engines": {
