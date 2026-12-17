@@ -53,7 +53,7 @@
     "@opencode/plugin": "2.5.1",
     "@opencode/sdk": "2.5.1",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.7.0",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#97fdf34a7deb0aebacf364b94174312a9ed41eff",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -2113,6 +2113,7 @@
     "sources": [
       {
         "id": "gws.gmail",
+        "category": "email",
         "kind": "events",
         "reads": "message",
         "method": "events_list",
@@ -2154,6 +2155,7 @@
       },
       {
         "id": "gws.gmail.attention",
+        "category": "email",
         "kind": "snapshot",
         "output": "inbox",
         "method": "gmail_attention",
@@ -2182,6 +2184,7 @@
       },
       {
         "id": "gws.calendar",
+        "category": "calendar",
         "kind": "events",
         "reads": "meeting",
         "method": "events_list",
@@ -2220,6 +2223,7 @@
       },
       {
         "id": "gws.calendar.today",
+        "category": "calendar",
         "kind": "snapshot",
         "output": "agenda",
         "method": "calendar_today",
@@ -2248,6 +2252,7 @@
       },
       {
         "id": "gws.image",
+        "category": "file",
         "kind": "snapshot",
         "output": "image",
         "method": "images_read",
@@ -3693,11 +3698,6 @@
     },
     "events": {
       "changed": {}
-    },
-    "x-memory2": {
-      "capture_kind": {
-        "gws.gmail": "email"
-      }
     }
   },
   "engines": {
