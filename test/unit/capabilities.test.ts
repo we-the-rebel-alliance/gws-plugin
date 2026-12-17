@@ -129,6 +129,14 @@ describe("capabilities", () => {
     expect(manifest.events).toEqual({ changed: {} })
   })
 
+  it("declares Gmail's memory2 capture kind and leaves Calendar unbound", () => {
+    expect(manifest["x-memory2"]).toEqual({ capture_kind: { "gws.gmail": "email" } })
+    const captureKind = (manifest["x-memory2"] as { capture_kind: Record<string, string> }).capture_kind
+    expect(Object.keys(captureKind)).toEqual(["gws.gmail"])
+    expect(captureKind["gws.calendar"]).toBeUndefined()
+    expect(manifest.sources.find((source) => source.id === "gws.calendar")).toBeDefined()
+  })
+
   it("follows the tool that answers a Gmail thread, not read", () => {
     // The pattern names the pass-through tool for every alias; read no longer declares the operation.
     expect(manifest.methods["mcp:get_thread"]?.class).toBe("read")
