@@ -666,6 +666,30 @@
           "trust": "untrusted"
         }
       }
+    },
+    {
+      "id": "gws.revoke",
+      "preview": {
+        "answer": {
+          "output": {
+            "account": "work",
+            "revoked": true
+          },
+          "changes": [
+            "Revoke the Google Workspace sign-in state for account \"work\" only."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "account": "work",
+            "revoked": true
+          },
+          "trust": "untrusted"
+        }
+      }
     }
   ],
   "grants": {
@@ -856,6 +880,7 @@
       "plan_admin": {
         "operation": "drive.files.generateCseToken"
       },
+      "plan_revoke": {},
       "plan_reply_mail": {
         "threadId": "18f0a1b2c3d4e5f6",
         "body": "Thanks, I will look today."

@@ -22,6 +22,7 @@ import { idTokenIdentity, type IdTokenExpectation, type SignInIdentity } from ".
 
 export const GOOGLE_AUTHORIZE_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+export const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 export const GOOGLE_METHOD_ID = "google"
 const DEFAULT_AUTH_TIMEOUT_MS = 10 * 60 * 1000
 /** Finish with the plugin's own error before OpenCode's 30-second renewal deadline. */
@@ -43,6 +44,7 @@ export interface OAuthCredential {
 export interface GoogleAuthOptions {
   authorizeEndpoint?: string
   tokenEndpoint?: string
+  revokeEndpoint?: string
   timeoutMs?: number
   fetch?: typeof globalThis.fetch
   now?: () => number
@@ -544,4 +546,26 @@ export async function refreshGoogle(input: GoogleRefreshInput): Promise<OAuthCre
     // A refresh's id_token names the same account; without one, the identity from the sign-in stays.
     metadata: { ...signIn, grantedScopes: token.scopes ?? signIn.grantedScopes, ...(token.identity ? { email: token.identity.email, domain: token.identity.domain } : {}) },
   }
+}
+
+/**
+ * Revoke one Google OAuth credential at Google's revocation endpoint (best-effort, per-alias).
+ */
+export async function revokeGoogle(input: {
+  readonly credential: Pick<OAuthCredential, "refresh" | "access">
+  readonly options?: GoogleAuthOptions
+  readonly signal?: AbortSignal
+}): Promise<void> {
+  const token = input.credential.refresh || input.credential.access
+  if (!token) return
+  const fetchImpl = input.options?.fetch ?? globalThis.fetch
+  const revokeEndpoint = input.options?.revokeEndpoint ?? GOOGLE_REVOKE_ENDPOINT
+  const timeout = AbortSignal.timeout(5_000)
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout
+  await fetchImpl(revokeEndpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token }),
+    signal,
+  }).catch(() => undefined)
 }

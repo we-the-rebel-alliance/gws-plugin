@@ -6,7 +6,7 @@ import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/brok
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
 import { readSignIn, renewableSignIn, signInClient } from "./provider/auth/credential.js"
 import type { ConnectionView } from "./provider/auth/status.js"
-import { GOOGLE_METHOD_ID, integrationIds, integrationNames } from "./provider/auth/google.js"
+import { GOOGLE_METHOD_ID, integrationIdFor, integrationIds, integrationNames, revokeGoogle, type OAuthCredential } from "./provider/auth/google.js"
 import type { AccountCredential } from "./provider/accounts.js"
 import { AuthStateTracker, type AuthState } from "./provider/domain/auth-state.js"
 import { Lifecycle } from "./provider/domain/lifecycle.js"
@@ -68,6 +68,7 @@ export function authFactory(ctx: Plugin.Context, config: PluginConfig): (account
           return { ...authorization, callback: authorization.callback.then(toHostCredential, rethrow) }
         },
         refresh: async (credential: Parameters<GoogleIntegrationDefinition["refresh"]>[0]) => toHostCredential(await definition.refresh(credential).catch(rethrow)),
+        revoke: async (credential: Parameters<GoogleIntegrationDefinition["revoke"]>[0]) => definition.revoke(credential),
         label: definition.label,
       },
     ]
@@ -456,6 +457,37 @@ export function integrationConnection(
         : {}),
     }
   }
+}
+
+/**
+ * Revoke one account alias's Google OAuth credential and mark only that alias's connection as needing sign-in.
+ */
+export async function revokeAccountConnection(
+  ctx: Pick<Plugin.Context, "integration">,
+  config: PluginConfig,
+  ids: ReadonlyMap<string, string>,
+  alias: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const profile = config.accounts[alias]
+  if (profile === undefined || profile.mode !== "interactive") return
+  const integrationID = ids.get(alias) ?? integrationIdFor(alias)
+  const connection = await ctx.integration.connection.active(integrationID).catch(() => undefined)
+  if (!connection) return
+  const resolved = await ctx.integration.connection.resolve(connection).catch(() => undefined)
+  if (resolved?.type === "oauth") {
+    await revokeGoogle({ credential: resolved as OAuthCredential, signal })
+  }
+  await ctx.integration.connection
+    .status({
+      integrationID,
+      connection,
+      status: {
+        status: "needs_auth",
+        message: `Google Workspace sign-in revoked for '${alias}'. Sign in again.`,
+      },
+    })
+    .catch(() => undefined)
 }
 
 /**

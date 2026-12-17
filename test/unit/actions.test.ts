@@ -29,6 +29,7 @@ const inputs: Readonly<Record<string, Record<string, unknown>>> = {
   "gws.delete": { operation: "drive.files.delete", params: { fileId: "file-1" } },
   "gws.export": { operation: "drive.files.export", params: { fileId: "file-1", mimeType: "text/plain" } },
   "gws.admin": { operation: "drive.files.generateCseToken", reason: "Rotate the key the audit export uses." },
+  "gws.revoke": {},
 }
 
 type Tool = {

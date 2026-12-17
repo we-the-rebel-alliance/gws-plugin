@@ -266,3 +266,56 @@ describe("plan and commit", () => {
     await expect(table.send.run({}, call({ plan: {} }))).rejects.toThrow(/^PLAN_INVALID: /)
   })
 })
+
+describe("accounts_list and revoke", () => {
+  it("lists connected accounts with email, name, scopes and active state, omitting signed-out aliases", async () => {
+    const table = handlers({
+      status: async () => ({
+        ...status,
+        accounts: [
+          {
+            alias: "work",
+            mode: "interactive",
+            services: ["gmail", "drive"],
+            connected: true,
+            email: "ana@example.test",
+            name: "Ana Work",
+            grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+          },
+          { alias: "personal", mode: "interactive", services: ["drive"], connected: false, needsAuth: true, nextStep: "Sign in again." },
+        ],
+      }),
+    })
+    const listed = await table.accounts_list.run({}, call())
+    expect(listed).toEqual({
+      accounts: [
+        {
+          account: "work",
+          email: "ana@example.test",
+          name: "Ana Work",
+          scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+          active: true,
+        },
+      ],
+      trust: "untrusted",
+    })
+  })
+
+  it("plan_revoke and revoke only clear the targeted alias", async () => {
+    const revoked: string[] = []
+    const table = createHandlers({
+      runtime: { config: testConfig() } as never,
+      manifest,
+      version: "0.0.0",
+      state: { hostVersion: "2.5.1", accountProblems: [] },
+      revokeAccount: async (alias) => {
+        revoked.push(alias)
+      },
+    })
+    const preview = await table.plan_revoke.run({}, call({ account: "work" }))
+    const answer = await table.revoke.run({ planId: "plan_revoke_1" }, call({ account: "work", plan: preview }))
+    expect(answer).toEqual({ output: { account: "work", revoked: true }, trust: "untrusted" })
+    expect(revoked).toEqual(["work"])
+    await expect(table.revoke.run({ planId: "plan_revoke_1" }, call({ account: "personal", plan: preview }))).rejects.toThrow(/^PLAN_INVALID:/)
+  })
+})
