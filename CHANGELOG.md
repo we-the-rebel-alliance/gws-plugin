@@ -3,6 +3,13 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.7 (2026-12-17)
+
+Declares the Gmail source's memory2 capture kind, so memory2 can bind the Gmail source without a vendor table:
+
+- **Gmail capture kind:** `capabilities.x-memory2.capture_kind` maps `gws.gmail` to `email` in `package.json`, with `gws.calendar` deliberately absent because memory2 has no connected calendar capture kind yet; `docs/capabilities.md` records the app-only declaration and `test/unit/capabilities.test.ts` pins it.
+- `package.json`, `package-lock.json`, `fixtures/conformance.json`, `CHANGELOG.md`, install pins, and the repository style check name version `0.0.7`.
+
 ## 0.0.6 (2026-12-15)
 
 Hardens `mode: "broker"` error guidance, single-retry refresh on `401` / `UNAUTHENTICATED`, and `connectorToken` routing:
