@@ -120,7 +120,7 @@ describe("a host-supplied redirect", () => {
     expect(authorization.instructions).not.toContain(webClientValue)
     expect(authorization.instructions).toContain(`does not list ${PUBLIC} exactly`)
 
-    expect((await replay(port, "/", { code: "c", state: stateOf(authorization) })).status).toBe(404)
+    expect((await replay(port, "/other", { code: "c", state: stateOf(authorization) })).status).toBe(404)
     expect((await replay(port, "/oauth/return", { code: "auth-code", state: stateOf(authorization) })).status).toBe(200)
     const credential = await authorization.callback
     expect(credential).toMatchObject({ access: "access-1", refresh: "refresh-1" })
@@ -222,9 +222,9 @@ describe("redirect rules", () => {
     expect(["https://127.0.0.1/cb", "https://host.example/cb", "http://host.example/cb"].map(isLoopback)).toEqual([false, false, false])
   })
 
-  it("keeps the default unchanged: loopback on a random port, on / and /callback", () => {
+  it("keeps the default unchanged: loopback on a random port, on / and /callback, and accepts /callback and / for reverse-proxied redirects", () => {
     expect(resolveRedirect({})).toEqual({ uri: "", port: 0, paths: ["/", "/callback"] })
-    expect(resolveRedirect({ redirectUri: PUBLIC, callbackPort: 8080 })).toEqual({ uri: PUBLIC, port: 8080, paths: ["/oauth/return"] })
+    expect(resolveRedirect({ redirectUri: PUBLIC, callbackPort: 8080 })).toEqual({ uri: PUBLIC, port: 8080, paths: ["/oauth/return", "/callback", "/"] })
     expect(() => checkClientRedirect(TEST_CLIENT, undefined)).not.toThrow()
     expect(() => checkClientRedirect(TEST_CLIENT, "http://127.0.0.1:8080/cb")).not.toThrow()
     expect(() => checkClientRedirect(web(["http://127.0.0.1:8080/cb"]), "http://127.0.0.1:8080/cb")).not.toThrow()
@@ -232,11 +232,21 @@ describe("redirect rules", () => {
 })
 
 describe("plugin options", () => {
-  it("accept redirectUri with callbackPort, and refuse either problem with OPTIONS_INVALID", () => {
+  it("accept redirectUri with callbackPort, nested oauth, and GWS_OAUTH_* env fallbacks, and refuse problems with OPTIONS_INVALID", () => {
     expect(loadConfig({ redirectUri: PUBLIC, callbackPort: 8080 }).redirect).toEqual({ redirectUri: PUBLIC, callbackPort: 8080 })
-    expect(loadConfig({}).redirect).toEqual({})
+    expect(loadConfig({ oauth: { redirectUri: PUBLIC, callbackPort: 8080 } }).redirect).toEqual({ redirectUri: PUBLIC, callbackPort: 8080 })
+    expect(
+      loadConfig({}, { GWS_OAUTH_REDIRECT_URI: PUBLIC, GWS_OAUTH_CALLBACK_PORT: "8080" }).redirect,
+    ).toEqual({ redirectUri: PUBLIC, callbackPort: 8080 })
+    expect(
+      loadConfig({ redirectUri: PUBLIC, callbackPort: 9090 }, { GWS_OAUTH_REDIRECT_URI: "https://env.example/cb", GWS_OAUTH_CALLBACK_PORT: "8080" }).redirect,
+    ).toEqual({ redirectUri: PUBLIC, callbackPort: 9090 })
+    expect(loadConfig({}, {}).redirect).toEqual({})
     expect(loadConfig({ callbackPort: 8080 }).redirect).toEqual({ callbackPort: 8080 })
     expect(() => loadConfig({ redirectUri: PUBLIC })).toThrow(/^OPTIONS_INVALID: The redirectUri option is set without callbackPort/)
+    expect(() => loadConfig({ oauth: { redirectUri: PUBLIC } })).toThrow(/^OPTIONS_INVALID: The redirectUri option is set without callbackPort/)
+    expect(() => loadConfig({ redirectUri: PUBLIC, callbackPort: 8080, oauth: { redirectUri: "https://other.example/cb", callbackPort: 8080 } })).toThrow(/^OPTIONS_INVALID:/)
+    expect(() => loadConfig({}, { GWS_OAUTH_REDIRECT_URI: PUBLIC })).toThrow(/^OPTIONS_INVALID: GWS_OAUTH_REDIRECT_URI and GWS_OAUTH_CALLBACK_PORT/)
     expect(() => loadConfig({ redirectUri: "http://host.example/cb", callbackPort: 8080 })).toThrow(/^OPTIONS_INVALID: The redirectUri option must use https/)
     expect(() => loadConfig({ callbackPort: 0 })).toThrow(/^OPTIONS_INVALID:/)
   })
@@ -314,15 +324,17 @@ describe("plugin options", () => {
     expect(await portIsFree(port)).toBe(true)
   })
 
-  it("uses per-account redirectUri and callbackPort when configured on the profile", async () => {
+  it("uses per-account redirectUri and callbackPort (or nested oauth) when configured on the profile", async () => {
     const accountRedirect = "https://alias.example.test/oauth/return"
     const customProfile = loadConfig({
       accounts: {
         corp: {
           mode: "interactive",
           enabledServices: ["gmail"],
-          redirectUri: accountRedirect,
-          callbackPort: 8911,
+          oauth: {
+            redirectUri: accountRedirect,
+            callbackPort: 8911,
+          },
         },
       },
     }).accounts.corp!
@@ -333,5 +345,41 @@ describe("plugin options", () => {
     const form = method.method.form
     expect(form[5]).toMatchObject({ default: accountRedirect })
     expect(form[6]).toMatchObject({ default: 8911 })
+  })
+
+  it("accepts reverse-proxy /callback and / paths and supersedes an abandoned fixed-port listener", async () => {
+    const tokens = await tokenServer()
+    const port = await freePort()
+
+    const first = await integration({ auth: { tokenEndpoint: tokens.url } }).authorize({
+      clientJson: webJson(),
+      redirectUri: PUBLIC,
+      callbackPort: port,
+      access: "read",
+    })
+    const firstOutcome = first.callback.then(() => undefined, (error: Error) => error)
+
+    const second = await integration({ auth: { tokenEndpoint: tokens.url } }).authorize({
+      clientJson: webJson(),
+      redirectUri: PUBLIC,
+      callbackPort: port,
+      access: "read",
+    })
+    expect((await firstOutcome)?.message).toMatch(/cancelled/)
+
+    expect((await replay(port, "/callback", { code: "proxy-cb-code", state: stateOf(second) })).status).toBe(200)
+    const cred = await second.callback
+    expect(cred.access).toBe("access-1")
+    expect(tokens.requests[0]?.get("code")).toBe("proxy-cb-code")
+
+    const third = await integration({ auth: { tokenEndpoint: tokens.url } }).authorize({
+      clientJson: webJson(),
+      redirectUri: PUBLIC,
+      callbackPort: port,
+      access: "read",
+    })
+    expect((await replay(port, "/", { code: "proxy-root-code", state: stateOf(third) })).status).toBe(200)
+    await third.callback
+    expect(await portIsFree(port)).toBe(true)
   })
 })

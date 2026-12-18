@@ -104,6 +104,14 @@ const brokerOrgId = z
   .trim()
   .min(1, { message: "must be a non-empty organisation identifier" })
 
+const oauthRedirectSchema = z.strictObject({
+  redirectUri: z.string().min(1).optional(),
+  callbackPort: z.number().int().min(1).max(65_535).optional(),
+})
+
+const OAUTH_REDIRECT_ENV = "GWS_OAUTH_REDIRECT_URI"
+const OAUTH_PORT_ENV = "GWS_OAUTH_CALLBACK_PORT"
+
 /** `mode` may be omitted: an account is interactive unless it names a headless or broker mode. */
 const accountProfile = z.preprocess(
   (value) => (value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value),
@@ -118,6 +126,7 @@ const accountProfile = z.preprocess(
       oauthClient: OAuthClientSchema.optional(),
       redirectUri: z.string().min(1).optional(),
       callbackPort: z.number().int().min(1).max(65_535).optional(),
+      oauth: oauthRedirectSchema.optional(),
     }),
     z.strictObject({
       mode: z.literal("credentials_file"),
@@ -176,6 +185,7 @@ const configSchema = z.strictObject({
   oauthClient: OAuthClientSchema.optional(),
   redirectUri: z.string().min(1).optional(),
   callbackPort: z.number().int().min(1).max(65_535).optional(),
+  oauth: oauthRedirectSchema.optional(),
   connectorTokenEndpoint: brokerEndpoint.optional(),
   policy: z
     .strictObject({
@@ -234,18 +244,75 @@ function invalid(detail: string, next = "Fix the plugin options in opencode.json
   return new GwsError("OPTIONS_INVALID", detail, { next })
 }
 
-export function loadConfig(raw: unknown): PluginConfig {
+function resolveRedirectOptions(
+  flat: { readonly redirectUri?: string | undefined; readonly callbackPort?: number | undefined },
+  nested: { readonly redirectUri?: string | undefined; readonly callbackPort?: number | undefined } | undefined,
+  scope: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): { readonly redirectUri?: string; readonly callbackPort?: number } {
+  if (flat.redirectUri !== undefined && nested?.redirectUri !== undefined && flat.redirectUri.trim() !== nested.redirectUri.trim()) {
+    throw invalid(`${scope} sets conflicting redirectUri and oauth.redirectUri`, `Keep only one redirectUri setting on ${scope}.`)
+  }
+  if (flat.callbackPort !== undefined && nested?.callbackPort !== undefined && flat.callbackPort !== nested.callbackPort) {
+    throw invalid(`${scope} sets conflicting callbackPort and oauth.callbackPort`, `Keep only one callbackPort setting on ${scope}.`)
+  }
+  let redirectUri = nested?.redirectUri?.trim() ?? flat.redirectUri?.trim()
+  let callbackPort = nested?.callbackPort ?? flat.callbackPort
+  if (redirectUri !== undefined) {
+    const problem = redirectProblem(redirectUri)
+    if (problem) {
+      throw invalid(`The ${scope === "options" ? "redirectUri option" : `${scope} redirectUri`} ${problem}`, `Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.`)
+    }
+    if (callbackPort === undefined) {
+      throw invalid(
+        scope === "options" ? "The redirectUri option is set without callbackPort" : `${scope} sets redirectUri without callbackPort`,
+        "Set callbackPort to the local port the redirect reaches.",
+      )
+    }
+  }
+  if (redirectUri === undefined && callbackPort === undefined && env !== undefined) {
+    const rawEnvUri = env[OAUTH_REDIRECT_ENV]?.trim()
+    const rawEnvPort = env[OAUTH_PORT_ENV]?.trim()
+    const envUri = rawEnvUri === "" ? undefined : rawEnvUri
+    const envPortText = rawEnvPort === "" ? undefined : rawEnvPort
+    if (envUri !== undefined || envPortText !== undefined) {
+      const parsedPort = envPortText !== undefined && /^\d{1,5}$/u.test(envPortText) ? Number(envPortText) : undefined
+      if (
+        envUri === undefined ||
+        parsedPort === undefined ||
+        !Number.isInteger(parsedPort) ||
+        parsedPort < 1 ||
+        parsedPort > 65_535 ||
+        redirectProblem(envUri) !== undefined
+      ) {
+        throw invalid(
+          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set to a valid https (or loopback http) URL and port 1 to 65535`,
+          `Fix or unset both ${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV}.`,
+        )
+      }
+      redirectUri = envUri
+      callbackPort = parsedPort
+    }
+  }
+  return {
+    ...(redirectUri !== undefined ? { redirectUri } : {}),
+    ...(callbackPort !== undefined ? { callbackPort } : {}),
+  }
+}
+
+export function loadConfig(raw: unknown, env: Readonly<Record<string, string | undefined>> = process.env): PluginConfig {
   const result = configSchema.safeParse(raw ?? {})
   if (!result.success) {
     const issues = result.error.issues.map((issue) => `${issue.path.join(".") || "options"}: ${issue.message}`).join("; ")
     throw invalid(`The plugin options are not valid (${issues})`)
   }
   const parsed = result.data
-  if (parsed.redirectUri !== undefined) {
-    const problem = redirectProblem(parsed.redirectUri)
-    if (problem) throw invalid(`The redirectUri option ${problem}`, "Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.")
-    if (parsed.callbackPort === undefined) throw invalid("The redirectUri option is set without callbackPort", "Set callbackPort to the local port the redirect reaches.")
-  }
+  const topRedirect = resolveRedirectOptions(
+    { redirectUri: parsed.redirectUri, callbackPort: parsed.callbackPort },
+    parsed.oauth,
+    "options",
+    env,
+  )
   const configured: Record<string, z.output<typeof accountProfile>> = parsed.accounts ?? defaultAccounts()
   if (Object.keys(configured).length === 0) {
     throw invalid("The accounts option has no account", "Add at least one account alias to accounts, or remove accounts for the default account.")
@@ -260,11 +327,13 @@ export function loadConfig(raw: unknown): PluginConfig {
     }
     const grantAware = profile.mode === "interactive" || profile.mode === "broker" ? profile : undefined
     const interactive = profile.mode === "interactive" ? profile : undefined
-    if (interactive?.redirectUri !== undefined) {
-      const problem = redirectProblem(interactive.redirectUri)
-      if (problem) throw invalid(`Account '${alias}' redirectUri ${problem}`, `Set accounts.${alias}.redirectUri to the absolute URL Google redirects to, and accounts.${alias}.callbackPort to the local port.`)
-      if (interactive.callbackPort === undefined) throw invalid(`Account '${alias}' sets redirectUri without callbackPort`, `Set accounts.${alias}.callbackPort to the local port the redirect reaches.`)
-    }
+    const accountRedirect = interactive
+      ? resolveRedirectOptions(
+          { redirectUri: interactive.redirectUri, callbackPort: interactive.callbackPort },
+          interactive.oauth,
+          `Account '${alias}'`,
+        )
+      : undefined
     const accessSpecified = grantAware?.access !== undefined && parsed.accounts !== undefined
     let access: AccountProfile["access"] = "read"
     if (typeof grantAware?.access === "string") access = grantAware.access
@@ -291,13 +360,8 @@ export function loadConfig(raw: unknown): PluginConfig {
       ...(accessSpecified ? { accessSpecified } : {}),
       scopes: [...new Set(scopes)],
       ...(interactive?.oauthClient ? { oauthClient: interactive.oauthClient } : {}),
-      ...(interactive && (interactive.redirectUri !== undefined || interactive.callbackPort !== undefined)
-        ? {
-            redirect: {
-              ...(interactive.redirectUri !== undefined ? { redirectUri: interactive.redirectUri } : {}),
-              ...(interactive.callbackPort !== undefined ? { callbackPort: interactive.callbackPort } : {}),
-            },
-          }
+      ...(accountRedirect && (accountRedirect.redirectUri !== undefined || accountRedirect.callbackPort !== undefined)
+        ? { redirect: accountRedirect }
         : {}),
       ...(profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {}),
       ...(profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {}),
@@ -322,10 +386,7 @@ export function loadConfig(raw: unknown): PluginConfig {
     accounts,
     services,
     ...(parsed.oauthClient ? { oauthClient: parsed.oauthClient } : {}),
-    redirect: {
-      ...(parsed.redirectUri !== undefined ? { redirectUri: parsed.redirectUri } : {}),
-      ...(parsed.callbackPort !== undefined ? { callbackPort: parsed.callbackPort } : {}),
-    },
+    redirect: topRedirect,
     ...(parsed.connectorTokenEndpoint !== undefined ? { connectorTokenEndpoint: parsed.connectorTokenEndpoint.trim() } : {}),
     binary: {
       path: parsed.binary?.path,

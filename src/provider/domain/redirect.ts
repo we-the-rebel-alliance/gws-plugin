@@ -55,7 +55,8 @@ function invalid(detail: string): Error {
 /**
  * The redirect for one sign-in. Neither set: loopback on a random port.
  * Only callbackPort: loopback on that port. redirectUri needs callbackPort,
- * and the listener then accepts only the redirect's own path.
+ * and the listener accepts the redirect's own path as well as /callback and /
+ * when behind a reverse proxy.
  */
 export function resolveRedirect(input: { redirectUri?: string; callbackPort?: number }): Redirect {
   const { redirectUri, callbackPort } = input
@@ -70,7 +71,8 @@ export function resolveRedirect(input: { redirectUri?: string; callbackPort?: nu
   if (problem) throw invalid(`The redirectUri ${problem}`)
   if (callbackPort === undefined) throw invalid("redirectUri is set without callbackPort, so the local listener has no port")
   const uri = redirectUri.trim()
-  return { uri, port: callbackPort, paths: [new URL(uri).pathname || "/"] }
+  const pathname = new URL(uri).pathname || "/"
+  return { uri, port: callbackPort, paths: [...new Set([pathname, "/callback", "/"])] }
 }
 
 function mismatch(detail: string, next: string): Error {

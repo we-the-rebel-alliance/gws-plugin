@@ -44,7 +44,11 @@ function connectionResolver(ctx: Plugin.Context, lifetime: Lifecycle) {
  * a headless one: the server is an MCP client's, and a person who wants its tools signs in once. A headless profile's
  * own gws calls keep using `credentialsFileEnv` or `tokenEnv`, as before.
  */
-export function authFactory(ctx: Plugin.Context, config: PluginConfig): (account: { readonly alias: string }, integrationID: string) => readonly { readonly integrationID: string; readonly [key: string]: unknown }[] {
+export function authFactory(
+  ctx: Plugin.Context,
+  config: PluginConfig,
+  options: { readonly onSignedIn?: (alias: string) => void; readonly activeFlows?: Set<() => Promise<void>> } = {},
+): (account: { readonly alias: string }, integrationID: string) => readonly { readonly integrationID: string; readonly [key: string]: unknown }[] {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   return (account, integrationID) => {
@@ -65,7 +69,20 @@ export function authFactory(ctx: Plugin.Context, config: PluginConfig): (account
         method: definition.method,
         authorize: async (answer: Record<string, unknown>) => {
           const authorization = await definition.authorize(answer).catch(rethrow)
-          return { ...authorization, callback: authorization.callback.then(toHostCredential, rethrow) }
+          options.activeFlows?.add(authorization.cancel)
+          const callback = authorization.callback.then(
+            (credential) => {
+              options.activeFlows?.delete(authorization.cancel)
+              options.onSignedIn?.(account.alias)
+              return toHostCredential(credential)
+            },
+            (error) => {
+              options.activeFlows?.delete(authorization.cancel)
+              return rethrow(error)
+            },
+          )
+          void callback.catch(() => undefined)
+          return { ...authorization, callback }
         },
         refresh: async (credential: Parameters<GoogleIntegrationDefinition["refresh"]>[0]) => toHostCredential(await definition.refresh(credential).catch(rethrow)),
         revoke: async (credential: Parameters<GoogleIntegrationDefinition["revoke"]>[0]) => definition.revoke(credential),
@@ -152,7 +169,12 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
  */
 export async function registerMcpAccounts(
   ctx: Plugin.Context,
-  request: { readonly manifest: Manifest; readonly config: PluginConfig; readonly integrations?: Map<string, string> },
+  request: {
+    readonly manifest: Manifest
+    readonly config: PluginConfig
+    readonly integrations?: Map<string, string>
+    readonly onSignedIn?: (alias: string) => void
+  },
 ): Promise<McpAccounts> {
   const serverNames = integrationIds(request.config.accounts)
   const integrations = request.integrations ?? new Map<string, string>()
@@ -164,6 +186,7 @@ export async function registerMcpAccounts(
   })
   const problems = [...registration.problems]
   const stopped = new AbortController()
+  const activeFlows = new Set<() => Promise<void>>()
   const attached = new Map<string, { readonly id: string; dispose: () => Promise<void> }>()
 
   const serverIntegration = async (name: string): Promise<string | undefined> => {
@@ -188,7 +211,10 @@ export async function registerMcpAccounts(
     if (id === undefined || stopped.signal.aborted) return
     const held = attached.get(alias)
     if (held?.id === id && !(await genericReturned(id))) return
-    const methods = authFactory(ctx, request.config)({ alias }, id)
+    const methods = authFactory(ctx, request.config, {
+      ...(request.onSignedIn === undefined ? {} : { onSignedIn: request.onSignedIn }),
+      activeFlows,
+    })({ alias }, id)
     const isBroker = request.config.accounts[alias]?.mode === "broker"
     if (methods.length === 0 && !isBroker) return
     const next = await ctx.integration.transform((raw: unknown) => {
@@ -259,6 +285,8 @@ export async function registerMcpAccounts(
     problems: () => problems,
     async dispose() {
       stopped.abort()
+      await Promise.allSettled([...activeFlows].map((cancel) => cancel()))
+      activeFlows.clear()
       await Promise.allSettled([startup, listen])
       for (const entry of attached.values()) await entry.dispose().catch(() => undefined)
     },

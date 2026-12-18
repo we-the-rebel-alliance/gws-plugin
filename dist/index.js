@@ -31610,7 +31610,8 @@ function resolveRedirect(input) {
   if (problem) throw invalid(`The redirectUri ${problem}`);
   if (callbackPort === void 0) throw invalid("redirectUri is set without callbackPort, so the local listener has no port");
   const uri = redirectUri.trim();
-  return { uri, port: callbackPort, paths: [new URL(uri).pathname || "/"] };
+  const pathname = new URL(uri).pathname || "/";
+  return { uri, port: callbackPort, paths: [.../* @__PURE__ */ new Set([pathname, "/callback", "/"])] };
 }
 function mismatch(detail2, next) {
   return new Error(`AUTH_REDIRECT_MISMATCH: ${detail2}. Next step: ${next}`);
@@ -31681,6 +31682,12 @@ var brokerEndpoint = string4().min(1).refine(
 );
 var brokerConnectorKind = string4().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, { message: "must be a lowercase connector kind such as gws" });
 var brokerOrgId = string4().trim().min(1, { message: "must be a non-empty organisation identifier" });
+var oauthRedirectSchema = strictObject2({
+  redirectUri: string4().min(1).optional(),
+  callbackPort: number4().int().min(1).max(65535).optional()
+});
+var OAUTH_REDIRECT_ENV = "GWS_OAUTH_REDIRECT_URI";
+var OAUTH_PORT_ENV = "GWS_OAUTH_CALLBACK_PORT";
 var accountProfile = preprocess2(
   (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value,
   discriminatedUnion2("mode", [
@@ -31693,7 +31700,8 @@ var accountProfile = preprocess2(
       scopes: array2(string4().min(1)).optional(),
       oauthClient: OAuthClientSchema.optional(),
       redirectUri: string4().min(1).optional(),
-      callbackPort: number4().int().min(1).max(65535).optional()
+      callbackPort: number4().int().min(1).max(65535).optional(),
+      oauth: oauthRedirectSchema.optional()
     }),
     strictObject2({
       mode: literal2("credentials_file"),
@@ -31747,6 +31755,7 @@ var configSchema = strictObject2({
   oauthClient: OAuthClientSchema.optional(),
   redirectUri: string4().min(1).optional(),
   callbackPort: number4().int().min(1).max(65535).optional(),
+  oauth: oauthRedirectSchema.optional(),
   connectorTokenEndpoint: brokerEndpoint.optional(),
   policy: strictObject2({
     planTtlSeconds: number4().int().positive().optional(),
@@ -31791,18 +31800,62 @@ var DEFAULT_LIMITS = {
 function invalid2(detail2, next = "Fix the plugin options in opencode.json.") {
   return new GwsError("OPTIONS_INVALID", detail2, { next });
 }
-function loadConfig(raw) {
+function resolveRedirectOptions(flat, nested, scope2, env) {
+  if (flat.redirectUri !== void 0 && nested?.redirectUri !== void 0 && flat.redirectUri.trim() !== nested.redirectUri.trim()) {
+    throw invalid2(`${scope2} sets conflicting redirectUri and oauth.redirectUri`, `Keep only one redirectUri setting on ${scope2}.`);
+  }
+  if (flat.callbackPort !== void 0 && nested?.callbackPort !== void 0 && flat.callbackPort !== nested.callbackPort) {
+    throw invalid2(`${scope2} sets conflicting callbackPort and oauth.callbackPort`, `Keep only one callbackPort setting on ${scope2}.`);
+  }
+  let redirectUri = nested?.redirectUri?.trim() ?? flat.redirectUri?.trim();
+  let callbackPort = nested?.callbackPort ?? flat.callbackPort;
+  if (redirectUri !== void 0) {
+    const problem = redirectProblem(redirectUri);
+    if (problem) {
+      throw invalid2(`The ${scope2 === "options" ? "redirectUri option" : `${scope2} redirectUri`} ${problem}`, `Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.`);
+    }
+    if (callbackPort === void 0) {
+      throw invalid2(
+        scope2 === "options" ? "The redirectUri option is set without callbackPort" : `${scope2} sets redirectUri without callbackPort`,
+        "Set callbackPort to the local port the redirect reaches."
+      );
+    }
+  }
+  if (redirectUri === void 0 && callbackPort === void 0 && env !== void 0) {
+    const rawEnvUri = env[OAUTH_REDIRECT_ENV]?.trim();
+    const rawEnvPort = env[OAUTH_PORT_ENV]?.trim();
+    const envUri = rawEnvUri === "" ? void 0 : rawEnvUri;
+    const envPortText = rawEnvPort === "" ? void 0 : rawEnvPort;
+    if (envUri !== void 0 || envPortText !== void 0) {
+      const parsedPort = envPortText !== void 0 && /^\d{1,5}$/u.test(envPortText) ? Number(envPortText) : void 0;
+      if (envUri === void 0 || parsedPort === void 0 || !Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535 || redirectProblem(envUri) !== void 0) {
+        throw invalid2(
+          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set to a valid https (or loopback http) URL and port 1 to 65535`,
+          `Fix or unset both ${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV}.`
+        );
+      }
+      redirectUri = envUri;
+      callbackPort = parsedPort;
+    }
+  }
+  return {
+    ...redirectUri !== void 0 ? { redirectUri } : {},
+    ...callbackPort !== void 0 ? { callbackPort } : {}
+  };
+}
+function loadConfig(raw, env = process.env) {
   const result = configSchema.safeParse(raw ?? {});
   if (!result.success) {
     const issues = result.error.issues.map((issue3) => `${issue3.path.join(".") || "options"}: ${issue3.message}`).join("; ");
     throw invalid2(`The plugin options are not valid (${issues})`);
   }
   const parsed = result.data;
-  if (parsed.redirectUri !== void 0) {
-    const problem = redirectProblem(parsed.redirectUri);
-    if (problem) throw invalid2(`The redirectUri option ${problem}`, "Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.");
-    if (parsed.callbackPort === void 0) throw invalid2("The redirectUri option is set without callbackPort", "Set callbackPort to the local port the redirect reaches.");
-  }
+  const topRedirect = resolveRedirectOptions(
+    { redirectUri: parsed.redirectUri, callbackPort: parsed.callbackPort },
+    parsed.oauth,
+    "options",
+    env
+  );
   const configured = parsed.accounts ?? defaultAccounts();
   if (Object.keys(configured).length === 0) {
     throw invalid2("The accounts option has no account", "Add at least one account alias to accounts, or remove accounts for the default account.");
@@ -31816,11 +31869,11 @@ function loadConfig(raw) {
     }
     const grantAware = profile.mode === "interactive" || profile.mode === "broker" ? profile : void 0;
     const interactive = profile.mode === "interactive" ? profile : void 0;
-    if (interactive?.redirectUri !== void 0) {
-      const problem = redirectProblem(interactive.redirectUri);
-      if (problem) throw invalid2(`Account '${alias2}' redirectUri ${problem}`, `Set accounts.${alias2}.redirectUri to the absolute URL Google redirects to, and accounts.${alias2}.callbackPort to the local port.`);
-      if (interactive.callbackPort === void 0) throw invalid2(`Account '${alias2}' sets redirectUri without callbackPort`, `Set accounts.${alias2}.callbackPort to the local port the redirect reaches.`);
-    }
+    const accountRedirect = interactive ? resolveRedirectOptions(
+      { redirectUri: interactive.redirectUri, callbackPort: interactive.callbackPort },
+      interactive.oauth,
+      `Account '${alias2}'`
+    ) : void 0;
     const accessSpecified = grantAware?.access !== void 0 && parsed.accounts !== void 0;
     let access = "read";
     if (typeof grantAware?.access === "string") access = grantAware.access;
@@ -31847,12 +31900,7 @@ function loadConfig(raw) {
       ...accessSpecified ? { accessSpecified } : {},
       scopes: [...new Set(scopes)],
       ...interactive?.oauthClient ? { oauthClient: interactive.oauthClient } : {},
-      ...interactive && (interactive.redirectUri !== void 0 || interactive.callbackPort !== void 0) ? {
-        redirect: {
-          ...interactive.redirectUri !== void 0 ? { redirectUri: interactive.redirectUri } : {},
-          ...interactive.callbackPort !== void 0 ? { callbackPort: interactive.callbackPort } : {}
-        }
-      } : {},
+      ...accountRedirect && (accountRedirect.redirectUri !== void 0 || accountRedirect.callbackPort !== void 0) ? { redirect: accountRedirect } : {},
       ...profile.mode === "credentials_file" ? { credentialsFileEnv: profile.credentialsFileEnv } : {},
       ...profile.mode === "access_token" ? { tokenEnv: profile.tokenEnv } : {},
       ...profile.mode === "broker" && profile.broker?.endpoint !== void 0 ? { brokerEndpoint: profile.broker.endpoint.trim() } : {},
@@ -31874,10 +31922,7 @@ function loadConfig(raw) {
     accounts,
     services,
     ...parsed.oauthClient ? { oauthClient: parsed.oauthClient } : {},
-    redirect: {
-      ...parsed.redirectUri !== void 0 ? { redirectUri: parsed.redirectUri } : {},
-      ...parsed.callbackPort !== void 0 ? { callbackPort: parsed.callbackPort } : {}
-    },
+    redirect: topRedirect,
     ...parsed.connectorTokenEndpoint !== void 0 ? { connectorTokenEndpoint: parsed.connectorTokenEndpoint.trim() } : {},
     binary: {
       path: parsed.binary?.path
@@ -32578,11 +32623,31 @@ function respond(response, status, title, body) {
   });
   response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }));
 }
+var fixedPortListeners = /* @__PURE__ */ new Map();
+var fixedPortQueue = /* @__PURE__ */ new Map();
+async function withFixedPortLock(port, fn) {
+  const previous = fixedPortQueue.get(port) ?? Promise.resolve();
+  let release;
+  const current = new Promise((resolve4) => {
+    release = resolve4;
+  });
+  const tail = previous.then(() => current, () => current);
+  fixedPortQueue.set(port, tail);
+  try {
+    await previous.catch(() => {
+    });
+    return await fn();
+  } finally {
+    release();
+    if (fixedPortQueue.get(port) === tail) fixedPortQueue.delete(port);
+  }
+}
 async function authorizeGoogle(input) {
   const options = input.options ?? {};
   const { client } = input.client;
   const redirect = input.redirect ?? resolveRedirect({});
   checkClientRedirect(client, redirect.uri || void 0);
+  const fixedPort = redirect.port > 0 ? redirect.port : void 0;
   const scopes = [...input.scopes];
   const pkce = createPkce();
   const state = createOAuthState();
@@ -32599,19 +32664,25 @@ async function authorizeGoogle(input) {
   });
   void callback.catch(() => {
   });
-  let finished = false;
+  let finishPromise;
   let processing = false;
   let timer;
   let redirectUri = redirect.uri;
-  const finish = async (error3, credential) => {
-    if (finished) return;
-    finished = true;
-    if (timer) clearTimeout(timer);
-    await closeServer(server);
-    if (error3) rejectCallback(error3);
-    else if (credential) resolveCallback(credential);
-    else rejectCallback(new Error("Google sign-in failed: no credential was produced."));
+  const finish = (error3, credential) => {
+    if (finishPromise !== void 0) return finishPromise;
+    finishPromise = (async () => {
+      if (fixedPort !== void 0 && fixedPortListeners.get(fixedPort) === cancel) {
+        fixedPortListeners.delete(fixedPort);
+      }
+      if (timer) clearTimeout(timer);
+      await closeServer(server);
+      if (error3) rejectCallback(error3);
+      else if (credential) resolveCallback(credential);
+      else rejectCallback(new Error("Google sign-in failed: no credential was produced."));
+    })();
+    return finishPromise;
   };
+  const cancel = () => finish(new Error("Google sign-in was cancelled. Start the sign-in again."));
   const exchangeAndFinish = async (code2) => {
     const body = new URLSearchParams({
       grant_type: "authorization_code",
@@ -32649,7 +32720,7 @@ async function authorizeGoogle(input) {
         respond(response, 404, "Not found", "This is not the OAuth callback.");
         return;
       }
-      if (finished) {
+      if (finishPromise !== void 0) {
         respond(response, 409, "Sign-in already finished", "This sign-in attempt has already completed.");
         return;
       }
@@ -32683,12 +32754,12 @@ async function authorizeGoogle(input) {
       processing = true;
       try {
         const credential = await exchangeAndFinish(code2);
-        if (!finished) {
+        if (finishPromise === void 0) {
           respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.");
         }
         await finish(void 0, credential);
       } catch (error3) {
-        if (!finished) {
+        if (finishPromise === void 0) {
           respond(
             response,
             500,
@@ -32699,14 +32770,14 @@ async function authorizeGoogle(input) {
         await finish(error3 instanceof Error ? error3 : new Error("Google sign-in failed: the token exchange failed."));
       }
     } catch {
-      if (!finished) {
+      if (finishPromise === void 0) {
         respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.");
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."));
     }
   };
   const submit = async (pastedRedirect) => {
-    if (finished || processing) throw new Error("Google sign-in has already completed.");
+    if (finishPromise !== void 0 || processing) throw new Error("Google sign-in has already completed.");
     let parsed;
     try {
       parsed = new URL(pastedRedirect.trim());
@@ -32740,7 +32811,13 @@ async function authorizeGoogle(input) {
     void handle(request, response);
   });
   try {
-    const port = await listenOnLoopback(server, redirect.port);
+    const port = fixedPort !== void 0 ? await withFixedPortLock(fixedPort, async () => {
+      const previous = fixedPortListeners.get(fixedPort);
+      if (previous !== void 0) await previous();
+      const bound = await listenOnLoopback(server, fixedPort);
+      fixedPortListeners.set(fixedPort, cancel);
+      return bound;
+    }) : await listenOnLoopback(server, redirect.port);
     if (!redirectUri) redirectUri = `http://127.0.0.1:${port}`;
   } catch (error3) {
     await closeServer(server);
@@ -32774,7 +32851,8 @@ async function authorizeGoogle(input) {
     expiresAt: now() + timeoutMs,
     mode: "auto",
     callback,
-    submit
+    submit,
+    cancel
   };
 }
 async function refreshGoogle(input) {
@@ -32948,7 +33026,7 @@ function connectionResolver(ctx, lifetime) {
     return credential?.type === "oauth" ? credential : void 0;
   };
 }
-function authFactory(ctx, config3) {
+function authFactory(ctx, config3, options = {}) {
   const lifetime = new Lifecycle();
   const resolve4 = connectionResolver(ctx, lifetime);
   return (account, integrationID) => {
@@ -32968,7 +33046,20 @@ function authFactory(ctx, config3) {
         method: definition.method,
         authorize: async (answer) => {
           const authorization = await definition.authorize(answer).catch(rethrow);
-          return { ...authorization, callback: authorization.callback.then(toHostCredential, rethrow) };
+          options.activeFlows?.add(authorization.cancel);
+          const callback = authorization.callback.then(
+            (credential) => {
+              options.activeFlows?.delete(authorization.cancel);
+              options.onSignedIn?.(account.alias);
+              return toHostCredential(credential);
+            },
+            (error3) => {
+              options.activeFlows?.delete(authorization.cancel);
+              return rethrow(error3);
+            }
+          );
+          void callback.catch(() => void 0);
+          return { ...authorization, callback };
         },
         refresh: async (credential) => toHostCredential(await definition.refresh(credential).catch(rethrow)),
         revoke: async (credential) => definition.revoke(credential),
@@ -33023,6 +33114,7 @@ async function registerMcpAccounts(ctx, request) {
   });
   const problems = [...registration.problems];
   const stopped = new AbortController();
+  const activeFlows = /* @__PURE__ */ new Set();
   const attached = /* @__PURE__ */ new Map();
   const serverIntegration = async (name) => {
     try {
@@ -33044,7 +33136,10 @@ async function registerMcpAccounts(ctx, request) {
     if (id === void 0 || stopped.signal.aborted) return;
     const held = attached.get(alias2);
     if (held?.id === id && !await genericReturned(id)) return;
-    const methods = authFactory(ctx, request.config)({ alias: alias2 }, id);
+    const methods = authFactory(ctx, request.config, {
+      ...request.onSignedIn === void 0 ? {} : { onSignedIn: request.onSignedIn },
+      activeFlows
+    })({ alias: alias2 }, id);
     const isBroker = request.config.accounts[alias2]?.mode === "broker";
     if (methods.length === 0 && !isBroker) return;
     const next = await ctx.integration.transform((raw) => {
@@ -33111,6 +33206,8 @@ async function registerMcpAccounts(ctx, request) {
     problems: () => problems,
     async dispose() {
       stopped.abort();
+      await Promise.allSettled([...activeFlows].map((cancel) => cancel()));
+      activeFlows.clear();
       await Promise.allSettled([startup, listen]);
       for (const entry of attached.values()) await entry.dispose().catch(() => void 0);
     }
@@ -39467,20 +39564,29 @@ var index_default = Plugin.define({
     assertHost(ctx, manifest);
     const config3 = loadConfig(ctx.options);
     const integrations = /* @__PURE__ */ new Map();
+    const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
     const runtime = await Runtime.create(config3, {
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations, config3),
-      onAuthState: integrationAuthReporter(ctx, config3, integrations)
+      onAuthState: reportAuthState
     });
     let skillsRegistration;
     let accounts;
     let registration;
     try {
       skillsRegistration = await registerSkills(ctx);
-      accounts = await registerMcpAccounts(ctx, { manifest, config: config3, integrations });
+      accounts = await registerMcpAccounts(ctx, {
+        manifest,
+        config: config3,
+        integrations,
+        onSignedIn: (alias2) => {
+          void reportAuthState(alias2, { status: "ok" });
+          runtime.audit.emit({ event: "auth.signed_in", outcome: "success", account: alias2 });
+        }
+      });
       const state = {
         hostVersion: ctx.app.version,
         accountProblems: [...accounts.problems()]

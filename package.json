@@ -288,6 +288,24 @@
                 "maximum": 65535,
                 "description": "Local callback port for this account's redirectUri."
               },
+              "oauth": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Per-account OAuth redirect settings overriding top-level oauth when an HTTPS proxy forwards callbacks to 127.0.0.1:<callbackPort>.",
+                "properties": {
+                  "redirectUri": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The absolute https (or loopback http) OAuth redirect URI Google sends the browser back to."
+                  },
+                  "callbackPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "The port on 127.0.0.1 where the local sign-in listener waits for the forwarded callback."
+                  }
+                }
+              },
               "broker": {
                 "type": "object",
                 "additionalProperties": false,
@@ -428,6 +446,25 @@
           "maximum": 65535,
           "description": "The local port the redirect reaches.",
           "title": "Callback port"
+        },
+        "oauth": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to 127.0.0.1:<callbackPort>.",
+          "title": "OAuth",
+          "properties": {
+            "redirectUri": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The absolute https (or loopback http) OAuth redirect URI Google sends the browser back to."
+            },
+            "callbackPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "description": "The port on 127.0.0.1 where the local sign-in listener waits for the forwarded callback."
+            }
+          }
         },
         "connectorTokenEndpoint": {
           "type": "string",

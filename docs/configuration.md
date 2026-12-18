@@ -13,6 +13,7 @@ are gws-specific.
 | `oauthClient` | value | none | A Google OAuth client: a Desktop app's ID and secret, or Google's downloaded client JSON. None ships with the plugin. |
 | `redirectUri` | string | none | The absolute URL Google redirects to, when the host supplies one. |
 | `callbackPort` | integer | none | The local port the redirect reaches. |
+| `oauth` | object | none | Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to 127.0.0.1:<callbackPort>. |
 | `connectorTokenEndpoint` | string | none | Optional host connector-token broker URL for broker-mode accounts. |
 | `policy` | object | `{}` | Deny-only content and recipient rules, and how long a plan stays committable. |
 | `execution` | object | `{}` | Limits and the timeout for gws runs and file transfers. |
