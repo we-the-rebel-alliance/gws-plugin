@@ -47,9 +47,10 @@ export function pluginOptions(overrides: Record<string, unknown> = {}): Record<s
   return { binary: { path: FAKE_GWS }, accounts: { [ACCOUNT]: account() }, ...overrides }
 }
 
-/** The loaded config for `pluginOptions(overrides)`. */
+/** The loaded config for `pluginOptions(overrides)`. The environment is empty, so a developer's own
+ * `GWS_OAUTH_*` variables can never change what a test builds. */
 export function testConfig(overrides: Record<string, unknown> = {}): PluginConfig {
-  return loadConfig(pluginOptions(overrides))
+  return loadConfig(pluginOptions(overrides), {})
 }
 
 const scratch: string[] = []
@@ -110,6 +111,7 @@ function fakeGwsLauncher(): string {
 export async function testRuntime(overrides: Record<string, unknown> = {}, options: Partial<RuntimeOptions> = {}): Promise<Runtime> {
   const defaults: Record<string, unknown> = { audit: { enabled: false } }
   if (!("binary" in overrides)) defaults["binary"] = { path: fakeGwsLauncher() }
-  const config = loadConfig({ ...pluginOptions(), ...defaults, ...overrides })
+  // The environment is empty here too: a developer's own GWS_OAUTH_* variables must not reach a test.
+  const config = loadConfig({ ...pluginOptions(), ...defaults, ...overrides }, {})
   return Runtime.create(config, { pluginVersion: "test", paths: testPaths(), tokenProvider: fakeTokens(), ...options })
 }

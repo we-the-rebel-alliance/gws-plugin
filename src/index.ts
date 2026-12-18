@@ -18,13 +18,14 @@ export default Plugin.define({
     const config = loadConfig(ctx.options)
     // Filled as OpenCode creates each alias's MCP server integration; the provider reads the same map.
     const integrations = new Map<string, string>()
+    const reportAuthState = integrationAuthReporter(ctx, config, integrations)
     const runtime = await Runtime.create(config, {
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config, integrations),
       connection: integrationConnection(ctx, integrations, config),
-      onAuthState: integrationAuthReporter(ctx, config, integrations),
+      onAuthState: reportAuthState,
     })
 
     let skillsRegistration: Awaited<ReturnType<typeof registerSkills>> | undefined
@@ -32,7 +33,17 @@ export default Plugin.define({
     let registration: Awaited<ReturnType<typeof register>> | undefined
     try {
       skillsRegistration = await registerSkills(ctx)
-      accounts = await registerMcpAccounts(ctx, { manifest, config, integrations })
+      accounts = await registerMcpAccounts(ctx, {
+        manifest,
+        config,
+        integrations,
+        onSignedIn: (alias) => {
+          // Clearing the integration's own needs_auth state is the whole job: the host owns the connection record and
+          // the audit catalogue has no sign-in event, so nothing is emitted here. A failed clear is not a failed
+          // sign-in, and the callback that carries the token must never see it.
+          void reportAuthState(alias, { status: "ok" }).catch(() => undefined)
+        },
+      })
       const state: StatusState = {
         hostVersion: ctx.app.version,
         accountProblems: [...accounts.problems()],
