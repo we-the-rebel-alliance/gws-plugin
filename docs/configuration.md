@@ -13,6 +13,7 @@ are gws-specific.
 | `oauthClient` | value | none | A Google OAuth client: a Desktop app's ID and secret, or Google's downloaded client JSON. None ships with the plugin. |
 | `redirectUri` | string | none | The absolute URL Google redirects to, when the host supplies one. |
 | `callbackPort` | integer | none | The local port the redirect reaches. |
+| `oauth` | object | none | Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to `127.0.0.1:<callbackPort>`. |
 | `connectorTokenEndpoint` | string | none | Optional host connector-token broker URL for broker-mode accounts. |
 | `policy` | object | `{}` | Deny-only content and recipient rules, and how long a plan stays committable. |
 | `execution` | object | `{}` | Limits and the timeout for gws runs and file transfers. |
@@ -20,6 +21,30 @@ are gws-specific.
 | `binary` | object | `{}` | An alternative gws 0.22.5 executable; the pinned download needs the lead's manifest/native.json and gws-<target>.gz assets. |
 | `admin` | object | `{}` | Allow admin-class operations, require a reason, and choose the admin services. |
 <!-- /generated:configuration -->
+
+## A redirect for a remote host, from the environment
+
+`GWS_OAUTH_REDIRECT_URI` and `GWS_OAUTH_CALLBACK_PORT` set the same pair as `redirectUri` and `callbackPort`, for a
+deployment that would rather configure them in the environment than in `opencode.json`.
+
+- **Both or neither.** The two are read only as a pair. When only one is set, or a value is malformed, setup fails
+  with `OPTIONS_INVALID` and a next step that names both variables; a variable set to the empty string counts as unset.
+- **`GWS_OAUTH_REDIRECT_URI`** must be a valid redirect URL: an absolute `https:` URL, or an `http:` URL whose host is
+  `127.0.0.1`, `[::1]` or `localhost`. It must carry no user name, no password and no fragment.
+- **`GWS_OAUTH_CALLBACK_PORT`** must be a whole number from 1 to 65535, the local port the forwarded callback reaches.
+- **The plugin options win.** The environment is read only when neither `redirectUri` nor `callbackPort` is set on its
+  scope. An explicit top-level `redirectUri`/`callbackPort` (or top-level `oauth`) turns the environment off, and so does
+  an account's own `accounts.<alias>.redirectUri`/`callbackPort` (or `accounts.<alias>.oauth`) for that account. A
+  half-set environment pair is still an error once it is read, because half a redirect is never what was meant.
+
+```sh
+GWS_OAUTH_REDIRECT_URI=https://gws.example.test/oauth/google
+GWS_OAUTH_CALLBACK_PORT=8766
+```
+
+The listener answers three paths on the loopback port: the redirect's own pathname, `/callback`, and `/`. The last two
+are always accepted so a reverse proxy that terminates TLS and forwards to `/` or `/callback` still completes the
+sign-in; any other path is answered `404`.
 
 ## Examples
 

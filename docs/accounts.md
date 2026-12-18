@@ -19,6 +19,7 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 | `tokenEnv` | string | no |
 | `redirectUri` | string | no |
 | `callbackPort` | integer | no |
+| `oauth` | object | no |
 | `broker` | object | no |
 <!-- /generated:accounts -->
 

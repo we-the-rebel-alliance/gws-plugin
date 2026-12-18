@@ -68,6 +68,7 @@ export interface GoogleOAuthAuthorization {
   mode: "auto"
   callback: Promise<OAuthCredential>
   submit: (redirect: string) => Promise<void>
+  cancel: () => Promise<void>
 }
 
 interface GoogleRefreshInput {
@@ -300,12 +301,43 @@ function respond(response: ServerResponse, status: number, title: string, body: 
   response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }))
 }
 
+/**
+ * The one listener on an explicit fixed `callbackPort`, keyed by port and not by account or alias.
+ *
+ * The OS allows exactly one process-wide listener on a port, and the port is a deployment's shared resource: two
+ * accounts can be configured with the same `callbackPort`, and two sign-ins can be started on it. Keying by port is
+ * what makes that safe. A later attempt on the same port cancels the earlier attempt (its `cancel` runs, closing that
+ * listener and rejecting its callback with "cancelled") before it binds, so the second listen can never fail with
+ * `EADDRINUSE`, and the last attempt started is the one that can complete. An attempt whose entry has been replaced
+ * never removes the newer entry when it finishes.
+ */
+const fixedPortListeners = new Map<number, () => Promise<void>>()
+const fixedPortQueue = new Map<number, Promise<void>>()
+
+async function withFixedPortLock<T>(port: number, fn: () => Promise<T>): Promise<T> {
+  const previous = fixedPortQueue.get(port) ?? Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = previous.then(() => current, () => current)
+  fixedPortQueue.set(port, tail)
+  try {
+    await previous.catch(() => {})
+    return await fn()
+  } finally {
+    release()
+    if (fixedPortQueue.get(port) === tail) fixedPortQueue.delete(port)
+  }
+}
+
 export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<GoogleOAuthAuthorization> {
   const options = input.options ?? {}
   const { client } = input.client
   const redirect = input.redirect ?? resolveRedirect({})
   // Before anything listens or the browser opens: a redirect Google would refuse for this client.
   checkClientRedirect(client, redirect.uri || undefined)
+  const fixedPort = redirect.port > 0 ? redirect.port : undefined
   const scopes = [...input.scopes]
   const pkce = createPkce()
   const state = createOAuthState()
@@ -325,20 +357,27 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
   // rejection as handled so an abandoned attempt cannot crash the process.
   void callback.catch(() => {})
 
-  let finished = false
+  let finishPromise: Promise<void> | undefined
   let processing = false
   let timer: NodeJS.Timeout | undefined
   let redirectUri = redirect.uri
 
-  const finish = async (error?: Error, credential?: OAuthCredential): Promise<void> => {
-    if (finished) return
-    finished = true
-    if (timer) clearTimeout(timer)
-    await closeServer(server)
-    if (error) rejectCallback(error)
-    else if (credential) resolveCallback(credential)
-    else rejectCallback(new Error("Google sign-in failed: no credential was produced."))
+  const finish = (error?: Error, credential?: OAuthCredential): Promise<void> => {
+    if (finishPromise !== undefined) return finishPromise
+    finishPromise = (async () => {
+      if (fixedPort !== undefined && fixedPortListeners.get(fixedPort) === cancel) {
+        fixedPortListeners.delete(fixedPort)
+      }
+      if (timer) clearTimeout(timer)
+      await closeServer(server)
+      if (error) rejectCallback(error)
+      else if (credential) resolveCallback(credential)
+      else rejectCallback(new Error("Google sign-in failed: no credential was produced."))
+    })()
+    return finishPromise
   }
+
+  const cancel = (): Promise<void> => finish(new Error("Google sign-in was cancelled. Start the sign-in again."))
 
   const exchangeAndFinish = async (code: string): Promise<OAuthCredential> => {
     const body = new URLSearchParams({
@@ -378,7 +417,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
         respond(response, 404, "Not found", "This is not the OAuth callback.")
         return
       }
-      if (finished) {
+      if (finishPromise !== undefined) {
         respond(response, 409, "Sign-in already finished", "This sign-in attempt has already completed.")
         return
       }
@@ -412,12 +451,12 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
       processing = true
       try {
         const credential = await exchangeAndFinish(code)
-        if (!finished) {
+        if (finishPromise === undefined) {
           respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
         }
         await finish(undefined, credential)
       } catch (error) {
-        if (!finished) {
+        if (finishPromise === undefined) {
           respond(
             response,
             500,
@@ -428,7 +467,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
         await finish(error instanceof Error ? error : new Error("Google sign-in failed: the token exchange failed."))
       }
     } catch {
-      if (!finished) {
+      if (finishPromise === undefined) {
         respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.")
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."))
@@ -436,7 +475,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
   }
 
   const submit = async (pastedRedirect: string): Promise<void> => {
-    if (finished || processing) throw new Error("Google sign-in has already completed.")
+    if (finishPromise !== undefined || processing) throw new Error("Google sign-in has already completed.")
     let parsed: URL
     try {
       parsed = new URL(pastedRedirect.trim())
@@ -472,7 +511,16 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
   })
 
   try {
-    const port = await listenOnLoopback(server, redirect.port)
+    const port =
+      fixedPort !== undefined
+        ? await withFixedPortLock(fixedPort, async () => {
+            const previous = fixedPortListeners.get(fixedPort)
+            if (previous !== undefined) await previous()
+            const bound = await listenOnLoopback(server, fixedPort)
+            fixedPortListeners.set(fixedPort, cancel)
+            return bound
+          })
+        : await listenOnLoopback(server, redirect.port)
     if (!redirectUri) redirectUri = `http://127.0.0.1:${port}`
   } catch (error) {
     await closeServer(server)
@@ -511,6 +559,7 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
     mode: "auto",
     callback,
     submit,
+    cancel,
   }
 }
 
