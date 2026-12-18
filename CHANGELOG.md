@@ -3,6 +3,17 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.8 (2026-12-18)
+
+Declares plugin-contract v0.8.0 neutral source categories for every source, removes the deprecated `x-memory2` capture-kind extension, reads the host MCP OAuth credential metadata, and completes a hosted `/connect` sign-in through a forwarded OAuth redirect:
+
+- **Source categories:** `gws.gmail` and `gws.gmail.attention` declare `email`, `gws.calendar` and `gws.calendar.today` declare `calendar`, and `gws.image` declares `file`; `x-memory2.capture_kind` is removed from the manifest and `test/unit/capabilities.test.ts` pins the categories.
+- **Contract pin:** `@we-the-rebel-alliance/plugin-contract` moves to the released `v0.8.0` tag, which names commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`.
+- **Host MCP OAuth metadata:** `readSignIn` and `renewableSignIn` in `src/provider/auth/credential.ts` read the shape the host stores when its MCP server runs the OAuth flow, with `client.client_id`, `client.client_secret` and a space-delimited `scope`, as well as the plugin's own flat sign-in shape, and neither changes a stored credential. That shape records no access choice, so it reads as read-only and the granted scopes still gate every call. `src/accounts.ts` reads the connection label from the connection `integration.get` projects and uses it as the signed-in address only when it is a plain email address, so a status names the account the host signed in with and never an alias. `test/unit/host-oauth-metadata.test.ts` covers both shapes.
+- **Hosted `/connect` OAuth redirect:** a remote host now finishes its own `/connect` sign-in when a reverse proxy ends TLS and forwards the browser to the loopback listener. `oauth.redirectUri` and `oauth.callbackPort` take the pair per account as `accounts.<alias>.oauth`, and at top level as `options.oauth`, beside the flat `redirectUri` and `callbackPort`; a scope that gives both forms different values is refused, and the next step names the option to keep. `GWS_OAUTH_REDIRECT_URI` and `GWS_OAUTH_CALLBACK_PORT` set the same pair from the environment, read only when that scope sets neither form, so the plugin options win and half a pair is an `OPTIONS_INVALID` refusal rather than a guess. The listener answers the redirect's own pathname, `/callback` and `/`, because a proxy may forward to either of the last two; every other path is a `404`, and the state and PKCE checks still authorise each answer. `registerMcpAccounts` takes a new `onSignedIn` host callback, and the plugin passes one that clears the integration's `needs_auth` state when the sign-in completes; an observer that throws is caught, so it never rejects a callback whose token is already held. `dispose` cancels any sign-in still in flight. `test/unit/signin-flow.test.ts`, `test/unit/redirect.test.ts` and `test/unit/audit.test.ts` cover the observer, cancellation, two attempts on one fixed port, the exact refusal wording, and that no uninventoried audit event returns.
+- Also includes the multi-account reconciliation merged on master for plugin-contract v0.8.0 (#134).
+- `package.json`, `package-lock.json`, `fixtures/conformance.json`, `CHANGELOG.md`, install pins, and the repository style check name version `0.0.8`.
+
 ## 0.0.7 (2026-12-17)
 
 Declares the Gmail source's memory2 capture kind, so memory2 can bind the Gmail source without a vendor table:
