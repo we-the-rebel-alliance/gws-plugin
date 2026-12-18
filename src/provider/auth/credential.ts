@@ -63,15 +63,80 @@ export function signInMetadata(input: {
   }
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function scopeList(value: unknown): string[] | undefined {
+  if (typeof value === "string") return value.split(/\s+/).filter((scope) => scope !== "")
+  if (Array.isArray(value)) return value.filter((scope): scope is string => typeof scope === "string" && scope.trim() !== "")
+  return undefined
+}
+
+/**
+ * The host's MCP OAuth metadata shape: `client.client_id`, `client.client_secret` and a space-delimited `scope`.
+ * The host stores this shape when its MCP server performs the OAuth flow, while the plugin's own Google sign-in uses
+ * the flat `signInMetadata` shape above. Read both without changing the stored credential.
+ */
+function hostOAuthSignIn(metadata: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+  const client = isRecord(metadata["client"]) ? metadata["client"] : undefined
+  const scopes = scopeList(metadata["scope"])
+  const hostShape =
+    client !== undefined ||
+    scopes !== undefined ||
+    typeof metadata["serverUrl"] === "string" ||
+    typeof metadata["issuer"] === "string" ||
+    isRecord(metadata["discovery"])
+  if (!hostShape) return undefined
+  const clientId = ClientIdSchema.safeParse(metadata["clientId"]).success
+    ? (metadata["clientId"] as string)
+    : ClientIdSchema.safeParse(client?.["client_id"]).success
+      ? (client?.["client_id"] as string)
+      : undefined
+  const clientSecret = ClientSecretSchema.safeParse(metadata[secretField]).success
+    ? (metadata[secretField] as string)
+    : ClientSecretSchema.safeParse(client?.["client_secret"]).success
+      ? (client?.["client_secret"] as string)
+      : undefined
+  const source = metadata["clientSource"]
+  const clientSource = source === "account" || source === "plugin" || source === "pasted" ? source : "pasted"
+  // The host shape records no access choice. Read-only is the safe default, and the granted scopes still gate every call.
+  const access = metadata["access"] === "write" ? "write" : "read"
+  const requestedScopes = scopeList(metadata["requestedScopes"]) ?? scopes ?? []
+  const grantedScopes = scopeList(metadata["grantedScopes"]) ?? scopes ?? []
+  const email = nonEmptyString(metadata["email"])
+  const domain = nonEmptyString(metadata["domain"])
+  return {
+    ...(clientId === undefined ? {} : { clientId }),
+    ...(clientSecret === undefined ? {} : { [secretField]: clientSecret }),
+    clientSource,
+    access,
+    requestedScopes,
+    grantedScopes,
+    ...(email === undefined ? {} : { email }),
+    ...(domain === undefined ? {} : { domain }),
+  }
+}
+
 /** The stored sign-in as every call reads it, or undefined when the metadata is missing or malformed. */
 export function readSignIn(metadata: Readonly<Record<string, unknown>> | undefined): SignIn | undefined {
-  const parsed = SignInRead.safeParse(metadata)
+  const own = SignInRead.safeParse(metadata)
+  if (own.success) return own.data
+  if (!isRecord(metadata)) return undefined
+  const parsed = SignInRead.safeParse(hostOAuthSignIn(metadata))
   return parsed.success ? parsed.data : undefined
 }
 
 /** The stored sign-in with the client a renewal needs, or undefined when it has none (an agent's copy, for one). */
 export function renewableSignIn(metadata: Readonly<Record<string, unknown>> | undefined): RenewableSignIn | undefined {
-  const parsed = SignInRenew.safeParse(metadata)
+  const own = SignInRenew.safeParse(metadata)
+  if (own.success) return own.data
+  if (!isRecord(metadata)) return undefined
+  const parsed = SignInRenew.safeParse(hostOAuthSignIn(metadata))
   return parsed.success ? parsed.data : undefined
 }
 

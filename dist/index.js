@@ -32311,12 +32311,54 @@ function signInMetadata(input) {
     ...input.identity?.domain ? { domain: input.identity.domain } : {}
   };
 }
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function nonEmptyString2(value) {
+  return typeof value === "string" && value.trim() !== "" ? value : void 0;
+}
+function scopeList(value) {
+  if (typeof value === "string") return value.split(/\s+/).filter((scope2) => scope2 !== "");
+  if (Array.isArray(value)) return value.filter((scope2) => typeof scope2 === "string" && scope2.trim() !== "");
+  return void 0;
+}
+function hostOAuthSignIn(metadata) {
+  const client = isRecord2(metadata["client"]) ? metadata["client"] : void 0;
+  const scopes = scopeList(metadata["scope"]);
+  const hostShape = client !== void 0 || scopes !== void 0 || typeof metadata["serverUrl"] === "string" || typeof metadata["issuer"] === "string" || isRecord2(metadata["discovery"]);
+  if (!hostShape) return void 0;
+  const clientId = ClientIdSchema.safeParse(metadata["clientId"]).success ? metadata["clientId"] : ClientIdSchema.safeParse(client?.["client_id"]).success ? client?.["client_id"] : void 0;
+  const clientSecret = ClientSecretSchema.safeParse(metadata[secretField2]).success ? metadata[secretField2] : ClientSecretSchema.safeParse(client?.["client_secret"]).success ? client?.["client_secret"] : void 0;
+  const source2 = metadata["clientSource"];
+  const clientSource = source2 === "account" || source2 === "plugin" || source2 === "pasted" ? source2 : "pasted";
+  const access = metadata["access"] === "write" ? "write" : "read";
+  const requestedScopes2 = scopeList(metadata["requestedScopes"]) ?? scopes ?? [];
+  const grantedScopes2 = scopeList(metadata["grantedScopes"]) ?? scopes ?? [];
+  const email4 = nonEmptyString2(metadata["email"]);
+  const domain2 = nonEmptyString2(metadata["domain"]);
+  return {
+    ...clientId === void 0 ? {} : { clientId },
+    ...clientSecret === void 0 ? {} : { [secretField2]: clientSecret },
+    clientSource,
+    access,
+    requestedScopes: requestedScopes2,
+    grantedScopes: grantedScopes2,
+    ...email4 === void 0 ? {} : { email: email4 },
+    ...domain2 === void 0 ? {} : { domain: domain2 }
+  };
+}
 function readSignIn(metadata) {
-  const parsed = SignInRead.safeParse(metadata);
+  const own3 = SignInRead.safeParse(metadata);
+  if (own3.success) return own3.data;
+  if (!isRecord2(metadata)) return void 0;
+  const parsed = SignInRead.safeParse(hostOAuthSignIn(metadata));
   return parsed.success ? parsed.data : void 0;
 }
 function renewableSignIn(metadata) {
-  const parsed = SignInRenew.safeParse(metadata);
+  const own3 = SignInRenew.safeParse(metadata);
+  if (own3.success) return own3.data;
+  if (!isRecord2(metadata)) return void 0;
+  const parsed = SignInRenew.safeParse(hostOAuthSignIn(metadata));
   return parsed.success ? parsed.data : void 0;
 }
 function signInClient(metadata) {
@@ -32422,7 +32464,7 @@ function signInInstructions(alias2, access, scopes, hint) {
     hint
   ].join(" ");
 }
-function isRecord2(value) {
+function isRecord3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function tokenError(status, json3, secrets) {
@@ -32466,7 +32508,7 @@ async function postToken(endpoint, body, fetchImpl, secrets, expected) {
   if (text6.trim()) {
     try {
       const parsed = JSON.parse(text6);
-      if (isRecord2(parsed)) json3 = parsed;
+      if (isRecord3(parsed)) json3 = parsed;
     } catch {
       if (response.ok) throw new Error("Google token endpoint returned an invalid response.");
     }
@@ -33137,14 +33179,25 @@ function integrationTokenProvider(ctx, config3, ids) {
     return { access: credential.access, grantedScopes: signIn.grantedScopes };
   };
 }
-async function showsNeedsAuth(ctx, integrationID, connectionID) {
+async function connectionDisplay(ctx, integrationID, connectionID) {
   try {
     const { data } = await ctx.integration.get({ integrationID });
     const shown = data.connections?.find((item2) => item2.type === "credential" && item2.id === connectionID);
-    return shown?.type === "credential" && shown.status?.status === "needs_auth";
+    if (shown?.type !== "credential") return { needsAuth: false };
+    return {
+      needsAuth: shown.status?.status === "needs_auth",
+      ...typeof shown.label === "string" ? { label: shown.label } : {}
+    };
   } catch {
-    return false;
+    return { needsAuth: false };
   }
+}
+var EMAIL_LABEL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function withConnectionIdentity(signIn, label) {
+  if (signIn === void 0 || signIn.email !== void 0) return signIn;
+  const email4 = label?.trim();
+  if (email4 === void 0 || email4 === "" || email4.length > 320 || !EMAIL_LABEL.test(email4)) return signIn;
+  return { ...signIn, email: email4 };
 }
 function integrationConnection(ctx, ids, config3) {
   const lifetime = new Lifecycle();
@@ -33175,7 +33228,8 @@ function integrationConnection(ctx, ids, config3) {
           const id2 = ids.get(account);
           const connection2 = id2 ? await lifetime.wait(() => ctx.integration.connection.active(id2), signal) : void 0;
           if (connection2) {
-            const needsAuth2 = connection2.type === "credential" && await lifetime.wait(() => showsNeedsAuth(ctx, id2, connection2.id), signal);
+            const display2 = connection2.type === "credential" ? await lifetime.wait(() => connectionDisplay(ctx, id2, connection2.id), signal) : { needsAuth: false, label: void 0 };
+            const needsAuth2 = connection2.type === "credential" && display2.needsAuth;
             let credential2;
             try {
               credential2 = await lifetime.wait(() => ctx.integration.connection.resolve(connection2), signal);
@@ -33189,7 +33243,7 @@ function integrationConnection(ctx, ids, config3) {
                 nextStep: "Authorise Google Workspace in your workspace connector settings and try again."
               };
             }
-            const signIn2 = credential2?.type === "oauth" ? readSignIn(credential2.metadata) : void 0;
+            const signIn2 = credential2?.type === "oauth" ? withConnectionIdentity(readSignIn(credential2.metadata), display2.label) : void 0;
             return {
               connected: true,
               needsAuth: needsAuth2,
@@ -33216,14 +33270,15 @@ function integrationConnection(ctx, ids, config3) {
     if (!id) return { connected: false, needsAuth: false };
     const connection = await lifetime.wait(() => ctx.integration.connection.active(id), signal);
     if (!connection) return { connected: false, needsAuth: false };
-    const needsAuth = connection.type === "credential" && await lifetime.wait(() => showsNeedsAuth(ctx, id, connection.id), signal);
+    const display = connection.type === "credential" ? await lifetime.wait(() => connectionDisplay(ctx, id, connection.id), signal) : { needsAuth: false, label: void 0 };
+    const needsAuth = connection.type === "credential" && display.needsAuth;
     let credential;
     try {
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal);
     } catch {
       return { connected: true, needsAuth: true };
     }
-    const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : void 0;
+    const signIn = credential?.type === "oauth" ? withConnectionIdentity(readSignIn(credential.metadata), display.label) : void 0;
     return {
       connected: true,
       needsAuth,
@@ -33435,7 +33490,7 @@ function todayBounds(now, zone) {
 function iso(instant) {
   return `${new Date(instant).toISOString().slice(0, 19)}Z`;
 }
-var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function httpsLink(value) {
   if (typeof value !== "string" || value.length > URL_MAX) return void 0;
   try {
@@ -33453,16 +33508,16 @@ function joinLink(event) {
   const meet = httpsLink(event["hangoutLink"]);
   if (meet) return meet;
   const conference = event["conferenceData"];
-  const points = isRecord3(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
+  const points = isRecord4(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
   for (const point of points) {
-    if (!isRecord3(point) || point["entryPointType"] !== "video") continue;
+    if (!isRecord4(point) || point["entryPointType"] !== "video") continue;
     const link2 = httpsLink(point["uri"]);
     if (link2) return link2;
   }
   return void 0;
 }
 function timeOf(value, zone) {
-  if (!isRecord3(value)) return void 0;
+  if (!isRecord4(value)) return void 0;
   if (typeof value["dateTime"] === "string") {
     if (!/(?:Z|[+-]\d{2}:\d{2})$/u.test(value["dateTime"])) return void 0;
     const instant = Date.parse(value["dateTime"]);
@@ -33476,14 +33531,14 @@ function eventInstant(value, zone) {
 }
 function declined2(event) {
   const attendees = Array.isArray(event["attendees"]) ? event["attendees"] : [];
-  return attendees.some((attendee) => isRecord3(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
+  return attendees.some((attendee) => isRecord4(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
 }
 var EVENT_FIELDS = "items(id,status,eventType,summary,start,end,location,htmlLink,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),attendees(self,responseStatus))";
 function todayEvents(items, zone, now) {
   const { start: dayStart, end: dayEnd } = todayBounds(now, zone);
   const events2 = [];
   for (const item2 of Array.isArray(items) ? items : []) {
-    if (!isRecord3(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
+    if (!isRecord4(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
     const id = eventId(item2["id"]);
     const start = timeOf(item2["start"], zone);
     const end = timeOf(item2["end"], zone);
@@ -36941,7 +36996,7 @@ var NativeError = class extends Error {
 var HEX64 = /^[a-f0-9]{64}$/;
 var HEX40 = /^[a-f0-9]{40}$/;
 var DEFAULT_STALL_MS = 12e4;
-var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var invalid3 = (what) => {
   throw new NativeError("NATIVE_MANIFEST_INVALID", `the release manifest ${what}`, "Reinstall the plugin from a release whose manifest is valid.");
 };
@@ -36958,23 +37013,23 @@ var digest2 = (value, field2) => {
   return value;
 };
 function parseNativeManifest(raw) {
-  if (!isRecord4(raw)) invalid3("is not an object");
+  if (!isRecord5(raw)) invalid3("is not an object");
   const { schema, plugin: plugin2, repository, tag, built, modules } = raw;
   if (schema !== 1) invalid3("has an unknown schema");
   if (typeof plugin2 !== "string" || typeof tag !== "string" || typeof repository !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     invalid3("names no repository or tag");
   }
-  if (!isRecord4(built) || typeof built.commit !== "string" || !HEX40.test(built.commit) || !Number.isInteger(built.run) || typeof built.workflow !== "string") {
+  if (!isRecord5(built) || typeof built.commit !== "string" || !HEX40.test(built.commit) || !Number.isInteger(built.run) || typeof built.workflow !== "string") {
     invalid3("has a bad build record");
   }
-  if (!isRecord4(modules)) invalid3("has no modules");
+  if (!isRecord5(modules)) invalid3("has no modules");
   const out = {};
   for (const [module, platformsValue] of Object.entries(modules)) {
-    if (!isRecord4(platformsValue)) invalid3(`has a bad module ${module}`);
+    if (!isRecord5(platformsValue)) invalid3(`has a bad module ${module}`);
     const platforms = {};
     out[module] = platforms;
     for (const [key, value] of Object.entries(platformsValue)) {
-      if (!isRecord4(value) || !isRecord4(value.executable)) invalid3(`has a bad entry for ${module} ${key}`);
+      if (!isRecord5(value) || !isRecord5(value.executable)) invalid3(`has a bad entry for ${module} ${key}`);
       const asset = value;
       const exe = asset.executable;
       const name = plain7(asset.name, `${module} ${key}`);
@@ -37643,16 +37698,16 @@ ${result.stderr.toString("utf8")}`;
   return { ...target, status: "ERROR", detail: (error3?.message ?? (result.stderr.toString("utf8").trim() || `gws exited with ${result.exitCode}`)).slice(0, 200) };
 }
 function apiError(data) {
-  const found = Array.isArray(data) ? data.find((item2) => isRecord5(item2) && isRecord5(item2["error"])) : data;
-  if (!isRecord5(found) || !isRecord5(found["error"])) return void 0;
+  const found = Array.isArray(data) ? data.find((item2) => isRecord6(item2) && isRecord6(item2["error"])) : data;
+  if (!isRecord6(found) || !isRecord6(found["error"])) return void 0;
   const error3 = found["error"];
   const reasons = [error3["reason"], error3["status"], ...listOf(error3["errors"]), ...listOf(error3["details"])].filter((value) => typeof value === "string");
   return { code: typeof error3["code"] === "number" ? error3["code"] : void 0, message: typeof error3["message"] === "string" ? error3["message"] : void 0, reasons };
 }
 function listOf(value) {
-  return Array.isArray(value) ? value.map((item2) => isRecord5(item2) ? item2["reason"] : void 0) : [];
+  return Array.isArray(value) ? value.map((item2) => isRecord6(item2) ? item2["reason"] : void 0) : [];
 }
-function isRecord5(value) {
+function isRecord6(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
