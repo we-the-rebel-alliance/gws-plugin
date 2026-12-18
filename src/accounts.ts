@@ -4,7 +4,7 @@ import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { gmailMcpServer } from "./provider/auth/mcp.js"
 import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
-import { readSignIn, renewableSignIn, signInClient } from "./provider/auth/credential.js"
+import { readSignIn, renewableSignIn, signInClient, type SignIn } from "./provider/auth/credential.js"
 import type { ConnectionView } from "./provider/auth/status.js"
 import { GOOGLE_METHOD_ID, integrationIdFor, integrationIds, integrationNames, revokeGoogle, type OAuthCredential } from "./provider/auth/google.js"
 import type { AccountCredential } from "./provider/accounts.js"
@@ -343,17 +343,38 @@ export function integrationTokenProvider(
 }
 
 /**
- * Whether the host shows this connection as needing a sign-in. `connection.active` returns the credential alone, so the
- * status the host keeps is read from the connection `integration.get` projects.
+ * What the host keeps on a connection: whether it shows it as needing a sign-in, and its label. `connection.active`
+ * returns the credential alone, so the status and the label are read from the connection `integration.get` projects.
  */
-async function showsNeedsAuth(ctx: Plugin.Context, integrationID: string, connectionID: string): Promise<boolean> {
+async function connectionDisplay(
+  ctx: Plugin.Context,
+  integrationID: string,
+  connectionID: string,
+): Promise<{ readonly needsAuth: boolean; readonly label?: string }> {
   try {
     const { data } = await ctx.integration.get({ integrationID })
     const shown = data.connections?.find((item) => item.type === "credential" && item.id === connectionID)
-    return shown?.type === "credential" && shown.status?.status === "needs_auth"
+    if (shown?.type !== "credential") return { needsAuth: false }
+    return {
+      needsAuth: shown.status?.status === "needs_auth",
+      ...(typeof shown.label === "string" ? { label: shown.label } : {}),
+    }
   } catch {
-    return false
+    return { needsAuth: false }
   }
+}
+
+const EMAIL_LABEL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * The host's MCP OAuth credential stores no email in `metadata`. Its connection label is the verified address the host
+ * signed in with, so use that when the shape carries no identity, and never for a label that is only an alias.
+ */
+function withConnectionIdentity(signIn: SignIn | undefined, label: string | undefined): SignIn | undefined {
+  if (signIn === undefined || signIn.email !== undefined) return signIn
+  const email = label?.trim()
+  if (email === undefined || email === "" || email.length > 320 || !EMAIL_LABEL.test(email)) return signIn
+  return { ...signIn, email }
 }
 
 /** An interactive or broker account's connection for status; never a token or a client secret. */
@@ -390,7 +411,8 @@ export function integrationConnection(
           const id = ids.get(account)
           const connection = id ? await lifetime.wait(() => ctx.integration.connection.active(id), signal) : undefined
           if (connection) {
-            const needsAuth = connection.type === "credential" && (await lifetime.wait(() => showsNeedsAuth(ctx, id!, connection.id), signal))
+            const display = connection.type === "credential" ? await lifetime.wait(() => connectionDisplay(ctx, id!, connection.id), signal) : { needsAuth: false, label: undefined }
+            const needsAuth = connection.type === "credential" && display.needsAuth
             let credential: Credential.Value | undefined
             try {
               credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal)
@@ -404,7 +426,7 @@ export function integrationConnection(
                 nextStep: "Authorise Google Workspace in your workspace connector settings and try again.",
               }
             }
-            const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : undefined
+            const signIn = credential?.type === "oauth" ? withConnectionIdentity(readSignIn(credential.metadata), display.label) : undefined
             return {
               connected: true,
               needsAuth,
@@ -433,14 +455,15 @@ export function integrationConnection(
     if (!id) return { connected: false, needsAuth: false }
     const connection = await lifetime.wait(() => ctx.integration.connection.active(id), signal)
     if (!connection) return { connected: false, needsAuth: false }
-    const needsAuth = connection.type === "credential" && (await lifetime.wait(() => showsNeedsAuth(ctx, id, connection.id), signal))
+    const display = connection.type === "credential" ? await lifetime.wait(() => connectionDisplay(ctx, id, connection.id), signal) : { needsAuth: false, label: undefined }
+    const needsAuth = connection.type === "credential" && display.needsAuth
     let credential: Credential.Value | undefined
     try {
       credential = await lifetime.wait(() => ctx.integration.connection.resolve(connection), signal)
     } catch {
       return { connected: true, needsAuth: true }
     }
-    const signIn = credential?.type === "oauth" ? readSignIn(credential.metadata) : undefined
+    const signIn = credential?.type === "oauth" ? withConnectionIdentity(readSignIn(credential.metadata), display.label) : undefined
     return {
       connected: true,
       needsAuth,
