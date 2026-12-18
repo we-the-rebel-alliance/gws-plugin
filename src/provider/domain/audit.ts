@@ -5,7 +5,8 @@ import { type BrickCatalogue, createEvent, isTraceparent, isTracestate, startTra
 import { GwsError, isErrorCode } from "./errors.js"
 import { commandIndex } from "./manifest.js"
 
-const EVENT_MAP: Readonly<Record<string, string>> = {
+/** The catalogue event type each emitted event name becomes; a name absent here degrades the sink. */
+export const EVENT_MAP: Readonly<Record<string, string>> = {
   "plugin.loaded": "plugin.gws.plugin_loaded@1",
   "operation.read": "plugin.gws.operation_read@1",
   "helper.read": "plugin.gws.helper_read@1",

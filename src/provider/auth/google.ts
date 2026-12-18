@@ -301,6 +301,16 @@ function respond(response: ServerResponse, status: number, title: string, body: 
   response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }))
 }
 
+/**
+ * The one listener on an explicit fixed `callbackPort`, keyed by port and not by account or alias.
+ *
+ * The OS allows exactly one process-wide listener on a port, and the port is a deployment's shared resource: two
+ * accounts can be configured with the same `callbackPort`, and two sign-ins can be started on it. Keying by port is
+ * what makes that safe. A later attempt on the same port cancels the earlier attempt (its `cancel` runs, closing that
+ * listener and rejecting its callback with "cancelled") before it binds, so the second listen can never fail with
+ * `EADDRINUSE`, and the last attempt started is the one that can complete. An attempt whose entry has been replaced
+ * never removes the newer entry when it finishes.
+ */
 const fixedPortListeners = new Map<number, () => Promise<void>>()
 const fixedPortQueue = new Map<number, Promise<void>>()
 

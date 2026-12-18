@@ -31800,24 +31800,33 @@ var DEFAULT_LIMITS = {
 function invalid2(detail2, next = "Fix the plugin options in opencode.json.") {
   return new GwsError("OPTIONS_INVALID", detail2, { next });
 }
-function resolveRedirectOptions(flat, nested, scope2, env) {
+function resolveRedirectOptions(scope2, flat, nested, env) {
   if (flat.redirectUri !== void 0 && nested?.redirectUri !== void 0 && flat.redirectUri.trim() !== nested.redirectUri.trim()) {
-    throw invalid2(`${scope2} sets conflicting redirectUri and oauth.redirectUri`, `Keep only one redirectUri setting on ${scope2}.`);
+    throw invalid2(
+      `${scope2.where} sets redirectUri and oauth.redirectUri to different URLs`,
+      `Keep one of ${scope2.path}.redirectUri or ${scope2.path}.oauth.redirectUri, or set both to the same URL.`
+    );
   }
   if (flat.callbackPort !== void 0 && nested?.callbackPort !== void 0 && flat.callbackPort !== nested.callbackPort) {
-    throw invalid2(`${scope2} sets conflicting callbackPort and oauth.callbackPort`, `Keep only one callbackPort setting on ${scope2}.`);
+    throw invalid2(
+      `${scope2.where} sets callbackPort and oauth.callbackPort to different ports`,
+      `Keep one of ${scope2.path}.callbackPort or ${scope2.path}.oauth.callbackPort, or set both to the same port.`
+    );
   }
   let redirectUri = nested?.redirectUri?.trim() ?? flat.redirectUri?.trim();
   let callbackPort = nested?.callbackPort ?? flat.callbackPort;
   if (redirectUri !== void 0) {
     const problem = redirectProblem(redirectUri);
     if (problem) {
-      throw invalid2(`The ${scope2 === "options" ? "redirectUri option" : `${scope2} redirectUri`} ${problem}`, `Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.`);
+      throw invalid2(
+        `${scope2.subject} ${problem}`,
+        `Set ${scope2.path}.redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return, and ${scope2.path}.callbackPort to the local port it reaches.`
+      );
     }
     if (callbackPort === void 0) {
       throw invalid2(
-        scope2 === "options" ? "The redirectUri option is set without callbackPort" : `${scope2} sets redirectUri without callbackPort`,
-        "Set callbackPort to the local port the redirect reaches."
+        `${scope2.subject} is set without callbackPort`,
+        `Set ${scope2.path}.callbackPort to the local port the redirect reaches.`
       );
     }
   }
@@ -31830,7 +31839,7 @@ function resolveRedirectOptions(flat, nested, scope2, env) {
       const parsedPort = envPortText !== void 0 && /^\d{1,5}$/u.test(envPortText) ? Number(envPortText) : void 0;
       if (envUri === void 0 || parsedPort === void 0 || !Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535 || redirectProblem(envUri) !== void 0) {
         throw invalid2(
-          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set to a valid https (or loopback http) URL and port 1 to 65535`,
+          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set, to a valid https (or loopback http) URL and to a port from 1 to 65535`,
           `Fix or unset both ${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV}.`
         );
       }
@@ -31851,9 +31860,9 @@ function loadConfig(raw, env = process.env) {
   }
   const parsed = result.data;
   const topRedirect = resolveRedirectOptions(
+    { path: "options", subject: "The redirectUri option", where: "The options object" },
     { redirectUri: parsed.redirectUri, callbackPort: parsed.callbackPort },
     parsed.oauth,
-    "options",
     env
   );
   const configured = parsed.accounts ?? defaultAccounts();
@@ -31870,9 +31879,9 @@ function loadConfig(raw, env = process.env) {
     const grantAware = profile.mode === "interactive" || profile.mode === "broker" ? profile : void 0;
     const interactive = profile.mode === "interactive" ? profile : void 0;
     const accountRedirect = interactive ? resolveRedirectOptions(
+      { path: `accounts.${alias2}`, subject: `The redirectUri of account '${alias2}'`, where: `Account '${alias2}'` },
       { redirectUri: interactive.redirectUri, callbackPort: interactive.callbackPort },
-      interactive.oauth,
-      `Account '${alias2}'`
+      interactive.oauth
     ) : void 0;
     const accessSpecified = grantAware?.access !== void 0 && parsed.accounts !== void 0;
     let access = "read";
@@ -33050,7 +33059,10 @@ function authFactory(ctx, config3, options = {}) {
           const callback = authorization.callback.then(
             (credential) => {
               options.activeFlows?.delete(authorization.cancel);
-              options.onSignedIn?.(account.alias);
+              try {
+                options.onSignedIn?.(account.alias);
+              } catch {
+              }
               return toHostCredential(credential);
             },
             (error3) => {
@@ -39583,8 +39595,7 @@ var index_default = Plugin.define({
         config: config3,
         integrations,
         onSignedIn: (alias2) => {
-          void reportAuthState(alias2, { status: "ok" });
-          runtime.audit.emit({ event: "auth.signed_in", outcome: "success", account: alias2 });
+          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0);
         }
       });
       const state = {

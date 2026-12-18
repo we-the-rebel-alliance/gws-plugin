@@ -291,7 +291,7 @@
               "oauth": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "Per-account OAuth redirect settings overriding top-level oauth when an HTTPS proxy forwards callbacks to 127.0.0.1:<callbackPort>.",
+                "description": "Per-account OAuth redirect settings overriding top-level oauth when an HTTPS proxy forwards callbacks to `127.0.0.1:<callbackPort>`.",
                 "properties": {
                   "redirectUri": {
                     "type": "string",
@@ -450,7 +450,7 @@
         "oauth": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to 127.0.0.1:<callbackPort>.",
+          "description": "Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to `127.0.0.1:<callbackPort>`.",
           "title": "OAuth",
           "properties": {
             "redirectUri": {

@@ -54,9 +54,16 @@ function invalid(detail: string): Error {
 
 /**
  * The redirect for one sign-in. Neither set: loopback on a random port.
- * Only callbackPort: loopback on that port. redirectUri needs callbackPort,
- * and the listener accepts the redirect's own path as well as /callback and /
- * when behind a reverse proxy.
+ * Only callbackPort: loopback on that fixed port. redirectUri needs
+ * callbackPort.
+ *
+ * On loopback the listener answers three paths: the redirect's own
+ * `pathname`, `/callback`, and `/`. The last two are always accepted for
+ * reverse-proxy compatibility: a proxy may terminate TLS in front of the
+ * loopback port and forward to `/` or `/callback` rather than to the
+ * redirect's path, and the sign-in has to complete either way. Every other
+ * path is a 404, so the widening stays inside the one callback listener, and
+ * the state and PKCE checks are what actually authorise an answer.
  */
 export function resolveRedirect(input: { redirectUri?: string; callbackPort?: number }): Redirect {
   const { redirectUri, callbackPort } = input

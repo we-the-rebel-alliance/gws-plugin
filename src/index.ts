@@ -38,8 +38,10 @@ export default Plugin.define({
         config,
         integrations,
         onSignedIn: (alias) => {
-          void reportAuthState(alias, { status: "ok" })
-          runtime.audit.emit({ event: "auth.signed_in", outcome: "success", account: alias })
+          // Clearing the integration's own needs_auth state is the whole job: the host owns the connection record and
+          // the audit catalogue has no sign-in event, so nothing is emitted here. A failed clear is not a failed
+          // sign-in, and the callback that carries the token must never see it.
+          void reportAuthState(alias, { status: "ok" }).catch(() => undefined)
         },
       })
       const state: StatusState = {

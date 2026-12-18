@@ -73,7 +73,14 @@ export function authFactory(
           const callback = authorization.callback.then(
             (credential) => {
               options.activeFlows?.delete(authorization.cancel)
-              options.onSignedIn?.(account.alias)
+              // The sign-in has already completed and the credential is in hand. An observer that throws is the
+              // observer's problem: it must never reject this callback, which would look to the host like a failed
+              // sign-in and lose a token that is already stored.
+              try {
+                options.onSignedIn?.(account.alias)
+              } catch {
+                // Ignored on purpose. There is nowhere safer to report it, and the host has its credential.
+              }
               return toHostCredential(credential)
             },
             (error) => {

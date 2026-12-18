@@ -1,10 +1,22 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { validateBrickCatalogue, validateEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { AUDIT_MAX_BYTES, Audit, GWS_TELEMETRY_CATALOGUE, auditErrorCode } from "../../src/provider/domain/audit.js"
+import { AUDIT_MAX_BYTES, Audit, EVENT_MAP, GWS_TELEMETRY_CATALOGUE, auditErrorCode } from "../../src/provider/domain/audit.js"
 import { GwsError } from "../../src/provider/domain/errors.js"
+
+/** Every event name an `audit.emit({ event: "…" })` in `src/` passes, found by reading the source. */
+function emittedNames(): string[] {
+  const root = new URL("../../src/", import.meta.url)
+  const walk = (dir: URL): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const child = new URL(entry.name, dir)
+      if (entry.isDirectory()) return walk(new URL(`${entry.name}/`, dir))
+      return child.pathname.endsWith(".ts") ? [readFileSync(child, "utf8")] : []
+    })
+  return [...new Set(walk(root).flatMap((text) => [...text.matchAll(/audit\.emit\(\{[^}]*?event:\s*"([a-z_.]+)"/gu)].map((match) => match[1]!)))]
+}
 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const fn of cleanup.splice(0)) fn(); vi.useRealTimers(); vi.restoreAllMocks() })
@@ -20,6 +32,17 @@ describe("brick telemetry catalogue", () => {
     const file = JSON.parse(readFileSync(new URL("../../telemetry/catalogue.json", import.meta.url), "utf8"))
     expect(GWS_TELEMETRY_CATALOGUE).toEqual(file)
     expect(validateBrickCatalogue(file, { allowPluginNamespace: "gws" })).toEqual({ ok: true })
+  })
+
+  it("maps every event name to a catalogue event, and every name the source emits to a mapping", () => {
+    // An unmapped name sets `degraded = true` on every call. An uninventoried `auth.signed_in` once flipped the whole
+    // spool degraded on each successful sign-in, so both halves are checked: that each mapping lands in the catalogue,
+    // and that no `audit.emit` in `src/` names something the map does not hold.
+    const types = new Set(GWS_TELEMETRY_CATALOGUE.events.map((event) => event.type))
+    for (const [name, type] of Object.entries(EVENT_MAP)) expect(types.has(type), `${name} maps to an unknown ${type}`).toBe(true)
+    const emitted = emittedNames()
+    expect(emitted.length).toBeGreaterThan(0)
+    for (const name of emitted) expect(EVENT_MAP[name], `${name} is emitted but absent from EVENT_MAP`).toBeDefined()
   })
 })
 

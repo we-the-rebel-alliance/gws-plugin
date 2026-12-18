@@ -16,6 +16,13 @@ import { TEST_CLIENT } from "../support/config.js"
  * state and PKCE checks and single use. A Web application client is accepted
  * when it lists the redirect; a Desktop client with a non-loopback redirect is
  * refused before anything listens.
+ *
+ * Accepted paths: the loopback listener answers on the redirect's own
+ * `pathname`, and always on `/callback` and `/` as well, whatever the redirect
+ * is, for a reverse proxy that terminates TLS and forwards only the path it
+ * was told to (a deployment may point the proxy at `/` while Google is told
+ * `/oauth/return`). Any other path is answered 404, so the widening cannot be
+ * used to reach anything else.
  */
 
 const PUBLIC = "https://host.example/oauth/return"
@@ -249,6 +256,55 @@ describe("plugin options", () => {
     expect(() => loadConfig({}, { GWS_OAUTH_REDIRECT_URI: PUBLIC })).toThrow(/^OPTIONS_INVALID: GWS_OAUTH_REDIRECT_URI and GWS_OAUTH_CALLBACK_PORT/)
     expect(() => loadConfig({ redirectUri: "http://host.example/cb", callbackPort: 8080 })).toThrow(/^OPTIONS_INVALID: The redirectUri option must use https/)
     expect(() => loadConfig({ callbackPort: 0 })).toThrow(/^OPTIONS_INVALID:/)
+  })
+
+  it("names the exact per-account option to fix in every refusal, in a sentence", () => {
+    // The account alias and the option path, not a generic sentence: a person with several accounts has to know which.
+    expect(() =>
+      loadConfig({ accounts: { corp: { mode: "interactive", redirectUri: "http://host.example/cb", callbackPort: 8080 } } }),
+    ).toThrow(/^OPTIONS_INVALID: The redirectUri of account 'corp' must use https .* Next step: Set accounts\.corp\.redirectUri /)
+    expect(() => loadConfig({ accounts: { corp: { mode: "interactive", redirectUri: PUBLIC } } })).toThrow(
+      /^OPTIONS_INVALID: The redirectUri of account 'corp' is set without callbackPort\. Next step: Set accounts\.corp\.callbackPort /,
+    )
+    expect(() =>
+      loadConfig({
+        accounts: { corp: { mode: "interactive", redirectUri: "https://a.example/cb", callbackPort: 8080, oauth: { redirectUri: "https://b.example/cb" } } },
+      }),
+    ).toThrow(/^OPTIONS_INVALID: Account 'corp' sets redirectUri and oauth\.redirectUri to different URLs\. Next step: Keep one of accounts\.corp\.redirectUri /)
+    expect(() =>
+      loadConfig({ accounts: { corp: { mode: "interactive", redirectUri: "https://a.example/cb", callbackPort: 8080, oauth: { callbackPort: 9090 } } } }),
+    ).toThrow(/^OPTIONS_INVALID: Account 'corp' sets callbackPort and oauth\.callbackPort to different ports\./)
+    // The top level reads as a sentence too, and points at the top-level options.
+    expect(() => loadConfig({ redirectUri: PUBLIC, callbackPort: 8080, oauth: { redirectUri: "https://other.example/cb" } })).toThrow(
+      /^OPTIONS_INVALID: The options object sets redirectUri and oauth\.redirectUri to different URLs\./,
+    )
+    expect(() => loadConfig({ redirectUri: PUBLIC })).toThrow(/Next step: Set options\.callbackPort /)
+  })
+
+  it("names both environment variables in a half-set or malformed pair, and ignores the pair when an option is set", () => {
+    for (const env of [
+      { GWS_OAUTH_REDIRECT_URI: PUBLIC },
+      { GWS_OAUTH_CALLBACK_PORT: "8080" },
+      { GWS_OAUTH_REDIRECT_URI: PUBLIC, GWS_OAUTH_CALLBACK_PORT: "0" },
+      { GWS_OAUTH_REDIRECT_URI: PUBLIC, GWS_OAUTH_CALLBACK_PORT: "70000" },
+      { GWS_OAUTH_REDIRECT_URI: PUBLIC, GWS_OAUTH_CALLBACK_PORT: "eighty" },
+      { GWS_OAUTH_REDIRECT_URI: "http://host.example/cb", GWS_OAUTH_CALLBACK_PORT: "8080" },
+    ]) {
+      expect(() => loadConfig({}, env)).toThrow(
+        /^OPTIONS_INVALID: GWS_OAUTH_REDIRECT_URI and GWS_OAUTH_CALLBACK_PORT must both be set, to a valid https \(or loopback http\) URL and to a port from 1 to 65535\. Next step: Fix or unset both/,
+      )
+    }
+    // A set top-level option wins, and the environment is then not even read, so a half-set pair is not an error.
+    expect(loadConfig({ redirectUri: PUBLIC, callbackPort: 9090 }, { GWS_OAUTH_REDIRECT_URI: PUBLIC }).redirect).toEqual({ redirectUri: PUBLIC, callbackPort: 9090 })
+    expect(loadConfig({ oauth: { callbackPort: 9090 } }, { GWS_OAUTH_CALLBACK_PORT: "x" }).redirect).toEqual({ callbackPort: 9090 })
+    expect(loadConfig({ callbackPort: 9090 }, { GWS_OAUTH_REDIRECT_URI: PUBLIC }).redirect).toEqual({ callbackPort: 9090 })
+    // An account's own redirect wins over the one the environment set at the top level.
+    const both = loadConfig(
+      { accounts: { corp: { mode: "interactive", redirectUri: "https://corp.example/cb", callbackPort: 9090 } } },
+      { GWS_OAUTH_REDIRECT_URI: PUBLIC, GWS_OAUTH_CALLBACK_PORT: "8080" },
+    )
+    expect(both.redirect).toEqual({ redirectUri: PUBLIC, callbackPort: 8080 })
+    expect(both.accounts.corp?.redirect).toEqual({ redirectUri: "https://corp.example/cb", callbackPort: 9090 })
   })
 
   it("accept Google's client JSON as oauthClient, a Web client with its redirect URIs", () => {

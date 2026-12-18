@@ -244,29 +244,52 @@ function invalid(detail: string, next = "Fix the plugin options in opencode.json
   return new GwsError("OPTIONS_INVALID", detail, { next })
 }
 
+/**
+ * The redirect one scope (the top-level options, or one account) resolves to, with the option path that names it.
+ * `options` is the top-level scope; an account passes its alias, so every message can point at the exact option to
+ * edit, such as `accounts.corp.redirectUri`.
+ */
+interface RedirectScope {
+  /** The plugin-options path prefix: `options` at the top level, `accounts.<alias>` for an account. */
+  readonly path: string
+  /** What a sentence is about, such as `The redirectUri option` or `The redirectUri of account 'corp'`. */
+  readonly subject: string
+  /** How a sentence starts, so it is a sentence: `The options object` or `Account 'corp'`. */
+  readonly where: string
+}
+
 function resolveRedirectOptions(
+  scope: RedirectScope,
   flat: { readonly redirectUri?: string | undefined; readonly callbackPort?: number | undefined },
   nested: { readonly redirectUri?: string | undefined; readonly callbackPort?: number | undefined } | undefined,
-  scope: string,
   env?: Readonly<Record<string, string | undefined>>,
 ): { readonly redirectUri?: string; readonly callbackPort?: number } {
   if (flat.redirectUri !== undefined && nested?.redirectUri !== undefined && flat.redirectUri.trim() !== nested.redirectUri.trim()) {
-    throw invalid(`${scope} sets conflicting redirectUri and oauth.redirectUri`, `Keep only one redirectUri setting on ${scope}.`)
+    throw invalid(
+      `${scope.where} sets redirectUri and oauth.redirectUri to different URLs`,
+      `Keep one of ${scope.path}.redirectUri or ${scope.path}.oauth.redirectUri, or set both to the same URL.`,
+    )
   }
   if (flat.callbackPort !== undefined && nested?.callbackPort !== undefined && flat.callbackPort !== nested.callbackPort) {
-    throw invalid(`${scope} sets conflicting callbackPort and oauth.callbackPort`, `Keep only one callbackPort setting on ${scope}.`)
+    throw invalid(
+      `${scope.where} sets callbackPort and oauth.callbackPort to different ports`,
+      `Keep one of ${scope.path}.callbackPort or ${scope.path}.oauth.callbackPort, or set both to the same port.`,
+    )
   }
   let redirectUri = nested?.redirectUri?.trim() ?? flat.redirectUri?.trim()
   let callbackPort = nested?.callbackPort ?? flat.callbackPort
   if (redirectUri !== undefined) {
     const problem = redirectProblem(redirectUri)
     if (problem) {
-      throw invalid(`The ${scope === "options" ? "redirectUri option" : `${scope} redirectUri`} ${problem}`, `Set redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return.`)
+      throw invalid(
+        `${scope.subject} ${problem}`,
+        `Set ${scope.path}.redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return, and ${scope.path}.callbackPort to the local port it reaches.`,
+      )
     }
     if (callbackPort === undefined) {
       throw invalid(
-        scope === "options" ? "The redirectUri option is set without callbackPort" : `${scope} sets redirectUri without callbackPort`,
-        "Set callbackPort to the local port the redirect reaches.",
+        `${scope.subject} is set without callbackPort`,
+        `Set ${scope.path}.callbackPort to the local port the redirect reaches.`,
       )
     }
   }
@@ -286,7 +309,7 @@ function resolveRedirectOptions(
         redirectProblem(envUri) !== undefined
       ) {
         throw invalid(
-          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set to a valid https (or loopback http) URL and port 1 to 65535`,
+          `${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV} must both be set, to a valid https (or loopback http) URL and to a port from 1 to 65535`,
           `Fix or unset both ${OAUTH_REDIRECT_ENV} and ${OAUTH_PORT_ENV}.`,
         )
       }
@@ -308,9 +331,9 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
   }
   const parsed = result.data
   const topRedirect = resolveRedirectOptions(
+    { path: "options", subject: "The redirectUri option", where: "The options object" },
     { redirectUri: parsed.redirectUri, callbackPort: parsed.callbackPort },
     parsed.oauth,
-    "options",
     env,
   )
   const configured: Record<string, z.output<typeof accountProfile>> = parsed.accounts ?? defaultAccounts()
@@ -329,9 +352,9 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
     const interactive = profile.mode === "interactive" ? profile : undefined
     const accountRedirect = interactive
       ? resolveRedirectOptions(
+          { path: `accounts.${alias}`, subject: `The redirectUri of account '${alias}'`, where: `Account '${alias}'` },
           { redirectUri: interactive.redirectUri, callbackPort: interactive.callbackPort },
           interactive.oauth,
-          `Account '${alias}'`,
         )
       : undefined
     const accessSpecified = grantAware?.access !== undefined && parsed.accounts !== undefined
