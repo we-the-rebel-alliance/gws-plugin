@@ -3,6 +3,15 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.8 (2026-12-17)
+
+Declares plugin-contract v0.8.0 neutral source categories for every source and removes the deprecated `x-memory2` capture-kind extension:
+
+- **Source categories:** `gws.gmail` and `gws.gmail.attention` declare `email`, `gws.calendar` and `gws.calendar.today` declare `calendar`, and `gws.image` declares `file`; `x-memory2.capture_kind` is removed from the manifest and `test/unit/source-category.test.ts` pins the categories.
+- **Contract pin:** `@we-the-rebel-alliance/plugin-contract` moves to the released `v0.8.0` tag, which names commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`.
+- Also includes the multi-account reconciliation merged on master for v0.8.0.
+- `package.json`, `package-lock.json`, `fixtures/conformance.json`, `CHANGELOG.md`, install pins, and the repository style check name version `0.0.8`.
+
 ## 0.0.7 (2026-12-17)
 
 Declares the Gmail source's memory2 capture kind, so memory2 can bind the Gmail source without a vendor table:
