@@ -19,7 +19,7 @@ const PROBED: Readonly<Record<string, { readonly operation: string; readonly sco
  * `probe` (contract §11): whose the account is, from its verified sign-in, and the scopes Google granted for the
  * source. It calls no Google API and reads no content.
  */
-export function probeHandler(runtimeStatus: () => Promise<RuntimeStatus>): MethodHandler {
+export function probeHandler(runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>): MethodHandler {
   return {
     description: "Read the signed-in owner and granted scopes for an account, without reading any content.",
     input: PROBE_INPUT,
@@ -33,7 +33,7 @@ export function probeHandler(runtimeStatus: () => Promise<RuntimeStatus>): Metho
           "probe",
         )
       }
-      const status = await runtimeStatus()
+      const status = await runtimeStatus(call.sessionID)
       const account = status.accounts.find((entry) => entry.alias === call.account)
       if (account === undefined || !account.connected || account.email === undefined) {
         const next =

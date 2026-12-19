@@ -624,7 +624,7 @@ describe("accounts", () => {
       const accounts = await registerMcpAccounts(fake.context, { manifest, config })
       try {
         await wait()
-        const provided = await integrationTokenProvider(fake.context, config, accounts.integrations)("corp")
+    const provided = await integrationTokenProvider(fake.context, config, accounts.integrations)("corp")
         expect(provided?.access).toBe(ephemeral)
       } finally {
         await accounts.dispose()
@@ -650,6 +650,44 @@ describe("accounts", () => {
       if (prevXdgConfig === undefined) delete process.env["XDG_CONFIG_HOME"]
       else process.env["XDG_CONFIG_HOME"] = prevXdgConfig
       rmSync(sandbox, { recursive: true, force: true })
+    }
+  })
+
+  it("broker cache keys by (alias, sessionID) and forwards sessionID into connectorToken", async () => {
+    const sym = Symbol.for(CONNECTOR_TOKEN_SYMBOL)
+    const prevBridge = (globalThis as Record<symbol, unknown>)[sym]
+    const seenSessions: Array<string | undefined> = []
+    let seq = 0
+    ;(globalThis as Record<symbol, unknown>)[sym] = Object.freeze({
+      connectorToken: async (_kind: string, callOpts?: Record<string, unknown>) => {
+        seq += 1
+        const sid = typeof callOpts?.["sessionID"] === "string" ? callOpts["sessionID"] : undefined
+        seenSessions.push(sid)
+        return {
+          accessToken: `tok-${sid ?? "none"}-${seq}`,
+          expiresIn: 600,
+          grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        }
+      },
+    })
+    try {
+      const cache = createBrokerCredentialCache({ env: {} })
+      const profile = {
+        mode: "broker" as const,
+        enabledServices: ["gmail" as const],
+        access: "read" as const,
+        scopes: [],
+        readonly: true,
+      }
+      const a1 = await cache("corp", profile, undefined, { sessionID: "ses_alpha" })
+      const a2 = await cache("corp", profile, undefined, { sessionID: "ses_alpha" })
+      const b1 = await cache("corp", profile, undefined, { sessionID: "ses_beta" })
+      expect(a1.access).toBe(a2.access)
+      expect(b1.access).not.toBe(a1.access)
+      expect(seenSessions).toEqual(["ses_alpha", "ses_beta"])
+    } finally {
+      if (prevBridge === undefined) delete (globalThis as Record<symbol, unknown>)[sym]
+      else (globalThis as Record<symbol, unknown>)[sym] = prevBridge
     }
   })
 })

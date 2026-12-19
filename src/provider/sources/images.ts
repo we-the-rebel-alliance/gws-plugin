@@ -44,6 +44,8 @@ export interface ImagesOptions {
 export interface ImageReadAs {
   /** Read a Drive file as this account, through its sign-in. */
   readonly account?: string
+  /** Calling OpenCode session id forwarded to host credential brokers. */
+  readonly sessionId?: string
   /**
    * Fetch an address on Google's image servers without any account's token, even one Google returned to an account. The
    * image source sets it: a credentialed fetch from an image server is no gws operation, so no grant could name it, and
@@ -60,8 +62,8 @@ export interface ImageReadAs {
 export function imagesRead(runtime: Reader, options: ImagesOptions = {}) {
   let active = 0
 
-  const fetchAs = async (url: string, account: string | undefined, signal: AbortSignal): Promise<Uint8Array> => {
-    const ctx = { sessionId: "", agentId: "", caller: "rpc" as const, signal }
+  const fetchAs = async (url: string, account: string | undefined, signal: AbortSignal, sessionId = ""): Promise<Uint8Array> => {
+    const ctx = { sessionId, agentId: "", caller: "rpc" as const, signal }
     const token = account === undefined ? undefined : await runtime.imageToken(account, ctx)
     return fetchImage(url, { token, signal, fetchImpl: options.fetchImpl })
   }
@@ -69,7 +71,8 @@ export function imagesRead(runtime: Reader, options: ImagesOptions = {}) {
   const drive = async (url: URL, signal: AbortSignal, as: ImageReadAs): Promise<{ account: string; bytes: Uint8Array }> => {
     const fileId = driveFileId(url)
     const account = as.account ?? imageAccount(runtime.config, runtime.imageSources.accounts(url))
-    const ctx = { sessionId: "", agentId: "", caller: "rpc" as const, signal }
+    const sessionId = as.sessionId ?? ""
+    const ctx = { sessionId, agentId: "", caller: "rpc" as const, signal }
     await as.authorize?.(account, "drive.files.get")
     const meta = await runtime.read({ account, operation: "drive.files.get", params: { fileId, "supportsAllDrives": true, fields: "mimeType,size,thumbnailLink" } }, ctx)
     const { mimeType, size, thumbnailLink } = (meta.data ?? {}) as { mimeType?: unknown; size?: unknown; thumbnailLink?: unknown }
@@ -82,18 +85,19 @@ export function imagesRead(runtime: Reader, options: ImagesOptions = {}) {
     if (typeof thumbnailLink === "string") {
       const thumbnail = imageUrl(thumbnailLink)
       // Google just returned the thumbnail to this account; fetchImage takes only Google's image servers.
-      return { account, bytes: await fetchAs(thumbnail.href, account, signal) }
+      return { account, bytes: await fetchAs(thumbnail.href, account, signal, sessionId) }
     }
     if (bytesOf !== undefined && bytesOf > IMAGE_MAX_BYTES) throw tooLarge()
     throw new GwsError("IMAGE_UNAVAILABLE", "the Drive file is not a picture and has no thumbnail")
   }
 
   const hosted = async (url: URL, signal: AbortSignal, as: ImageReadAs): Promise<{ account?: string; bytes: Uint8Array }> => {
-    if (as.hostedWithoutToken) return { bytes: await fetchAs(url.href, undefined, signal) }
+    const sessionId = as.sessionId ?? ""
+    if (as.hostedWithoutToken) return { bytes: await fetchAs(url.href, undefined, signal, sessionId) }
     const returnedTo = runtime.imageSources.accounts(url)
-    if (returnedTo.length === 0) return { bytes: await fetchAs(url.href, undefined, signal) }
+    if (returnedTo.length === 0) return { bytes: await fetchAs(url.href, undefined, signal, sessionId) }
     const account = imageAccount(runtime.config, returnedTo)
-    return { account, bytes: await fetchAs(url.href, account, signal) }
+    return { account, bytes: await fetchAs(url.href, account, signal, sessionId) }
   }
 
   return async (address: unknown, signal?: AbortSignal, as: ImageReadAs = {}): Promise<ImageAnswer> => {

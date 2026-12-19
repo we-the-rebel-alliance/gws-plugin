@@ -332,7 +332,7 @@ export function integrationTokenProvider(
   ctx: Plugin.Context,
   config: PluginConfig,
   ids: ReadonlyMap<string, string>,
-): (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean }) => Promise<AccountCredential | undefined> {
+): (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }) => Promise<AccountCredential | undefined> {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   const broker = createBrokerCredentialCache({
@@ -417,17 +417,20 @@ export function integrationConnection(
   ctx: Plugin.Context,
   ids: ReadonlyMap<string, string>,
   config?: PluginConfig,
-): (account: string, signal?: AbortSignal) => Promise<ConnectionView> {
+): (account: string, signal?: AbortSignal, sessionID?: string) => Promise<ConnectionView> {
   const lifetime = new Lifecycle()
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config?.accounts[account]?.brokerEndpoint ?? config?.connectorTokenEndpoint,
   })
-  return async (account, signal) => {
+  return async (account, signal, sessionID) => {
     const profile = config?.accounts[account]
     if (profile?.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? config?.connectorTokenEndpoint
       try {
-        const cred = await lifetime.wait((settled) => broker(account, profile, settled), signal)
+        const cred = await lifetime.wait(
+          (settled) => broker(account, profile, settled, sessionID !== undefined && sessionID !== "" ? { sessionID } : undefined),
+          signal,
+        )
         const access = typeof profile.access === "string" ? profile.access : Object.values(profile.access).includes("write") ? "write" : "read"
         return {
           connected: true,

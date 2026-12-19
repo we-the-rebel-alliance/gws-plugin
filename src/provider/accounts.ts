@@ -71,9 +71,9 @@ export interface RuntimeOptions {
    * The current sign-in of an interactive account: undefined when it has
    * none. A rejection means the sign-in exists but could not be refreshed.
    */
-  tokenProvider?: (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean }) => Promise<AccountCredential | undefined>
+  tokenProvider?: (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }) => Promise<AccountCredential | undefined>
   /** An interactive account's connection, for status. */
-  connection?: (account: string, signal?: AbortSignal) => Promise<ConnectionView>
+  connection?: (account: string, signal?: AbortSignal, sessionID?: string) => Promise<ConnectionView>
   /**
    * Observe an account's sign-in state after each call that used (or failed
    * to get) its credential. Called on every observation, including
@@ -137,13 +137,13 @@ export class Accounts {
     return { path: this.runtime.binary, version: this.runtime.version, ...(problem === undefined ? {} : { problem }) }
   }
 
-  async status(signal?: AbortSignal): Promise<RuntimeStatus> {
+  async status(signal?: AbortSignal, sessionID?: string): Promise<RuntimeStatus> {
     this.runtime.assertActive(signal)
     const { config, options } = this.runtime
     const accounts = await Promise.all(
       Object.entries(config.accounts).map(async ([alias, profile]) => {
         const integrationID = this.integrationId(alias)
-        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal) : undefined
+        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal, sessionID) : undefined
         const signIn = accountSignInStatus({ alias, name: this.names.get(alias) ?? "Google Workspace", integrationID, profile, pluginClient: config.oauthClient, connection })
         return {
           alias,
@@ -164,11 +164,11 @@ export class Accounts {
   }
 
   /** The connection as the host reports it; a failed lookup reads as not connected. */
-  private async connection(alias: string, signal?: AbortSignal): Promise<ConnectionView | undefined> {
+  private async connection(alias: string, signal?: AbortSignal, sessionID?: string): Promise<ConnectionView | undefined> {
     const lookup = this.runtime.options.connection
     if (!lookup) return undefined
     try {
-      return await this.runtime.wait((settled) => lookup(alias, settled), signal)
+      return await this.runtime.wait((settled) => lookup(alias, settled, sessionID), signal)
     } catch {
       this.runtime.assertActive(signal)
       return undefined
@@ -258,9 +258,11 @@ export class Accounts {
     options?: { readonly forceRefresh?: boolean },
   ): Promise<AccountCredential> {
     const provider = this.runtime.options.tokenProvider
+    const sessionID = ctx.sessionId !== undefined && ctx.sessionId !== "" ? ctx.sessionId : undefined
+    const tokenOptions = sessionID === undefined ? options : { ...options, sessionID }
     let credential: AccountCredential | undefined
     try {
-      credential = provider ? await this.runtime.wait((signal) => provider(account, signal, options), ctx.signal) : undefined
+      credential = provider ? await this.runtime.wait((signal) => provider(account, signal, tokenOptions), ctx.signal) : undefined
     } catch (error) {
       this.runtime.assertActive(ctx.signal)
       if (error instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error.message)) {

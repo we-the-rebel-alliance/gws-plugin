@@ -160,8 +160,8 @@ export class Runtime {
   }
 
   /** Versions, the binary, and each account's sign-in state, read from OpenCode's credential store. */
-  status(signal?: AbortSignal): Promise<RuntimeStatus> {
-    return this.accounts.status(signal)
+  status(signal?: AbortSignal, sessionID?: string): Promise<RuntimeStatus> {
+    return this.accounts.status(signal, sessionID)
   }
 
   /** Every account and enabled service status checks. */

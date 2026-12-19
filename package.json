@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs and Sheets, with plans and per-class commits.",
   "type": "module",
   "license": "MIT",
@@ -50,10 +50,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
-    "@opencode/plugin": "2.5.1",
-    "@opencode/sdk": "2.5.1",
+    "@opencode/plugin": "2.6.4",
+    "@opencode/sdk": "2.6.4",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.9.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -89,9 +89,9 @@
         }
       ],
       "host": {
-        "opencode": ">=2.4.5 <2.6.0",
+        "opencode": ">=2.5.1 <2.7.0",
         "tested": [
-          "2.5.1"
+          "2.6.4"
         ]
       }
     },

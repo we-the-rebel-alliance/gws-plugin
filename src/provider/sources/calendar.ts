@@ -39,8 +39,8 @@ export function calendarToday(runtime: Reader, now: () => number = Date.now) {
   const kept = new Map<string, Kept>()
   const reading = new Map<string, Promise<Kept>>()
 
-  const read = async (account: string, signal: AbortSignal): Promise<Kept> => {
-    const ctx = { sessionId: "", agentId: "", caller: "rpc" as const, signal }
+  const read = async (account: string, signal: AbortSignal, sessionId = ""): Promise<Kept> => {
+    const ctx = { sessionId, agentId: "", caller: "rpc" as const, signal }
     const calendar = await runtime.read({ account, operation: "calendar.calendars.get", params: { calendarId: "primary", fields: "timeZone" } }, ctx)
     const zone = (calendar.data as { timeZone?: unknown } | undefined)?.timeZone
     if (!knownZone(zone)) throw new GwsError("CALENDAR_UNAVAILABLE", `Google's answer for the primary calendar of '${account}' names no time zone this runtime knows`)
@@ -68,22 +68,23 @@ export function calendarToday(runtime: Reader, now: () => number = Date.now) {
   }
 
   /** Today's answer for `named`, or for the account `calendarAccount` picks when the call names none. */
-  return async (signal?: AbortSignal, named?: string): Promise<CalendarToday> => {
+  return async (signal?: AbortSignal, named?: string, sessionId?: string): Promise<CalendarToday> => {
     const account = named ?? calendarAccount(runtime.config)
     if (account === undefined)
       throw new GwsError("CALENDAR_UNAVAILABLE", "no configured account enables calendar", {
         next: "Add calendar to an account's enabledServices, or remove accounts so the default account enables it.",
       })
-    const fresh = kept.get(account)
+    const key = `${account}\0${sessionId ?? ""}`
+    const fresh = kept.get(key)
     if (fresh && now() - fresh.at < FRESH_MS && dayKey(now(), fresh.zone) === fresh.day) return answer(fresh, "ready")
     // The deadline holds even if the read ignores its signal: the call stops waiting, and the next one reads afresh.
     const deadline = new AbortController()
-    let started = reading.get(account)
+    let started = reading.get(key)
     if (started === undefined) {
-      const begun = read(account, signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal).finally(() => {
-        if (reading.get(account) === begun) reading.delete(account)
+      const begun = read(account, signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal, sessionId ?? "").finally(() => {
+        if (reading.get(key) === begun) reading.delete(key)
       })
-      reading.set(account, begun)
+      reading.set(key, begun)
       started = begun
     }
     const own = started
@@ -91,20 +92,20 @@ export function calendarToday(runtime: Reader, now: () => number = Date.now) {
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         const error = new GwsError("TIMEOUT", `the calendar read did not finish within ${READ_DEADLINE_MS / 1000} seconds`, { next: "Retry later." })
-        if (reading.get(account) === own) reading.delete(account)
+        if (reading.get(key) === own) reading.delete(key)
         deadline.abort(error)
         reject(error)
       }, READ_DEADLINE_MS)
     })
     try {
       const entry = await Promise.race([own, late])
-      kept.set(account, entry)
+      kept.set(key, entry)
       return answer(entry, "ready")
     } catch (error) {
       if (signal?.aborted) throw error
       const code = GwsError.from(error)?.code
-      const stale = kept.get(account)
-      if (code !== undefined && SIGN_IN.has(code)) kept.delete(account)
+      const stale = kept.get(key)
+      if (code !== undefined && SIGN_IN.has(code)) kept.delete(key)
       else if (stale && dayKey(now(), stale.zone) === stale.day) return answer(stale, "stale")
       throw error
     } finally {

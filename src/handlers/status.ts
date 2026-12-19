@@ -16,7 +16,7 @@ export function statusHandler(input: {
   readonly version: string
   readonly state: StatusState
   readonly config: PluginConfig
-  readonly runtimeStatus: () => Promise<RuntimeStatus>
+  readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
 }): MethodHandler {
   return {
@@ -24,7 +24,7 @@ export function statusHandler(input: {
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {
-      const status = await input.runtimeStatus()
+      const status = await input.runtimeStatus(call.sessionID)
       const problems = [...input.state.accountProblems]
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account, input.manifest, input.config)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))

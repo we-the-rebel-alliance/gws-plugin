@@ -244,7 +244,7 @@ export const ErrorCode = {
 
   // ── Setup: these stop the plugin from loading ────────────────────────
   HOST_UNTESTED: {
-    meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.4.5 <2.6.0).",
+    meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.5.1 <2.7.0).",
     next: 'Use OpenCode 2.4.5 or a later release in the supported range, or set "allowUntestedHost": true.',
   },
   OPTIONS_INVALID: {

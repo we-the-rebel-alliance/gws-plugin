@@ -123,17 +123,17 @@ describe("the repository's style", () => {
       devDependencies?: Record<string, string>
       capabilities: { plugin: { host: { opencode: string; tested: string[] } } }
     }
-    expect(pkg.version).toBe("0.0.8")
+    expect(pkg.version).toBe("0.0.9")
     expect(pkg.devDependencies?.["@we-the-rebel-alliance/plugin-contract"]).toBe(
-      "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0",
+      "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.9.0",
     )
     const lock = JSON.parse(read("../../package-lock.json")) as {
       packages?: Record<string, { resolved?: string }>
     }
     expect(lock.packages?.["node_modules/@we-the-rebel-alliance/plugin-contract"]?.resolved).toContain(
-      "97fdf34a7deb0aebacf364b94174312a9ed41eff",
+      "d4a0d0db5b48e06d883555ab9fb39ba94e6c692a",
     )
-    expect(pkg.capabilities.plugin.host).toEqual({ opencode: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
+    expect(pkg.capabilities.plugin.host).toEqual({ opencode: ">=2.5.1 <2.7.0", tested: ["2.6.4"] })
   })
 
   it("calls the organisation's repository standards check, on the public runner", () => {

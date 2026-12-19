@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const MAIN = "@we-the-rebel-alliance/gws-plugin"
 const PLUGIN_ID = "gws"
-const HOST_RANGE = ">=2.4.5 <2.6.0"
+const HOST_RANGE = ">=2.5.1 <2.7.0"
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
 
 function check(condition, message) {
@@ -97,12 +97,12 @@ async function kitHostLoad(installed, version) {
   const { createHost } = await import("@we-the-rebel-alliance/plugin-contract/kit")
   const runHost = await createHost({
     directory: installed,
-    version: "2.4.5",
+    version: "2.5.1",
     pluginId: PLUGIN_ID,
     options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
   })
   try {
-    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.4.5: ${runHost.refusal}`)
+    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.5.1: ${runHost.refusal}`)
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
@@ -118,7 +118,7 @@ async function kitHostLoad(installed, version) {
     check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `events_list without an account answered ${missing.ok ? "a page" : missing.code}`)
     const unknown = await runHost.call("events_list", { account: "nobodyhere" })
     check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `events_list with an unknown alias answered ${unknown.ok ? "a page" : unknown.code}`)
-    console.log("ok contract host harness at the range floor 2.4.5: 28 tools, one RPC id, status and two-account refusals")
+    console.log("ok contract host harness at the range floor 2.5.1: 28 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }
