@@ -145,7 +145,7 @@ describe("the action route", () => {
         },
       }
       const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-      const handlers = createHandlers({ runtime, manifest: installed.value.manifest, version: installed.value.version, state: { hostVersion: "2.5.1", accountProblems: [] } })
+      const handlers = createHandlers({ runtime, manifest: installed.value.manifest, version: installed.value.version, state: { hostVersion: "2.6.4", accountProblems: [] } })
       const registration = await register(context, installed.value.manifest, handlers, {
         grant: {
           keys: { keys: { [KID]: publicKey } },

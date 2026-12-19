@@ -71,7 +71,7 @@ docs/          the site: getting started, guides, reference and development
 8. **Greenfield:** no compatibility code, legacy paths, deprecated aliases or dead code. Delete rather than deprecate.
 9. **One provider endpoint:** the gws executable, its pinned provenance and Google's Gmail MCP endpoint are named only
    under `src/provider/` and `native/`.
-10. **Public OpenCode API only** (`@opencode/plugin` 2.5.1); the kit's forbidden list is final.
+10. **Public OpenCode API only** (`@opencode/plugin` 2.6.4); the kit's forbidden list is final.
 
 ## Contract wiring
 

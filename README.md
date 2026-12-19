@@ -67,8 +67,8 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
   0.22.5 executable for `darwin-arm64`, `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gws-<target>.gz`,
   `native.json` (schema 1) and `native-provenance.json` (the `gws` provenance record, with its SLSA provenance v1
   attestation).
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.8.0`, pinned to commit
-  `97fdf34a7deb0aebacf364b94174312a9ed41eff`; OpenCode `>=2.4.5 <2.6.0` through `@opencode/plugin` 2.5.1; Google's
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.9.0`, pinned to commit
+  `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`; OpenCode `>=2.5.1 <2.7.0` through `@opencode/plugin` 2.6.4; Google's
   Gmail MCP server at `https://gmailmcp.googleapis.com/mcp/v1` (API `v1`); and the `gws` 0.22.5 executable from
   `googleworkspace/cli`, pinned by version and the SHA-256 digests in `native/provenance.json` and
   `manifest/native.json`.
@@ -99,7 +99,7 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.8
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.9
 
 # open OpenCode, run /connect and choose Google Workspace,
 # paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:
@@ -264,7 +264,7 @@ npm run check
 ```
 
 `npm run check` is the whole gate: lint, typecheck, the bundle and the committed bundle's freshness, the unit tests,
-the contract's conformance and fixtures, the host test on OpenCode 2.5.1, the pack check and the generated docs drift.
+the contract's conformance and fixtures, the host test on OpenCode 2.6.4, the pack check and the generated docs drift.
 CI runs the same gate in the `check` job, builds this site in the `docs` job with `mkdocs build --strict`, guards the
 brand in the `brand` job and lints the workflows in the `actionlint` job; the required `ci` job fails unless every one
 succeeded.

@@ -13,7 +13,7 @@ export function imagesReadHandler(runtime: Runtime): MethodHandler {
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {
       try {
-        const answer = await image(input["url"], call.signal, { account: call.account, hostedWithoutToken: true })
+        const answer = await image(input["url"], call.signal, { account: call.account, sessionId: call.sessionID, hostedWithoutToken: true })
         return {
           data: { dataUri: `data:${answer.mime};base64,${answer.base64}`, alt: "A picture from Google Workspace" },
           asOf: new Date().toISOString(),

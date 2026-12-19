@@ -3,6 +3,11 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.9 (2026-12-19)
+
+- **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4", "2.5.1"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.
+- **Session-scoped broker credentials (`src/provider/auth/broker.ts`, `src/provider/accounts.ts`, `src/accounts.ts`):** forwards `sessionID` into `connectorToken` and keys in-memory broker credential caches by `(alias, sessionID)`.
+
 ## 0.0.8 (2026-12-18)
 
 Declares plugin-contract v0.8.0 neutral source categories for every source, removes the deprecated `x-memory2` capture-kind extension, reads the host MCP OAuth credential metadata, and completes a hosted `/connect` sign-in through a forwarded OAuth redirect:

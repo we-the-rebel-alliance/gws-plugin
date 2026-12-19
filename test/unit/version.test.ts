@@ -14,6 +14,6 @@ describe("package identity", () => {
     expect(manifest.plugin.name).toBe(PLUGIN_ID)
     expect(PLUGIN_VERSION).toBe(pkg.version)
     expect(packageVersion).toBe(pkg.version)
-    expect(manifest.plugin.host).toEqual({ opencode: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
+    expect(manifest.plugin.host).toEqual({ opencode: ">=2.5.1 <2.7.0", tested: ["2.6.4"] })
   })
 })

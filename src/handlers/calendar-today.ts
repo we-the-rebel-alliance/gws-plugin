@@ -13,7 +13,7 @@ export function calendarTodayHandler(runtime: Runtime): MethodHandler {
     output: SNAPSHOT_OUTPUT,
     async run(_input, call) {
       try {
-        const answer = await today(call.signal, call.account)
+        const answer = await today(call.signal, call.account, call.sessionID)
         return {
           data: {
             items: answer.events.map((event) => ({

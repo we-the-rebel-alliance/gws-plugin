@@ -37,7 +37,7 @@ export function createHandlers(input: {
   // One recorder for the plugin's life, so a state that has not changed writes nothing (contract §19).
   const accountTelemetry = createAccountTelemetry(manifest, { version })
   return {
-    status: statusHandler({ manifest, version, state, config: runtime.config, accountTelemetry, runtimeStatus: () => runtime.status() }),
+    status: statusHandler({ manifest, version, state, config: runtime.config, accountTelemetry, runtimeStatus: (sessionID) => runtime.status(undefined, sessionID) }),
     accounts_list: accountsListHandler({ title: manifest.plugin.title, runtimeStatus: () => runtime.status() }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
@@ -50,7 +50,7 @@ export function createHandlers(input: {
     calendar_today: calendarTodayHandler(runtime),
     gmail_attention: gmailAttentionHandler(runtime),
     images_read: imagesReadHandler(runtime),
-    probe: probeHandler(() => runtime.status()),
+    probe: probeHandler((sessionID) => runtime.status(undefined, sessionID)),
     ...Object.fromEntries(CATEGORIES.map((category) => [category, commitHandler(runtime, category)])),
     reply_mail: replyMailHandler(runtime),
     archive_mail: archiveMailHandler(runtime),
