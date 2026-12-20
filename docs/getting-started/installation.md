@@ -6,10 +6,10 @@ the built entry is committed, so the install needs no build step.
 ## Add the plugin
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.11
 ```
 
-The tag is the release you install. `v0.0.10` is the latest release.
+The tag selects the exact release to install.
 
 ## Sign in
 

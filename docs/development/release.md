@@ -3,7 +3,7 @@
 Releases are tags, not npm packages. A consumer pins the tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.11
 ```
 
 ## Cutting a release

@@ -106,7 +106,7 @@ working example and how to review the permissions for a specific account.
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.11
 
 # open OpenCode, run /connect and choose Google Workspace,
 # paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:
