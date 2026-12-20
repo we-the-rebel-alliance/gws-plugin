@@ -1,108 +1,86 @@
+import { createHash, createSign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { doctorTarget, probeArgv, probeOutcome, skipDetail, type DoctorOutcome, type DoctorTarget } from "./auth/doctor.js"
-import { signInScopes } from "./auth/form.js"
-import { integrationIdFor, integrationIds, integrationNames } from "./auth/google.js"
 import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/status.js"
-import { shortfallFor } from "./auth/shortfall.js"
-import type { Audit } from "./domain/audit.js"
-import type { AuthProblemCode, AuthState } from "./domain/auth-state.js"
-import { GwsError, throwIfCancelled } from "./domain/errors.js"
-import { adminAccountStep, authProblem, parseResult, privilegeName, type AuthRemediation, type NativeErrorMode } from "./domain/result.js"
-import { delegationRequired, restriction } from "./domain/restricted.js"
-import { acceptedScopes, grants, ON_DEMAND_SCOPES, scopeNeed, shortScope } from "./domain/scopes.js"
-import type { RuntimeStatus } from "./domain/status.js"
-import type { AccountProfile, PluginConfig, ProcessResult } from "./domain/types.js"
-import { serviceName } from "./domain/words.js"
+import { createBrokerCredentialCache, hasHostBroker } from "./auth/broker.js"
+import { integrationNames } from "./auth/google.js"
+import { shortfallFor, statusShortfalls } from "./auth/shortfall.js"
+import type { Audit } from "./audit.js"
+import type { AuthState } from "./domain/auth-state.js"
+import { requestedScopes } from "./domain/scopes.js"
+import type { AccountProfile, PluginConfig, ProcessResult, Shortfall } from "./domain/types.js"
+import { GwsError, throwIfCancelled } from "./errors.js"
 import { buildChildEnv } from "./process/env.js"
-import { ownedDir, type PluginPaths } from "./process/paths.js"
-import { runProcess } from "./process/run.js"
-
-/**
- * Account credentials and the gws process: the sign-in lookup and scope
- * preflight, the child environment, spawning, sign-in remediation,
- * auth-state reporting, status probes, and the accounts' status.
- */
+import { stripAnsi } from "./process/hitl.js"
+import { runProcess, type ApprovalHandler } from "./process/run.js"
+import type { PluginPaths } from "./process/paths.js"
 
 /** Progress milestones reported while a call runs. */
 interface Progress {
   status: "resolving" | "running" | "parsing"
   operation: string
-  /** Pages received so far, for paginated reads. */
-  page?: number
 }
 
 export interface CallContext {
   sessionId: string
   agentId: string
-  /** Aborting stops the gws child and rejects with `CANCELLED`. */
   signal?: AbortSignal
   progress?: (update: Progress) => void
-  /** Set when a script made the call through the tools RPC rather than a tool call; the audit records it. */
   caller?: "rpc"
   readonly traceparent?: string
   readonly tracestate?: string
-  /**
-   * Called only when this call must download the gws binary first. It throws to refuse, so the access rules decide
-   * whether a download happens on a model's call; without it the download is refused.
-   */
   mayDownload?: () => Promise<void>
 }
 
-/** An interactive account's current sign-in, from OpenCode's credential store. */
 export interface AccountCredential {
-  /** The access token; it exists only in the gws child environment. */
+  /** The access token; it exists only in the gwscli child environment. */
   access: string
-  /** The scopes Google granted the sign-in. */
   grantedScopes: readonly string[]
 }
 
 export interface RuntimeOptions {
   pluginVersion: string
   projectDirectory?: string
-  /** Plugin-owned directories; the platform defaults unless given. */
   paths?: PluginPaths
-  /**
-   * One integration id per alias. Setup passes the map the MCP registration fills as OpenCode creates each server's
-   * integration; without it, the contract's predictable names are used.
-   */
   integrationIds?: ReadonlyMap<string, string>
-  /**
-   * The current sign-in of an interactive account: undefined when it has
-   * none. A rejection means the sign-in exists but could not be refreshed.
-   */
   tokenProvider?: (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }) => Promise<AccountCredential | undefined>
-  /** An interactive account's connection, for status. */
   connection?: (account: string, signal?: AbortSignal, sessionID?: string) => Promise<ConnectionView>
-  /**
-   * Observe an account's sign-in state after each call that used (or failed
-   * to get) its credential. Called on every observation, including
-   * repeats; best-effort, so a failure never fails the call.
-   */
   onAuthState?: (account: string, state: AuthState, signal?: AbortSignal) => void | Promise<void>
+  approval?: ApprovalHandler
+  env?: Readonly<Record<string, string | undefined>>
+  fetchImpl?: typeof fetch
 }
 
-/** What a gws run tells the runtime about the account's sign-in state. */
-interface RunOptions {
-  paged?: boolean
-  /** Manifest scopes of the operation, for consent remediation. */
-  scopes?: readonly string[]
-  /** A --dry-run never contacts Google, so its success says nothing about the credential. */
-  dryRun?: boolean
-  /** Use the same native error classification as the read's caller. */
-  nativeErrors?: NativeErrorMode
-  /** Run gws in this staging directory (calls with local files); otherwise in a private directory removed after the call. */
-  cwd?: string
+export interface AccountView {
+  alias: string
+  mode: AccountProfile["mode"]
+  services: string[]
+  connected: boolean
+  needsAuth?: true
+  integrationID?: string
+  access?: "read" | "write"
+  grantedScopes?: string[]
+  email?: string
+  domain?: string
+  nextStep?: string
+  shortfalls?: Shortfall[]
 }
 
-/** The runtime state account work reads; supplied by `Runtime`. */
+export interface RuntimeStatus {
+  auditDegraded: boolean
+  version: string
+  binary: { path: string; version: string; problem?: string }
+  services: string[]
+  accounts: AccountView[]
+}
+
 interface AccountsContext {
   readonly config: PluginConfig
   readonly options: RuntimeOptions
   readonly binary: string
   readonly version: string
   requireBinary(): string
-  binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">): Promise<string>
+  binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">, allowDownload?: boolean): Promise<string>
   readonly workDir: string
   readonly paths: PluginPaths
   readonly audit: Audit
@@ -112,25 +90,138 @@ interface AccountsContext {
   visibleServices(): ReadonlySet<string>
 }
 
+interface ServiceAccountToken {
+  access: string
+  expiresAtMs: number
+  digest: string
+}
+
+const TOKEN_URL = "https://oauth2.googleapis.com/token"
+const REFRESH_MARGIN_MS = 60_000
+
+/** Parse and validate one service-account key JSON value. Never echoes the key. */
+export function readServiceAccountKey(raw: string): { clientEmail: string; privateKey: string; tokenUri: string } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new GwsError("AUTH_REQUIRED", "the service account credential is not valid JSON", { next: "Set the environment variable to a Google service-account key JSON file's contents." })
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new GwsError("AUTH_REQUIRED", "the service account credential is not a JSON object", { next: "Set the environment variable to a Google service-account key JSON file's contents." })
+  }
+  const record = parsed as Record<string, unknown>
+  const clientEmail = record["client_email"]
+  const privateKey = record["private_key"]
+  const tokenUri = typeof record["token_uri"] === "string" && record["token_uri"] !== "" ? record["token_uri"] : TOKEN_URL
+  if (typeof clientEmail !== "string" || !clientEmail.includes("@") || typeof privateKey !== "string" || !privateKey.includes("PRIVATE KEY")) {
+    throw new GwsError("AUTH_REQUIRED", "the service account credential lacks client_email or private_key", { next: "Use a Google service-account key JSON with domain-wide delegation for the configured subject." })
+  }
+  return { clientEmail, privateKey, tokenUri }
+}
+
+/**
+ * Mint a short-lived access token for a service account through domain-wide delegation. The signed assertion and token
+ * stay in memory only; nothing is written to disk.
+ */
+export async function mintServiceAccountToken(input: {
+  keyJson: string
+  subject: string
+  scopes: readonly string[]
+  alias: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+  now?: () => number
+}): Promise<{ access: string; expiresAtMs: number; digest: string }> {
+  const key = readServiceAccountKey(input.keyJson)
+  const nowMs = (input.now ?? Date.now)()
+  const now = Math.floor(nowMs / 1000)
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")
+  const claims = Buffer.from(
+    JSON.stringify({
+      iss: key.clientEmail,
+      sub: input.subject,
+      scope: input.scopes.join(" "),
+      aud: key.tokenUri,
+      iat: now,
+      exp: now + 3600,
+    }),
+  ).toString("base64url")
+  let signature: string
+  try {
+    const signer = createSign("RSA-SHA256")
+    signer.update(`${header}.${claims}`)
+    signer.end()
+    signature = signer.sign(key.privateKey, "base64url")
+  } catch {
+    throw new GwsError("AUTH_REQUIRED", "the service account private key could not sign a token request", { next: "Replace the service-account key in the configured environment variable." })
+  }
+  const assertion = `${header}.${claims}.${signature}`
+  if (input.signal?.aborted) throwIfCancelled(input.signal)
+  let response: Response
+  try {
+    response = await (input.fetchImpl ?? fetch)(key.tokenUri, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }).toString(),
+      redirect: "error",
+      signal: input.signal ?? AbortSignal.timeout(20_000),
+    })
+  } catch {
+    throw new GwsError("GWS_UNAVAILABLE", "the Google token endpoint could not be reached for the service account", { next: "Check this machine's network or proxy, then try again." })
+  }
+  let json: Record<string, unknown> = {}
+  const text = await response.text().catch(() => "")
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) json = parsed as Record<string, unknown>
+  } catch {
+    /* handled below */
+  }
+  if (!response.ok) {
+    const code = typeof json["error"] === "string" ? json["error"] : `HTTP ${response.status}`
+    if (code === "invalid_grant" || code === "unauthorized_client") {
+      throw new GwsError("AUTH_REQUIRED", `Google refused the service-account delegation (${code}) for '${input.alias}'`, {
+        next: "Ask the Workspace administrator to authorise the service account's client ID for the configured scopes, and check the subject email.",
+      })
+    }
+    throw new GwsError("GWS_UNAVAILABLE", `Google token endpoint refused the service-account request (${code})`, { next: "Check the service-account key, subject and enabled Workspace APIs, then try again." })
+  }
+  const access = typeof json["access_token"] === "string" ? json["access_token"] : ""
+  if (access === "") throw new GwsError("GWS_UNAVAILABLE", "Google token endpoint returned no service-account access token", { next: "Try again; if it keeps failing, check the service-account setup." })
+  const rawExpires = typeof json["expires_in"] === "number" ? json["expires_in"] : Number(json["expires_in"])
+  const expiresIn = Number.isFinite(rawExpires) && rawExpires > 0 ? Math.floor(rawExpires) : 3600
+  return {
+    access,
+    expiresAtMs: nowMs + expiresIn * 1000,
+    digest: createHash("sha256").update(`${key.clientEmail}\0${input.subject}\0${input.scopes.join(" ")}\0${input.keyJson}`).digest("hex"),
+  }
+}
+
 export class Accounts {
   private readonly integrations: ReadonlyMap<string, string>
   private readonly names: Map<string, string>
+  private readonly serviceAccountTokens = new Map<string, ServiceAccountToken>()
+  private readonly broker: ReturnType<typeof createBrokerCredentialCache>
 
   constructor(private readonly runtime: AccountsContext) {
-    this.integrations = runtime.options.integrationIds ?? integrationIds(runtime.config.accounts)
+    this.integrations = runtime.options.integrationIds ?? new Map(Object.keys(runtime.config.accounts).map((alias) => [alias, alias === "default" ? "gws" : `gws-${alias}`]))
     this.names = integrationNames(runtime.config.accounts)
+    this.broker = createBrokerCredentialCache({
+      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
+    })
   }
 
-  /**
-   * The binary as status reports it: the verified copy the cache or an override holds, resolved without a download
-   * (status never asks for or makes a change). Not installed yet is reported as an empty path, not an error.
-   */
-  /**
-   * The binary's state for status. Status never downloads (no mayDownload), so a missing binary is refused here with its
-   * coded message and next step, and that refusal is reported as `problem`, not swallowed.
-   */
+  private env(): Readonly<Record<string, string | undefined>> {
+    return this.runtime.options.env ?? process.env
+  }
+
+  private integrationId(alias: string): string {
+    return this.integrations.get(alias) ?? (alias === "default" ? "gws" : `gws-${alias}`)
+  }
+
   private async binaryStatus(signal?: AbortSignal): Promise<{ path: string; version: string; problem?: string }> {
-    const problem = await this.runtime.binaryFor({ signal }).then(
+    const problem = await this.runtime.binaryFor({ signal }, false).then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message.split("\n", 1)[0] : String(error)),
     )
@@ -141,16 +232,58 @@ export class Accounts {
     this.runtime.assertActive(signal)
     const { config, options } = this.runtime
     const accounts = await Promise.all(
-      Object.entries(config.accounts).map(async ([alias, profile]) => {
+      Object.entries(config.accounts).map(async ([alias, profile]): Promise<AccountView> => {
         const integrationID = this.integrationId(alias)
-        const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal, sessionID) : undefined
-        const signIn = accountSignInStatus({ alias, name: this.names.get(alias) ?? "Google Workspace", integrationID, profile, pluginClient: config.oauthClient, connection })
+        const base = { alias, mode: profile.mode, services: profile.enabledServices }
+        if (profile.mode === "interactive") {
+          let connection: ConnectionView | undefined
+          if (options.connection) {
+            try {
+              connection = await this.runtime.wait((settled) => options.connection!(alias, settled, sessionID), signal)
+            } catch {
+              this.runtime.assertActive(signal)
+            }
+          }
+          const signIn = accountSignInStatus({
+            alias,
+            name: this.names.get(alias) ?? "Google Workspace",
+            integrationID,
+            profile,
+            ...(config.oauthClient === undefined ? {} : { pluginClient: config.oauthClient }),
+            ...(connection === undefined ? {} : { connection }),
+            env: this.env(),
+          })
+          const shortfalls = signIn.connected && signIn.grantedScopes !== undefined && signIn.grantedScopes.length > 0 ? statusShortfalls(profile, signIn.grantedScopes) : []
+          const nextStep = syncAgenticClientHint(profile, signIn.nextStep)
+          return {
+            ...base,
+            integrationID,
+            connected: signIn.connected,
+            ...(signIn.needsAuth ? { needsAuth: true as const } : {}),
+            ...(signIn.access === undefined ? {} : { access: signIn.access }),
+            ...(signIn.grantedScopes === undefined ? {} : { grantedScopes: signIn.grantedScopes }),
+            ...(signIn.email === undefined ? {} : { email: signIn.email }),
+            ...(signIn.domain === undefined ? {} : { domain: signIn.domain }),
+            ...(nextStep === undefined ? {} : { nextStep }),
+            ...(shortfalls.length === 0 ? {} : { shortfalls }),
+          }
+        }
+        if (profile.mode === "broker") {
+          const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
+          const connected = hasHostBroker(endpoint, this.env())
+          return {
+            ...base,
+            connected,
+            ...(connected ? {} : { nextStep: `Authorise Google Workspace for '${alias}' in your workspace connector settings, then check status again.` }),
+          }
+        }
+        const variable = profile.mode === "service_account" ? profile.credentialsFileEnv : profile.tokenEnv
+        const connected = variable !== undefined && (this.env()[variable] ?? "") !== ""
         return {
-          alias,
-          mode: profile.mode,
-          services: profile.enabledServices,
-          ...(profile.mode === "interactive" ? { integrationID } : {}),
-          ...signIn,
+          ...base,
+          connected,
+          access: typeof profile.access === "string" ? profile.access : "read",
+          ...(connected ? {} : { nextStep: `Set ${variable ?? "the credentials variable"} and restart OpenCode.` }),
         }
       }),
     )
@@ -163,350 +296,256 @@ export class Accounts {
     }
   }
 
-  /** The connection as the host reports it; a failed lookup reads as not connected. */
-  private async connection(alias: string, signal?: AbortSignal, sessionID?: string): Promise<ConnectionView | undefined> {
-    const lookup = this.runtime.options.connection
-    if (!lookup) return undefined
-    try {
-      return await this.runtime.wait((settled) => lookup(alias, settled, sessionID), signal)
-    } catch {
-      this.runtime.assertActive(signal)
-      return undefined
+  async credential(account: string, profile: AccountProfile, ctx: CallContext, forceRefresh = false): Promise<AccountCredential> {
+    if (profile.mode === "interactive" || profile.mode === "broker") {
+      let credential: AccountCredential | undefined
+      try {
+        credential =
+          profile.mode === "broker"
+            ? await this.brokerCredential(account, profile, ctx, forceRefresh)
+            : await this.runtime.wait(
+                (settled) =>
+                  (this.runtime.options.tokenProvider ?? (async () => undefined))(account, settled, {
+                    ...(forceRefresh ? { forceRefresh: true } : {}),
+                    ...(ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }),
+                  }),
+                ctx.signal,
+              )
+      } catch (error) {
+        if (profile.mode === "broker" && error instanceof Error && error.message.startsWith("AUTH_REQUIRED:") && !hasHostBroker(profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint, this.env())) {
+          const integrationID = this.integrationId(account)
+          throw new GwsError("AUTH_REQUIRED", `'${account}' is configured in broker mode and the host connector-token broker is unavailable`, {
+            next: `Authorise Google Workspace for '${account}' in your workspace connector settings, or sign in through ${connectStep(this.names.get(account) ?? "Google Workspace", integrationID)}.`,
+          })
+        }
+        throw error
+      }
+      if (credential === undefined) {
+        if (profile.mode === "broker") {
+          throw new GwsError("AUTH_REQUIRED", `'${account}' is not authorised in the host connector-token broker`, {
+            next: `Authorise Google Workspace for '${account}' in your workspace connector settings, then try again.`,
+          })
+        }
+        const integrationID = this.integrationId(account)
+        throw new GwsError("AUTH_REQUIRED", `'${account}' has no active Google Workspace sign-in`, {
+          next: `To sign in, ${connectStep(this.names.get(account) ?? "Google Workspace", integrationID)}.`,
+        })
+      }
+      return credential
     }
+    if (profile.mode === "access_token") {
+      const variable = profile.tokenEnv
+      const token = variable === undefined ? "" : (this.env()[variable] ?? "").trim()
+      if (token === "") {
+        throw new GwsError("AUTH_REQUIRED", `'${account}' reads its access token from ${variable ?? "an unset environment variable"}, which is empty`, {
+          next: `Set ${variable ?? "tokenEnv"} to a Google OAuth access token with the scopes the workspace services need, then retry.`,
+        })
+      }
+      return { access: token, grantedScopes: [] }
+    }
+    if (profile.mode === "service_account") {
+      const variable = profile.credentialsFileEnv
+      const keyJson = variable === undefined ? "" : (this.env()[variable] ?? "").trim()
+      if (keyJson === "") {
+        throw new GwsError("AUTH_REQUIRED", `'${account}' reads its service-account key from ${variable ?? "an unset environment variable"}, which is empty`, {
+          next: `Set ${variable ?? "credentialsFileEnv"} to the service-account key JSON contents, then retry.`,
+        })
+      }
+      const scopes = serviceAccountScopes(profile)
+      const digest = createHash("sha256").update(`${profile.subject ?? ""}\0${scopes.join(" ")}\0${keyJson}`).digest("hex")
+      const cached = this.serviceAccountTokens.get(account)
+      const now = Date.now()
+      if (cached !== undefined && cached.digest === digest && now + REFRESH_MARGIN_MS < cached.expiresAtMs) {
+        return { access: cached.access, grantedScopes: scopes }
+      }
+      const minted = await mintServiceAccountToken({
+        keyJson,
+        subject: profile.subject ?? "",
+        scopes,
+        alias: account,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(this.runtime.options.fetchImpl === undefined ? {} : { fetchImpl: this.runtime.options.fetchImpl }),
+      })
+      this.serviceAccountTokens.set(account, minted)
+      return { access: minted.access, grantedScopes: scopes }
+    }
+    throw new GwsError("AUTH_REQUIRED", `'${account}' has an unsupported account mode`, { next: "Check the account options in opencode.json." })
   }
 
-  async run(argv: string[], account: string, operation: string, ctx: CallContext, options: RunOptions = {}): Promise<ProcessResult> {
+  /** Forget all in-memory tokens for one alias after revoke or disconnect. */
+  forget(account: string): void {
+    this.serviceAccountTokens.delete(account)
+    this.broker.invalidate(account)
+  }
+
+  private async brokerCredential(account: string, profile: AccountProfile, ctx: CallContext, forceRefresh: boolean): Promise<AccountCredential> {
+    const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint
+    const cred = await this.runtime.wait(
+      (settled) =>
+        this.broker(
+          account,
+          profile,
+          settled,
+          {
+            ...(forceRefresh ? { forceRefresh: true } : {}),
+            ...(ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }),
+            ...(this.runtime.options.env === undefined ? {} : { env: this.runtime.options.env }),
+            ...(this.runtime.options.fetchImpl === undefined ? {} : { fetch: this.runtime.options.fetchImpl }),
+            ...(endpoint === undefined ? {} : { endpoint }),
+          },
+        ),
+      ctx.signal,
+    )
+    return { access: cred.access, grantedScopes: cred.grantedScopes }
+  }
+
+  async run(argv: string[], account: string, operation: string, ctx: CallContext, options: { cwd?: string } = {}): Promise<ProcessResult> {
     const profile = this.runtime.config.accounts[account]
-    if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`)
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
     throwIfCancelled(ctx.signal)
-    const credential = profile.mode === "interactive" || profile.mode === "broker" ? await this.credential(account, profile, operation, ctx) : undefined
+    let credential = await this.credential(account, profile, ctx)
     this.runtime.assertActive(ctx.signal)
-    report(ctx, { status: "running", operation })
-    let result = await this.runProcess(argv, account, profile, operation, ctx, options, credential?.access)
-    // Only a call that used the integration credential says anything about
-    // that connection; headless credentials have no connection to mark.
-    if (credential) {
-      const structured = options.nativeErrors === "structured"
-      let parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut
-        ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-        : undefined
-      let problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors)
-      if (profile.mode === "broker" && problem === "AUTH_REQUIRED") {
-        const refreshed = await this.credential(account, profile, operation, ctx, { forceRefresh: true })
-        this.runtime.assertActive(ctx.signal)
-        result = await this.runProcess(argv, account, profile, operation, ctx, options, refreshed.access)
-        parsed = structured && result.exitCode === 0 && !result.outputCapped && !result.timedOut
-          ? parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-          : undefined
-        problem = authProblem(result, serviceOf(operation), parsed, options.nativeErrors)
+    await this.runtime.binaryFor({ signal: ctx.signal, ...(ctx.mayDownload === undefined ? {} : { mayDownload: ctx.mayDownload }) }, true)
+    this.runtime.assertActive(ctx.signal)
+    ctx.progress?.({ status: "running", operation })
+    const runOnce = async (bearer: string): Promise<ProcessResult> => {
+      const scratch = options.cwd ? undefined : await mkdtemp(join(this.runtime.workDir, "call-"))
+      const cwd = options.cwd ?? scratch!
+      const env = buildChildEnv(cwd, bearer, this.runtime.options.env ?? {})
+      try {
+        return await runProcess({
+          binary: this.runtime.requireBinary(),
+          argv,
+          cwd,
+          env,
+          timeoutMs: this.runtime.config.execution.timeoutMs,
+          maxStdoutBytes: this.runtime.config.execution.maxStdoutBytes,
+          maxStderrBytes: this.runtime.config.execution.maxStderrBytes,
+          ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+          ...(this.runtime.options.approval === undefined
+            ? {}
+            : {
+                approval: (request, approvalOptions) =>
+                  this.runtime.options.approval!(request, {
+                    ...approvalOptions,
+                    ...(ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }),
+                  }),
+              }),
+          operation,
+          account,
+        })
+      } finally {
+        if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
       }
-      if (problem) this.observeAuth(account, { status: "needs_auth", code: problem, message: this.authMessage(account, problem, options.scopes) })
-      else if (result.exitCode === 0 && options.dryRun !== true && (!structured || parsed?.ok === true)) this.observeAuth(account, { status: "ok" })
     }
+    let result = await runOnce(credential.access)
+    let failure = this.failureOf(result, operation)
+    if (profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") {
+      credential = await this.credential(account, profile, ctx, true)
+      this.runtime.assertActive(ctx.signal)
+      result = await runOnce(credential.access)
+      failure = this.failureOf(result, operation)
+    }
+    if (profile.mode === "interactive") {
+      if (failure?.code === "AUTH_REQUIRED") {
+        await this.runtime.options.onAuthState?.(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: failure.message }, ctx.signal)
+      } else if (failure?.code === "AUTH_SCOPE_MISSING") {
+        await this.runtime.options.onAuthState?.(account, { status: "needs_auth", code: "AUTH_SCOPE_MISSING", message: failure.message }, ctx.signal)
+      } else if (result.exitCode === 0) {
+        await this.runtime.options.onAuthState?.(account, { status: "ok" }, ctx.signal)
+      }
+    }
+    if (failure) throw failure
     return result
   }
 
-  private async runProcess(
-    argv: string[],
-    account: string,
-    profile: AccountProfile,
-    operation: string,
-    ctx: CallContext,
-    options: RunOptions,
-    accessToken?: string,
-  ): Promise<ProcessResult> {
-    const env = buildChildEnv(profile, this.accountDir(account), this.runtime.workDir, accessToken)
-    // gws saves a body that is not JSON to a file in its working directory:
-    // a call without its own staging directory runs in a private one, removed after.
-    const scratch = options.cwd ? undefined : await mkdtemp(join(this.runtime.workDir, "call-"))
-    try {
-      return await this.spawn(argv, env, operation, ctx, options.paged === true, options.cwd ?? scratch!)
-    } finally {
-      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
-    }
-  }
-
-  /**
-   * The account's access token for `images.read`'s fetch from Google's image servers, checked as a call of `operation`
-   * would be: no sign-in is AUTH_REQUIRED, a grant without a scope the operation accepts is AUTH_SCOPE_MISSING.
-   * Undefined for a credentials-file account, whose token only gws holds.
-   */
-  async bearer(account: string, operation: string, ctx: CallContext, options?: { readonly forceRefresh?: boolean }): Promise<string | undefined> {
-    const profile = this.runtime.config.accounts[account]
-    if (!profile) throw new Error(`ACCOUNT_UNKNOWN: '${account}' is not configured`)
-    throwIfCancelled(ctx.signal)
-    if (profile.mode === "credentials_file") return undefined
-    if (profile.mode === "access_token") {
-      const value = profile.tokenEnv ? process.env[profile.tokenEnv] : undefined
-      if (!value) throw new Error(`AUTH_REQUIRED: ${profile.tokenEnv ?? "The access token variable"} is not set. Next step: Set it to a current access token and restart OpenCode.`)
-      return value
-    }
-    return (await this.credential(account, profile, operation, ctx, options)).access
-  }
-
-  /**
-   * The interactive account's credential, checked against the operation
-   * before anything spawns: no sign-in fails with AUTH_REQUIRED, and a
-   * grant without any scope the operation accepts fails with
-   * AUTH_SCOPE_MISSING.
-   */
-  private async credential(
-    account: string,
-    profile: AccountProfile,
-    operation: string,
-    ctx: CallContext,
-    options?: { readonly forceRefresh?: boolean },
-  ): Promise<AccountCredential> {
-    const provider = this.runtime.options.tokenProvider
-    const sessionID = ctx.sessionId !== undefined && ctx.sessionId !== "" ? ctx.sessionId : undefined
-    const tokenOptions = sessionID === undefined ? options : { ...options, sessionID }
-    let credential: AccountCredential | undefined
-    try {
-      credential = provider ? await this.runtime.wait((signal) => provider(account, signal, tokenOptions), ctx.signal) : undefined
-    } catch (error) {
-      this.runtime.assertActive(ctx.signal)
-      if (error instanceof Error && /^(?:GWS_UNAVAILABLE|PERMISSION_DENIED):/.test(error.message)) {
-        throw error
-      }
-      this.observeAuth(account, { status: "needs_auth", code: "AUTH_REQUIRED", message: this.authMessage(account, "AUTH_REQUIRED") })
-      if (error instanceof Error && /^AUTH_REQUIRED:/.test(error.message)) {
-        throw error
-      }
-      throw new Error(`AUTH_REQUIRED: The Google Workspace sign-in for '${account}' could not be refreshed. Next step: ${capitalize(this.remediation(account).signIn)}.`)
-    }
-    this.runtime.assertActive(ctx.signal)
-    if (!credential) {
-      if (profile.mode === "broker") {
-        throw new Error(`AUTH_REQUIRED: '${account}' is not authorised in Google Workspace. Next step: ${capitalize(this.remediation(account).signIn)}.`)
-      }
-      throw new Error(`AUTH_REQUIRED: '${account}' is not signed in to Google Workspace. Next step: To sign in, ${this.connect(account)}.`)
-    }
-    const accepted = acceptedScopes(operation)
-    if (!grants(accepted, credential.grantedScopes)) throw this.scopeMissing(account, profile, operation, accepted)
-    return credential
-  }
-
-  private scopeMissing(account: string, profile: AccountProfile, operation: string, accepted: readonly string[]): GwsError {
-    const shortfall = shortfallFor(operation, profile, [])
-    const reason = restriction(operation)
-    if (reason === "app-only") {
-      return new GwsError(
-        "AUTH_SCOPE_MISSING",
-        `${operation} needs a scope Google grants only to an app's own credentials (a Chat app or a Classroom add-on), never to a person's sign-in, so '${account}' cannot run it`,
-        { next: "Tell the user this method cannot run with a Google sign-in, and use another method.", account, keepCase: true, ...(shortfall === undefined ? {} : { shortfall }) },
-      )
-    }
-    if (reason === "domain-wide-delegation") {
-      const named = accepted.map(shortScope).join(" or ")
-      return new GwsError(
-        "AUTH_SCOPE_MISSING",
-        `${operation} needs ${named}, which Google grants only through domain-wide delegation that a Workspace admin sets up, and the sign-in for '${account}' has not granted it`,
-        {
-          next: `Tell the user this method needs domain-wide delegation; once their admin has set it up, they add ${named} to accounts.${account}.scopes and sign in again.`,
-          account,
-          keepCase: true,
-          ...(shortfall === undefined ? {} : { shortfall }),
-        },
-      )
-    }
-    const read = signInScopes(profile, "read")
-    const write = signInScopes(profile, "write")
-    const onDemand = accepted.filter((scope) => ON_DEMAND_SCOPES[scope] !== undefined)
-    // A method no sign-in covers: name what the scope lets it do, and the one step that adds it to the next sign-in.
-    if (onDemand.length > 0 && accepted.every((scope) => !read.includes(scope) && !write.includes(scope))) {
-      const wanted = onDemand.slice(0, 3)
-      return new GwsError(
-        "AUTH_SCOPE_MISSING",
-        `${operation} needs ${wanted.map(scopeNeed).join(" or ")}, which this account's sign-in does not ask for`,
-        {
-          next:
-            profile.mode === "broker"
-              ? `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then update the workspace connector.`
-              : `Add ${wanted.map(shortScope).join(" or ")} to accounts.${account}.scopes, then sign in again: ${this.connect(account)}.`,
-          account,
-          keepCase: true,
-          ...(shortfall === undefined ? {} : { shortfall }),
-        },
-      )
-    }
-    const connect = this.connect(account)
-    if (profile.mode === "broker") {
-      if (shortfall?.fix === "settings") {
-        const service = serviceOf(operation)
-        const next = !profile.enabledServices.includes(service)
-          ? `Ask the user to add ${service} to accounts.${account}.enabledServices, then update the workspace connector.`
-          : typeof profile.access === "object"
-            ? `Ask the user to allow write for ${serviceName(service)} in accounts.${account}.access, then update the workspace connector.`
-            : `Ask the user to set accounts.${account}.access to write, then update the workspace connector.`
-        return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
-          next,
-          account,
-          keepCase: true,
-          ...(shortfall === undefined ? {} : { shortfall }),
-        })
-      }
-      return new GwsError(
-        "AUTH_SCOPE_MISSING",
-        `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`,
-        {
-          next: capitalize(this.remediation(account, accepted).consent),
-          account,
-          keepCase: true,
-          ...(shortfall === undefined ? {} : { shortfall }),
-        },
-      )
-    }
-    // A profile that neither choice can widen needs its options changed before any sign-in can ask for the scope.
-    if (shortfall?.fix === "settings") {
-      const service = serviceOf(operation)
-      const next = !profile.enabledServices.includes(service)
-        ? `Ask the user to add ${service} to accounts.${account}.enabledServices, then sign in again: ${connect}.`
-        : typeof profile.access === "object"
-          ? `Ask the user to allow write for ${serviceName(service)} in accounts.${account}.access, then sign in again: ${connect}.`
-          : `Ask the user to set accounts.${account}.access to write, then sign in again: ${connect}.`
-      return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${accepted.slice(0, 5).map(shortScope).join(", ")})`, {
-        next,
-        account,
-        keepCase: true,
-        ...(shortfall === undefined ? {} : { shortfall }),
+  private failureOf(result: ProcessResult, operation: string): GwsError | undefined {
+    if (result.approvalDenied) {
+      return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
+        next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
       })
     }
-    const named = accepted.slice(0, 5).map(shortScope).join(", ")
-    // Read and write covers every method a person's sign-in can run outside ON_DEMAND_SCOPES (test/scopes.test.ts).
-    const next = accepted.some((scope) => read.includes(scope))
-      ? `to sign in again, ${connect}, and approve every scope Google lists.`
-      : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`
-    return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named})`, {
-      next: capitalize(next),
-      account,
-      keepCase: true,
-      ...(shortfall === undefined ? {} : { shortfall }),
+    if (result.timedOut) {
+      return new GwsError("TIMEOUT", `gwscli did not finish within ${this.runtime.config.execution.timeoutMs} ms`, {
+        next: "Narrow the request, or raise execution.timeoutMs in the plugin options.",
+      })
+    }
+    if (result.outputCapped) {
+      return new GwsError("OUTPUT_LIMIT", "gwscli output crossed the configured output cap", {
+        next: "Narrow the request with a smaller page size or a narrower search, or raise execution.maxStdoutBytes.",
+      })
+    }
+    if (result.exitCode === 0) return undefined
+    const text = `${result.stderr.toString("utf8")}\n${result.stdout.toString("utf8")}`
+    return classifyFailure(text, operation, result)
+  }
+}
+
+function serviceAccountScopes(profile: AccountProfile): string[] {
+  return requestedScopes(profile.enabledServices, profile.access, profile.scopes)
+}
+
+/** Add the agent-client requirement to a first sign-in hint without changing an already-specific remediation. */
+function syncAgenticClientHint(profile: AccountProfile, nextStep: string | undefined): string | undefined {
+  if (nextStep === undefined) return undefined
+  if (profile.oauthClient === undefined) {
+    return `${nextStep} Use a Desktop app client marked "Use this client for an AI-powered agent" in Google Auth Platform.`
+  }
+  return nextStep
+}
+
+/** Map gwscli's stderr to the plugin's error codes. Only safe, bounded text is kept. */
+export function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {
+  const clean = stripAnsi(text).replace(/\s+/gu, " ").trim()
+  const short = clean.slice(0, 300)
+  if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean)) {
+    return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
+      next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
     })
   }
-
-  private integrationId(account: string): string {
-    return this.integrations.get(account) ?? integrationIdFor(account)
-  }
-
-  private connect(account: string): string {
-    return connectStep(this.names.get(account) ?? "Google Workspace", this.integrationId(account))
-  }
-
-  /** The plugin-owned per-account gws directory: its Discovery cache, and in credentials_file mode its token cache. */
-  private accountDir(account: string): string {
-    return ownedDir(join(this.runtime.paths.cacheDir, "accounts", account))
-  }
-
-  /** Remediation text for an account's sign-in, consent and admin privilege problems, by credential mode. */
-  remediation(account: string, scopes?: readonly string[], service?: string): AuthRemediation {
-    const profile = this.runtime.config.accounts[account]
-    const named = scopes && scopes.length > 0 ? scopes.slice(0, 5).map(shortScope).join(", ") : undefined
-    const grant = named ? `include one of: ${named}` : "include the scope this operation needs"
-    const admin = `a Workspace admin account that has ${privilegeName(service)}`
-    const remove = `remove ${service ?? "the service"} from accounts.${account}.enabledServices`
-    if (profile?.mode === "credentials_file") {
-      const source = profile.credentialsFileEnv ? `the credentials file named by ${profile.credentialsFileEnv}` : "the credentials file"
-      return { signIn: `replace ${source}`, consent: `replace ${source} with one whose grant can ${grant}`, privilege: `replace ${source} with one for ${admin}, or ${remove}` }
-    }
-    if (profile?.mode === "access_token") {
-      const source = profile.tokenEnv ? `the access token in ${profile.tokenEnv}` : "the access token"
-      return { signIn: `refresh ${source}`, consent: `mint ${source} with scopes that ${grant}`, privilege: `mint ${source} for ${admin}, or ${remove}` }
-    }
-    if (profile?.mode === "broker") {
-      return {
-        signIn: `re-authorise Google Workspace for '${account}' in your workspace connector settings`,
-        consent: `grant scopes that ${grant} for '${account}' in your workspace connector settings`,
-        privilege: `authorise ${admin} for '${account}' in your workspace connector settings, or ${remove}`,
-      }
-    }
-    const connect = this.connect(account)
-    const extra = named ? `, or add one of ${named} to accounts.${account}.scopes` : ""
-    return {
-      signIn: `to sign in again, ${connect}`,
-      consent: `to grant the scope, ${connect}, sign in again, and approve every scope, choosing Read and write for a change${extra}`,
-      privilege: service ? adminAccountStep(account, service) : `sign in to a separate account alias for ${admin}, or ${remove}`,
-    }
-  }
-
-  private authMessage(account: string, code: AuthProblemCode, scopes?: readonly string[]): string {
-    const remediation = this.remediation(account, scopes)
-    return code === "AUTH_REQUIRED" ? capitalize(remediation.signIn) : capitalize(remediation.consent)
-  }
-
-  private observeAuth(account: string, state: AuthState): void {
-    const signal = this.runtime.signal
-    if (signal.aborted) return
-    try {
-      const pending = this.runtime.options.onAuthState?.(account, state, signal)
-      if (pending) pending.catch(() => undefined)
-    } catch {
-      /* best-effort: reporting never fails the call */
-    }
-  }
-
-  /** Every account and enabled service status checks, in config order. */
-  doctorTargets(): DoctorTarget[] {
-    this.runtime.assertActive()
-    return Object.entries(this.runtime.config.accounts).flatMap(([alias, profile]) =>
-      profile.enabledServices.map((service) => doctorTarget(alias, service, (profile.mode === "interactive" || profile.mode === "broker") && delegationRequired([service], profile.scopes).length > 0)),
-    )
-  }
-
-  /** Run one status probe as the account. A failure becomes an outcome, never a throw, except cancellation. */
-  async probe(target: DoctorTarget, ctx: CallContext): Promise<DoctorOutcome> {
-    if (!target.operation) return { ...target, status: "SKIPPED", detail: skipDetail(target) }
-    const started = Date.now()
-    try {
-      const result = await this.run(probeArgv(target), target.account, target.operation, ctx)
-      const outcome = probeOutcome(target, result)
-      this.runtime.audit.emit({ event: "operation.read", outcome: outcome.status === "OK" ? "success" : "error", account: target.account, category: "read", operation: target.operation, durationMs: Date.now() - started, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
-      return outcome
-    } catch (error) {
-      throwIfCancelled(ctx.signal)
-      this.runtime.assertActive()
-      const message = error instanceof Error ? error.message : String(error)
-      const code = /^([A-Z_]+):\s*/.exec(message)
-      const status = code?.[1] === "AUTH_REQUIRED" || code?.[1] === "AUTH_SCOPE_MISSING" ? code[1] : "ERROR"
-      return { ...target, status, detail: code ? message.slice(code[0].length) : message }
-    }
-  }
-
-  private spawn(argv: string[], env: Record<string, string>, operation: string, ctx: CallContext, paged: boolean, cwd: string): Promise<ProcessResult> {
-    const { execution } = this.runtime.config
-    let page = 0
-    return runProcess({
-      binary: this.runtime.requireBinary(),
-      argv,
-      cwd,
-      env,
-      timeoutMs: execution.timeoutMs,
-      maxStdoutBytes: execution.maxStdoutBytes,
-      maxStderrBytes: execution.maxStderrBytes,
-      signal: ctx.signal,
-      // Paginated gws output is NDJSON: one line per page.
-      onStdout: paged && ctx.progress
-        ? (chunk) => {
-            for (const byte of chunk) if (byte === 0x0a) report(ctx, { status: "running", operation, page: ++page })
-          }
-        : undefined,
+  if (/AdminPolicyBlock|ACTION_BLOCKED|admin policy/i.test(clean)) {
+    return new GwsError("PERMISSION_DENIED", "Google Workspace blocked this action by administrator policy", {
+      next: "Do not work around it; tell the person which administrator policy blocked the action.",
     })
   }
-}
-
-/** Progress is best-effort: a host failure to record it never fails the call. */
-export function report(ctx: Pick<CallContext, "progress">, update: Progress): void {
-  try {
-    ctx.progress?.(update)
-  } catch {
-    /* ignore */
+  if (/no valid cached token|failed to obtain token|invalid authentication|401|UNAUTHORIZED|invalid_token|auth login/i.test(clean)) {
+    return new GwsError("AUTH_REQUIRED", "Google rejected the access token for this account", {
+      next: "Refresh or sign in again so the token is valid and includes the required scopes, then retry.",
+    })
   }
+  if (/insufficient authentication scopes|insufficientPermissions|insufficient scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(clean)) {
+    return new GwsError("AUTH_SCOPE_MISSING", "the Google grant lacks a scope this command needs", {
+      next: "Sign in again and approve the scope, or mint a token with the scopes gwscli --show-scopes names.",
+    })
+  }
+  if (/RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quota exceeded|429|Too Many Requests/i.test(clean)) {
+    return new GwsError("RATE_LIMITED", "Google Workspace rate limit or quota was reached for this project or product", {
+      next: "Wait for the quota window to reset, or review the project's Standard or Scaled Tier quota in Google Cloud console; retry with fewer requests.",
+    })
+  }
+  if (/SERVICE_DISABLED|API has not been used|accessNotConfigured|service .* is currently unavailable/i.test(clean)) {
+    return new GwsError("API_DISABLED", "the Google Cloud project has not enabled a required Workspace API or MCP service", {
+      next: "Enable the product's API and its *mcp.googleapis.com service in Google Cloud, wait a minute, then retry.",
+    })
+  }
+  if (/PERMISSION_DENIED|403|forbidden/i.test(clean)) {
+    return new GwsError("PERMISSION_DENIED", short === "" ? "Google refused the action" : `Google refused the action: ${short}`, {
+      next: "Check the account's access to the resource and any Workspace administrator policy; do not work around a denial.",
+    })
+  }
+  if (/NOT_FOUND|404/i.test(clean)) {
+    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "the requested resource was not found" : `Google reported: ${short}`, {
+      next: "Check the ids and parameters with catalog and schema, then retry.",
+    })
+  }
+  if (/INVALID_ARGUMENT|400|flag|unknown|required/i.test(clean) && (result?.exitCode ?? 1) !== 0) {
+    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "gwscli rejected the arguments" : `gwscli rejected the arguments: ${short}`, {
+      next: "Check the operation's flags with schema, fix input, then retry.",
+    })
+  }
+  return new GwsError("GWS_UNAVAILABLE", short === "" ? "gwscli exited with an error" : `gwscli failed: ${short}`, {
+    next: "Retry once; if it fails again, tell the person the command Google's gwscli reported failed.",
+  })
 }
 
-/** The service of an operation id: its first part, as in `admin-reports.activities.list`. */
-function serviceOf(operation: string): string {
-  return operation.slice(0, operation.indexOf("."))
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
+export { shortfallFor }

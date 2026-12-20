@@ -130,7 +130,7 @@ export function defaultAccess(profile: AccountProfile): AccessLevel {
 }
 
 const WHERE =
-  "From a Desktop app OAuth client: Google Cloud console → Google Auth platform → Clients. A Web client works only with a redirect URI the host sets. status lists the steps."
+  "From a Desktop app OAuth client marked Use this client for an AI-powered agent in Google Auth platform → Clients. A Web client works only with a redirect URI the host sets; Google requires the agent mark and enabled Workspace MCP services."
 
 /** A pattern the host checks before the plugin runs: the value's format, or blank. */
 function pattern(value: RegExp): string {
@@ -232,7 +232,7 @@ export function signInForm(alias: string, profile: AccountProfile, configured: C
       key: "confirmWrite",
       type: "boolean",
       title: `I understand this grants write access to: ${write.join(", ") || "no additional scopes"}`,
-      description: "Agents can then plan changes, sends, shares, and deletes. Each change is a plan; a commit runs without a prompt at the default access, and asks at ask-changes.",
+      description: "Agents can then plan changes, sends, shares, and deletes. Each change is a plan and a commit; at ask-changes the host asks before the commit, and gwscli may ask again for Google's own approval policy.",
       required: true,
       default: false,
       when: [{ key: "access", op: "eq", value: "write" }],
