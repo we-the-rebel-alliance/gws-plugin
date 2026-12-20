@@ -1,5 +1,5 @@
 site_name: gws-plugin
-site_description: "Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs and Sheets, with plans and per-class commits."
+site_description: "Google Workspace for OpenCode through the official gwscli, with plans and commits."
 site_url: https://we-the-rebel-alliance.github.io/gws-plugin/
 repo_url: https://github.com/we-the-rebel-alliance/gws-plugin
 repo_name: we-the-rebel-alliance/gws-plugin
@@ -112,7 +112,6 @@ nav:
   - Reference:
       - Contract: reference/contract.md
       - Capabilities: capabilities.md
-      - Gmail's MCP server: reference/gmail-mcp-server.md
       - Errors: reference/errors.md
   - Development:
       - Architecture: development/architecture.md

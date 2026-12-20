@@ -1,79 +1,45 @@
 # Writing changes
 
-Every change the plugin owns is one dry-run plan and one commit of the same class. The plan writes nothing; it shows
-what the commit would send or write, and returns a single-use `planId`. The commit takes only that id.
+Every change uses a plan and a commit.
 
-## The six classes
+| Class | Plan | Commit | Examples |
+|---|---|---|---|
+| write | `plan_write` | `commit_write` | create a draft, update a doc, label a thread, create a task |
+| send | `plan_send` | `commit_send` | send or reply to mail, send a Chat message, invite attendees |
+| share | `plan_share` | `commit_share` | share a Drive file, add a Chat member |
+| delete | `plan_delete` | `commit_delete` | trash mail or a file, clear sheet values, delete a task |
+| export | `plan_export` | `commit_export` | download a Drive file to a local path |
 
-| Class | Plan | Commit | What it reaches |
-| --- | --- | --- | --- |
-| `write` | `plan_write` | `write` | creates or updates a document, a sheet, a file, an event, a task or another record |
-| `send` | `plan_send` | `send` | sends a message or a reaction in Chat, or comments on an approval |
-| `share` | `plan_share` | `share` | a Drive permission, a calendar ACL entry, a Chat member or a delegate |
-| `delete` | `plan_delete` | `delete` | deletes a message, a file, a calendar, a list entry or another record |
-| `export` | `plan_export` | `export` | copies provider data out to a file |
-| `admin` | `plan_admin` | `admin` | an admin-class operation, with a reason |
+## What a plan does
 
-A plan refuses an operation of another class and names the plan to use. A commit refuses a plan of another class, and
-takes no account: the register runs it as the account the plan recorded.
+`plan_<class>` resolves the gwscli command, validates flags, applies policy, checks local input files or the export
+destination, and answers a preview. It writes nothing and contacts no Google API. The preview shows the exact command
+with sensitive bodies redacted, the recipients it reaches, local paths and the class. The register mints the single-use
+`planId`.
 
-## What the preview shows
+## What a commit does
 
-- the redacted command, with no token and no URL query string;
-- the recipients a send or a share reaches;
-- the destination of an export;
-- Google's dry-run answer.
+`commit_<class>` takes only `{ planId }`. The register resolves the account from the plan, enforces permissions, and
+hands the stored plan to the handler. The commit rechecks policy, file fingerprints and export destination state,
+then runs the exact stored argv with `GWSCLI_OAUTH_TOKEN` in the child environment. A commit that succeeds emits the
+`changed` bus nudge with capability `gws.<service>`.
 
-The preview is the answer the person confirms, so it carries everything the commit will write. Private plan data holds
-only what the preview cannot show: the exact commit argv, the staged uploads and the account.
+## Google approval prompts
 
-## The commit
+gwscli asks for confirmation on stderr for sensitive actions allowed by Google's policy. The plugin shows a trusted
+OpenCode session form with the choices Google offers, such as Allow once, Always allow this tool and Do not allow. The
+answer goes to gwscli's stdin. If the person declines, cancels the form, or the form cannot be shown, the plugin sends
+`DENY_ONCE` and returns `PERMISSION_DENIED` with the contract's final next step. Do not retry the same change.
 
-1. The register mints the public `planId` and stores the plan for `policy.planTtlSeconds` (15 minutes by default).
-2. The commit checks its own permission gate, re-reads the recipients and refuses one that was added after the preview.
-3. The commit is made once. A second use is `PLAN_USED`; an expired plan or another class's tool is `PLAN_INVALID`.
-4. The handler audits the outcome and emits `rpc.gws.changed` when a declared source changed.
+## Exports
 
-In an agent session, a change asks through OpenCode's permission rules. Over RPC, an allow rule is not a confirmation:
-the call needs an answered ask, and a saved "Always allow" from a tool call never confirms an RPC write.
+Exports are local file writes. Configure `execution.allowedWriteRoots`. A destination must be absolute, in an allowed
+write root, and its parent directory must exist. An existing file is refused unless the plan sets `overwrite: true`
+after the person agrees. The commit returns the file path, byte size and SHA-256. Exported size is capped by
+`execution.maxDownloadBytes`.
 
-## Google's Gmail tools are not in this flow
+## Uploads and attachments
 
-While an interactive account's Gmail MCP server is connected, Google's Gmail MCP server owns its mailbox actions. The
-manifest gives each tool its class and `effect: "ask"`, so the plugin's access level still decides, and Google's own
-form elicitation is the confirmation. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` refuse a
-Gmail operation the server covers and name the tool that replaces it, and the catalogue hides those operations.
-
-When that server is not connected (`failed`, `needs_auth`, `pending`, `disabled` or `missing`), its tools are not
-registered. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` then run the covered Gmail operations
-through the plan and commit flow, and the catalogue keeps them. `status` shows a Gmail MCP shortfall on the ready account
-while the fallback works: `fix: "settings"` for a failed server (mark the OAuth client **Use this client for an
-AI-powered agent** in Google Auth Platform and enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`, then sign
-in and reload), `fix: "sign_in"` for `needs_auth` (run `/connect`), and `fix: "none"` for pending, disabled or missing
-(read status and reload). `plan_export` and `plan_admin` always keep the covered reads, because an export to a file and
-an admin audit are acts the server does not offer.
-
-## The mail actions
-
-A client that shows the attention feed calls `gws.mail.reply` or `gws.mail.archive` through the contract's action
-route. Each is a preview and then a commit, as a plan and its commit are, but the pair is its own: the action's input
-is one thread (and, for a reply, the person's text), not a provider operation.
-
-- `plan_reply_mail` reads the thread's newest message, takes the recipients from the policy's own resolution for the
-  reply, names the subject and plans the `gmail.reply` helper through the same pipeline: the policy, the dry run and the
-  audit. The confirmation lists up to twenty recipients and its change sentence counts any more. `reply_mail` sends
-  that plan.
-- `plan_archive_mail` names the thread, its subject and its sender, and plans `gmail.users.threads.modify` with the
-  inbox label removed. `archive_mail` runs that plan.
-
-Both commits are denied to agents (`effect: "deny"`): the action route is the client's door. An agent uses Google's
-Gmail MCP tools while that server is connected, and otherwise replies or archives through the plugin's own plan and
-commit pairs (`plan_send` then `send` with `gmail.reply`, or `plan_write` then `write` with
-`gmail.users.threads.modify`). The register still requires the person's confirmation on every commit grant.
-
-## Policy
-
-`policy` is deny-only: rules constrain services, categories, operations, recipients, public sharing, file roots and page
-sizes. The admin gate is separate, with `admin.enabled`, `admin.allowedServices` and a required reason on every admin
-plan. No rule widens `access`. [Security](../security.md) has the full model; [Configuration](../configuration.md) has
-every option.
+Local paths in `filePath`, `attachments` or `addedAttachments` must be absolute files inside
+`execution.allowedReadRoots`. Their SHA-256 is recorded in the plan and checked again at commit; a changed file returns
+`PLAN_INVALID` so the person can review the new preview. Size is capped by `execution.maxUploadBytes`.

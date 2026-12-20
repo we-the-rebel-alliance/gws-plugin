@@ -1,137 +1,124 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Audit, defaultTelemetryPath } from "./domain/audit.js"
+import { Audit, defaultTelemetryPath } from "./audit.js"
 import { GWS_VERSION } from "./domain/backend.js"
-import { GwsError } from "./domain/errors.js"
-import type { CommitOutput, PlanOutput, ReadOutput, RequestInput, SchemaOutput } from "./domain/contract.js"
-import { ImageSources } from "./domain/images.js"
+import type { CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
+import { GwsError } from "./errors.js"
 import { Lifecycle } from "./domain/lifecycle.js"
-import { canonicalService, loadManifest } from "./domain/manifest.js"
-import { PlanStore } from "./domain/plans.js"
-import type { NativeErrorMode } from "./domain/result.js"
-import type { RuntimeStatus } from "./domain/status.js"
-import type { CommitCategory, Plan, PluginConfig } from "./domain/types.js"
-import type { DoctorOutcome, DoctorTarget } from "./auth/doctor.js"
+import { Accounts, type CallContext, type RuntimeOptions, type RuntimeStatus } from "./accounts.js"
+import { Operations } from "./operations.js"
 import { resolveBinary } from "./process/binary.js"
-import { localEnv } from "./process/env.js"
+import { probeEnv } from "./process/env.js"
 import { ownedDir, pluginPaths, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
 import { createWorkDir, removeStaleWorkDirs } from "./process/workdir.js"
-import { SchemaClient } from "./process/schema.js"
-import { Accounts, type CallContext, type RuntimeOptions } from "./accounts.js"
-import { Operations, type SchemaTarget, type Target } from "./operations.js"
 
-/** How long one `gws schema` lookup may take. */
-const SCHEMA_TIMEOUT_MS = 15_000
+/** How long the binary version probe may take. */
+const PROBE_TIMEOUT_MS = 10_000
 
 /**
- * The orchestrator: owns the lifecycle, the binary, the work directory,
- * the plan store and audit, and composes account work (accounts.ts) with
- * the operation pipeline (operations.ts). It knows nothing about OpenCode;
- * `src/host/` adapts it to tools.
+ * The orchestrator: lifecycle, verified gwscli binary, work directory, audit retention, account tokens and operations.
+ * It knows nothing about OpenCode; handlers adapt it to the contract.
  */
-
 export class Runtime {
-  readonly plans = new PlanStore()
-  /** The picture addresses Google returned to each account in this process, for `images.read`. */
-  readonly imageSources = new ImageSources()
   readonly workDir: string
   readonly paths: PluginPaths
   readonly audit: Audit
-  readonly schema: SchemaClient
-  /** The verified binary and its version, once a call has resolved them. Until then, none is installed for this process. */
   private resolved?: { readonly binary: string; readonly version: string }
   private resolving?: Promise<string>
   private visible?: ReadonlySet<string>
   private readonly lifetime = new Lifecycle()
-  private readonly accounts: Accounts
+  readonly accounts: Accounts
   private readonly operations: Operations
   private closing?: Promise<void>
 
-  get signal(): AbortSignal { return this.lifetime.signal }
+  get signal(): AbortSignal {
+    return this.lifetime.signal
+  }
 
-  assertActive(signal?: AbortSignal): void { this.lifetime.assert(signal) }
+  assertActive(signal?: AbortSignal): void {
+    this.lifetime.assert(signal)
+  }
 
   wait<T>(start: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
     return this.lifetime.wait(start, signal)
   }
 
-  /** The path of the verified binary; the call must have resolved it (every operation does, through `invocation`). */
   requireBinary(): string {
-    if (this.resolved === undefined) throw new Error('GWS_UNAVAILABLE: gws has not been resolved for this call. Next step: Run /gws-install, or set "binary.path" to an absolute path to a gws 0.22.5 executable.')
+    if (this.resolved === undefined) {
+      throw new GwsError("GWS_UNAVAILABLE", "gwscli has not been resolved for this call", {
+        next: 'Run /gws-install, or set "binary.path" to an absolute path to the official gwscli 1.0.24.1047115588 executable.',
+      })
+    }
     return this.resolved.binary
   }
 
-  /** The verified binary's path, or "" while none is installed for this process. */
-  get binary(): string { return this.resolved?.binary ?? "" }
-
-  /** The binary's `--version` line, such as "gws 0.22.5", or "unknown" while no binary is resolved. */
-  get version(): string { return this.resolved?.version ?? "unknown" }
-
-  /**
-   * The binary for a call, resolved once. A download happens only when the call's `mayDownload` allows it (the access
-   * rules decide). A failure is not kept, so a later call tries again. Status calls this directly with no gate, so
-   * status never downloads.
-   */
-  binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">): Promise<string> {
-    if (this.resolved !== undefined) return Promise.resolve(this.resolved.binary)
-    this.resolving ??= this.loadBinary(ctx).finally(() => { this.resolving = undefined })
-    return this.resolving
+  get binary(): string {
+    return this.resolved?.binary ?? ""
   }
 
-  /**
-   * The download gate an operation call gets when it supplies none. At access "all" the first-use download runs. At
-   * ask-changes and read-only the call is refused with the command that installs it and the binary.path alternative.
-   */
+  get version(): string {
+    return this.resolved?.version ?? "unknown"
+  }
+
   private downloadGate(): () => Promise<void> {
     if (this.config.access === "all") return async () => undefined
     const access = this.config.access
     return async () => {
-      throw new GwsError(
-        "GWS_UNAVAILABLE",
-        `gws is not installed yet, and automatic download is disabled at access "${access}"`,
-        { next: 'Run /gws-install, which downloads and verifies it, or set "binary.path" to an absolute path to a gws 0.22.5 executable.', keepCase: true },
-      )
+      throw new GwsError("GWS_UNAVAILABLE", `gwscli is not installed yet, and automatic download is disabled at access "${access}"`, {
+        next: 'Run /gws-install, which downloads and verifies it, or set "binary.path" to an absolute path to the official gwscli 1.0.24.1047115588 executable.',
+      })
     }
   }
 
-  /**
-   * Resolve and verify the binary for a person-typed command such as /gws-install, with an explicit allow gate. The
-   * person asked for it, so ask-changes and read-only do not refuse it. Returns the verified path and `--version` line.
-   */
+  /** Resolve and verify the binary for a call. Without `allowDownload`, status never downloads. */
+  binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">, allowDownload = false): Promise<string> {
+    if (this.resolved !== undefined) return Promise.resolve(this.resolved.binary)
+    const mayDownload = allowDownload ? (ctx.mayDownload ?? this.downloadGate()) : ctx.mayDownload
+    this.resolving ??= this.loadBinary({ signal: ctx.signal, ...(mayDownload === undefined ? {} : { mayDownload }) }).finally(() => {
+      this.resolving = undefined
+    })
+    return this.resolving
+  }
+
+  /** Resolve and verify the binary for the person-typed /gws-install command with an explicit allow gate. */
   async install(signal?: AbortSignal): Promise<{ readonly path: string; readonly version: string }> {
     const composed = this.lifetime.compose(signal)
     return this.lifetime.track(async () => {
       this.assertActive(composed)
-      const path = await this.binaryFor({ signal: composed, mayDownload: async () => undefined })
+      const path = await this.binaryFor({ signal: composed, mayDownload: async () => undefined }, true)
       this.assertActive(composed)
       return { path, version: this.version }
     })
   }
 
-  private async loadBinary(ctx: Pick<CallContext, "signal" | "mayDownload">): Promise<string> {
+  private async loadBinary(ctx: { signal?: AbortSignal; mayDownload?: () => Promise<void> }): Promise<string> {
     const binary = await resolveBinary(this.config, this.options.projectDirectory, {
       cacheRoot: this.paths.cacheDir,
-      mayDownload: ctx.mayDownload,
-      signal: ctx.signal,
+      ...(ctx.mayDownload === undefined ? {} : { mayDownload: ctx.mayDownload }),
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      ...(this.options.fetchImpl === undefined ? {} : { fetchImpl: this.options.fetchImpl }),
     })
-    // Work folders of servers that stopped without closing.
     removeStaleWorkDirs()
-    const probeDir = mkdtempSync(join(tmpdir(), "gws-probe-"))
+    const probeDir = mkdtempSync(join(tmpdir(), "gwscli-probe-"))
     try {
       const probe = await runProcess({
         binary,
-        argv: ["--version"],
+        argv: ["version"],
         cwd: probeDir,
-        env: localEnv(probeDir),
-        timeoutMs: 10_000,
+        env: probeEnv(probeDir),
+        timeoutMs: PROBE_TIMEOUT_MS,
         maxStdoutBytes: 64 * 1024,
         maxStderrBytes: 64 * 1024,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        operation: "version",
       })
-      const version = probe.stdout.toString("utf8").split("\n")[0]?.trim() ?? "unknown"
-      if (probe.exitCode !== 0 || probe.timedOut || probe.outputCapped || version !== GWS_VERSION || version !== loadManifest().gwsVersion) {
-        throw new Error(`GWS_VERSION_MISMATCH: Requires ${GWS_VERSION} and the matching manifest`)
+      const version = probe.stdout.toString("utf8").trim().split("\n")[0]?.trim() ?? "unknown"
+      if (probe.exitCode !== 0 || probe.timedOut || probe.outputCapped || version !== GWS_VERSION) {
+        throw new GwsError("GWS_VERSION_MISMATCH", `the plugin requires ${GWS_VERSION}, but the binary reported ${version === "" ? "nothing" : version}`, {
+          next: 'Set "binary.path" to the official gwscli 1.0.24.1047115588 executable, or run /gws-install to download and verify it.',
+        })
       }
       this.resolved = { binary, version }
       return binary
@@ -140,13 +127,11 @@ export class Runtime {
     }
   }
 
-  private invocation<T>(ctx: Pick<CallContext, "signal" | "progress" | "mayDownload">, start: (control: Pick<CallContext, "signal" | "progress">) => Promise<T>): Promise<T> {
+  private invocation<T>(ctx: Pick<CallContext, "signal" | "progress">, start: (control: Pick<CallContext, "signal" | "progress">) => Promise<T>): Promise<T> {
     const signal = this.lifetime.compose(ctx.signal)
     return this.lifetime.track(async () => {
       this.assertActive(signal)
-      await this.binaryFor({ signal, mayDownload: ctx.mayDownload ?? this.downloadGate() })
-      this.assertActive(signal)
-      return start({ ...ctx, signal, progress: update => { if (!signal.aborted) ctx.progress?.(update) } })
+      return start({ ...ctx, signal, progress: (update) => { if (!signal.aborted) ctx.progress?.(update) } })
     })
   }
 
@@ -156,117 +141,87 @@ export class Runtime {
   ) {
     this.paths = options.paths ?? pluginPaths()
     this.workDir = createWorkDir()
-    this.audit = new Audit({ ...config.audit, path: config.audit.path ?? defaultTelemetryPath() }, options.pluginVersion)
-    this.schema = new SchemaClient(() => this.requireBinary(), this.workDir, localEnv(this.workDir, ownedDir(join(this.paths.cacheDir, "discovery"))), SCHEMA_TIMEOUT_MS)
+    this.audit = new Audit(
+      { enabled: config.audit.enabled, path: config.audit.path ?? defaultTelemetryPath(options.env ?? process.env) },
+      options.pluginVersion,
+    )
     this.accounts = new Accounts(this)
-    this.operations = new Operations(this, this.accounts)
+    this.operations = new Operations(this)
   }
 
-  /**
-   * Builds the runtime. Setup makes no network call and runs no binary: the gws binary is resolved, and probed, by the
-   * first call that needs it (see `binaryFor`), so a download is always a call's, under the runtime's access gate, or
-   * the person's `/gws-install` command.
-   */
+  /** Build the runtime. Setup makes no network call and runs no binary; the first call or /gws-install resolves it. */
   static async create(config: PluginConfig, options: RuntimeOptions): Promise<Runtime> {
-    return new Runtime(config, options)
+    const runtime = new Runtime(config, options)
+    await runtime.audit.prune().catch(() => undefined)
+    return runtime
   }
 
-  /** Model-facing service allowlist: explicit config.services or the account union. */
   visibleServices(): ReadonlySet<string> {
     this.assertActive()
     if (this.visible) return this.visible
     const configured = this.config.services ?? Object.values(this.config.accounts).flatMap((profile) => profile.enabledServices)
-    this.visible = new Set(configured.map(canonicalService))
+    this.visible = new Set(configured)
     return this.visible
   }
 
   isVisible(service: string): boolean {
-    return this.visibleServices().has(canonicalService(service))
+    return this.visibleServices().has(service)
   }
 
-  /**
-   * Whether the account's Gmail surface is handed to Google's Gmail MCP server. An interactive account needs the host's
-   * live MCP state to report that server connected; without that state, or while it is pending, failed, disabled,
-   * needs_auth or missing, the plugin keeps its own gws Gmail operations available.
-   */
-  gmailOnMcp(account: string): boolean {
-    return this.config.accounts[account]?.mode === "interactive" && this.options.mcpStatus?.(account) === "connected"
-  }
-
-  /** Versions, the binary, and each account's sign-in state, read from OpenCode's credential store. */
   status(signal?: AbortSignal, sessionID?: string): Promise<RuntimeStatus> {
     return this.accounts.status(signal, sessionID)
   }
 
-  /** Every account and enabled service status checks. */
-  doctorTargets(): DoctorTarget[] {
-    return this.accounts.doctorTargets()
+  inspect(account: string, input: RequestInput, mode: "read" | "plan") {
+    return this.operations.inspect(account, input, mode)
   }
 
-  /** Run one status probe as its account. */
-  async probe(target: DoctorTarget, ctx: Pick<CallContext, "sessionId" | "signal">): Promise<DoctorOutcome> {
-    return this.invocation(ctx, control => this.accounts.probe(target, { ...ctx, agentId: "", ...control }))
+  async schema(account: string, operation: string, ctx: Pick<CallContext, "signal" | "progress">) {
+    return this.invocation(ctx, (control) =>
+      this.operations.schema(account, operation, {
+        sessionId: "",
+        agentId: "",
+        ...control,
+      }),
+    )
   }
 
-  /**
-   * Resolve and policy-check a request without running anything, so the
-   * host can ask for permission on the exact account and operation first.
-   */
-  inspect(request: RequestInput, mode: "read" | "plan"): Target {
-    return this.operations.inspect(request, mode)
+  async read(account: string, input: RequestInput, ctx: CallContext) {
+    return this.invocation(ctx, (control) => this.operations.read(account, input, { ...ctx, ...control }))
   }
 
-  /**
-   * Resolve a schema request and check that its service is enabled for the
-   * account and model-facing, without running anything.
-   */
-  inspectSchema(account: string | undefined, operation: string): SchemaTarget {
-    return this.operations.inspectSchema(account, operation)
+  async plan(account: string, category: CommitCategory, input: RequestInput, ctx: CallContext) {
+    return this.invocation(ctx, (control) => this.operations.plan(account, category, input, { ...ctx, ...control }))
   }
 
-  /** Validate a commit against its stored plan without consuming it. */
-  inspectPlan(category: CommitCategory, input: { planId: string }, ctx: Pick<CallContext, "sessionId" | "agentId">): Plan {
-    return this.operations.inspectPlan(category, input, ctx)
+  async commit(account: string, category: CommitCategory, plan: unknown, ctx: CallContext) {
+    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }))
   }
 
-  /** Describe an inspected operation: `gws schema` for a method, the manifest entry for a helper. */
-  async describe(target: SchemaTarget, ctx: Pick<CallContext, "signal" | "progress">): Promise<SchemaOutput> {
-    return this.invocation(ctx, control => this.operations.describe(target, control))
+  async probe(account: string, ctx: Pick<CallContext, "signal" | "progress" | "sessionId" | "agentId">) {
+    return this.invocation(ctx, (control) =>
+      this.operations.probe(account, {
+        sessionId: ctx.sessionId,
+        agentId: ctx.agentId,
+        ...control,
+      }),
+    )
   }
 
-  async read(request: RequestInput, ctx: CallContext, nativeErrors?: NativeErrorMode): Promise<ReadOutput> {
-    return this.invocation(ctx, control => this.operations.read(request, { ...ctx, ...control }, nativeErrors))
-  }
-
-  /** A Drive file's bytes for `images.read`, or undefined when it is over `maxBytes` (`Operations.readDriveFile`). */
-  async readDriveFile(input: { account: string; fileId: string }, maxBytes: number, ctx: CallContext): Promise<Buffer | undefined> {
-    return this.invocation(ctx, control => this.operations.readDriveFile(input, maxBytes, { ...ctx, ...control }))
-  }
-
-  /**
-   * The account's access token for `images.read`'s fetch from Google's image servers, after the same policy check a
-   * Drive read of the account passes. Undefined for a credentials-file account. It never needs gws.
-   */
-  async imageToken(account: string, ctx: CallContext): Promise<string | undefined> {
-    this.operations.inspect({ account, operation: "drive.files.get", params: {} }, "read")
-    const signal = this.lifetime.compose(ctx.signal)
-    return this.lifetime.track(() => this.accounts.bearer(account, "drive.files.get", { ...ctx, signal }))
-  }
-
-  async plan(request: RequestInput, ctx: CallContext): Promise<PlanOutput> {
-    return this.invocation(ctx, control => this.operations.plan(request, { ...ctx, ...control }))
-  }
-
-  async commit(category: CommitCategory, input: { planId: string }, ctx: CallContext): Promise<CommitOutput> {
-    return this.invocation(ctx, control => this.operations.commit(category, input, { ...ctx, ...control }))
+  /** Forget in-memory tokens and delete audit metadata for one alias after revocation. */
+  async purgeAccount(account: string): Promise<void> {
+    this.accounts.forget(account)
+    await this.audit.purgeAccount(account).catch(() => undefined)
   }
 
   close(): Promise<void> {
-    if (this.closing) return this.closing
-    const settled = this.lifetime.close()
-    this.plans.invalidateAll()
-    this.audit.close()
-    this.closing = settled.then(() => { rmSync(this.workDir, { recursive: true, force: true }) })
+    this.closing ??= (async () => {
+      this.audit.close()
+      await this.lifetime.close()
+      rmSync(this.workDir, { recursive: true, force: true })
+    })()
     return this.closing
   }
 }
+
+export { ownedDir }

@@ -3,6 +3,35 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.0 (2026-12-20)
+
+Breaking greenfield release for Google's 2027 AI-agent rules.
+
+- **Contract and presentation baseline:** adopts `plugin-contract` `v0.10.0`, checks the packaged connection metadata and exported artwork in the packed plugin, and uses the shared neutral callback page with host account confirmation.
+- **Official gwscli only:** replaces the community `gws` 0.22.5 REST/Discovery client with the official Google
+  Workspace CLI `gwscli` 1.0.24.1047115588, pinned by SHA-256 and byte size for macOS arm64/x64 and Linux arm64/x64,
+  verified on first use, and invoked with an argv array and `shell: false`.
+- **Google 2027 compliance:** direct REST operations and the Gmail MCP special case are removed. All 101 gwscli
+  commands across Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People run through official gwscli.
+  The plugin instructs users to mark OAuth clients **Use this client for an AI-powered agent** and enable the product
+  API plus `*mcp.googleapis.com` service.
+- **Integration-held credentials:** accounts now use the contract's `integration` mechanism (`gws`, `gws-<alias>`).
+  Tokens are read from OpenCode, a broker, an environment variable or a service-account JWT minted in memory, and are
+  passed only through `GWSCLI_OAUTH_TOKEN`. gwscli runs with a private HOME/XDG directory and telemetry disabled.
+- **Human-in-the-loop approval bridge:** gwscli's stderr/stdin confirmation prompt is parsed and shown as an OpenCode
+  session form. Only the person can answer; any failure or cancellation sends `DENY_ONCE` and maps to
+  `PERMISSION_DENIED` with the contract's final next-step sentence.
+- **New method surface:** `status`, `accounts_list`, `catalog`, `schema`, `read`, `probe`, `plan_write`, `plan_send`,
+  `plan_share`, `plan_delete`, `plan_export`, matching `commit_*` methods, and `plan_revoke`/`commit_revoke`. Plans are
+  pure previews; commits run the stored argv and recheck file fingerprints and export destinations.
+- **Policy and local files:** deny-only rules for services, classes, operations, accounts, recipients, external
+  recipients, public sharing, read roots and write roots. Uploads and exports need explicit roots, size caps and
+  SHA-256 fingerprint checks.
+- **Data retention:** local audit metadata (`plugin.gws.*` CloudEvents) is kept at most 30 days and pruned on startup
+  and hourly; revoking an alias deletes its plugin metadata. Tests and fixtures are synthetic only.
+- **Sources, actions, helpers and admin ops removed:** the old Gmail/Calendar event sources, snapshots, mail actions and
+  Admin SDK/Discovery paths are gone. `changed` remains as the post-commit bus nudge.
+
 ## 0.0.11 (2026-12-20)
 
 - **JSON-safe tool results (#142):** successful read, schema, plan and commit answers omit optional keys instead of

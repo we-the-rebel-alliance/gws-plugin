@@ -1,704 +1,592 @@
-import { auditErrorCode, type Audit } from "./domain/audit.js"
-import { restrictionMarks } from "./domain/restricted.js"
-import { effectiveCategory, isCommittable } from "./domain/classify.js"
-import { buildCommand, itemCap, wantsPages } from "./domain/command.js"
-import type { CommitOutput, PlanOutput, ReadOutput, RequestInput, SchemaOutput } from "./domain/contract.js"
-import { GwsError, throwIfCancelled } from "./domain/errors.js"
-import type { ImageSources } from "./domain/images.js"
-import { hasFiles, type FileLimits, type FileSpecs, type PlannedFiles, type StagedInput } from "./domain/files.js"
-import { helperAdapter, helperCategory, type HelperAdapter } from "./domain/helpers.js"
-import { commandIndex, HELPER_ALTERNATIVES, helperInput, resolveOperation } from "./domain/manifest.js"
-import type { PlanStore } from "./domain/plans.js"
-import { evaluatePolicy, needsAccountDomains, type PolicyDecision, type PolicyFacts } from "./domain/policy.js"
-import { ACCOUNT_ADDRESS_READS, domainOf, recipientLabels, recipientPlan, withLookup, type RecipientLookup, type RecipientPlan, type Recipients } from "./domain/recipients.js"
-import { adminServiceStep, capPageItems, gmailAttachment, inlineCap, isAdminService, isApiError, noOutputFileError, outputLimitError, parseResult, processError, redactDryRun, withoutSavedBody, type NativeErrorMode } from "./domain/result.js"
-import type { BuiltCommand, Category, CommitCategory, HelperEntry, MethodEntry, Plan, PluginConfig, Request } from "./domain/types.js"
-import { shortfallFor } from "./auth/shortfall.js"
-import type { SchemaClient } from "./process/schema.js"
-import { Stage, checkDestination } from "./process/staging.js"
-import { report, type Accounts, type CallContext } from "./accounts.js"
+import { createHash } from "node:crypto"
+import type { Stats } from "node:fs"
+import { chmod, lstat, mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+import type { Accounts, CallContext, RuntimeOptions } from "./accounts.js"
+import type { Audit } from "./audit.js"
+import { commandOf, effectiveCategory, type CommandEntry, type FlagSpec } from "./catalogue.js"
+import type { AccountProfile, CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
+import { GwsError, throwIfCancelled } from "./errors.js"
+import { evaluatePolicy, extractRecipients, localPaths, policyError } from "./policy.js"
+import { probeEnv } from "./process/env.js"
+import { runProcess } from "./process/run.js"
+import { serviceName } from "./domain/words.js"
 
-/**
- * The operation pipeline: resolve → classify → policy → build → run →
- * parse, for schema, read, plan, and commit, plus plan storage and audit.
- * It knows nothing about OpenCode; `src/host/` adapts it to tools.
- */
-
-/** A resolved, policy-checked request: what a permission prompt names. */
 export interface Target {
-  account: string
-  operation: string
-  service: string
-  category: Category
-  /** Reads a plan makes to find recipients the request does not carry; each needs gws.read. */
-  reads?: string[]
+  readonly account: string
+  readonly operation: string
+  readonly service: string
+  readonly category: CommitCategory | "read"
 }
 
-/** A resolved schema request: what the gws.schema permission prompt names. */
-export interface SchemaTarget extends Pick<Target, "account" | "operation" | "service"> {
-  entry?: MethodEntry
-  helper?: HelperEntry
-}
-
-/** The runtime state operations read; supplied by `Runtime`. */
 interface OperationsContext {
   readonly config: PluginConfig
-  readonly plans: PlanStore
-  readonly workDir: string
-  readonly schema: SchemaClient
+  readonly accounts: Accounts
   readonly audit: Audit
-  /** The picture addresses Google returned to each account, for `images.read`. */
-  readonly imageSources: ImageSources
+  readonly options: RuntimeOptions
+  readonly workDir: string
   assertActive(signal?: AbortSignal): void
+  requireBinary(): string
+  binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">, allowDownload?: boolean): Promise<string>
   isVisible(service: string): boolean
 }
 
-/** A request resolved against the config and the manifest. */
 interface Resolved {
-  request: Request
-  entry: MethodEntry
-  helper?: HelperAdapter
+  readonly account: string
+  readonly profile: AccountProfile
+  readonly command: CommandEntry
+  readonly operation: string
+  readonly input: Record<string, unknown>
+  readonly category: CommitCategory | "read"
+  readonly overwrite: boolean
 }
 
-/** A checked, dry-run change: what `plan` stores and `preview` shows. */
-interface Prepared {
-  request: Request
-  entry: MethodEntry
-  category: CommitCategory
-  commitArgv: string[]
-  preview: Plan["preview"]
-  dryRun: unknown
-  files?: PlannedFiles
-  recheck?: Plan["recheck"]
+interface PlannedFile {
+  readonly path: string
+  readonly bytes: number
+  readonly sha256: string
 }
 
-/** Request fields a helper does not take: its flags go in `input`. */
-const METHOD_FIELDS = ["params", "body", "fields", "pagination", "upload", "download"] as const
+interface PrivatePlan {
+  readonly account: string
+  readonly operation: string
+  readonly service: string
+  readonly category: CommitCategory
+  readonly input: Record<string, unknown>
+  readonly overwrite: boolean
+  readonly files: readonly PlannedFile[]
+}
 
-const PLAN_INSTEAD = "Call plan with the same request, then commit with the tool named by the plan's category."
+const SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary)$/u
+const INLINE_FLAG_REDACTED = "[redacted]"
 
-/** What a read whose body is not JSON says to do to save it. */
-const SAVE_INSTEAD = "Google answered with a body that is not JSON. To save it, plan the same request with download.path, then commit it with export."
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
-/** Where gws writes a picture `readDriveFile` reads, inside the call's staging directory. */
-const IMAGE_OUTPUT = "out/picture"
-
-/** How long the account's own address, once read, is trusted. */
-const ADDRESS_TTL_MS = 10 * 60 * 1000
-
-/** The error a policy deny raises: its code, and for an unknown domain, the account's option, and for an Admin SDK service the account isn't enabled for, a separate admin account. */
-function policyError(decision: PolicyDecision, account: string, service?: string): GwsError {
-  const detail = decision.violations.join("; ")
-  if (service && isAdminService(service) && decision.violations.includes("service-disabled")) {
-    return new GwsError(decision.code, detail, { next: adminServiceStep(service) })
+function normalizeFlagValue(name: string, spec: FlagSpec, value: unknown): unknown {
+  if (spec.type === "bool") {
+    if (typeof value !== "boolean") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' expects a boolean`, { next: "Fix input; schema lists each flag's type." })
+    return value
   }
-  if (decision.code === "ACCOUNT_DOMAIN_UNKNOWN") {
-    return new GwsError("ACCOUNT_DOMAIN_UNKNOWN", detail, {
-      next: `Ask the user to set accounts.${account}.domains to the account's email domains, or to enable Gmail, Drive or Calendar for '${account}' so the plugin can read its address.`,
-    })
+  if (spec.type === "string" || spec.type === "duration" || spec.type === "bytesHex") {
+    if (typeof value !== "string") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' expects a string`, { next: "Fix input; schema lists each flag's type." })
+    return value
   }
-  return new GwsError(decision.code, detail)
+  if (spec.type === "int" || spec.type === "int32" || spec.type === "int64" || spec.type === "uint" || spec.type === "uint32" || spec.type === "uint64") {
+    if (typeof value !== "number" || !Number.isInteger(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' expects an integer`, { next: "Fix input; schema lists each flag's type." })
+    return value
+  }
+  if (spec.type === "float" || spec.type === "float32" || spec.type === "float64") {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' expects a number`, { next: "Fix input; schema lists each flag's type." })
+    return value
+  }
+  if (spec.type === "stringArray" || spec.type === "stringSlice" || spec.type === "strings") {
+    if (typeof value === "string") return [value]
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+      throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' expects a list of strings`, { next: "Fix input; schema lists each flag's type." })
+    }
+    return [...value]
+  }
+  throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' has an unsupported type in the packaged catalogue`, { next: "Report this to the plugin's maintainers." })
+}
+
+/** Turn validated input flags into an argv array with shell-free --flag=value entries. */
+export function buildArgv(command: CommandEntry, input: Readonly<Record<string, unknown>>): string[] {
+  const argv = [command.service, command.tool]
+  for (const [name, value] of Object.entries(input)) {
+    if (value === undefined) continue
+    const flag = `--${name}`
+    if (typeof value === "boolean") {
+      if (value) argv.push(flag)
+      else argv.push(`${flag}=false`)
+    } else if (Array.isArray(value)) {
+      for (const item of value) argv.push(`${flag}=${String(item)}`)
+    } else {
+      argv.push(`${flag}=${String(value)}`)
+    }
+  }
+  return argv
+}
+
+/** A preview argv with bodies and content redacted, keeping flags and recipients reviewable. */
+export function previewArgv(command: CommandEntry, input: Readonly<Record<string, unknown>>): string[] {
+  const args = [`gwscli`, command.service, command.tool]
+  for (const [name, value] of Object.entries(input)) {
+    if (value === undefined) continue
+    const flag = `--${name}`
+    if (SENSITIVE_FLAG.test(name)) {
+      args.push(`${flag}=${INLINE_FLAG_REDACTED}`)
+      continue
+    }
+    if (typeof value === "boolean") {
+      if (value) args.push(flag)
+      continue
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) args.push(`${flag}=${String(item)}`)
+    } else {
+      args.push(`${flag}=${String(value)}`)
+    }
+  }
+  return args
+}
+
+function parseOutput(stdout: Buffer): unknown {
+  const text = stdout.toString("utf8").trim()
+  if (text === "") return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+function serializedSize(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "null")
+  } catch {
+    return 0
+  }
+}
+
+function hashFile(path: string): Promise<{ bytes: number; sha256: string }> {
+  return readFile(path).then((bytes) => ({ bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }))
+}
+
+function samePlanFiles(files: readonly PlannedFile[], current: readonly PlannedFile[]): boolean {
+  if (files.length !== current.length) return false
+  return files.every((file, index) => file.path === current[index]?.path && file.sha256 === current[index]?.sha256 && file.bytes === current[index]?.bytes)
 }
 
 export class Operations {
-  /** Each account's own address, once read. */
-  private readonly addresses = new Map<string, { address: string; at: number }>()
-
-  constructor(
-    private readonly runtime: OperationsContext,
-    private readonly accounts: Accounts,
-  ) {}
-
-  /** The configured account a call names, or the only one when it names none. */
-  private account(alias: string | undefined): string {
-    const aliases = Object.keys(this.runtime.config.accounts)
-    if (alias === undefined) {
-      if (aliases.length === 1) return aliases[0]!
-      throw new GwsError("ACCOUNT_REQUIRED", `${aliases.length} accounts are configured (${aliases.join(", ")}); the call must name one`)
-    }
-    if (!this.runtime.config.accounts[alias]) {
-      throw new GwsError("ACCOUNT_UNKNOWN", `'${alias}' is not configured`, { next: `Pass one of the configured accounts: ${aliases.join(", ")}.` })
-    }
-    return alias
-  }
-
-  /** A manifest operation by id, or OPERATION_UNKNOWN. */
-  private operation(id: string): { method: MethodEntry } | { helper: HelperEntry } {
-    const found = resolveOperation(id)
-    if (!found) throw new GwsError("OPERATION_UNKNOWN", `'${id}' is not in the gws manifest`)
-    return found
-  }
+  constructor(private readonly runtime: OperationsContext) {}
 
   private visible(service: string): void {
     if (!this.runtime.isVisible(service)) {
       throw new GwsError("POLICY_DENIED", `service '${service}' is not in the model-facing services list`, {
-        next: isAdminService(service) ? adminServiceStep(service) : "Tell the user; they can add the service to the plugin's services option.",
+        next: "Tell the user; they can add the service to the plugin's services option.",
       })
     }
   }
 
-  private resolve(input: RequestInput): Resolved {
+  /** Resolve and validate one operation request for an account without running anything. */
+  resolve(account: string, input: RequestInput): Resolved {
     this.runtime.assertActive()
-    const request: Request = { ...input, account: this.account(input.account) }
-    const found = this.operation(request.operation)
-    if ("method" in found) {
-      if (request.input !== undefined) {
-        throw new GwsError("GWS_VALIDATION_ERROR", `'${found.method.id}' is a method and takes params and body, not input`)
+    const profile = this.runtime.config.accounts[account]
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
+    const command = commandOf(input.operation)
+    if (!command) {
+      throw new GwsError("OPERATION_UNKNOWN", `'${input.operation}' is not in the pinned gwscli catalogue`, {
+        next: "Call catalog to find a gwscli service command id.",
+      })
+    }
+    if (!profile.enabledServices.includes(command.service)) {
+      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, {
+        next: `Use an account that enables ${command.service}, or ask the user to add it to accounts.${account}.enabledServices.`,
+      })
+    }
+    this.visible(command.service)
+    const rawInput = input.input ?? {}
+    if (!isRecord(rawInput)) throw new GwsError("GWS_VALIDATION_ERROR", "input must be an object of gwscli flags", { next: "Pass input as an object; schema lists each flag." })
+    const normalized: Record<string, unknown> = {}
+    for (const [name, value] of Object.entries(rawInput)) {
+      if (value === undefined) continue
+      const spec = command.flags[name]
+      if (!spec) {
+        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' is not accepted by gwscli ${command.service} ${command.tool}`, {
+          next: "Call schema for this operation to see its flags, then retry.",
+        })
       }
-      this.visible(found.method.service)
-      return { request, entry: found.method }
+      normalized[name] = normalizeFlagValue(name, spec, value)
     }
-    const { helper } = found
-    const adapter = helperAdapter(helper.id)
-    if (!adapter) {
-      const alternative = HELPER_ALTERNATIVES[helper.id]
-      throw new GwsError("HELPER_UNSUPPORTED", `'${helper.id}' cannot run in this plugin`, {
-        ...(alternative ? { next: `Use the method "${alternative}" instead; schema shows its parameters.` } : {}),
-      })
+    for (const [name, spec] of Object.entries(command.flags)) {
+      if (spec.required === true && normalized[name] === undefined) {
+        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name}' is required by gwscli ${command.service} ${command.tool}`, {
+          next: "Call schema for this operation and pass the required flag in input.",
+        })
+      }
     }
-    const extra = METHOD_FIELDS.filter((field) => request[field] !== undefined)
-    if (extra.length > 0) {
-      throw new GwsError("GWS_VALIDATION_ERROR", `'${helper.id}' is a helper and takes its flags in input, not ${extra.join(", ")}`, {
-        next: `Move the flags into input; schema with operation "${helper.id}" shows them.`,
-      })
+    const category = effectiveCategory(command, normalized)
+    if (input.overwrite !== undefined && category !== "export") {
+      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite is only valid for a persistent export", { next: "Remove overwrite from this request." })
     }
-    this.visible(helper.service)
-    // Check the flags here, so bad input is a GWS_VALIDATION_ERROR before any assert or spawn, not a ZodError from build.
-    const flags = adapter.inputSchema.safeParse(request.input ?? {})
-    if (!flags.success) {
-      const issues = flags.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")
-      throw new GwsError("GWS_VALIDATION_ERROR", `'${helper.id}' input: ${issues}`, {
-        next: `Fix the input; schema with operation "${helper.id}" shows its flags.`,
-      })
+    if (input.overwrite !== undefined && typeof input.overwrite !== "boolean") {
+      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite must be true or false", { next: "Pass overwrite as a boolean." })
     }
-    return { request, entry: helperAsEntry(helper), helper: adapter }
+    if (category === "export") {
+      const destination = normalized["destinationPath"]
+      if (typeof destination !== "string" || destination.trim() === "") {
+        throw new GwsError("GWS_VALIDATION_ERROR", "an export needs input.destinationPath", {
+          next: "Pass an absolute destinationPath inside execution.allowedWriteRoots and plan again.",
+        })
+      }
+    }
+    const decision = evaluatePolicy(this.runtime.config, {
+      account,
+      profile,
+      service: command.service,
+      category,
+      operation: command.id,
+      input: normalized,
+    })
+    if (decision.effect === "deny") throw policyError(decision)
+    return {
+      account,
+      profile,
+      command,
+      operation: command.id,
+      input: normalized,
+      category,
+      overwrite: input.overwrite === true,
+    }
   }
 
-  private gate(resolved: Resolved, mode: "read" | "plan"): { category: Category; decision: PolicyDecision } {
-    const { entry, helper, request } = resolved
-    if (mode === "read") {
-      if (helper) {
-        const category = helperCategory(helper, request.input)
-        if (category !== "read") throw new GwsError("CATEGORY_MISMATCH", `helper '${helper.id}' is ${category}, not read`, { next: PLAN_INSTEAD })
-      } else {
-        const category = effectiveCategory(entry, request)
-        if (category !== "read") {
-          throw new GwsError("CATEGORY_MISMATCH", `'${entry.id}' is ${category}, not read`, { next: PLAN_INSTEAD })
+  inspect(account: string, input: RequestInput, mode: "read" | "plan"): Target {
+    const resolved = this.resolve(account, input)
+    if (mode === "read" && resolved.category !== "read") {
+      throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
+        next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`,
+      })
+    }
+    return { account, operation: resolved.operation, service: resolved.command.service, category: resolved.category }
+  }
+
+  private async runResolved(resolved: Resolved, ctx: CallContext, argv: string[]): Promise<{ stdout: Buffer; durationMs: number; exitCode: number | null }> {
+    const started = Date.now()
+    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx)
+    return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode }
+  }
+
+  private auditCall(event: "operation.read" | "operation.plan" | "operation.commit", resolved: { account: string; operation: string; category: string }, outcome: "success" | "error" | "denied", started: number, ctx: CallContext, error?: unknown): void {
+    this.runtime.audit.emit({
+      event,
+      outcome,
+      account: resolved.account,
+      category: resolved.category,
+      operation: resolved.operation,
+      durationMs: Date.now() - started,
+      ...(ctx.caller === "rpc" ? { caller: "rpc" as const } : {}),
+      ...(error === undefined ? {} : { errorCode: error instanceof GwsError ? error.code : "UNKNOWN_ERROR" }),
+      ...(ctx.traceparent === undefined ? {} : { traceparent: ctx.traceparent }),
+      ...(ctx.tracestate === undefined ? {} : { tracestate: ctx.tracestate }),
+    })
+  }
+
+  async read(account: string, input: RequestInput, ctx: CallContext): Promise<{ ok: true; account: string; operation: string; service: string; data: unknown; trust: "untrusted" }> {
+    const started = Date.now()
+    let resolved: Resolved | undefined
+    try {
+      resolved = this.resolve(account, input)
+      if (resolved.category !== "read") {
+        throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
+          next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`,
+        })
+      }
+      const argv = buildArgv(resolved.command, resolved.input)
+      throwIfCancelled(ctx.signal)
+      const { stdout } = await this.runResolved(resolved, ctx, argv)
+      const data = parseOutput(stdout)
+      if (serializedSize(data) > this.runtime.config.execution.maxInlineBytes) {
+        throw new GwsError("TOO_LARGE", `the result is larger than execution.maxInlineBytes (${this.runtime.config.execution.maxInlineBytes} bytes)`, {
+          next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export.",
+        })
+      }
+      this.auditCall("operation.read", resolved, "success", started, ctx)
+      return { ok: true, account, operation: resolved.operation, service: resolved.command.service, data, trust: "untrusted" }
+    } catch (error) {
+      if (resolved) this.auditCall("operation.read", resolved, "error", started, ctx, error)
+      throw error
+    }
+  }
+
+  async schema(account: string, operation: string, ctx: CallContext): Promise<{ ok: true; account: string; operation: string; service: string; category: string; flags: CommandEntry["flags"]; scopes: readonly string[]; help: string; outputSchema: unknown; trust: "untrusted" }> {
+    this.runtime.assertActive(ctx.signal)
+    const profile = this.runtime.config.accounts[account]
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
+    const command = commandOf(operation)
+    if (!command) throw new GwsError("OPERATION_UNKNOWN", `'${operation}' is not in the pinned gwscli catalogue`, { next: "Call catalog to find a command id." })
+    if (!profile.enabledServices.includes(command.service)) {
+      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, { next: `Use an account that enables ${command.service}, or add it to accounts.${account}.enabledServices.` })
+    }
+    this.visible(command.service)
+    await this.runtime.binaryFor(ctx, true)
+    const scratch = await mkdtempIn(this.runtime.workDir)
+    try {
+      const env = probeEnv(scratch, this.runtime.options.env ?? {})
+      const base = {
+        binary: this.runtime.requireBinary(),
+        cwd: scratch,
+        env,
+        timeoutMs: 20_000,
+        maxStdoutBytes: 128 * 1024,
+        maxStderrBytes: 64 * 1024,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        operation: command.id,
+        account,
+      }
+      const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] })
+      let help = helpResult.stdout.toString("utf8")
+      if (helpResult.exitCode !== 0) {
+        const err = helpResult.stderr.toString("utf8").trim()
+        throw new GwsError("GWS_UNAVAILABLE", err === "" ? "gwscli help failed" : `gwscli help failed: ${err.slice(0, 200)}`, { next: "Check that the pinned gwscli binary runs, then retry." })
+      }
+      if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}…`
+      const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] })
+      let outputSchema: unknown = null
+      const schemaText = schemaResult.stdout.toString("utf8").trim()
+      if (schemaResult.exitCode === 0 && schemaText !== "") {
+        try {
+          outputSchema = JSON.parse(schemaText)
+        } catch {
+          outputSchema = schemaText.slice(0, 64 * 1024)
         }
       }
-      const facts = { recipients: recipientPlan(entry.id, "read", request).known, accountDomains: this.runtime.config.accounts[request.account]?.domains }
-      const decision = evaluatePolicy(this.runtime.config, entry, "read", request, facts)
-      if (decision.effect === "deny") throw policyError(decision, request.account, entry.service)
-      return { category: "read", decision }
-    }
-    const category = helper ? helperCategory(helper, request.input) : effectiveCategory(entry, request)
-    if (category === "read") throw new GwsError("CATEGORY_MISMATCH", `'${entry.id}' is read, so there is nothing to plan`, { next: "Run it with read." })
-    if (!isCommittable(category)) {
-      throw new GwsError("POLICY_DENIED", `'${entry.id}' is ${category} and cannot be planned for commit`, { next: "Tell the user the plugin never runs it." })
-    }
-    // The recipient constraints need reads; plan() evaluates again with them.
-    const decision = evaluatePolicy(this.runtime.config, entry, category, request, "pending")
-    if (decision.effect === "deny") throw policyError(decision, request.account, entry.service)
-    // Defense in depth: the policy decision above already enforces both
-    // fences, but admin planning must never proceed on an allow alone.
-    if (category === "admin" && (!this.runtime.config.admin.enabled || decision.effect !== "allow")) {
-      throw new GwsError("POLICY_DENIED", "admin operations require admin.enabled, an allowed service, and a reason when one is required")
-    }
-    return { category, decision }
-  }
-
-  /**
-   * Resolve and policy-check a request without running anything, so the
-   * host can ask for permission on the exact account and operation first.
-   */
-  inspect(input: RequestInput, mode: "read" | "plan"): Target {
-    const resolved = this.resolve(input)
-    const { category } = this.gate(resolved, mode)
-    const reads = mode === "plan" ? recipientPlan(resolved.entry.id, category, resolved.request).lookups.map((lookup) => lookup.operation) : []
-    return {
-      account: resolved.request.account,
-      operation: resolved.entry.id,
-      service: resolved.entry.service,
-      category,
-      ...(reads.length > 0 ? { reads } : {}),
-    }
-  }
-
-  /**
-   * Resolve a schema request and check that its service is enabled for the
-   * account and model-facing, without running anything.
-   */
-  inspectSchema(alias: string | undefined, operation: string): SchemaTarget {
-    this.runtime.assertActive()
-    const account = this.account(alias)
-    const profile = this.runtime.config.accounts[account]!
-    const found = this.operation(operation)
-    const target: SchemaTarget =
-      "method" in found
-        ? { account, operation: found.method.id, service: found.method.service, entry: found.method }
-        : { account, operation: found.helper.id, service: found.helper.service, helper: found.helper }
-    if (!profile.enabledServices.includes(target.service)) {
-      throw new GwsError("POLICY_DENIED", `service '${target.service}' is not enabled for '${account}'`, {
-        next: isAdminService(target.service)
-          ? adminServiceStep(target.service)
-          : `Use an account that enables ${target.service}, or ask the user to add it to accounts.${account}.enabledServices.`,
-      })
-    }
-    this.visible(target.service)
-    return target
-  }
-
-  /** Describe an inspected operation: `gws schema` for a method; the manifest entry and input flags for a helper. */
-  async describe(target: SchemaTarget, ctx: Pick<CallContext, "signal" | "progress">): Promise<SchemaOutput> {
-    if (target.helper) {
-      const input = helperInput(target.helper.id)
-      return { ok: true, account: target.account, helper: { ...target.helper, ...(input === undefined ? {} : { input }) } }
-    }
-    const entry = target.entry!
-    report(ctx, { status: "running", operation: entry.id })
-    const schema = await this.runtime.schema.resolve(entry.service, [...entry.path, entry.method], ctx.signal)
-    this.runtime.assertActive(ctx.signal)
-    return { ok: true, account: target.account, schema, ...restrictionMarks(entry.id) }
-  }
-
-  /** Validate a commit against its stored plan without consuming it. */
-  inspectPlan(category: CommitCategory, input: { planId: string }, ctx: Pick<CallContext, "sessionId" | "agentId">): Plan {
-    this.runtime.assertActive()
-    return this.runtime.plans.check(input.planId, { sessionId: ctx.sessionId, agentId: ctx.agentId, category })
-  }
-
-  async read(input: RequestInput, ctx: CallContext, nativeErrors?: NativeErrorMode): Promise<ReadOutput> {
-    const resolved = this.resolve(input)
-    const { entry, helper, request } = resolved
-    const started = Date.now()
-    try {
-      const { decision } = this.gate(resolved, "read")
-      const limits = { maxPages: decision.constraints.maxPages, maxItems: decision.constraints.maxItems }
-      const paged = !helper && wantsPages(request)
-      const argv = helper
-        ? helper.build(request.input ?? {}, request).argv
-        : buildCommand(entry, request, this.runtime.config, { dryRun: false, category: "read", limits }).argv
-      const result = await this.accounts.run(argv, request.account, entry.id, ctx, { paged, scopes: entry.scopes, nativeErrors })
-      report(ctx, { status: "parsing", operation: entry.id })
-      this.runtime.assertActive(ctx.signal)
-      if (result.outputCapped) throw outputLimitError()
-      const parsed = parseResult(result, {
-        maxInlineBytes: this.runtime.config.execution.maxInlineBytes,
-        mode: helper ? undefined : request.response?.mode,
-        requestedInlineBytes: helper ? undefined : request.response?.maxInlineBytes,
-      })
-      // Text helpers (+triage, +read in text mode) are valid output, not
-      // JSON parse failures; a helper fails only on exit code or API error.
-      const failed = helper ? result.exitCode !== 0 || isApiError(parsed.data) : !parsed.ok
-      if (failed) throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes, nativeErrors)
-      const pages = paged ? capPageItems(parsed.data, itemCap(request, limits)) : undefined
-      const cap = inlineCap(this.runtime.config.execution.maxInlineBytes, request.response?.mode, request.response?.maxInlineBytes)
-      const truncated = pages ? Buffer.byteLength(JSON.stringify(pages.data)) > cap : parsed.truncated
-      this.runtime.imageSources.record(request.account, parsed.data)
-      this.runtime.audit.emit({
-        event: helper ? "helper.read" : "operation.read",
-        outcome: "success",
-        account: request.account,
-        category: "read",
-        operation: entry.id,
-        durationMs: Date.now() - started,
-        caller: ctx.caller,
-        traceparent: ctx.traceparent,
-        tracestate: ctx.tracestate,
-      })
-      const data = helper
-        ? parsed.data !== undefined
-          ? parsed.data
-          : (parsed.raw ?? result.stdout.toString("utf8"))
-        : pages
-          ? pages.data
-          : withoutSavedBody(parsed.data, SAVE_INSTEAD)
       return {
         ok: true,
-        operation: entry.id,
-        category: "read",
-        data: data === undefined ? "" : data,
-        truncated,
-        diagnostics: parsed.diagnostics,
-        ...(pages
-          ? {
-              pagination: {
-                pages: pages.pages,
-                ...(pages.items === undefined ? {} : { items: pages.items }),
-                capped: pages.capped,
-              },
-            }
-          : {}),
+        account,
+        operation: command.id,
+        service: command.service,
+        category: effectiveCategory(command, {}),
+        flags: command.flags,
+        scopes: command.scopes,
+        help,
+        outputSchema,
         trust: "untrusted",
       }
+    } finally {
+      await rmDir(scratch)
+    }
+  }
+
+  private async validatePlanInputs(resolved: Resolved): Promise<{ files: PlannedFile[]; destinationPath?: string; overwrite: boolean }> {
+    const paths = localPaths(resolved.input)
+    const files: PlannedFile[] = []
+    for (const path of paths.read) {
+      if (!isAbsolute(path)) throw new GwsError("UPLOAD_INVALID", `local file path must be absolute: ${path}`, { next: "Use an absolute path inside execution.allowedReadRoots." })
+      let info: Stats
+      try {
+        info = await lstat(path)
+      } catch {
+        throw new GwsError("UPLOAD_INVALID", `local file does not exist: ${path}`, { next: "Use the absolute path of an existing regular file." })
+      }
+      if (!info.isFile()) throw new GwsError("UPLOAD_INVALID", `local file is not a regular file: ${path}`, { next: "Use the absolute path of an existing regular file." })
+      if (info.size > this.runtime.config.execution.maxUploadBytes) {
+        throw new GwsError("UPLOAD_LIMIT", `local file is larger than execution.maxUploadBytes (${this.runtime.config.execution.maxUploadBytes} bytes): ${path}`, {
+          next: "Use a smaller file, or ask the user to raise execution.maxUploadBytes.",
+        })
+      }
+      const hashed = await hashFile(path)
+      files.push({ path, ...hashed })
+    }
+    if (resolved.category !== "export") return { files, overwrite: resolved.overwrite }
+    const destination = resolved.input["destinationPath"]
+    if (typeof destination !== "string" || !isAbsolute(destination)) {
+      throw new GwsError("DOWNLOAD_INVALID", "destinationPath must be an absolute path", { next: "Pass an absolute destination path inside execution.allowedWriteRoots." })
+    }
+    const absolute = resolve(destination)
+    let parentInfo: Stats
+    try {
+      parentInfo = await stat(dirname(absolute))
+    } catch {
+      throw new GwsError("DOWNLOAD_INVALID", `destination directory does not exist: ${dirname(absolute)}`, { next: "Create the directory, or choose an existing directory inside execution.allowedWriteRoots." })
+    }
+    if (!parentInfo.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination parent is not a directory: ${dirname(absolute)}`, { next: "Choose an existing directory for destinationPath." })
+    let exists = false
+    try {
+      const target = await lstat(absolute)
+      if (target.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination is a directory: ${absolute}`, { next: "Choose a file path, not a directory." })
+      exists = true
     } catch (error) {
-      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
+      if (error instanceof GwsError) throw error
+    }
+    if (exists && !resolved.overwrite) {
+      throw new GwsError("DOWNLOAD_EXISTS", `destination exists: ${absolute}`, { next: "Choose another path, or plan again with overwrite: true after the person agrees." })
+    }
+    return { files, destinationPath: absolute, overwrite: resolved.overwrite }
+  }
+
+  async plan(account: string, category: CommitCategory, input: RequestInput, ctx: CallContext): Promise<{ method: string; output: unknown; reaches?: { id: string; label?: string }[]; changes: string[]; cost: string; trust: "untrusted"; private: PrivatePlan }> {
+    const started = Date.now()
+    let resolved: Resolved | undefined
+    try {
+      resolved = this.resolve(account, input)
+      if (resolved.category !== category) {
+        throw new GwsError("CATEGORY_MISMATCH", `plan_${category} plans only ${category} operations, and ${resolved.operation} is ${resolved.category}`, {
+          next: resolved.category === "read" ? "Use read for a read operation." : `Use plan_${resolved.category} for this operation.`,
+        })
+      }
+      const prepared = await this.validatePlanInputs(resolved)
+      const preview = previewArgv(resolved.command, resolved.input)
+      const recipients = extractRecipients(resolved.operation, resolved.input)
+      const reaches = recipients.known.slice(0, 20).map((email) => ({ id: email }))
+      const changes = [
+        `${category} ${resolved.operation} on ${account}`,
+        ...(prepared.destinationPath === undefined ? [] : [`Write ${prepared.destinationPath}`]),
+        ...(prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`]),
+        ...(recipients.unknown === undefined ? [] : [`Recipients unknown: ${recipients.unknown}`]),
+      ].slice(0, 20)
+      const answer = {
+        method: `commit_${category}`,
+        output: {
+          operation: resolved.operation,
+          service: resolved.command.service,
+          serviceName: serviceName(resolved.command.service),
+          category,
+          preview: {
+            command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
+            args: preview,
+            ...(prepared.destinationPath === undefined ? {} : { destinationPath: prepared.destinationPath }),
+            ...(recipients.known.length === 0 ? {} : { reaches: reaches.map((entry) => entry.id) }),
+            ...(recipients.unknown === undefined ? {} : { recipientsUnknown: recipients.unknown }),
+          },
+        },
+        ...(reaches.length === 0 ? {} : { reaches }),
+        changes,
+        cost: "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+        trust: "untrusted" as const,
+        private: {
+          account,
+          operation: resolved.operation,
+          service: resolved.command.service,
+          category,
+          input: resolved.input,
+          overwrite: prepared.overwrite,
+          files: prepared.files,
+        } satisfies PrivatePlan,
+      }
+      this.auditCall("operation.plan", resolved, "success", started, ctx)
+      return answer
+    } catch (error) {
+      if (resolved) this.auditCall("operation.plan", resolved, "error", started, ctx, error)
       throw error
     }
   }
 
-  /**
-   * A Drive file's bytes for `images.read`: `drive.files.get` with `alt=media`, as the account, under the read policy
-   * and audit, run as a read. gws writes the body into a private staging directory, which is removed before this
-   * returns; the bytes are read back with a cap and never kept. Undefined when the file is over `maxBytes`.
-   */
-  async readDriveFile(input: { account: string; fileId: string }, maxBytes: number, ctx: CallContext): Promise<Buffer | undefined> {
-    const resolved = this.resolve({ account: input.account, operation: "drive.files.get", params: { fileId: input.fileId, alt: "media", "supportsAllDrives": true } })
-    const { entry, request } = resolved
+  async commit(account: string, category: CommitCategory, planAnswer: unknown, ctx: CallContext): Promise<{ ok: true; category: CommitCategory; operation: string; service: string; result: unknown; trust: "untrusted"; file?: { path: string; bytes: number; sha256: string } }> {
     const started = Date.now()
-    let stage: Stage | undefined
+    let resolved: Resolved | undefined
     try {
-      this.gate(resolved, "read")
-      const argv = [...buildCommand(entry, request, this.runtime.config, { dryRun: false, category: "read" }).argv, "--output", IMAGE_OUTPUT]
-      stage = await Stage.create(this.runtime.workDir, ctx.signal)
-      await stage.prepareOutput({ destination: IMAGE_OUTPUT, rel: IMAGE_OUTPUT, overwrite: false })
-      const result = await this.accounts.run(argv, request.account, entry.id, ctx, { scopes: entry.scopes, cwd: stage.dir })
-      this.runtime.assertActive(ctx.signal)
-      if (result.exitCode !== 0) {
-        const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-        throw this.failure(result, parsed, request.account, entry.id, entry.service, entry.scopes)
+      const plan = isRecord(planAnswer) ? planAnswer : {}
+      const privatePlan = plan["private"]
+      if (!isRecord(privatePlan)) throw new GwsError("PLAN_INVALID", "the stored plan carries no private provider data", { next: "Plan the change again, then commit the new planId." })
+      const operation = typeof privatePlan["operation"] === "string" ? privatePlan["operation"] : ""
+      const input = isRecord(privatePlan["input"]) ? (privatePlan["input"] as Record<string, unknown>) : {}
+      const overwrite = privatePlan["overwrite"] === true
+      const plannedFiles = Array.isArray(privatePlan["files"]) ? (privatePlan["files"] as PlannedFile[]) : []
+      if (privatePlan["category"] !== category || privatePlan["account"] !== account) {
+        throw new GwsError("PLAN_INVALID", "the stored plan does not match this commit method or account", { next: "Plan the change again, then commit the new planId." })
       }
-      const bytes = await stage.readCapped(IMAGE_OUTPUT, maxBytes)
-      this.runtime.audit.emit({ event: "operation.read", outcome: "success", account: request.account, category: "read", operation: entry.id, durationMs: Date.now() - started, caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
-      return bytes
-    } catch (error) {
-      this.runtime.audit.emit({ event: "operation.read", outcome: "error", account: request.account, operation: entry.id, durationMs: Date.now() - started, errorCode: auditErrorCode(error), caller: ctx.caller, traceparent: ctx.traceparent, tracestate: ctx.tracestate })
-      throw error
-    } finally {
-      await stage?.dispose().catch(() => undefined)
-    }
-  }
-
-  async plan(input: RequestInput, ctx: CallContext): Promise<PlanOutput> {
-    const started = Date.now()
-    const prepared = await this.prepare(input, ctx)
-    const { category, preview, dryRun, request, entry } = prepared
-    const plan = this.runtime.plans.create({
-      account: request.account,
-      sessionId: ctx.sessionId,
-      agentId: ctx.agentId,
-      category,
-      operation: entry.id,
-      service: entry.service,
-      argv: prepared.commitArgv,
-      preview,
-      ...(prepared.files === undefined ? {} : { files: prepared.files }),
-      ...(prepared.recheck ? { recheck: prepared.recheck } : {}),
-      ttlSeconds: this.runtime.config.policy.planTtlSeconds,
-    })
-    this.runtime.audit.emit({
-      event: "operation.plan",
-      outcome: "success",
-      account: request.account,
-      category,
-      operation: entry.id,
-      durationMs: Date.now() - started,
-      caller: ctx.caller,
-      traceparent: ctx.traceparent,
-      tracestate: ctx.tracestate,
-    })
-    return {
-      ok: true,
-      planId: plan.id,
-      expiresAt: new Date(plan.expiresAt).toISOString(),
-      category,
-      preview,
-      dryRun,
-    }
-  }
-
-  /** Everything a plan holds, checked and dry-run, before it is stored. */
-  private async prepare(input: RequestInput, ctx: CallContext): Promise<Prepared> {
-    const resolved = this.resolve(input)
-    const { entry, helper, request } = resolved
-    const { category } = this.gate(resolved, "plan")
-    const commitCategory = category as CommitCategory
-    const recipientsPlan = recipientPlan(entry.id, category, request)
-    const facts = await this.policyFacts(resolved, category, recipientsPlan, ctx)
-    const decision = evaluatePolicy(this.runtime.config, entry, category, request, facts)
-    if (decision.effect === "deny") throw policyError(decision, request.account, entry.service)
-    const limits = fileLimits(decision)
-
-    let dryRunArgv: string[]
-    let commitArgv: string[]
-    let preview: BuiltCommand["preview"]
-    let files: FileSpecs | undefined
-    if (helper) {
-      const built = helper.build(request.input ?? {}, request)
-      dryRunArgv = [...built.argv, "--dry-run"]
-      commitArgv = built.argv
-      preview = built.preview
-      files = built.files
-    } else {
-      const dry = buildCommand(entry, request, this.runtime.config, { dryRun: true, category })
-      const commit = buildCommand(entry, request, this.runtime.config, { dryRun: false, category })
-      dryRunArgv = dry.argv
-      commitArgv = commit.argv
-      preview = commit.preview
-      files = commit.files
-    }
-
-    // Refuse a bad destination before the dry run, and fingerprint every
-    // input: the commit re-stages the same paths and must find the same bytes.
-    if (files?.output) await checkDestination(files.output, limits)
-    let planned: PlannedFiles | undefined
-    let parsed: ReturnType<typeof parseResult>
-    const stage = hasFiles(files) ? await Stage.create(this.runtime.workDir, ctx.signal) : undefined
-    try {
-      const inputs = stage && files ? await stage.stageInputs(files.inputs, limits) : []
-      if (stage && files?.output) await stage.prepareOutput(files.output)
-      if (files && hasFiles(files)) planned = { inputs, output: files.output, limits }
-      const dry = await this.accounts.run(dryRunArgv, request.account, entry.id, ctx, { scopes: entry.scopes, dryRun: true, cwd: stage?.dir })
-      report(ctx, { status: "parsing", operation: entry.id })
-      parsed = parseResult(dry, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-      if (dry.exitCode !== 0 || !parsed.ok) throw this.failure(dry, parsed, request.account, entry.id, entry.service, entry.scopes)
-    } finally {
-      await stage?.dispose()
-    }
-    // A plan created after the caller gave up would be an orphan.
-    throwIfCancelled(ctx.signal)
-
-    // The reason is operator context, not a gws argument: it lives only in
-    // the preview and the plan of any category; audit never stores this free text.
-    const reason = request.reason?.trim()
-    // A send or share previews everyone it reaches, as resolved for the policy, and says when that is not known.
-    const { recipients } = facts
-    const reached =
-      category === "send" || category === "share"
-        ? { ...preview, recipients: recipientLabels(recipients), ...(recipients.unknown ? { recipientsUnknown: recipients.unknown } : {}) }
-        : preview
-    const planPreview = reason ? { ...reached, reason } : reached
-    return {
-      request,
-      entry,
-      category: commitCategory,
-      commitArgv,
-      preview: planPreview,
-      dryRun: redactDryRun(parsed.data) ?? null,
-      ...(planned === undefined ? {} : { files: planned }),
-      // Recipients read at plan time can change before the commit (a draft, an event's guests): the commit reads them again.
-      ...(recipientsPlan.lookups.length > 0 ? { recheck: { request, recipients: facts.recipients.addresses.concat(facts.recipients.domains) } } : {}),
-    }
-  }
-
-  async commit(category: CommitCategory, input: { planId: string }, ctx: CallContext): Promise<CommitOutput> {
-    const existing = this.inspectPlan(category, input, ctx)
-    // Refuse before acquiring, so a call cancelled while waiting for
-    // approval, or blocked by a file that appeared since planning, leaves
-    // the plan ready.
-    throwIfCancelled(ctx.signal)
-    if (existing.files?.output) await checkDestination(existing.files.output, existing.files.limits)
-    this.runtime.assertActive(ctx.signal)
-    const plan: Plan = this.runtime.plans.acquire(input.planId, {
-      sessionId: ctx.sessionId,
-      agentId: ctx.agentId,
-      account: existing.account,
-      category,
-    })
-    const started = Date.now()
-    let stage: Stage | undefined
-    let receipt: CommitOutput | undefined
-    try {
-      if (plan.recheck) await this.recheck(plan, ctx)
-      if (plan.files) stage = await Stage.create(this.runtime.workDir, ctx.signal)
-      if (stage && plan.files) {
-        const staged = await stage.stageInputs(plan.files.inputs, plan.files.limits)
-        refuseChanged(plan.files.inputs, staged)
-        if (plan.files.output) await stage.prepareOutput(plan.files.output)
+      resolved = this.resolve(account, { operation, input, ...(category === "export" ? { overwrite } : {}) } as RequestInput)
+      if (resolved.category !== category) {
+        throw new GwsError("PLAN_INVALID", `the stored plan's operation is now ${resolved.category}, not ${category}`, { next: "Plan the change again." })
       }
-      const method = commandIndex().methods.get(plan.operation)
-      const scopes = method?.scopes
-      const result = await this.accounts.run(plan.argv, plan.account, plan.operation, ctx, { scopes, cwd: stage?.dir })
-      report(ctx, { status: "parsing", operation: plan.operation })
-      const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-      if (!parsed.ok) throw this.failure(result, parsed, plan.account, plan.operation, plan.service, scopes)
-      // Gmail's attachment endpoint answers JSON, which gws prints instead of saving to --output: the plugin writes
-      // those bytes into the stage itself, then delivery is the same as for a binary body.
-      const attachment = plan.files?.output ? gmailAttachment(plan.operation, parsed.data) : undefined
-      if (stage && plan.files?.output && attachment) await stage.writeOutput(plan.files.output, attachment.bytes)
-      // The change is applied once gws succeeds; a delivery failure after
-      // that is reported but cannot be retried with the same plan.
-      const delivered = stage && plan.files?.output ? await stage.deliver(plan.files.output, plan.files.limits, () => noOutputFileError(result, parsed)) : undefined
-      const file = delivered ? { path: delivered.path, bytes: delivered.bytes, sha256: delivered.sha256 } : undefined
-      this.runtime.plans.complete(plan.id)
-      this.runtime.audit.emit({
-        event: "operation.commit",
-        outcome: "success",
-        account: plan.account,
-        category,
-        operation: plan.operation,
-        durationMs: Date.now() - started,
-        caller: ctx.caller,
-        traceparent: ctx.traceparent,
-        tracestate: ctx.tracestate,
-      })
-      const answer = plan.files?.output ? (attachment ? attachment.answer : parsed.data) : withoutSavedBody(parsed.data)
-      receipt = {
+      const current = await this.validatePlanInputs(resolved)
+      if (!samePlanFiles(plannedFiles, current.files)) {
+        throw new GwsError("UPLOAD_CHANGED", "a local input file changed between the plan and the commit", { next: "Plan the change again and show the new preview." })
+      }
+      if (category === "export" && current.destinationPath !== privatePlan["destinationPath"] && privatePlan["destinationPath"] !== undefined) {
+        throw new GwsError("PLAN_INVALID", "the stored export destination does not match the plan", { next: "Plan the export again." })
+      }
+      const argv = buildArgv(resolved.command, resolved.input)
+      throwIfCancelled(ctx.signal)
+      const { stdout } = await this.runResolved(resolved, ctx, argv)
+      const result = parseOutput(stdout)
+      let file: { path: string; bytes: number; sha256: string } | undefined
+      if (category === "export" && current.destinationPath !== undefined) {
+        let info: Stats
+        try {
+          info = await stat(current.destinationPath)
+        } catch {
+          throw new GwsError("DOWNLOAD_INVALID", "gwscli did not write the destination file", { next: "Check the destination directory and retry the export." })
+        }
+        if (!info.isFile()) throw new GwsError("DOWNLOAD_INVALID", "the export destination is not a regular file", { next: "Choose a file path inside execution.allowedWriteRoots." })
+        if (info.size > this.runtime.config.execution.maxDownloadBytes) {
+          await rm(current.destinationPath, { force: true }).catch(() => undefined)
+          throw new GwsError("TOO_LARGE", `the exported file exceeds execution.maxDownloadBytes (${this.runtime.config.execution.maxDownloadBytes} bytes) and was removed`, {
+            next: "Raise execution.maxDownloadBytes if the person agrees, or choose a smaller export.",
+          })
+        }
+        const hashed = await hashFile(current.destinationPath)
+        file = { path: current.destinationPath, bytes: hashed.bytes, sha256: hashed.sha256 }
+      }
+      this.auditCall("operation.commit", resolved, "success", started, ctx)
+      return {
         ok: true,
-        planId: plan.id,
         category,
-        operation: plan.operation,
-        result: answer ?? parsed.raw ?? null,
+        operation: resolved.operation,
+        service: resolved.command.service,
+        result,
         trust: "untrusted",
         ...(file === undefined ? {} : { file }),
-        ...(delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}),
       }
-      return receipt
     } catch (error) {
-      this.runtime.plans.release(plan.id)
-      this.runtime.audit.emit({
-        event: "operation.commit",
-        outcome: "error",
-        account: plan.account,
-        category,
-        operation: plan.operation,
-        durationMs: Date.now() - started,
-        errorCode: auditErrorCode(error),
-        caller: ctx.caller,
-        traceparent: ctx.traceparent,
-        tracestate: ctx.tracestate,
-      })
-      if (ctx.signal?.aborted) {
-        throw new GwsError(
-          "CANCELLED",
-          "the commit was stopped while gws was running; the change may or may not have been applied. Verify with read before planning again",
-          { next: "Tell the user the change may have been applied; do not commit it again." },
-        )
-      }
+      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, error)
       throw error
-    } finally {
-      try { await stage?.dispose() } catch { if (receipt) receipt.cleanupDegraded = true }
-    }
-  }
-  /**
-   * The recipient facts for a plan: what the request carries, the reads
-   * that find the rest, and the account's own domains when a rule needs them.
-   * A read that fails leaves the recipients unknown, which a recipient rule refuses.
-   */
-  private async policyFacts(resolved: Resolved, category: Category, plan: RecipientPlan, ctx: CallContext): Promise<PolicyFacts> {
-    const { entry, request } = resolved
-    let recipients: Recipients = plan.known
-    if (plan.lookups.length > 0) {
-      const self = plan.needsSelf ? await this.ownAddress(request.account, entry.service, ctx) : undefined
-      for (const lookup of plan.lookups) recipients = withLookup(recipients, await this.lookup(lookup, request.account, ctx, self), lookup)
-    }
-    const configured = this.runtime.config.accounts[request.account]?.domains
-    const reaches = recipients.addresses.length > 0 || recipients.domains.length > 0 || recipients.unknown !== undefined
-    if (configured || !reaches || !needsAccountDomains(this.runtime.config, entry, category, request)) return { recipients, accountDomains: configured }
-    const address = await this.ownAddress(request.account, entry.service, ctx)
-    return { recipients, accountDomains: address ? [domainOf(address)] : undefined }
-  }
-
-  /** Read the recipients again before a commit whose plan read them, and refuse when the policy now denies or someone was added. */
-  private async recheck(plan: Plan, ctx: CallContext): Promise<void> {
-    const recheck = plan.recheck!
-    const resolved = this.resolve(recheck.request)
-    const category = plan.category
-    const facts = await this.policyFacts(resolved, category, recipientPlan(resolved.entry.id, category, resolved.request), ctx)
-    const decision = evaluatePolicy(this.runtime.config, resolved.entry, category, resolved.request, facts)
-    if (decision.effect === "deny") throw policyError(decision, plan.account)
-    const planned = new Set(recheck.recipients)
-    const added = [...facts.recipients.addresses, ...facts.recipients.domains].filter((recipient) => !planned.has(recipient))
-    if (added.length > 0) {
-      throw new GwsError("PLAN_EXPIRED", `the recipients changed after the plan was created (added: ${added.join(", ")})`, { next: "Plan again and show the new preview." })
     }
   }
 
-  /** One recipient read; undefined when it fails or answers in an unexpected shape. */
-  private async lookup(lookup: RecipientLookup, account: string, ctx: CallContext, self: string | undefined): Promise<ReturnType<RecipientLookup["extract"]>> {
-    try {
-      return lookup.extract(await this.readJson(lookup.operation, lookup.params, account, ctx), self)
-    } catch (error) {
-      throwIfCancelled(ctx.signal)
-      this.runtime.assertActive(ctx.signal)
-      if (GwsError.from(error) === undefined) throw error
-      return undefined
+  async probe(account: string, ctx: CallContext): Promise<{ account: string; owner: { id: string; label: string }; scopes?: string[]; trust: "untrusted" }> {
+    this.runtime.assertActive(ctx.signal)
+    const profile = this.runtime.config.accounts[account]
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
+    const status = await this.runtime.accounts.status(ctx.signal, ctx.sessionId)
+    const view = status.accounts.find((entry) => entry.alias === account)
+    if (view?.email !== undefined) {
+      return { account, owner: { id: `mailto:${view.email}`, label: view.email }, ...(view.grantedScopes === undefined ? {} : { scopes: [...view.grantedScopes] }), trust: "untrusted" }
     }
+    const command = commandOf("people.get_user_profile")!
+    const argv = buildArgv(command, {})
+    const { stdout } = await this.runResolved(
+      { account, profile, command, operation: command.id, input: {}, category: "read", overwrite: false },
+      ctx,
+      argv,
+    )
+    const email = findEmail(parseOutput(stdout))
+    if (email === undefined) {
+      throw new GwsError("AUTH_REQUIRED", `probe could not read an email address for '${account}'`, {
+        next: "Sign in again with the profile scope, or pass people.get_user_profile's scope in the token, then retry.",
+      })
+    }
+    return { account, owner: { id: `mailto:${email}`, label: email }, trust: "untrusted" }
   }
+}
 
-  /** The account's own address, read with the operation's service first; undefined when no read gives it. */
-  private async ownAddress(account: string, service: string, ctx: CallContext): Promise<string | undefined> {
-    const cached = this.addresses.get(account)
-    if (cached && Date.now() - cached.at < ADDRESS_TTL_MS) return cached.address
-    const enabled = this.runtime.config.accounts[account]?.enabledServices ?? []
-    const services = [...new Set([service, ...Object.keys(ACCOUNT_ADDRESS_READS)])].filter((name) => Object.hasOwn(ACCOUNT_ADDRESS_READS, name) && enabled.includes(name))
-    for (const name of services) {
-      const read = ACCOUNT_ADDRESS_READS[name]!
-      try {
-        const address = read.extract(await this.readJson(read.operation, read.params, account, ctx))
-        if (address) {
-          this.addresses.set(account, { address, at: Date.now() })
-          return address
-        }
-      } catch (error) {
-        throwIfCancelled(ctx.signal)
-        this.runtime.assertActive(ctx.signal)
-        if (GwsError.from(error) === undefined) throw error
-      }
+function findEmail(value: unknown, depth = 0): string | undefined {
+  if (depth > 6 || value === null || value === undefined) return undefined
+  if (typeof value === "string") {
+    const match = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.exec(value.trim())
+    return match ? match[0].toLowerCase() : undefined
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findEmail(item, depth + 1)
+      if (found !== undefined) return found
     }
     return undefined
   }
-
-  /**
-   * A failed gws process, with the account and shortfall when Google says
-   * the grant lacks a scope. The preflight catches most of these; a
-   * provider-side refusal still names what allows it.
-   */
-  private failure(
-    result: Parameters<typeof processError>[0],
-    parsed: Parameters<typeof processError>[1],
-    account: string,
-    operation: string,
-    service: string,
-    scopes?: readonly string[],
-    mode?: NativeErrorMode,
-  ): GwsError {
-    const error = processError(result, parsed, service, this.accounts.remediation(account, scopes, service), mode)
-    if (error.code !== "AUTH_SCOPE_MISSING") return error
-    const profile = this.runtime.config.accounts[account]
-    const shortfall = profile === undefined ? undefined : shortfallFor(operation, profile, [])
-    return shortfall === undefined ? error : new GwsError(error.code, error.detail, { next: error.next, account, shortfall })
-  }
-
-  /** A field-masked read the plugin makes for itself, under the read policy; its parsed JSON. */
-  private async readJson(operation: string, params: Record<string, unknown>, account: string, ctx: CallContext): Promise<unknown> {
-    const entry = commandIndex().methods.get(operation)
-    if (!entry) throw new GwsError("OPERATION_UNKNOWN", `'${operation}' is not in the gws manifest`)
-    const request: Request = { account, operation, params }
-    const decision = evaluatePolicy(this.runtime.config, entry, "read", request, { recipients: recipientPlan(operation, "read", request).known })
-    if (decision.effect === "deny") throw policyError(decision, account)
-    const argv = buildCommand(entry, request, this.runtime.config, { dryRun: false, category: "read" }).argv
-    const result = await this.accounts.run(argv, account, operation, ctx, { scopes: entry.scopes })
-    this.runtime.assertActive(ctx.signal)
-    const parsed = parseResult(result, { maxInlineBytes: this.runtime.config.execution.maxInlineBytes })
-    if (!parsed.ok) throw this.failure(result, parsed, account, operation, entry.service, entry.scopes)
-    return parsed.data
-  }
-}
-
-function fileLimits(decision: PolicyDecision): FileLimits {
-  const { maxUploadBytes, maxDownloadBytes, readRoots, writeRoots } = decision.constraints
-  return { maxUploadBytes, maxDownloadBytes, readRoots, writeRoots }
-}
-
-function refuseChanged(planned: readonly StagedInput[], staged: readonly StagedInput[]): void {
-  for (const [index, expected] of planned.entries()) {
-    const actual = staged[index]
-    if (!actual || actual.bytes !== expected.bytes || actual.sha256 !== expected.sha256) {
-      throw new GwsError("UPLOAD_CHANGED", `'${expected.source}' changed after the plan was created; create a new plan`)
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>
+    for (const key of ["emailAddress", "email", "value"]) {
+      if (key in record) {
+        const found = findEmail(record[key], depth + 1)
+        if (found !== undefined) return found
+      }
+    }
+    for (const item of Object.values(record)) {
+      const found = findEmail(item, depth + 1)
+      if (found !== undefined) return found
     }
   }
+  return undefined
 }
 
-function helperAsEntry(helper: { id: string; service: string; category: string; name: string }): MethodEntry {
-  return {
-    id: helper.id,
-    service: helper.service,
-    path: [],
-    method: helper.name,
-    httpMethod: "HELPER",
-    pathTemplate: null,
-    scopes: [],
-    category: helper.category as MethodEntry["category"],
-  }
+async function mkdtempIn(parent: string): Promise<string> {
+  const dir = await mkdtemp(join(parent, "schema-"))
+  await chmod(dir, 0o700)
+  return dir
+}
+
+async function rmDir(path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true }).catch(() => undefined)
 }

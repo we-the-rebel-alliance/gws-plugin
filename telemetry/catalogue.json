@@ -7,49 +7,97 @@
       "stage": "s1",
       "summary": "The plugin finished setup and registered its handlers.",
       "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" }
+        {
+          "pointer": "/outcome",
+          "type": "string",
+          "class": "metadata"
+        }
       ]
     },
     {
       "type": "plugin.gws.operation_read@1",
       "stage": "s1",
-      "summary": "One Workspace CLI read completed or failed.",
+      "summary": "One official gwscli read command completed or failed.",
       "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/operation", "type": "string", "class": "metadata" },
-        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
-        { "pointer": "/error_code", "type": "string", "class": "metadata" },
-        { "pointer": "/caller", "type": "string", "class": "metadata" }
-      ]
-    },
-    {
-      "type": "plugin.gws.helper_read@1",
-      "stage": "s1",
-      "summary": "One Workspace CLI read helper completed or failed.",
-      "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/operation", "type": "string", "class": "metadata" },
-        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
-        { "pointer": "/error_code", "type": "string", "class": "metadata" },
-        { "pointer": "/caller", "type": "string", "class": "metadata" }
+        {
+          "pointer": "/outcome",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/account",
+          "type": "string",
+          "class": "personal",
+          "pseudonym": "ref"
+        },
+        {
+          "pointer": "/category",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/operation",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/duration_ms",
+          "type": "number",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/error_code",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/caller",
+          "type": "string",
+          "class": "metadata"
+        }
       ]
     },
     {
       "type": "plugin.gws.operation_plan@1",
       "stage": "s1",
-      "summary": "One Workspace dry-run plan was prepared.",
+      "summary": "One Workspace change preview plan was prepared.",
       "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/operation", "type": "string", "class": "metadata" },
-        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
-        { "pointer": "/error_code", "type": "string", "class": "metadata" },
-        { "pointer": "/caller", "type": "string", "class": "metadata" }
+        {
+          "pointer": "/outcome",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/account",
+          "type": "string",
+          "class": "personal",
+          "pseudonym": "ref"
+        },
+        {
+          "pointer": "/category",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/operation",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/duration_ms",
+          "type": "number",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/error_code",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/caller",
+          "type": "string",
+          "class": "metadata"
+        }
       ]
     },
     {
@@ -57,37 +105,42 @@
       "stage": "s1",
       "summary": "One Workspace planned commit completed or failed.",
       "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/operation", "type": "string", "class": "metadata" },
-        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
-        { "pointer": "/error_code", "type": "string", "class": "metadata" },
-        { "pointer": "/caller", "type": "string", "class": "metadata" }
-      ]
-    },
-    {
-      "type": "plugin.gws.calendar_today@1",
-      "stage": "s1",
-      "summary": "One calendar snapshot omitted late events to fit its size cap.",
-      "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/omitted", "type": "number", "class": "metadata" }
-      ]
-    },
-    {
-      "type": "plugin.gws.images_read@1",
-      "stage": "s1",
-      "summary": "One image snapshot fetch completed or failed.",
-      "fields": [
-        { "pointer": "/outcome", "type": "string", "class": "metadata" },
-        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
-        { "pointer": "/category", "type": "string", "class": "metadata" },
-        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
-        { "pointer": "/error_code", "type": "string", "class": "metadata" },
-        { "pointer": "/caller", "type": "string", "class": "metadata" }
+        {
+          "pointer": "/outcome",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/account",
+          "type": "string",
+          "class": "personal",
+          "pseudonym": "ref"
+        },
+        {
+          "pointer": "/category",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/operation",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/duration_ms",
+          "type": "number",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/error_code",
+          "type": "string",
+          "class": "metadata"
+        },
+        {
+          "pointer": "/caller",
+          "type": "string",
+          "class": "metadata"
+        }
       ]
     }
   ]
