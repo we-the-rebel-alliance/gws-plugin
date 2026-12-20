@@ -216,13 +216,13 @@ function fail(code: NativeCode, what: string, options: NativeOptions): never {
     NATIVE_MANIFEST_INVALID: "Reinstall the plugin from a release whose manifest is valid.",
     NATIVE_UNSUPPORTED_PLATFORM: "Set the plugin's binary path option to an executable of the pinned version, or use a supported platform.",
     NATIVE_NOT_INSTALLED: `${options.installCommand}, which downloads and verifies it.`,
-    NATIVE_NETWORK: "Check the network or proxy, then call the tool again.",
+    NATIVE_NETWORK: "Check the network or proxy, then run /gws-install again.",
     NATIVE_NOT_FOUND: "The release is missing this file. Report it; do not retry.",
-    NATIVE_HASH_MISMATCH: "The download was discarded. Call the tool again; if it persists, report that the release does not match its manifest.",
-    NATIVE_SIZE_MISMATCH: "Call the tool again; if it persists, report that the release does not match its manifest.",
-    NATIVE_STALLED: "Call the tool again.",
-    NATIVE_CANCELLED: "Call the tool again if you still need the result.",
-    NATIVE_WRITE_FAILED: "Check that the plugin's cache folder is writable, then call the tool again.",
+    NATIVE_HASH_MISMATCH: "The download was discarded. Run /gws-install again; if it persists, report that the release does not match its manifest.",
+    NATIVE_SIZE_MISMATCH: "Run /gws-install again; if it persists, report that the release does not match its manifest.",
+    NATIVE_STALLED: "Run /gws-install again.",
+    NATIVE_CANCELLED: "Run /gws-install again if you still need the result.",
+    NATIVE_WRITE_FAILED: "Check that the plugin's cache folder is writable, then run /gws-install again.",
   }
   throw new NativeError(code, what, next[code])
 }

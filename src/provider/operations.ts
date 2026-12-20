@@ -306,14 +306,29 @@ export class Operations {
         traceparent: ctx.traceparent,
         tracestate: ctx.tracestate,
       })
+      const data = helper
+        ? parsed.data !== undefined
+          ? parsed.data
+          : (parsed.raw ?? result.stdout.toString("utf8"))
+        : pages
+          ? pages.data
+          : withoutSavedBody(parsed.data, SAVE_INSTEAD)
       return {
         ok: true,
         operation: entry.id,
         category: "read",
-        data: helper ? (parsed.data ?? parsed.raw ?? result.stdout.toString("utf8")) : pages ? pages.data : withoutSavedBody(parsed.data, SAVE_INSTEAD),
+        data: data === undefined ? "" : data,
         truncated,
         diagnostics: parsed.diagnostics,
-        pagination: pages ? { pages: pages.pages, items: pages.items, capped: pages.capped } : undefined,
+        ...(pages
+          ? {
+              pagination: {
+                pages: pages.pages,
+                ...(pages.items === undefined ? {} : { items: pages.items }),
+                capped: pages.capped,
+              },
+            }
+          : {}),
         trust: "untrusted",
       }
     } catch (error) {
@@ -367,7 +382,7 @@ export class Operations {
       service: entry.service,
       argv: prepared.commitArgv,
       preview,
-      files: prepared.files,
+      ...(prepared.files === undefined ? {} : { files: prepared.files }),
       ...(prepared.recheck ? { recheck: prepared.recheck } : {}),
       ttlSeconds: this.runtime.config.policy.planTtlSeconds,
     })
@@ -459,8 +474,8 @@ export class Operations {
       category: commitCategory,
       commitArgv,
       preview: planPreview,
-      dryRun: redactDryRun(parsed.data),
-      files: planned,
+      dryRun: redactDryRun(parsed.data) ?? null,
+      ...(planned === undefined ? {} : { files: planned }),
       // Recipients read at plan time can change before the commit (a draft, an event's guests): the commit reads them again.
       ...(recipientsPlan.lookups.length > 0 ? { recheck: { request, recipients: facts.recipients.addresses.concat(facts.recipients.domains) } } : {}),
     }
@@ -518,7 +533,16 @@ export class Operations {
         tracestate: ctx.tracestate,
       })
       const answer = plan.files?.output ? (attachment ? attachment.answer : parsed.data) : withoutSavedBody(parsed.data)
-      receipt = { ok: true, planId: plan.id, category, operation: plan.operation, result: answer ?? parsed.raw, trust: "untrusted", file, ...(delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}) }
+      receipt = {
+        ok: true,
+        planId: plan.id,
+        category,
+        operation: plan.operation,
+        result: answer ?? parsed.raw ?? null,
+        trust: "untrusted",
+        ...(file === undefined ? {} : { file }),
+        ...(delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}),
+      }
       return receipt
     } catch (error) {
       this.runtime.plans.release(plan.id)

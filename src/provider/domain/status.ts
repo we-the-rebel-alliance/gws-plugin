@@ -1,3 +1,4 @@
+import type { GmailMcpStatus } from "./mcp.js"
 import type { AccessLevel } from "./types.js"
 
 /**
@@ -20,6 +21,8 @@ export interface AccountView {
   domain?: string
   integrationID?: string
   nextStep?: string
+  /** The live connection state of the alias's Gmail MCP server, when setup tracks it. */
+  gmailMcp?: GmailMcpStatus
 }
 
 /** The provider's own status: versions, the binary and each account. */

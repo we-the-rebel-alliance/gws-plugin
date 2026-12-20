@@ -5,7 +5,8 @@
  * promises is proven. With `OPENCODE_BIN_2_4_5` set, it also starts that stock CLI and checks the plugin becomes active
  * and answers `status` over RPC.
  *
- * The tarball carries no gws binary and no runtime dependency; the plugin downloads its pinned executable on first use.
+ * The tarball carries no gws binary and no runtime dependency; with access all the plugin downloads its pinned
+ * executable on first use. The packaged manifest/native.json must name the package version's release tag.
  */
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -72,6 +73,15 @@ function checkTarball(tarball, version) {
   check(notice.includes("## yaml 2.9.1 (ISC)") && notice.includes("Copyright Eemeli Aro <eemeli@gmail.com>"), "NOTICE lacks the bundled yaml ISC notice")
   const gwsNotice = run("tar", ["-xOzf", tarball, "package/licenses/gws/NOTICE"])
   check(gwsNotice.includes("manifest/native.json"), "licenses/gws/NOTICE does not name the packaged manifest/native.json")
+  const nativeManifest = JSON.parse(run("tar", ["-xOzf", tarball, "package/manifest/native.json"]))
+  const tag = `v${version}`
+  check(nativeManifest.tag === tag, `manifest/native.json names ${nativeManifest.tag}, not ${tag}`)
+  const nativeEntries = Object.entries(nativeManifest.modules?.gws ?? {})
+  check(nativeEntries.length > 0, "manifest/native.json names no gws targets")
+  for (const [target, entry] of nativeEntries) {
+    const url = entry?.url
+    check(typeof url === "string" && url.includes(`/releases/download/${tag}/`), `manifest/native.json URL for ${target} does not name ${tag}`)
+  }
   check(!listing.some((path) => /(^|\/)gws$/.test(path)), "the tarball contains a gws binary")
   check(!listing.some((path) => /\.d\.[cm]?ts$/.test(path)), "the tarball contains type declarations")
   check(!listing.some((path) => path.startsWith("views/")), "the tarball contains a legacy view")

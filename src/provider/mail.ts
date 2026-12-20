@@ -25,8 +25,8 @@ import type { Runtime } from "./index.js"
  * that made it: the contract's plan reaches the commit handler as `call.plan`, with the private gws plan id and the
  * planning session beside the answer the person saw.
  *
- * These methods are the action route's: an agent's Gmail surface stays Google's Gmail MCP tools, and the manifest
- * denies these two tools to agents.
+ * These methods are the action route's: the manifest denies these two tools to agents, who use Google's Gmail MCP tools
+ * while that server is connected and the plugin's own read, plan and commit operations otherwise.
  */
 
 /** The sources a reply changes. A reply adds a sent message to the mailbox; the thread stays in the inbox. */
@@ -171,7 +171,7 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
       const recipients = plan.preview.recipients ?? []
       if (recipients.length === 0) {
         throw new GwsError("RECIPIENTS_UNKNOWN", `the newest message in thread '${input.threadId}' names no sender a reply could reach`, {
-          next: "Open the thread in Gmail, or reply with the Gmail MCP tools.",
+          next: "Open the thread in Gmail, or reply with plan_send and send.",
         })
       }
       const to = recipients.slice(0, REPLY_TO_MAX)
