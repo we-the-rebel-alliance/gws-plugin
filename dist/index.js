@@ -20,8 +20,8 @@ var __commonJS = (cb, mod) => function __require2() {
   }
 };
 var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
+  for (var name2 in all)
+    __defProp(target, name2, { get: all[name2], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -307,15 +307,15 @@ var require_directives = __commonJS({
        * @param onError - May be called even if the action was successful
        * @returns `true` on success
        */
-      add(line, onError) {
+      add(line2, onError) {
         if (this.atNextDocument) {
           this.yaml = { explicit: _Directives.defaultYaml.explicit, version: "1.1" };
           this.tags = Object.assign({}, _Directives.defaultTags);
           this.atNextDocument = false;
         }
-        const parts = line.trim().split(/[ \t]+/);
-        const name = parts.shift();
-        switch (name) {
+        const parts = line2.trim().split(/[ \t]+/);
+        const name2 = parts.shift();
+        switch (name2) {
           case "%TAG": {
             if (parts.length !== 2) {
               onError(0, "%TAG directive should contain exactly two parts");
@@ -343,7 +343,7 @@ var require_directives = __commonJS({
             }
           }
           default:
-            onError(0, `Unknown directive ${name}`, true);
+            onError(0, `Unknown directive ${name2}`, true);
             return false;
         }
       }
@@ -452,9 +452,9 @@ var require_anchors = __commonJS({
     }
     function findNewAnchor(prefix, exclude) {
       for (let i = 1; true; ++i) {
-        const name = `${prefix}${i}`;
-        if (!exclude.has(name))
-          return name;
+        const name2 = `${prefix}${i}`;
+        if (!exclude.has(name2))
+          return name2;
       }
     }
     function createNodeAnchors(doc, prefix) {
@@ -1491,8 +1491,8 @@ var require_stringify = __commonJS({
         tagObj = tags.find((t) => t.nodeClass && obj instanceof t.nodeClass);
       }
       if (!tagObj) {
-        const name = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
-        throw new Error(`Tag not resolved for ${name} value`);
+        const name2 = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
+        throw new Error(`Tag not resolved for ${name2} value`);
       }
       return tagObj;
     }
@@ -1681,9 +1681,9 @@ var require_log = __commonJS({
   "node_modules/yaml/dist/log.js"(exports) {
     "use strict";
     var node_process = __require("process");
-    function debug(logLevel, ...messages) {
+    function debug(logLevel, ...messages2) {
       if (logLevel === "debug")
-        console.log(...messages);
+        console.log(...messages2);
     }
     function warn(logLevel, warning) {
       if (logLevel === "debug" || logLevel === "warn") {
@@ -1910,9 +1910,9 @@ var require_stringifyCollection = __commonJS({
       } else {
         str = lines[0];
         for (let i = 1; i < lines.length; ++i) {
-          const line = lines[i];
-          str += line ? `
-${indent}${line}` : "\n";
+          const line2 = lines[i];
+          str += line2 ? `
+${indent}${line2}` : "\n";
         }
       }
       if (comment) {
@@ -1970,7 +1970,7 @@ ${indent}${line}` : "\n";
           str += ",";
         } else if (ctx.options.trailingComma) {
           if (ctx.options.lineWidth > 0) {
-            reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
+            reqNewline || (reqNewline = lines.reduce((sum, line2) => sum + line2.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
           }
           if (reqNewline) {
             str += ",";
@@ -1986,14 +1986,14 @@ ${indent}${line}` : "\n";
         return start + end;
       } else {
         if (!reqNewline) {
-          const len = lines.reduce((sum, line) => sum + line.length + 2, 2);
+          const len = lines.reduce((sum, line2) => sum + line2.length + 2, 2);
           reqNewline = ctx.options.lineWidth > 0 && len > ctx.options.lineWidth;
         }
         if (reqNewline) {
           let str = start;
-          for (const line of lines)
-            str += line ? `
-${indentStep}${indent}${line}` : "\n";
+          for (const line2 of lines)
+            str += line2 ? `
+${indentStep}${indent}${line2}` : "\n";
           return `${str}
 ${indent}${end}`;
         } else {
@@ -3491,11 +3491,11 @@ var require_Document = __commonJS({
        * `name` will be used as a prefix for a new unique anchor.
        * If `name` is undefined, the generated anchor will use 'a' as a prefix.
        */
-      createAlias(node3, name) {
+      createAlias(node3, name2) {
         if (!node3.anchor) {
           const prev = anchors.anchorNames(this);
           node3.anchor = // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-          !name || prev.has(name) ? anchors.findNewAnchor(name || "a", prev) : name;
+          !name2 || prev.has(name2) ? anchors.findNewAnchor(name2 || "a", prev) : name2;
         }
         return new Alias.Alias(node3.anchor);
       }
@@ -3714,9 +3714,9 @@ var require_errors = __commonJS({
   "node_modules/yaml/dist/errors.js"(exports) {
     "use strict";
     var YAMLError = class extends Error {
-      constructor(name, pos, code2, message2) {
+      constructor(name2, pos, code2, message2) {
         super();
-        this.name = name;
+        this.name = name2;
         this.code = code2;
         this.message = message2;
         this.pos = pos;
@@ -3736,10 +3736,10 @@ var require_errors = __commonJS({
       if (error3.pos[0] === -1)
         return;
       error3.linePos = error3.pos.map((pos) => lc.linePos(pos));
-      const { line, col } = error3.linePos[0];
-      error3.message += ` at line ${line}, column ${col}`;
+      const { line: line2, col } = error3.linePos[0];
+      error3.message += ` at line ${line2}, column ${col}`;
       let ci = col - 1;
-      let lineStr = src.substring(lc.lineStarts[line - 1], lc.lineStarts[line]).replace(/[\n\r]+$/, "");
+      let lineStr = src.substring(lc.lineStarts[line2 - 1], lc.lineStarts[line2]).replace(/[\n\r]+$/, "");
       if (ci >= 60 && lineStr.length > 80) {
         const trimStart = Math.min(ci - 39, lineStr.length - 79);
         lineStr = "\u2026" + lineStr.substring(trimStart);
@@ -3747,8 +3747,8 @@ var require_errors = __commonJS({
       }
       if (lineStr.length > 80)
         lineStr = lineStr.substring(0, 79) + "\u2026";
-      if (line > 1 && /^ *$/.test(lineStr.substring(0, ci))) {
-        let prev = src.substring(lc.lineStarts[line - 2], lc.lineStarts[line - 1]);
+      if (line2 > 1 && /^ *$/.test(lineStr.substring(0, ci))) {
+        let prev = src.substring(lc.lineStarts[line2 - 2], lc.lineStarts[line2 - 1]);
         if (prev.length > 80)
           prev = prev.substring(0, 79) + "\u2026\n";
         lineStr = prev + lineStr;
@@ -3756,7 +3756,7 @@ var require_errors = __commonJS({
       if (/[^ ]/.test(lineStr)) {
         let count = 1;
         const end = error3.linePos[1];
-        if (end?.line === line && end.col > col) {
+        if (end?.line === line2 && end.col > col) {
           count = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
         const pointer = " ".repeat(ci) + "^".repeat(count);
@@ -4356,8 +4356,8 @@ var require_resolve_flow_collection = __commonJS({
       if (ce?.source === expectedEnd)
         cePos = ce.offset + ce.source.length;
       else {
-        const name = fcName[0].toUpperCase() + fcName.substring(1);
-        const msg = atRoot ? `${name} must end with a ${expectedEnd}` : `${name} in block collection must be sufficiently indented and end with a ${expectedEnd}`;
+        const name2 = fcName[0].toUpperCase() + fcName.substring(1);
+        const msg = atRoot ? `${name2} must end with a ${expectedEnd}` : `${name2} in block collection must be sufficiently indented and end with a ${expectedEnd}`;
         onError(offset2, atRoot ? "MISSING_CHAR" : "BAD_INDENT", msg);
         if (ce && ce.source.length !== 1)
           ee.unshift(ce);
@@ -4705,8 +4705,8 @@ var require_resolve_flow_scalar = __commonJS({
       return unfoldLines(source2.slice(1, -1)).replace(/''/g, "'");
     }
     function unfoldLines(source2) {
-      const line = /(.*?)\r?\n/sy;
-      let match = line.exec(source2);
+      const line2 = /(.*?)\r?\n/sy;
+      let match = line2.exec(source2);
       if (!match)
         return source2;
       let trimEnd, trimBoth;
@@ -4719,8 +4719,8 @@ var require_resolve_flow_scalar = __commonJS({
       }
       let res = match[1].replace(trimEnd, "");
       let sep = " ";
-      let pos = line.lastIndex;
-      while (match = line.exec(source2)) {
+      let pos = line2.lastIndex;
+      while (match = line2.exec(source2)) {
         const lm = match[1].replace(trimBoth, "");
         if (lm === "") {
           if (sep === "\n")
@@ -4731,7 +4731,7 @@ var require_resolve_flow_scalar = __commonJS({
           res += sep + lm;
           sep = " ";
         }
-        pos = line.lastIndex;
+        pos = line2.lastIndex;
       }
       const last = /[ \t]*(.*)/sy;
       last.lastIndex = pos;
@@ -5861,40 +5861,40 @@ var require_lexer = __commonJS({
         }
       }
       *parseStream() {
-        let line = this.getLine();
-        if (line === null)
+        let line2 = this.getLine();
+        if (line2 === null)
           return this.setNext("stream");
-        if (line[0] === cst.BOM) {
+        if (line2[0] === cst.BOM) {
           yield* this.pushCount(1);
-          line = line.substring(1);
+          line2 = line2.substring(1);
         }
-        if (line[0] === "%") {
-          let dirEnd = line.length;
-          let cs = line.indexOf("#");
+        if (line2[0] === "%") {
+          let dirEnd = line2.length;
+          let cs = line2.indexOf("#");
           while (cs !== -1) {
-            const ch = line[cs - 1];
+            const ch = line2[cs - 1];
             if (ch === " " || ch === "	") {
               dirEnd = cs - 1;
               break;
             } else {
-              cs = line.indexOf("#", cs + 1);
+              cs = line2.indexOf("#", cs + 1);
             }
           }
           while (true) {
-            const ch = line[dirEnd - 1];
+            const ch = line2[dirEnd - 1];
             if (ch === " " || ch === "	")
               dirEnd -= 1;
             else
               break;
           }
           const n = (yield* this.pushCount(dirEnd)) + (yield* this.pushSpaces(true));
-          yield* this.pushCount(line.length - n);
+          yield* this.pushCount(line2.length - n);
           this.pushNewline();
           return "stream";
         }
         if (this.atLineEnd()) {
           const sp = yield* this.pushSpaces(true);
-          yield* this.pushCount(line.length - sp);
+          yield* this.pushCount(line2.length - sp);
           yield* this.pushNewline();
           return "stream";
         }
@@ -5935,13 +5935,13 @@ var require_lexer = __commonJS({
       }
       *parseDocument() {
         yield* this.pushSpaces(true);
-        const line = this.getLine();
-        if (line === null)
+        const line2 = this.getLine();
+        if (line2 === null)
           return this.setNext("doc");
         let n = yield* this.pushIndicators();
-        switch (line[n]) {
+        switch (line2[n]) {
           case "#":
-            yield* this.pushCount(line.length - n);
+            yield* this.pushCount(line2.length - n);
           // fallthrough
           case void 0:
             yield* this.pushNewline();
@@ -5966,7 +5966,7 @@ var require_lexer = __commonJS({
           case ">":
             n += yield* this.parseBlockScalarHeader();
             n += yield* this.pushSpaces(true);
-            yield* this.pushCount(line.length - n);
+            yield* this.pushCount(line2.length - n);
             yield* this.pushNewline();
             return yield* this.parseBlockScalar();
           default:
@@ -5986,11 +5986,11 @@ var require_lexer = __commonJS({
           }
           sp += yield* this.pushSpaces(true);
         } while (nl + sp > 0);
-        const line = this.getLine();
-        if (line === null)
+        const line2 = this.getLine();
+        if (line2 === null)
           return this.setNext("flow");
-        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
-          const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
+        if (indent !== -1 && indent < this.indentNext && line2[0] !== "#" || indent === 0 && (line2.startsWith("---") || line2.startsWith("...")) && isEmpty(line2[3])) {
+          const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line2[0] === "]" || line2[0] === "}");
           if (!atFlowEndMarker) {
             this.flowLevel = 0;
             yield cst.FLOW_END;
@@ -5998,17 +5998,17 @@ var require_lexer = __commonJS({
           }
         }
         let n = 0;
-        while (line[n] === ",") {
+        while (line2[n] === ",") {
           n += yield* this.pushCount(1);
           n += yield* this.pushSpaces(true);
           this.flowKey = false;
         }
         n += yield* this.pushIndicators();
-        switch (line[n]) {
+        switch (line2[n]) {
           case void 0:
             return "flow";
           case "#":
-            yield* this.pushCount(line.length - n);
+            yield* this.pushCount(line2.length - n);
             return "flow";
           case "{":
           case "[":
@@ -7373,7 +7373,7 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UYG23E6F.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UE6UUMRP.js
 import { randomBytes } from "node:crypto";
 var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
 var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
@@ -7425,11 +7425,11 @@ function traceHeaders(trace) {
 var STRIPPED_EXTERNAL_HEADERS = ["traceparent", "tracestate", "baggage", "x-request-id"];
 function stripTraceHeaders(headers3) {
   const result = new Headers(headers3);
-  for (const name of STRIPPED_EXTERNAL_HEADERS) result.delete(name);
+  for (const name2 of STRIPPED_EXTERNAL_HEADERS) result.delete(name2);
   return result;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-X6ZRPT4S.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-QQIVT27X.js
 var MANIFEST_VERSION = 1;
 var OPENCODE_RANGE = ">=2.5.1 <2.7.0";
 var TESTED_OPENCODE = "2.6.4";
@@ -7478,7 +7478,7 @@ var OWNER_ORGS_LIMIT = 5;
 var THUMBNAIL_URL_MAX = 2048;
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ZIUVLJ4Q.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-Y2ITSI22.js
 var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 var SHAPED = Object.freeze([
   // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
@@ -7537,9 +7537,9 @@ var PROSE_WORDS = new Set(
   "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
 );
 function passphrase(rest) {
-  const line = String(rest ?? "").trim();
-  if (line.length < 16 || /[.!?]$/.test(line)) return false;
-  const words2 = line.split(/\s+/);
+  const line2 = String(rest ?? "").trim();
+  if (line2.length < 16 || /[.!?]$/.test(line2)) return false;
+  const words2 = line2.split(/\s+/);
   return words2.length >= 3 && words2.length <= 8 && words2.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
 }
 function credentialValue(value, quoted, key, query) {
@@ -7595,7 +7595,7 @@ function secretKinds(text6) {
   return [...new Set(secretFindings(text6).map((finding) => finding.kind))];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-WEWT7DN2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6ZTRXR7C.js
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -7638,11 +7638,11 @@ function fail(code2, what, next) {
 }
 function safeDetail(raw) {
   const text6 = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
-  const line = text6.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
-  if (line === "") return "";
-  const secrets = secretKinds(line);
+  const line2 = text6.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (line2 === "") return "";
+  const secrets = secretKinds(line2);
   if (secrets.length > 0) return `(redacted ${secrets.join(", ")})`;
-  return line.length <= MAX_ERROR_TEXT ? line : `${line.slice(0, MAX_ERROR_TEXT - 1)}\u2026`;
+  return line2.length <= MAX_ERROR_TEXT ? line2 : `${line2.slice(0, MAX_ERROR_TEXT - 1)}\u2026`;
 }
 function nonEmptyString(value) {
   if (typeof value !== "string") return void 0;
@@ -7694,9 +7694,9 @@ function parseTokenPayload(payload, audience, source2, nowMs) {
     }
   };
 }
-function readSymbolBridge(name) {
+function readSymbolBridge(name2) {
   try {
-    const found = globalThis[Symbol.for(name)];
+    const found = globalThis[Symbol.for(name2)];
     if (!plain(found)) return void 0;
     if (typeof found["resourceToken"] !== "function" && typeof found["token"] !== "function") return void 0;
     return found;
@@ -8028,9 +8028,9 @@ function parseConnectorPayload(payload, kind, source2, nowMs) {
     expiresIn = Math.max(0, Math.floor(expiresSec - nowSec));
   }
   const orgId = nonEmptyString(payload["orgId"]) ?? nonEmptyString(payload["org_id"]);
-  const scope2 = nonEmptyString(payload["scope"]);
+  const scope3 = nonEmptyString(payload["scope"]);
   const rawScopes = Array.isArray(payload["grantedScopes"]) ? payload["grantedScopes"] : Array.isArray(payload["scopes"]) ? payload["scopes"] : void 0;
-  const grantedScopes2 = rawScopes !== void 0 ? rawScopes.filter((item2) => typeof item2 === "string" && item2.trim() !== "") : scope2 !== void 0 ? scope2.split(/[,\s]+/).map((item2) => item2.trim()).filter(Boolean) : void 0;
+  const grantedScopes2 = rawScopes !== void 0 ? rawScopes.filter((item2) => typeof item2 === "string" && item2.trim() !== "") : scope3 !== void 0 ? scope3.split(/[,\s]+/).map((item2) => item2.trim()).filter(Boolean) : void 0;
   const email4 = nonEmptyString(payload["email"]);
   const domain2 = nonEmptyString(payload["domain"]);
   return {
@@ -8043,16 +8043,16 @@ function parseConnectorPayload(payload, kind, source2, nowMs) {
       ...expiresAt === void 0 ? {} : { expiresAt },
       ...expiresIn === void 0 ? {} : { expiresIn },
       ...orgId === void 0 ? {} : { orgId },
-      ...scope2 === void 0 ? {} : { scope: scope2 },
+      ...scope3 === void 0 ? {} : { scope: scope3 },
       ...grantedScopes2 === void 0 ? {} : { grantedScopes: grantedScopes2 },
       ...email4 === void 0 ? {} : { email: email4 },
       ...domain2 === void 0 ? {} : { domain: domain2 }
     }
   };
 }
-function readConnectorBridge(name) {
+function readConnectorBridge(name2) {
   try {
-    const found = globalThis[Symbol.for(name)];
+    const found = globalThis[Symbol.for(name2)];
     if (typeof found === "function") return found;
     if (!plain(found)) return void 0;
     if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
@@ -8104,7 +8104,7 @@ async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
     ...traceHeaders(options)
   };
   if (brokerToken !== void 0) headers3["authorization"] = `Bearer ${brokerToken}`;
-  const scope2 = connectorScopeString(options);
+  const scope3 = connectorScopeString(options);
   try {
     const response = await fetchImpl(url2.toString(), {
       method: "POST",
@@ -8112,7 +8112,7 @@ async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
       body: JSON.stringify({
         kind,
         ...options.orgId === void 0 ? {} : { orgId: options.orgId },
-        ...scope2 === void 0 ? {} : { scope: scope2 },
+        ...scope3 === void 0 ? {} : { scope: scope3 },
         ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
         ...options.forceRefresh === true ? { forceRefresh: true } : {}
       }),
@@ -8171,10 +8171,10 @@ async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
   }
 }
 async function resolveConnectorFromBridge(bridge, kind, account, options) {
-  const scope2 = connectorScopeString(options);
+  const scope3 = connectorScopeString(options);
   const callInput = {
     ...options.orgId === void 0 ? {} : { orgId: options.orgId },
-    ...scope2 === void 0 ? {} : { scope: scope2 },
+    ...scope3 === void 0 ? {} : { scope: scope3 },
     ...options.scopes === void 0 ? {} : { scopes: options.scopes },
     account,
     ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
@@ -8287,15 +8287,15 @@ function resolveCredential(profile, env = process.env) {
     return { ok: false, problems: [`options.accounts.${profile.alias}.credential: must be a credential descriptor`] };
   }
   if (entry["kind"] === "env") {
-    const name = entry["name"];
-    if (typeof name !== "string" || !ENV_NAME_RE.test(name)) {
+    const name2 = entry["name"];
+    if (typeof name2 !== "string" || !ENV_NAME_RE.test(name2)) {
       return { ok: false, problems: [`options.accounts.${profile.alias}.credential.name: must be an environment variable name such as ASHBY_API_KEY`] };
     }
-    const secret = nonEmptyString(env[name]);
+    const secret = nonEmptyString(env[name2]);
     if (secret === void 0) {
-      return { ok: false, problems: [`NEEDS_SIGN_IN: ${profile.alias} requires environment variable ${name}. Next step: set ${name} and retry.`] };
+      return { ok: false, problems: [`NEEDS_SIGN_IN: ${profile.alias} requires environment variable ${name2}. Next step: set ${name2} and retry.`] };
     }
-    return { ok: true, value: { alias: profile.alias, secret, source: { kind: "env", name } } };
+    return { ok: true, value: { alias: profile.alias, secret, source: { kind: "env", name: name2 } } };
   }
   if (entry["kind"] === "pasted") {
     const secret = nonEmptyString(entry["value"]) ?? nonEmptyString(rawProfile["apiKey"]);
@@ -8307,14 +8307,14 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LLGTYD67.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-QCRHH557.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
-  for (var name in all)
-    __defProp2(target, name, { get: all[name], enumerable: true });
+  for (var name2 in all)
+    __defProp2(target, name2, { get: all[name2], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-T3GECWIT.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LOQLGI5M.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -9032,12 +9032,12 @@ function merge(a, b) {
   });
   return clone(a, def);
 }
-function partial(Class22, schema, mask, name = "partial") {
+function partial(Class22, schema, mask, name2 = "partial") {
   const currDef = schema._zod.def;
   const checks = currDef.checks;
   const hasChecks = checks && checks.length > 0;
   if (hasChecks) {
-    throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
+    throw new Error(`.${name2}() cannot be used on object schemas containing refinements`);
   }
   const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
   const newShape = {};
@@ -9372,7 +9372,7 @@ function newError(Definition) {
   return new Definition();
 }
 // @__NO_SIDE_EFFECTS__
-function $constructor(name, initializer32, proto, params) {
+function $constructor(name2, initializer32, proto, params) {
   const zodProto = {};
   function Internals(def) {
     this.def = def;
@@ -9390,10 +9390,10 @@ function $constructor(name, initializer32, proto, params) {
       } finally {
         _zodDesc.value = void 0;
       }
-    } else if (inst._zod.traits.has(name)) {
+    } else if (inst._zod.traits.has(name2)) {
       return;
     }
-    inst._zod.traits.add(name);
+    inst._zod.traits.add(name2);
     initializer32(inst, def);
     if (initialized) {
       const own22 = Object.getPrototypeOf(inst);
@@ -9419,7 +9419,7 @@ function $constructor(name, initializer32, proto, params) {
   const Parent = params?.Parent ?? Object;
   class Definition extends Parent {
   }
-  Object.defineProperty(Definition, "name", { value: name });
+  Object.defineProperty(Definition, "name", { value: name2 });
   function _(def) {
     const inst = params?.Parent ? newError(Definition) : this;
     init(inst, def);
@@ -9440,10 +9440,10 @@ function $constructor(name, initializer32, proto, params) {
     value: (inst) => {
       if (params?.Parent && inst instanceof params.Parent)
         return true;
-      return inst?._zod?.traits?.has(name);
+      return inst?._zod?.traits?.has(name2);
     }
   });
-  Object.defineProperty(_, "name", { value: name });
+  Object.defineProperty(_, "name", { value: name2 });
   return _;
 }
 var $ZodAsyncError = class extends Error {
@@ -9452,8 +9452,8 @@ var $ZodAsyncError = class extends Error {
   }
 };
 var $ZodEncodeError = class extends Error {
-  constructor(name) {
-    super(`Encountered unidirectional transform during encode: ${name}`);
+  constructor(name2) {
+    super(`Encountered unidirectional transform during encode: ${name2}`);
     this.name = "ZodEncodeError";
   }
 };
@@ -10395,8 +10395,8 @@ var Doc = class {
     const lines = content.split("\n").filter((x) => x);
     const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
     const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
-    for (const line of dedented) {
-      this.content.push(line);
+    for (const line2 of dedented) {
+      this.content.push(line2);
     }
   }
   compile() {
@@ -17693,7 +17693,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KSKYD7IO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-T2TMOIKD.js
 function pathText(path) {
   if (path.length === 0) return "the value";
   return path.map((part, index2) => typeof part === "number" ? `[${part}]` : index2 === 0 ? String(part) : `.${String(part)}`).join("");
@@ -17701,19 +17701,19 @@ function pathText(path) {
 function problemsOf(error3) {
   return error3.issues.map((issue3) => `${pathText(issue3.path)}: ${issue3.message}`);
 }
-function validator(name, schema) {
+function validator(name2, schema) {
   let generated;
   const check2 = (value) => {
     const result = schema.safeParse(value);
     return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
   };
   return {
-    name,
+    name: name2,
     check: check2,
     parse(value) {
       const checked = check2(value);
       if (checked.ok) return checked.value;
-      throw new Error(`${name}: the value breaks the schema:
+      throw new Error(`${name2}: the value breaks the schema:
 - ${checked.problems.join("\n- ")}`);
     },
     jsonSchema() {
@@ -17723,7 +17723,7 @@ function validator(name, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-H53A66GD.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BXFQPFVH.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX = 160;
@@ -17731,14 +17731,14 @@ var PLUGIN_NAME2 = /^[a-z0-9]{1,31}$/;
 function isPluginName(value) {
   return typeof value === "string" && PLUGIN_NAME2.test(value);
 }
-function assertPluginName(name) {
-  if (isPluginName(name)) return;
-  const shown = typeof name === "string" ? `"${name}"` : typeof name;
+function assertPluginName(name2) {
+  if (isPluginName(name2)) return;
+  const shown = typeof name2 === "string" ? `"${name2}"` : typeof name2;
   throw new Error(`bus: ${shown} is not a plugin name. Next step: use 1 to 31 lowercase letters or digits, with no hyphen (contract \xA73).`);
 }
 var CAPABILITY_SEGMENT = "[a-z][a-z0-9-]*";
-function capabilityPattern(name) {
-  return `^${name}\\.${CAPABILITY_SEGMENT}(?:\\.${CAPABILITY_SEGMENT})*$`;
+function capabilityPattern(name2) {
+  return `^${name2}\\.${CAPABILITY_SEGMENT}(?:\\.${CAPABILITY_SEGMENT})*$`;
 }
 function serialise(value) {
   try {
@@ -17753,10 +17753,10 @@ function holdsSecret(text6) {
 var ACCOUNT = ALIAS_PATTERN;
 var ONE_LINE_RE = /^[^\r\n]+$/;
 var ACCOUNT_EXPECTATION = "must be an account alias: lowercase letters and digits, starting with a letter (contract \xA75)";
-function validatorsFor(name) {
-  const capability = new RegExp(capabilityPattern(name));
+function validatorsFor(name2) {
+  const capability = new RegExp(capabilityPattern(name2));
   const changed = object({
-    capability: string2().refine((value) => capability.test(value), { error: `must be this plugin's capability id, ${name}.<capability>` }),
+    capability: string2().refine((value) => capability.test(value), { error: `must be this plugin's capability id, ${name2}.<capability>` }),
     account: string2().min(1).max(32).refine((value) => ACCOUNT.test(value), { error: ACCOUNT_EXPECTATION }),
     reason: string2().min(1, { error: "must not be empty" }).max(REASON_MAX, { error: `must be at most ${REASON_MAX} characters` }).refine((value) => ONE_LINE_RE.test(value), { error: `must be 1 to ${REASON_MAX} characters on one line` })
   }).strict();
@@ -17769,12 +17769,12 @@ function validatorsFor(name) {
   };
 }
 var cache = /* @__PURE__ */ new Map();
-function busValidators(name) {
-  assertPluginName(name);
-  const existing = cache.get(name);
+function busValidators(name2) {
+  assertPluginName(name2);
+  const existing = cache.get(name2);
   if (existing !== void 0) return existing;
-  const built = validatorsFor(name);
-  cache.set(name, built);
+  const built = validatorsFor(name2);
+  cache.set(name2, built);
   return built;
 }
 function schemaOf(validator2) {
@@ -17784,23 +17784,23 @@ function schemaOf(validator2) {
   }
   return schema;
 }
-function busEvents(name) {
-  const validators = busValidators(name);
+function busEvents(name2) {
+  const validators = busValidators(name2);
   return {
     changed: { schema: schemaOf(validators.changed) },
     status: { schema: schemaOf(validators.status) },
     account: { schema: schemaOf(validators.account) }
   };
 }
-function checkBusData(name, event, value) {
+function checkBusData(name2, event, value) {
   if (!BUS_EVENTS.includes(event)) {
     return { ok: false, problems: ["event: must be one of changed, status, account"] };
   }
-  const checked = busValidators(name)[event].check(value);
+  const checked = busValidators(name2)[event].check(value);
   return checked.ok ? { ok: true, value: checked.value } : checked;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ENCU6XYQ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5VUZDRRU.js
 import { createHash } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -17967,12 +17967,12 @@ function scopeText(value) {
   if (surrogate !== void 0) throw new GrantInputError(`a scope key or value ${surrogate}`);
   return value;
 }
-function canonicalScope(scope2) {
-  if (scope2 === void 0) return {};
-  if (!isPlainObject2(scope2)) throw new GrantInputError("a scope must be a plain object");
+function canonicalScope(scope3) {
+  if (scope3 === void 0) return {};
+  if (!isPlainObject2(scope3)) throw new GrantInputError("a scope must be a plain object");
   const out = {};
-  for (const key of Object.keys(scope2).sort()) {
-    const value = scope2[key];
+  for (const key of Object.keys(scope3).sort()) {
+    const value = scope3[key];
     const canonicalKey2 = scopeText(key);
     if (canonicalKey2 === "__proto__") throw new GrantInputError("a scope key is reserved");
     if (typeof value === "string") {
@@ -17991,7 +17991,7 @@ function canonicalScope(scope2) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-73XR4RKK.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DJBLJXSZ.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -18226,9 +18226,9 @@ function readClaims(payload) {
   if (exp !== void 0) return claimsFailure(exp);
   const jti = jtiProblem(value["jti"]);
   if (jti !== void 0) return claimsFailure(jti);
-  let scope2;
+  let scope3;
   try {
-    scope2 = canonicalScope(value["scope"]);
+    scope3 = canonicalScope(value["scope"]);
   } catch (error3) {
     return claimsFailure(error3 instanceof Error ? error3.message : "the scope cannot be read");
   }
@@ -18240,7 +18240,7 @@ function readClaims(payload) {
       consumer: value["consumer"],
       capability: value["capability"],
       account: value["account"],
-      scope: scope2,
+      scope: scope3,
       act: value["act"],
       digest: value["digest"],
       manifest: value["manifest"],
@@ -18315,9 +18315,9 @@ function normalizeRequest(request) {
   if (account !== void 0) return requestInvalid(account);
   const manifest2 = hashProblem(record9["manifest"], "the expected manifest hash");
   if (manifest2 !== void 0) return requestInvalid(manifest2);
-  let scope2;
+  let scope3;
   try {
-    scope2 = canonicalScope(record9["scope"]);
+    scope3 = canonicalScope(record9["scope"]);
   } catch (error3) {
     return requestInvalid(error3 instanceof Error ? error3.message : "the expected scope cannot be read");
   }
@@ -18347,7 +18347,7 @@ function normalizeRequest(request) {
       consumer: record9["consumer"],
       capability: record9["capability"],
       account: record9["account"],
-      scope: scope2,
+      scope: scope3,
       manifest: record9["manifest"],
       now,
       store,
@@ -18414,7 +18414,7 @@ async function verifyGrant(request) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4S6VIIDY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AFOVGCRD.js
 import { createHash as createHash2 } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -18775,8 +18775,8 @@ var EVENT_TYPE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$/;
 var NAMESPACE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 var POINTER_PATTERN = /^(\/([^~/]|~[01])*)+$/;
 var ALIAS_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
-function eventType(name, version3) {
-  const formatted = `${name}@${version3}`;
+function eventType(name2, version3) {
+  const formatted = `${name2}@${version3}`;
   if (!isEventType(formatted)) throw new TypeError(`telemetry: "${formatted}" is not an event type of the form <name>@<version>`);
   return formatted;
 }
@@ -18804,12 +18804,12 @@ function catalogueEvents(catalogue) {
 function catalogueEvent(catalogue, typeOrName, version3) {
   const targetType = typeOrName.includes("@") ? typeOrName : `${typeOrName}@${version3 ?? 1}`;
   if (!isEventType(targetType)) return void 0;
-  const { name, version: targetVersion } = parseEventType(targetType);
+  const { name: name2, version: targetVersion } = parseEventType(targetType);
   const events2 = catalogueEvents(catalogue);
   const direct = events2.find((entry) => entry.type === targetType);
   if (direct !== void 0) return direct;
   return events2.find((entry) => {
-    if (!entry.aliases?.includes(name)) return false;
+    if (!entry.aliases?.includes(name2)) return false;
     return parseEventType(entry.type).version === targetVersion;
   });
 }
@@ -19565,10 +19565,10 @@ function createEventLog(options) {
       const lines = text22.split("\n");
       if (lines.at(-1) === "") lines.pop();
       const events2 = [];
-      for (const line of lines) {
-        if (line === "") continue;
+      for (const line2 of lines) {
+        if (line2 === "") continue;
         try {
-          const value = JSON.parse(line);
+          const value = JSON.parse(line2);
           const checked = validateEvent(value, catalogue);
           if (checked.ok) events2.push(checked.value);
         } catch {
@@ -19619,9 +19619,9 @@ function createEventLog(options) {
     };
     const checked = validateEvent(candidate, catalogue);
     if (!checked.ok) return void 0;
-    const line = `${JSON.stringify(checked.value)}
+    const line2 = `${JSON.stringify(checked.value)}
 `;
-    return { line, bytes: Buffer.byteLength(line, "utf8") };
+    return { line: line2, bytes: Buffer.byteLength(line2, "utf8") };
   }
   function writeAtomic(lines) {
     const tmpPath = `${path}.tmp.${process.pid}.${randomUUID2()}`;
@@ -19656,7 +19656,7 @@ function createEventLog(options) {
       return false;
     }
   }
-  function appendLineDirect(line) {
+  function appendLineDirect(line2) {
     const created = !existsSync(path);
     const fd = openSync(path, "a", 384);
     try {
@@ -19664,7 +19664,7 @@ function createEventLog(options) {
         fchmodSync(fd, 384);
       } catch {
       }
-      const bytes2 = Buffer.from(line, "utf8");
+      const bytes2 = Buffer.from(line2, "utf8");
       let offset2 = 0;
       while (offset2 < bytes2.length) offset2 += writeSync(fd, bytes2, offset2, bytes2.length - offset2);
       fsyncSync(fd);
@@ -19674,15 +19674,15 @@ function createEventLog(options) {
     if (created) syncDirectory(dirname(path));
     return true;
   }
-  function writeBounded(event, line) {
+  function writeBounded(event, line2) {
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 448 });
       repairTornTail(path);
       const maxBytes = resolveMaxBytes();
-      const lineBytes = Buffer.byteLength(line, "utf8");
+      const lineBytes = Buffer.byteLength(line2, "utf8");
       const currentSize = existsSync(path) ? statSync(path).size : 0;
       if (currentSize + lineBytes <= maxBytes) {
-        return appendLineDirect(line);
+        return appendLineDirect(line2);
       }
       const existing = readAll();
       const entries = [];
@@ -19742,7 +19742,7 @@ function createEventLog(options) {
           outLines.push(item2.line);
         }
       }
-      if (keepNew) outLines.push(line);
+      if (keepNew) outLines.push(line2);
       if (marker !== void 0) {
         const currentTotal = outLines.reduce((sum, item2) => sum + Buffer.byteLength(item2, "utf8"), 0);
         if (currentTotal + marker.bytes <= maxBytes || newIsProtected) {
@@ -19774,14 +19774,14 @@ function createEventLog(options) {
         return { ok: false, reason: "invalid", problems: ["the event could not be read"] };
       }
       if (!checked.ok) return { ok: false, reason: "invalid", problems: checked.problems };
-      let line;
+      let line2;
       try {
-        line = `${JSON.stringify(checked.value)}
+        line2 = `${JSON.stringify(checked.value)}
 `;
       } catch {
         return { ok: false, reason: "invalid", problems: ["the event is not JSON"] };
       }
-      if (!writeBounded(checked.value, line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(checked.value, line2)) return { ok: false, reason: "unavailable" };
       if (checked.value.type === "audit.record@1") {
         loadChains();
         const row = checked.value.data;
@@ -19813,14 +19813,14 @@ function createEventLog(options) {
       } catch (error3) {
         return { ok: false, reason: "invalid", problems: [error3 instanceof Error ? error3.message : String(error3)] };
       }
-      let line;
+      let line2;
       try {
-        line = `${JSON.stringify(event)}
+        line2 = `${JSON.stringify(event)}
 `;
       } catch {
         return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] };
       }
-      if (!writeBounded(event, line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(event, line2)) return { ok: false, reason: "unavailable" };
       chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash });
       return { ok: true, id: event.id, record: sealed };
     },
@@ -19829,63 +19829,10 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6BDC3J3X.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GHTB75QG.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
-var HTML_ESCAPES = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;"
-};
-function escapeHtml(text6) {
-  return text6.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character] ?? character);
-}
-function markHtml(mark, brand, ground) {
-  return `<span class="mark mark-${ground}" role="img" alt="${escapeHtml(brand.name)}" aria-label="${escapeHtml(brand.name)}">${mark}</span>`;
-}
-var STYLE = `:root{color-scheme:light dark;--ground:#f4f1ec;--ink:#211d1d;--quiet:#6f6862;--line:#d4d0cb}
-@media (prefers-color-scheme:dark){:root{--ground:#121110;--ink:#f4f1ec;--quiet:#b7b0a8;--line:#3a3632}}
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--ground);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{width:100%;max-width:28rem;padding:36px 32px;border:1px solid var(--line)}
-.brand{min-height:44px;margin-bottom:26px}
-.mark{display:none}
-.mark-light{display:block}
-.mark svg,.mark img{display:block;width:190px;height:auto}
-@media (prefers-color-scheme:dark){.mark-light{display:none}.mark-dark{display:block}}
-h1{margin:0 0 10px;font-size:28px;font-weight:400;line-height:1.2;letter-spacing:-.01em}
-p{margin:0;max-width:38ch;color:var(--quiet);white-space:pre-line}
-@media (max-width:480px){body{padding:16px;place-items:start center}main{padding:28px 8px;border:0}h1{font-size:24px}}`;
-function signInPage(input) {
-  const brand = input.brand;
-  const title = escapeHtml(input.title);
-  const brandBlock = brand === void 0 ? "" : `<div class="brand">
-${markHtml(brand.markLight, brand, "light")}
-${markHtml(brand.markDark, brand, "dark")}
-</div>
-`;
-  return `<!doctype html>
-<html lang="en-GB">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="light dark">
-<title>${title}</title>
-<style>${STYLE}</style>
-</head>
-<body>
-<main>
-${brandBlock}<h1>${title}</h1>
-<p>${escapeHtml(input.body)}</p>
-</main>
-</body>
-</html>
-`;
-}
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function localIdentity(identity = {}) {
   const user = identity.user ?? safeUser();
@@ -20006,11 +19953,11 @@ async function registerAccounts(context2, request) {
     await context2.mcp.transform((raw) => {
       const editor = raw;
       for (const account of accounts) {
-        const name = accountName(plan2.value.plugin, account.alias);
+        const name2 = accountName(plan2.value.plugin, account.alias);
         try {
-          editor.set(name, request.server(account, name));
+          editor.set(name2, request.server(account, name2));
         } catch (error3) {
-          problems.push(`accounts.${account.alias}: the MCP server ${name} could not be registered: ${message(error3)}`);
+          problems.push(`accounts.${account.alias}: the MCP server ${name2} could not be registered: ${message(error3)}`);
         }
       }
     });
@@ -20174,9 +20121,9 @@ var STATUS_SCHEMA = {
   required: ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"],
   additionalProperties: false
 };
-function defaultEventLogPath(name) {
+function defaultEventLogPath(name2) {
   const data = process.env["XDG_DATA_HOME"] || join(homedir2(), ".local", "share");
-  return join(data, "opencode", "plugin-data", name, "events.jsonl");
+  return join(data, "opencode", "plugin-data", name2, "events.jsonl");
 }
 var SAFE_TEXT_MAX = 128;
 function safeText(value, fallback) {
@@ -20250,7 +20197,7 @@ function createAccountTelemetry(manifest2, wiring) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-S7KLDZD3.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-P6ALZEKV.js
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain3(value)) return void 0;
@@ -20262,7 +20209,7 @@ function shortfallOf(value) {
   return { what: redactReason(what), fix, ...signIn === void 0 ? {} : { signIn } };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XNEYZJB4.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RH6UXNGC.js
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
   if (!plain4(spec)) return void 0;
@@ -20282,7 +20229,7 @@ function paramSchemaProblems(spec, what) {
   return [];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HVKNNERV.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HEBUU5BO.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
 var CURSOR_VERSION = 2;
@@ -20298,12 +20245,12 @@ function parse3(cursor) {
     return void 0;
   }
 }
-function canonicalScope2(scope2) {
-  if (scope2 === void 0) return {};
-  if (!plainObject(scope2)) throw new Error("cursor: a scope must be an object");
+function canonicalScope2(scope3) {
+  if (scope3 === void 0) return {};
+  if (!plainObject(scope3)) throw new Error("cursor: a scope must be an object");
   const out = {};
-  for (const key of Object.keys(scope2).sort()) {
-    const value = scope2[key];
+  for (const key of Object.keys(scope3).sort()) {
+    const value = scope3[key];
     if (typeof value === "string") out[key] = value;
     else if (Array.isArray(value) && value.every((item2) => typeof item2 === "string")) out[key] = [...new Set(value)].sort();
     else throw new Error(`cursor: the scope key "${key}" must be a string or a list of strings`);
@@ -20329,7 +20276,7 @@ function decodeBoundCursor(binding3, cursor) {
   return { ok: true, state };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-WQZBRNDP.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7RYBK6XZ.js
 import { createHash as createHash4 } from "node:crypto";
 var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
 var URL_SCHEMES_MAX = 8;
@@ -20421,7 +20368,7 @@ function eventUrlAllowed(url2, urlSchemes = [], maxLength = 2048) {
 var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
 var EXTENSION_SEGMENT_MAX = 32;
 var EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
-var isExtensionName = (name) => typeof name === "string" && EXTENSION_NAME.test(name);
+var isExtensionName = (name2) => typeof name2 === "string" && EXTENSION_NAME.test(name2);
 var isEventKind = (kind) => typeof kind === "string" && (EVENT_KINDS.includes(kind) || isExtensionName(kind));
 function extensionNamespace(kind) {
   return isEventKind(kind) && kind.startsWith("x-") ? kind.slice(2, kind.indexOf("/")) : void 0;
@@ -20862,10 +20809,10 @@ function sinceTime(since) {
   return Number.isFinite(time4) ? time4 : void 0;
 }
 var scopeValue = (value) => typeof value === "string" && value.length > 0 && value.length <= EVENT_LIMITS.scopeValue && !hasControl(value);
-function scopeProblems(scope2, keys) {
-  if (!plainObject2(scope2)) return [`"scope" must be an object of the source's scope keys`];
+function scopeProblems(scope3, keys) {
+  if (!plainObject2(scope3)) return [`"scope" must be an object of the source's scope keys`];
   const problems = [];
-  const entries = Object.entries(scope2);
+  const entries = Object.entries(scope3);
   if (entries.length > EVENT_LIMITS.scopeKeys) problems.push(`"scope" has more than ${EVENT_LIMITS.scopeKeys} keys`);
   for (const [key, value] of entries) {
     if (!keys.includes(key)) {
@@ -20884,7 +20831,7 @@ function parseEventsListInput(input, options = {}) {
   const thumbnails = options.thumbnails === true;
   const known = [...INPUT_KEYS, ...scoped ? ["scope"] : [], ...thumbnails ? ["thumbnails"] : []];
   const problems = Object.keys(value).filter((key) => !known.includes(key)).map((key) => `"${key}" is not an input of events_list`);
-  const { since, cursor, limit, account, source: source2, scope: scope2 } = value;
+  const { since, cursor, limit, account, source: source2, scope: scope3 } = value;
   let time4;
   if (since !== void 0) {
     time4 = typeof since === "string" ? sinceTime(since) : void 0;
@@ -20903,7 +20850,7 @@ function parseEventsListInput(input, options = {}) {
     problems.push(`"source" must be a source's name, a lowercase word such as gmail`);
   }
   if (value["thumbnails"] !== void 0 && value["thumbnails"] !== true) problems.push(`"thumbnails" must be true, or left out`);
-  if (scoped && scope2 !== void 0) problems.push(...scopeProblems(scope2, options.scopeKeys));
+  if (scoped && scope3 !== void 0) problems.push(...scopeProblems(scope3, options.scopeKeys));
   if (problems.length > 0) return { ok: false, problems };
   return {
     ok: true,
@@ -20913,7 +20860,7 @@ function parseEventsListInput(input, options = {}) {
       limit: limit ?? PAGE.default,
       ...account === void 0 ? {} : { account },
       ...source2 === void 0 ? {} : { source: source2 },
-      ...scoped && scope2 !== void 0 ? { scope: canonicalScope2(scope2) } : {},
+      ...scoped && scope3 !== void 0 ? { scope: canonicalScope2(scope3) } : {},
       ...thumbnails && value["thumbnails"] === true ? { thumbnails: true } : {}
     }
   };
@@ -20975,11 +20922,11 @@ function makeEvent(draft, options = {}) {
     const key = `${role}\0${id}`;
     if (!role || !id || seen.has(key) || actors.length >= EVENT_LIMITS.actors) continue;
     seen.add(key);
-    const name = actor.name ? cut(oneLine(actor.name), EVENT_LIMITS.actorName) : "";
+    const name2 = actor.name ? cut(oneLine(actor.name), EVENT_LIMITS.actorName) : "";
     actors.push({
       role,
       id,
-      ...name ? { name } : {},
+      ...name2 ? { name: name2 } : {},
       ...actor.kind === void 0 ? {} : { kind: actor.kind },
       // An empty list says nothing, and is left out so the actor hashes as if it had none.
       ...actor.identities === void 0 || actor.identities.length === 0 ? {} : { identities: [...actor.identities] },
@@ -21105,7 +21052,7 @@ function eventsListResult(identity, events2, cursor, more, extras = {}) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DU6SVGCV.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-QQR5Z7PL.js
 var text2 = (max) => string2().max(max);
 var httpsUrl = string2().max(2048).refine((value) => {
   try {
@@ -21273,11 +21220,11 @@ var OUTPUTS = {
   record: validator("output.record", record2)
 };
 var OUTPUT_NAMES = Object.keys(OUTPUTS);
-function isOutputName(name) {
-  return typeof name === "string" && Object.hasOwn(OUTPUTS, name);
+function isOutputName(name2) {
+  return typeof name2 === "string" && Object.hasOwn(OUTPUTS, name2);
 }
-function isExtensionOutput(name) {
-  return typeof name === "string" && EXTENSION_NAME.test(name);
+function isExtensionOutput(name2) {
+  return typeof name2 === "string" && EXTENSION_NAME.test(name2);
 }
 function inlineOutputSchema(schema) {
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" };
@@ -21296,7 +21243,7 @@ function inlineOutputSchema(schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4RLINWTY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-3WTNO4I6.js
 import { createHash as createHash5 } from "node:crypto";
 function canonicalJson3(value) {
   return write3(value, /* @__PURE__ */ new Set());
@@ -21628,9 +21575,9 @@ var errorItem = strictObject({
   meaning: string2().min(1).max(200).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), { error: "must be one line of plain text" })
 }).describe("One error code the plugin declares beyond the contract's table.");
 var errorsField = record(string2(), errorItem).superRefine((codes, context2) => {
-  for (const name of Object.keys(codes)) {
-    if (!ERROR_CODE.test(name) || name.length > 40) context2.addIssue({ code: "custom", path: [name], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" });
-    else if (ERROR_CODES.includes(name)) context2.addIssue({ code: "custom", path: [name], message: "is in the contract's error table already, so the plugin does not declare it" });
+  for (const name2 of Object.keys(codes)) {
+    if (!ERROR_CODE.test(name2) || name2.length > 40) context2.addIssue({ code: "custom", path: [name2], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" });
+    else if (ERROR_CODES.includes(name2)) context2.addIssue({ code: "custom", path: [name2], message: "is in the contract's error table already, so the plugin does not declare it" });
   }
 }).describe("The plugin's own error codes, beyond the contract's table (\xA712). Absent: the plugin uses only the contract's.");
 function jsonSchemaProblems(schema, what) {
@@ -21682,21 +21629,21 @@ var methodsField = record(methodName, methodItem).superRefine((methods, context2
     });
   }
   const groups = /* @__PURE__ */ new Map();
-  for (const name of Object.keys(methods)) {
-    if (!name.startsWith("mcp:") || name === "mcp:*") continue;
-    const tool = name.slice("mcp:".length);
+  for (const name2 of Object.keys(methods)) {
+    if (!name2.startsWith("mcp:") || name2 === "mcp:*") continue;
+    const tool = name2.slice("mcp:".length);
     const effective = normalizedMCPTool(tool);
     const group = groups.get(effective);
-    if (group === void 0) groups.set(effective, [name]);
-    else group.push(name);
+    if (group === void 0) groups.set(effective, [name2]);
+    else group.push(name2);
   }
   for (const [effective, names] of groups) {
     if (names.length < 2) continue;
-    for (const name of names) {
+    for (const name2 of names) {
       context2.addIssue({
         code: "custom",
-        path: [name],
-        message: `collides with ${names.filter((other) => other !== name).join(", ")}: OpenCode's tool action is ${effective} (punctuation becomes _, and Windows matches case-insensitively)`
+        path: [name2],
+        message: `collides with ${names.filter((other) => other !== name2).join(", ")}: OpenCode's tool action is ${effective} (punctuation becomes _, and Windows matches case-insensitively)`
       });
     }
   }
@@ -21758,7 +21705,7 @@ function crossProblems(value, parsed) {
   const problems = [];
   const issue3 = (path, message2) => problems.push(`capabilities${pathText2(path)}: ${message2}`);
   const plugin2 = asObject(parsed["plugin"]) ?? asObject(value["plugin"]);
-  const name = typeof plugin2?.["name"] === "string" ? plugin2["name"] : void 0;
+  const name2 = typeof plugin2?.["name"] === "string" ? plugin2["name"] : void 0;
   const accounts = asObject(parsed["accounts"]) ?? asObject(value["accounts"]);
   const methods = objectRecord(parsed["methods"] ?? value["methods"]);
   if (!Object.hasOwn(methods, "status")) issue3(["methods", "status"], "every plugin declares status");
@@ -21816,7 +21763,7 @@ function crossProblems(value, parsed) {
   for (const [index2, item2] of objectList(value["sources"]).entries()) {
     const id = item2["id"];
     if (typeof id === "string") {
-      if (name !== void 0 && id.split(".")[0] !== name) issue3(["sources", index2, "id"], `must begin with the plugin's name "${name}"`);
+      if (name2 !== void 0 && id.split(".")[0] !== name2) issue3(["sources", index2, "id"], `must begin with the plugin's name "${name2}"`);
       if (sourceIds.has(id)) issue3(["sources", index2, "id"], `"${id}" is declared twice`);
       sourceIds.add(id);
     }
@@ -21825,12 +21772,12 @@ function crossProblems(value, parsed) {
     const kind = item2["kind"];
     if (kind === "events") {
       const reads = item2["reads"];
-      if (typeof reads === "string" && name !== void 0 && !isEventKindIn(reads, name)) issue3(["sources", index2, "reads"], `must be one of ${EVENT_KINDS.join(", ")}, or x-${name}/<kind>`);
+      if (typeof reads === "string" && name2 !== void 0 && !isEventKindIn(reads, name2)) issue3(["sources", index2, "reads"], `must be one of ${EVENT_KINDS.join(", ")}, or x-${name2}/<kind>`);
     } else if (kind === "snapshot") {
       const output = item2["output"];
       if (typeof output === "string") {
         if (!isOutputName(output) && !isExtensionOutput(output)) issue3(["sources", index2, "output"], `"${output}" is not a registered output and not an x-<namespace>/<name>`);
-        else if (isExtensionOutput(output) && name !== void 0 && !output.startsWith(`x-${name}/`)) issue3(["sources", index2, "output"], `an extension output must be in the plugin's namespace, x-${name}/<name>`);
+        else if (isExtensionOutput(output) && name2 !== void 0 && !output.startsWith(`x-${name2}/`)) issue3(["sources", index2, "output"], `an extension output must be in the plugin's namespace, x-${name2}/<name>`);
       }
       for (const [param, spec] of Object.entries(objectRecord(item2["params"]))) {
         for (const problem of paramSchemaProblems(spec, "param")) issue3(["sources", index2, "params", param], problem.replace(/^param: /, ""));
@@ -21842,8 +21789,8 @@ function crossProblems(value, parsed) {
       if (seen !== void 0 && seen !== service2["label"]) issue3(["sources", index2, "service", "label"], `is "${service2["label"]}", and ${service2["id"]} says "${seen}" everywhere else`);
       else serviceLabels.set(service2["id"], service2["label"]);
     }
-    const scope2 = asObject(item2["scope"]);
-    const suggest = scope2 === void 0 ? void 0 : asObject(scope2["suggest"]);
+    const scope22 = asObject(item2["scope"]);
+    const suggest = scope22 === void 0 ? void 0 : asObject(scope22["suggest"]);
     const suggested = suggest?.["method"];
     if (typeof suggested === "string" && methods[suggested] === void 0) issue3(["sources", index2, "scope", "suggest", "method"], `"${suggested}" is not a declared method`);
     for (const [detailIndex, entry] of objectList(item2["details"]).entries()) {
@@ -21855,7 +21802,7 @@ function crossProblems(value, parsed) {
   for (const [index2, item2] of objectList(value["actions"]).entries()) {
     const id = item2["id"];
     if (typeof id === "string") {
-      if (name !== void 0 && id.split(".")[0] !== name) issue3(["actions", index2, "id"], `must begin with the plugin's name "${name}"`);
+      if (name2 !== void 0 && id.split(".")[0] !== name2) issue3(["actions", index2, "id"], `must begin with the plugin's name "${name2}"`);
       if (actionIds.has(id)) issue3(["actions", index2, "id"], `"${id}" is declared twice`);
       actionIds.add(id);
     }
@@ -21921,7 +21868,7 @@ function checkManifest(value, options = {}) {
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AM6GIU3F.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CSFD2ARU.js
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
 var DEFAULT_ACCESS = "all";
 function accessLevel(options = {}) {
@@ -21933,11 +21880,11 @@ function accessLevel(options = {}) {
 function isMcpMethod(method) {
   return method.startsWith("mcp:");
 }
-function methodAction(name, method) {
-  return `${name}.${method}`;
+function methodAction(name2, method) {
+  return `${name2}.${method}`;
 }
-function normalizeToolName(name) {
-  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
+function normalizeToolName(name2) {
+  return name2.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 function toolAction(server, tool) {
   const namespace = server.replaceAll(".", "_");
@@ -21948,10 +21895,10 @@ function effectFor(method, level) {
   const base = method.class === "read" ? "allow" : level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny";
   return method.effect === "ask" && base === "allow" ? "ask" : base;
 }
-function serverOf(name, alias2, aliases) {
+function serverOf(name2, alias2, aliases) {
   if (!isAlias(alias2)) return { ok: false, problems: [`"${alias2}" is not an account alias: lowercase letters and digits, starting with a letter`] };
   if (!aliases.includes(alias2)) return { ok: false, problems: [`the account alias "${alias2}" is not one this plugin declares`] };
-  return { ok: true, value: alias2 === DEFAULT_ALIAS ? name : `${name}-${alias2}` };
+  return { ok: true, value: alias2 === DEFAULT_ALIAS ? name2 : `${name2}-${alias2}` };
 }
 function aliasesFrom(options = {}) {
   const raw = options["accounts"];
@@ -21960,7 +21907,7 @@ function aliasesFrom(options = {}) {
   return aliases.length === 0 ? [DEFAULT_ALIAS] : aliases;
 }
 function rulesFor(manifest2, level, aliases = [DEFAULT_ALIAS]) {
-  const name = manifest2.plugin.name;
+  const name2 = manifest2.plugin.name;
   const declared = aliases.length === 0 ? [DEFAULT_ALIAS] : aliases;
   const methods = Object.entries(manifest2.methods);
   const ordered = [...methods].sort(([left], [right]) => Number(!left.endsWith(":*")) - Number(!right.endsWith(":*")));
@@ -21975,13 +21922,13 @@ function rulesFor(manifest2, level, aliases = [DEFAULT_ALIAS]) {
     if (isMcpMethod(method)) {
       const tool = method.slice("mcp:".length);
       for (const alias2 of declared) {
-        const server = serverOf(name, alias2, declared);
+        const server = serverOf(name2, alias2, declared);
         if (!server.ok) throw new Error(`access: ${server.problems.join("; ")}`);
         push({ action: toolAction(server.value, tool), resource: "*", effect });
       }
       continue;
     }
-    push({ action: methodAction(name, method), resource: "*", effect });
+    push({ action: methodAction(name2, method), resource: "*", effect });
   }
   return rules;
 }
@@ -22158,8 +22105,8 @@ function resourcesFor(entry, account) {
   const operations = entry.item.operations ?? [];
   return operations.length === 0 ? [`${account}:*`] : operations.map((operation) => `${account}:${operation}`);
 }
-function callEffect(name, entry, account, rules) {
-  const action2 = methodAction(name, entry.name);
+function callEffect(name2, entry, account, rules) {
+  const action2 = methodAction(name2, entry.name);
   let effect = evaluate(rules, action2, "*");
   for (const resource of resourcesFor(entry, account)) {
     const found = evaluate(rules, action2, resource);
@@ -22168,14 +22115,14 @@ function callEffect(name, entry, account, rules) {
   }
   return effect;
 }
-async function gate(context2, name, entry, call, account, options) {
+async function gate(context2, name2, entry, call, account, options) {
   const cancelled = () => new RegisterError(refusal("UNAVAILABLE", "the call was cancelled while its permission ask was pending", "Retry the call."));
   const signal = call.signal;
   if (signal?.aborted) throw cancelled();
   const pending = context2.permission.assert({
     sessionID: call.sessionID,
     ...call.agent === void 0 ? {} : { agent: call.agent },
-    action: methodAction(name, entry.name),
+    action: methodAction(name2, entry.name),
     resources: resourcesFor(entry, account),
     // Save only this method's own action for this account. Never `*`, which would be a project-wide allow.
     ...options.save ? { save: [`${account}:*`] } : {},
@@ -22550,43 +22497,43 @@ function toolInputSchema(item2, handlerInput) {
 }
 function methodEntries(manifest2, handlers) {
   const entries = [];
-  for (const [name, item2] of Object.entries(manifest2.methods)) {
-    if (name.startsWith("mcp:")) {
-      if (Object.hasOwn(handlers, name)) {
-        refuse("OPTIONS_INVALID", `${manifest2.plugin.name} declares ${name} as a pass-through MCP method but gives it a handler`, "Leave pass-through MCP tools to the MCP server; register only the plugin's own methods.");
+  for (const [name2, item2] of Object.entries(manifest2.methods)) {
+    if (name2.startsWith("mcp:")) {
+      if (Object.hasOwn(handlers, name2)) {
+        refuse("OPTIONS_INVALID", `${manifest2.plugin.name} declares ${name2} as a pass-through MCP method but gives it a handler`, "Leave pass-through MCP tools to the MCP server; register only the plugin's own methods.");
       }
       continue;
     }
-    const handler = handlers[name];
+    const handler = handlers[name2];
     if (handler === void 0) {
-      refuse("UNAVAILABLE", `${manifest2.plugin.name}.${name} is declared but has no handler`, `Add the ${name} handler to register's handler table, or remove ${name} from the manifest's methods.`);
+      refuse("UNAVAILABLE", `${manifest2.plugin.name}.${name2} is declared but has no handler`, `Add the ${name2} handler to register's handler table, or remove ${name2} from the manifest's methods.`);
     }
-    const commit2 = item2.plans === true ? Object.entries(manifest2.methods).filter(([, held]) => held.commits === name).map(([held]) => held) : [];
+    const commit2 = item2.plans === true ? Object.entries(manifest2.methods).filter(([, held]) => held.commits === name2).map(([held]) => held) : [];
     if (item2.plans === true && commit2.length !== 1) {
-      refuse("OPTIONS_INVALID", `${manifest2.plugin.name}.${name} is a plan but ${commit2.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
+      refuse("OPTIONS_INVALID", `${manifest2.plugin.name}.${name2} is a plan but ${commit2.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
     }
-    entries.push({ name, item: item2, handler, ...shapes(manifest2.plugin.name, name, item2, handler), ...commit2.length === 1 ? { commit: commit2[0] } : {} });
+    entries.push({ name: name2, item: item2, handler, ...shapes(manifest2.plugin.name, name2, item2, handler), ...commit2.length === 1 ? { commit: commit2[0] } : {} });
   }
-  for (const name of Object.keys(handlers)) {
-    if (!Object.hasOwn(manifest2.methods, name)) {
-      refuse("UNAVAILABLE", `${manifest2.plugin.name} has a handler for ${name}, which the manifest does not declare`, `Declare ${name} in the manifest's methods, or remove its handler.`);
+  for (const name2 of Object.keys(handlers)) {
+    if (!Object.hasOwn(manifest2.methods, name2)) {
+      refuse("UNAVAILABLE", `${manifest2.plugin.name} has a handler for ${name2}, which the manifest does not declare`, `Declare ${name2} in the manifest's methods, or remove its handler.`);
     }
   }
   return entries;
 }
-function shapes(name, method, item2, handler) {
+function shapes(name2, method, item2, handler) {
   const inputProblems2 = item2.commits === void 0 ? inputSchemaProblems(handler.input) : [];
   if (inputProblems2.length > 0) {
-    refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
+    refuse("OPTIONS_INVALID", `${name2}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
   }
   const outputProblems = outputSchemaProblems(handler.output);
   if (outputProblems.length > 0) {
-    refuse("OPTIONS_INVALID", `${name}.${method}'s output schema is not usable: ${outputProblems.join("; ")}`, "Give the handler a JSON Schema object for its answer.");
+    refuse("OPTIONS_INVALID", `${name2}.${method}'s output schema is not usable: ${outputProblems.join("; ")}`, "Give the handler a JSON Schema object for its answer.");
   }
   try {
     return { input: toolInputSchema(item2, handler.input), output: item2.plans === true ? PLAN_OUTPUT : handler.output };
   } catch (error3) {
-    refuse("OPTIONS_INVALID", `${name}.${method}: ${error3 instanceof Error ? error3.message : String(error3)}`, "Fix the handler's schema.");
+    refuse("OPTIONS_INVALID", `${name2}.${method}: ${error3 instanceof Error ? error3.message : String(error3)}`, "Fix the handler's schema.");
   }
 }
 var plain32 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22895,15 +22842,15 @@ function finiteNumber(value) {
 function nonNegFinite(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : void 0;
 }
-function readHeader(container, name) {
+function readHeader(container, name2) {
   if (container === void 0 || container === null) return void 0;
   if (typeof container.get === "function") {
-    const val = container.get(name);
+    const val = container.get(name2);
     return nonEmpty2(val);
   }
   if (plain42(container)) {
     for (const [key, val] of Object.entries(container)) {
-      if (key.toLowerCase() === name.toLowerCase()) return nonEmpty2(val);
+      if (key.toLowerCase() === name2.toLowerCase()) return nonEmpty2(val);
     }
   }
   return void 0;
@@ -23083,19 +23030,19 @@ function subjectsOf(trace) {
   return Object.keys(out).length === 0 ? void 0 : out;
 }
 function createRegisterTelemetry(manifest2, wiring) {
-  const name = manifest2.plugin.name;
+  const name2 = manifest2.plugin.name;
   const version3 = safeText2(wiring?.version ?? "", "unknown");
   const deployment = wiring?.deployment !== void 0 && wiring.deployment.trim() !== "" ? safeText2(wiring.deployment, "") : void 0;
   const failClosed = wiring?.failClosed === "all" ? "all" : "acts";
   const source2 = {
-    component: name,
+    component: name2,
     version: version3,
     ...deployment === void 0 || deployment === "" ? {} : { deployment }
   };
   const defaultPriceVersion = version3 !== "unknown" ? version3 : "provider-reported";
   let log;
   try {
-    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name) });
+    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name2) });
   } catch {
     log = void 0;
   }
@@ -23105,7 +23052,7 @@ function createRegisterTelemetry(manifest2, wiring) {
       if (!mustWrite) return;
       if (log === void 0 || !log.checkWritable()) {
         throw new RegisterError(
-          refusal("UNAVAILABLE", `${name}.${entry.name} cannot run because the telemetry spool cannot be written`, "Make the plugin's telemetry spool writable, then try again.")
+          refusal("UNAVAILABLE", `${name2}.${entry.name} cannot run because the telemetry spool cannot be written`, "Make the plugin's telemetry spool writable, then try again.")
         );
       }
     },
@@ -23116,7 +23063,7 @@ function createRegisterTelemetry(manifest2, wiring) {
       if (log === void 0) {
         if (mustPersist) {
           throw new RegisterError(
-            refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+            refusal("UNAVAILABLE", `${name2}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
           );
         }
         return;
@@ -23164,7 +23111,7 @@ function createRegisterTelemetry(manifest2, wiring) {
         eventWriteOk = false;
       }
       if (!isRefusal && call.replayed !== true && call.entry.item.plans !== true) {
-        for (const line of extractCostLines(call.value, name, manifest2.plugin.vendor.id, defaultPriceVersion, call.trace)) {
+        for (const line2 of extractCostLines(call.value, name2, manifest2.plugin.vendor.id, defaultPriceVersion, call.trace)) {
           try {
             const costEvent = createEvent({
               type: "cost.line@2",
@@ -23173,7 +23120,7 @@ function createRegisterTelemetry(manifest2, wiring) {
               traceparent,
               ...tracestate === void 0 ? {} : { tracestate },
               time: now,
-              fields: line
+              fields: line2
             });
             const res = log.append(costEvent);
             if (!res.ok) eventWriteOk = false;
@@ -23191,12 +23138,12 @@ function createRegisterTelemetry(manifest2, wiring) {
           traceparent,
           ...tracestate === void 0 ? {} : { tracestate },
           record: {
-            chain: `plugin:${name}`,
+            chain: `plugin:${name2}`,
             at: now,
             actor: call.trace.actor ?? { kind: "agent", id: safeText2(call.trace.agent, "unknown") },
             on_behalf_of: call.trace.onBehalfOf ?? null,
-            action: `plugin.${name}.${call.entry.name}`,
-            resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText2(call.trace.account, "default")}` },
+            action: `plugin.${name2}.${call.entry.name}`,
+            resource: { type: "plugin_method", id: `${name2}.${call.entry.name}:${safeText2(call.trace.account, "default")}` },
             outcome: auditOutcome,
             reason: call.outcome === "ok" ? null : call.outcome,
             request_id: call.trace.requestId ?? null
@@ -23206,7 +23153,7 @@ function createRegisterTelemetry(manifest2, wiring) {
       }
       if (mustPersist && (!eventWriteOk || !auditWriteOk)) {
         throw new RegisterError(
-          refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+          refusal("UNAVAILABLE", `${name2}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
         );
       }
     }
@@ -23612,17 +23559,17 @@ async function installTools(context2, environment, bus) {
     for (const tool of tools) editor.add(tool);
   });
 }
-function createBus(name, registration) {
-  assertPluginName(name);
+function createBus(name2, registration) {
+  assertPluginName(name2);
   return {
-    name,
+    name: name2,
     async emit(event, data) {
       if (!BUS_EVENTS.includes(event)) {
         return { ok: false, reason: "invalid", problems: ["event: must be one of changed, status, account"] };
       }
       const text6 = serialise(data);
       if (text6 !== void 0 && holdsSecret(text6)) return { ok: false, reason: "secret" };
-      const checked = checkBusData(name, event, data);
+      const checked = checkBusData(name2, event, data);
       if (!checked.ok) return { ok: false, reason: "invalid", problems: checked.problems };
       if (text6 === void 0) return { ok: false, reason: "invalid", problems: ["data: must be JSON"] };
       try {
@@ -23651,12 +23598,12 @@ async function withCleanup(cleanup, action2) {
 }
 var SPOOFED_WIRING_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal"];
 var SPOOFED_TELEMETRY_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal", "org", "plan", "app", "host"];
-function assertNoSpoofedPrincipal(name, wiring) {
+function assertNoSpoofedPrincipal(name2, wiring) {
   const rawWiring = wiring;
   for (const key of SPOOFED_WIRING_KEYS) {
     if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
       throw new Error(
-        `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`
+        `OPTIONS_INVALID: ${name2} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`
       );
     }
   }
@@ -23665,16 +23612,16 @@ function assertNoSpoofedPrincipal(name, wiring) {
     for (const key of SPOOFED_TELEMETRY_KEYS) {
       if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== void 0) {
         throw new Error(
-          `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`
+          `OPTIONS_INVALID: ${name2} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`
         );
       }
     }
   }
 }
 async function register(context2, manifest2, handlers, wiring = {}) {
-  const name = manifest2.plugin.name;
-  assertPluginName(name);
-  assertNoSpoofedPrincipal(name, wiring);
+  const name2 = manifest2.plugin.name;
+  assertPluginName(name2);
+  assertNoSpoofedPrincipal(name2, wiring);
   const options = context2.options ?? {};
   const accounts = accountsFor(manifest2, options);
   const access = await applyAccess(context2, { manifest: manifest2, options });
@@ -23688,11 +23635,11 @@ async function register(context2, manifest2, handlers, wiring = {}) {
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context2, environment, access.level, wiring.grant, writer);
-    bus = createBus(name, rpc);
+    bus = createBus(name2, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
       const tools = await installTools(context2, environment, writer);
       return {
-        name,
+        name: name2,
         bus,
         async dispose() {
           await rpc.dispose().catch(() => void 0);
@@ -23718,8 +23665,8 @@ function gmailMcpServer() {
 
 // src/provider/domain/restricted.ts
 var PREFIX = "https://www.googleapis.com/auth/";
-var APP_ONLY_SCOPES = ["chat.bot", "chat.import", "classroom.addons.student", "classroom.addons.teacher"].map((name) => `${PREFIX}${name}`);
-var DELEGATION_SCOPES = ["keep", "keep.readonly"].map((name) => `${PREFIX}${name}`);
+var APP_ONLY_SCOPES = ["chat.bot", "chat.import", "classroom.addons.student", "classroom.addons.teacher"].map((name2) => `${PREFIX}${name2}`);
+var DELEGATION_SCOPES = ["keep", "keep.readonly"].map((name2) => `${PREFIX}${name2}`);
 var APP_ONLY_METHODS = [
   // chat: a Chat app's own credentials
   "chat.spaces.completeImport",
@@ -23771,7 +23718,7 @@ function restriction(operation) {
   return RESTRICTIONS.get(operation);
 }
 function addsDelegationScope(scopes) {
-  return scopes.some((scope2) => DELEGATION_SCOPES.includes(scope2));
+  return scopes.some((scope3) => DELEGATION_SCOPES.includes(scope3));
 }
 function delegationRequired(services, scopes) {
   return addsDelegationScope(scopes) ? [] : services.filter((service2) => DELEGATION_SERVICES.includes(service2));
@@ -24326,12 +24273,12 @@ function merge2(a, b) {
   });
   return clone2(a, def);
 }
-function partial2(Class3, schema, mask, name = "partial") {
+function partial2(Class3, schema, mask, name2 = "partial") {
   const currDef = schema._zod.def;
   const checks = currDef.checks;
   const hasChecks = checks && checks.length > 0;
   if (hasChecks) {
-    throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
+    throw new Error(`.${name2}() cannot be used on object schemas containing refinements`);
   }
   const selected = mask ? new Set(maskedKeys2(schema, mask)) : void 0;
   const newShape = {};
@@ -24668,7 +24615,7 @@ function newError2(Definition) {
   return new Definition();
 }
 // @__NO_SIDE_EFFECTS__
-function $constructor2(name, initializer5, proto, params) {
+function $constructor2(name2, initializer5, proto, params) {
   const zodProto = {};
   function Internals(def) {
     this.def = def;
@@ -24686,10 +24633,10 @@ function $constructor2(name, initializer5, proto, params) {
       } finally {
         _zodDesc2.value = void 0;
       }
-    } else if (inst._zod.traits.has(name)) {
+    } else if (inst._zod.traits.has(name2)) {
       return;
     }
-    inst._zod.traits.add(name);
+    inst._zod.traits.add(name2);
     initializer5(inst, def);
     if (initialized) {
       const own3 = Object.getPrototypeOf(inst);
@@ -24715,7 +24662,7 @@ function $constructor2(name, initializer5, proto, params) {
   const Parent = params?.Parent ?? Object;
   class Definition extends Parent {
   }
-  Object.defineProperty(Definition, "name", { value: name });
+  Object.defineProperty(Definition, "name", { value: name2 });
   function _(def) {
     const inst = params?.Parent ? newError2(Definition) : this;
     init(inst, def);
@@ -24736,10 +24683,10 @@ function $constructor2(name, initializer5, proto, params) {
     value: (inst) => {
       if (params?.Parent && inst instanceof params.Parent)
         return true;
-      return inst?._zod?.traits?.has(name);
+      return inst?._zod?.traits?.has(name2);
     }
   });
-  Object.defineProperty(_, "name", { value: name });
+  Object.defineProperty(_, "name", { value: name2 });
   return _;
 }
 var $ZodAsyncError2 = class extends Error {
@@ -24748,8 +24695,8 @@ var $ZodAsyncError2 = class extends Error {
   }
 };
 var $ZodEncodeError2 = class extends Error {
-  constructor(name) {
-    super(`Encountered unidirectional transform during encode: ${name}`);
+  constructor(name2) {
+    super(`Encountered unidirectional transform during encode: ${name2}`);
     this.name = "ZodEncodeError";
   }
 };
@@ -25429,8 +25376,8 @@ var Doc2 = class {
     const lines = content.split("\n").filter((x) => x);
     const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
     const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
-    for (const line of dedented) {
-      this.content.push(line);
+    for (const line2 of dedented) {
+      this.content.push(line2);
     }
   }
   compile() {
@@ -30391,8 +30338,8 @@ var sendBase = {
   draft: boolean4().optional(),
   attachments: array2(absolutePath).max(20).optional()
 };
-function sendArgv(name, input) {
-  const argv = ["gmail", name, "--to", emails(input.to).join(","), "--subject", input.subject, "--body", input.body];
+function sendArgv(name2, input) {
+  const argv = ["gmail", name2, "--to", emails(input.to).join(","), "--subject", input.subject, "--body", input.body];
   if (input.cc) argv.push("--cc", emails(input.cc).join(","));
   if (input.bcc) argv.push("--bcc", emails(input.bcc).join(","));
   if (input.from) argv.push("--from", input.from);
@@ -30467,7 +30414,7 @@ var replyAllBase = {
   ...replyBase,
   remove: union2([string4(), array2(string4())]).optional().describe("Addresses to leave out of the reply-all, the sender's included")
 };
-function replyAdapter(id, name, all) {
+function replyAdapter(id, name2, all) {
   return {
     id,
     service: "gmail",
@@ -30476,7 +30423,7 @@ function replyAdapter(id, name, all) {
     inputSchema: strictObject2(all ? replyAllBase : replyBase),
     build(input, request) {
       const parsed = this.inputSchema.parse(input);
-      const argv = ["gmail", name, "--message-id", parsed.messageId, "--body", parsed.body];
+      const argv = ["gmail", name2, "--message-id", parsed.messageId, "--body", parsed.body];
       if (parsed.from) argv.push("--from", parsed.from);
       if (parsed.to) argv.push("--to", emails(parsed.to).join(","));
       if (parsed.remove) argv.push("--remove", emails(parsed.remove).join(","));
@@ -30492,7 +30439,7 @@ function replyAdapter(id, name, all) {
         argv,
         files,
         preview: mailPreview(category, {
-          method: `gmail ${name}`,
+          method: `gmail ${name2}`,
           params: { messageId: parsed.messageId, to: emails(parsed.to), cc: emails(parsed.cc), bcc: emails(parsed.bcc), ...all ? { remove: emails(parsed.remove) } : {}, draft: parsed.draft ?? false },
           bodySummary: bytes(parsed.body),
           recipients: [...emails(parsed.to), ...emails(parsed.cc), ...emails(parsed.bcc)],
@@ -31057,15 +31004,15 @@ function isApiError(value) {
 }
 function parseJson(text6) {
   const lines = text6.split("\n");
-  const start = lines.findIndex((line) => /^[[{]/.test(line.trim()));
+  const start = lines.findIndex((line2) => /^[[{]/.test(line2.trim()));
   if (start < 0) return void 0;
   const candidate = lines.slice(start).join("\n").trim();
   try {
     return JSON.parse(candidate);
   } catch {
     const parsed = [];
-    for (const line of lines.slice(start)) {
-      const value = line.trim();
+    for (const line2 of lines.slice(start)) {
+      const value = line2.trim();
       if (!/^[[{]/.test(value)) continue;
       try {
         parsed.push(JSON.parse(value));
@@ -31206,7 +31153,7 @@ function apiReasons(error3) {
   ];
 }
 function stderrText(result) {
-  return result.stderr.toString("utf8").split("\n").filter((line) => line.trim() && !/^Using keyring backend:/i.test(line)).join("\n").trim();
+  return result.stderr.toString("utf8").split("\n").filter((line2) => line2.trim() && !/^Using keyring backend:/i.test(line2)).join("\n").trim();
 }
 var EXIT = { api: 1, auth: 2, validation: 3, discovery: 4, internal: 5 };
 var SCOPE_REASONS = /* @__PURE__ */ new Set(["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions"]);
@@ -31250,8 +31197,8 @@ function isAdminService(service2) {
 }
 var ADMIN_PRIVILEGES = { "admin-reports": "Reports" };
 function privilegeName(service2) {
-  const name = service2 ? ADMIN_PRIVILEGES[service2] : void 0;
-  return name ? `the ${name} privilege` : "the admin privilege it needs";
+  const name2 = service2 ? ADMIN_PRIVILEGES[service2] : void 0;
+  return name2 ? `the ${name2} privilege` : "the admin privilege it needs";
 }
 function adminServiceStep(service2) {
   return `Only a Workspace admin's account with ${privilegeName(service2)} can use ${service2}: the user adds a separate account alias for that admin with enabledServices ["${service2}"], not the service to an existing account, and signs in to it from /connect.`;
@@ -31671,7 +31618,7 @@ function unique(values) {
   return [...new Set(values)];
 }
 function expand(names) {
-  return names.map((name) => name.startsWith("https://") ? name : `${SCOPE_PREFIX}${name}`);
+  return names.map((name2) => name2.startsWith("https://") ? name2 : `${SCOPE_PREFIX}${name2}`);
 }
 var ACCESS_SCOPES = Object.fromEntries([
   ...Object.entries(DIRECT).map(([service2, sets]) => [service2, { read: expand(sets.read), write: expand(sets.write) }]),
@@ -31687,17 +31634,17 @@ function serviceScopes(service2) {
   return ACCESS_SCOPES[service2] ?? { read: [], write: [] };
 }
 function scopeUrl(value) {
-  const scope2 = value.trim();
-  if (scope2 === "openid" || /^https:\/\/\S+$/i.test(scope2)) return scope2;
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(scope2)) return `${SCOPE_PREFIX}${scope2}`;
+  const scope3 = value.trim();
+  if (scope3 === "openid" || /^https:\/\/\S+$/i.test(scope3)) return scope3;
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(scope3)) return `${SCOPE_PREFIX}${scope3}`;
   throw new Error(`'${value}' is not an OAuth scope; use a scope URL or a short name such as gmail.readonly`);
 }
-function shortScope(scope2) {
-  return scope2.startsWith(SCOPE_PREFIX) ? scope2.slice(SCOPE_PREFIX.length) : scope2;
+function shortScope(scope3) {
+  return scope3.startsWith(SCOPE_PREFIX) ? scope3.slice(SCOPE_PREFIX.length) : scope3;
 }
-function scopeNeed(scope2) {
-  const what = ON_DEMAND_SCOPES[scope2];
-  return what ? `${what} (${shortScope(scope2)})` : shortScope(scope2);
+function scopeNeed(scope3) {
+  const what = ON_DEMAND_SCOPES[scope3];
+  return what ? `${what} (${shortScope(scope3)})` : shortScope(scope3);
 }
 function accessFor(access, service2) {
   return typeof access === "string" ? access : access[service2] ?? "read";
@@ -31722,7 +31669,7 @@ function acceptedScopes(operation) {
   return helper.category === "read" ? unique([...sets.read, ...sets.write]) : sets.write;
 }
 function grants(accepted, granted) {
-  return accepted.length === 0 || accepted.some((scope2) => granted.includes(scope2));
+  return accepted.length === 0 || accepted.some((scope3) => granted.includes(scope3));
 }
 
 // src/provider/domain/config.ts
@@ -31958,17 +31905,17 @@ var DEFAULT_LIMITS = {
 function invalid2(detail2, next = "Fix the plugin options in opencode.json.") {
   return new GwsError("OPTIONS_INVALID", detail2, { next });
 }
-function resolveRedirectOptions(scope2, flat, nested, env) {
+function resolveRedirectOptions(scope3, flat, nested, env) {
   if (flat.redirectUri !== void 0 && nested?.redirectUri !== void 0 && flat.redirectUri.trim() !== nested.redirectUri.trim()) {
     throw invalid2(
-      `${scope2.where} sets redirectUri and oauth.redirectUri to different URLs`,
-      `Keep one of ${scope2.path}.redirectUri or ${scope2.path}.oauth.redirectUri, or set both to the same URL.`
+      `${scope3.where} sets redirectUri and oauth.redirectUri to different URLs`,
+      `Keep one of ${scope3.path}.redirectUri or ${scope3.path}.oauth.redirectUri, or set both to the same URL.`
     );
   }
   if (flat.callbackPort !== void 0 && nested?.callbackPort !== void 0 && flat.callbackPort !== nested.callbackPort) {
     throw invalid2(
-      `${scope2.where} sets callbackPort and oauth.callbackPort to different ports`,
-      `Keep one of ${scope2.path}.callbackPort or ${scope2.path}.oauth.callbackPort, or set both to the same port.`
+      `${scope3.where} sets callbackPort and oauth.callbackPort to different ports`,
+      `Keep one of ${scope3.path}.callbackPort or ${scope3.path}.oauth.callbackPort, or set both to the same port.`
     );
   }
   let redirectUri = nested?.redirectUri?.trim() ?? flat.redirectUri?.trim();
@@ -31977,14 +31924,14 @@ function resolveRedirectOptions(scope2, flat, nested, env) {
     const problem = redirectProblem(redirectUri);
     if (problem) {
       throw invalid2(
-        `${scope2.subject} ${problem}`,
-        `Set ${scope2.path}.redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return, and ${scope2.path}.callbackPort to the local port it reaches.`
+        `${scope3.subject} ${problem}`,
+        `Set ${scope3.path}.redirectUri to the absolute URL Google redirects to, such as https://host.example/oauth/return, and ${scope3.path}.callbackPort to the local port it reaches.`
       );
     }
     if (callbackPort === void 0) {
       throw invalid2(
-        `${scope2.subject} is set without callbackPort`,
-        `Set ${scope2.path}.callbackPort to the local port the redirect reaches.`
+        `${scope3.subject} is set without callbackPort`,
+        `Set ${scope3.path}.callbackPort to the local port the redirect reaches.`
       );
     }
   }
@@ -32046,15 +31993,15 @@ function loadConfig(raw, env = process.env) {
     if (typeof grantAware?.access === "string") access = grantAware.access;
     else if (grantAware?.access) {
       access = {};
-      for (const [name, level] of Object.entries(grantAware.access)) {
-        const service2 = canonicalService(name);
-        if (!enabled.includes(service2)) throw invalid2(`Account '${alias2}' sets access for '${name}', which it does not enable`, `Fix accounts.${alias2}.access in the plugin options.`);
+      for (const [name2, level] of Object.entries(grantAware.access)) {
+        const service2 = canonicalService(name2);
+        if (!enabled.includes(service2)) throw invalid2(`Account '${alias2}' sets access for '${name2}', which it does not enable`, `Fix accounts.${alias2}.access in the plugin options.`);
         access[service2] = level;
       }
     }
-    const scopes = (grantAware?.scopes ?? []).map((scope2) => {
+    const scopes = (grantAware?.scopes ?? []).map((scope3) => {
       try {
-        return scopeUrl(scope2);
+        return scopeUrl(scope3);
       } catch (error3) {
         throw invalid2(`Account '${alias2}' has an invalid scope: ${error3.message}`, `Fix accounts.${alias2}.scopes in the plugin options.`);
       }
@@ -32183,7 +32130,7 @@ function signInScopes(profile, choice) {
 function writeScopes(profile) {
   const access = chosenAccess(profile, "write");
   const read = new Set(signInScopes(profile, "read"));
-  return [...new Set(profile.enabledServices.flatMap((service2) => accessFor(access, service2) === "write" ? serviceScopes(service2).write : []))].filter((scope2) => !read.has(scope2)).map(shortScope);
+  return [...new Set(profile.enabledServices.flatMap((service2) => accessFor(access, service2) === "write" ? serviceScopes(service2).write : []))].filter((scope3) => !read.has(scope3)).map(shortScope);
 }
 function offersWrite(profile) {
   if (profile.accessSpecified !== true) return true;
@@ -32401,7 +32348,7 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
   const scopes = defaultBrokerScopes(profile);
-  const scope2 = scopes.length > 0 ? scopes.join(" ") : void 0;
+  const scope3 = scopes.length > 0 ? scopes.join(" ") : void 0;
   const kind = options.kind ?? profile.brokerConnectorKind ?? "gws";
   const orgId = options.orgId ?? profile.brokerOrgId;
   const endpoint = options.endpoint ?? profile.brokerEndpoint;
@@ -32409,7 +32356,7 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
     account: alias2,
     ...orgId === void 0 ? {} : { orgId },
     ...options.sessionID === void 0 || options.sessionID === "" ? {} : { sessionID: options.sessionID },
-    ...scope2 === void 0 ? {} : { scope: scope2 },
+    ...scope3 === void 0 ? {} : { scope: scope3 },
     scopes,
     ...endpoint === void 0 ? {} : { endpoint },
     env,
@@ -32551,8 +32498,8 @@ function nonEmptyString2(value) {
   return typeof value === "string" && value.trim() !== "" ? value : void 0;
 }
 function scopeList(value) {
-  if (typeof value === "string") return value.split(/\s+/).filter((scope2) => scope2 !== "");
-  if (Array.isArray(value)) return value.filter((scope2) => typeof scope2 === "string" && scope2.trim() !== "");
+  if (typeof value === "string") return value.split(/\s+/).filter((scope3) => scope3 !== "");
+  if (Array.isArray(value)) return value.filter((scope3) => typeof scope3 === "string" && scope3.trim() !== "");
   return void 0;
 }
 function hostOAuthSignIn(metadata) {
@@ -32602,6 +32549,229 @@ function signInClient(metadata) {
 // src/provider/auth/google.ts
 import { createHash as createHash6, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+
+// src/callback-page.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-2JKGYMX5.js
+var messages = {
+  review: ["Connect", "Review the requested access before continuing."],
+  waiting: ["Waiting for approval", "Finish the steps in the window you opened."],
+  received: ["Approval received", "Return to the app to check the connection."],
+  verifying: ["Checking the connection", "Checking the selected account and the access it granted."],
+  connected: ["Connected", "The selected account is ready."],
+  unavailable: ["Connection unavailable", "Check your workspace settings or ask an administrator for help."],
+  cancelled: ["Connection cancelled", "Return to the app to start again."],
+  expired: ["This request expired", "Return to the app to start a new request."],
+  failed: ["Connection failed", "Return to the app to review the account and try again."],
+  ready: ["Ready", "This plugin needs no separate sign-in."]
+};
+function hasEvidence(input) {
+  const { target, observation } = input;
+  if (!target || observation?.state !== "ready" || !observation.target || target.provider !== input.presentation.provider.id) return false;
+  if (!Array.isArray(observation.grantedScopes) || !observation.grantedScopes.every((scope3) => typeof scope3 === "string" && scope3.trim())) return false;
+  return ["host", "subject", "workspace", "provider", "alias", "attempt"].every(
+    (k) => typeof target[k] === "string" && target[k].trim() !== "" && target[k] === observation.target[k]
+  );
+}
+function connectionView(input) {
+  const { connection, provider } = input.presentation;
+  let stage = input.stage;
+  if (!Object.hasOwn(messages, stage)) throw new Error("Unknown connection stage");
+  if (connection === void 0 && stage !== "ready" && stage !== "unavailable") throw new Error("Plugin has no account flow");
+  if (connection && stage === "ready") throw new Error("An account requires verification");
+  if (stage === "connected" && !hasEvidence(input)) stage = input.observation ? "failed" : "verifying";
+  const [title, body] = messages[stage];
+  const matched = stage === input.stage;
+  const scopes = stage === "connected" ? input.observation.grantedScopes : stage === "review" ? input.scopes ?? [] : [];
+  const labels = connection?.scopeDescriptions ?? {};
+  return {
+    stage,
+    provider: provider.label,
+    title: matched && input.title ? input.title : stage === "review" ? title + " " + provider.label : title,
+    body: matched && input.body ? input.body : stage === "review" ? connection.instructions : body,
+    ...input.account && matched && connection ? { accountLabel: connection.accountLabel, account: input.account } : {},
+    access: [...new Set(scopes)].map((scope3) => ({
+      scope: scope3,
+      description: Object.hasOwn(labels, scope3) ? labels[scope3] : scope3
+    }))
+  };
+}
+var entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+var escape = (value) => value.replace(/[&<>"']/g, (c) => entities[c]);
+function png(value) {
+  if (!value || value.length > 131072 || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return void 0;
+  try {
+    const bytes2 = atob(value.slice(22));
+    if (bytes2.length < 45 || !bytes2.startsWith("\x89PNG\r\n\n\0\0\0\rIHDR") || bytes2.slice(-8, -4) !== "IEND") return void 0;
+    const size = new DataView(Uint8Array.from(bytes2.slice(16, 24), (c) => c.charCodeAt(0)).buffer);
+    const w = size.getUint32(0);
+    const h = size.getUint32(4);
+    if (w && h && w <= 1024 && h <= 1024) return value;
+  } catch {
+  }
+  return void 0;
+}
+var dark = "--paper:#191a22;--ink:#f6f7fc;--quiet:#bdc0d0;--line:#393a47;--well:#23242e;--ground:#101116";
+var css = `
+.pc{--paper:#fff;--ink:#181c27;--quiet:#566071;--line:#dee1e8;--well:#f6f7fa;--ground:#f0f2f6;
+  color:var(--ink);font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;box-sizing:border-box}
+.pc[data-theme=dark]{${dark};color-scheme:dark}
+@media(prefers-color-scheme:dark){.pc[data-theme=auto]{${dark};color-scheme:dark}}
+.pc *{box-sizing:border-box}
+.pc .panel{border:1px solid var(--line);border-radius:20px;padding:clamp(18px,5vw,32px);max-width:460px;margin:auto;background:var(--paper);box-shadow:0 10px 38px #191f350a}
+.pc header,.pc .brand,.pc .mark,.pc .point{display:flex;align-items:center;gap:10px}
+.pc header{justify-content:space-between;flex-wrap:wrap}
+.pc .brand{font-weight:620;font-size:17px;letter-spacing:-.03em}
+.pc .brand img{width:29px;height:29px;object-fit:contain;border-radius:8px}
+.pc .mark{width:54px;height:54px;background:#fff;color:#252836;border:1px solid #e1e4eb;border-radius:15px;justify-content:center;font-size:21px;font-weight:650}
+.pc .mark[data-plate=dark]{background:#181b22;color:#fff;border-color:#393c45}
+.pc .mark img{width:32px;height:32px;object-fit:contain}
+.pc .point{font-size:13px;font-weight:550;margin-top:24px;color:var(--quiet)}
+.pc .point:before{content:"";width:8px;height:8px;background:var(--accent);border-radius:50%;flex:none}
+.pc h1{font-size:clamp(24px,5vw,30px);line-height:1.13;font-weight:620;letter-spacing:-.04em;margin:10px 0}
+.pc p{margin:0;color:var(--quiet);white-space:pre-line}
+.pc .info{margin-top:22px;border-radius:12px;background:var(--well);padding:0 16px}
+.pc .account,.pc details{font-size:14px;padding:13px 0}
+.pc .account{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 12px}
+.pc .account+details{border-top:1px solid var(--line)}
+.pc .account span{color:var(--quiet)}
+.pc summary{font-weight:570;cursor:pointer}
+.pc ul{padding-left:18px;margin:9px 0 0}.pc li+li{margin-top:8px}
+.pc code{display:block;color:var(--quiet);font-size:12px}
+.pc .act{width:100%;margin-top:18px;border:0;border-radius:10px;padding:13px;background:var(--accent);color:var(--on);font:inherit;font-weight:600;cursor:pointer}
+.pc .act:focus-visible,.pc summary:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+`;
+function colours(value) {
+  const accent = value && /^#[\da-fA-F]{6}$/.test(value) ? value : "#35445f";
+  const luminance = [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+    const n = parseInt(accent.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return sum + weight * (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  return `--accent:${accent};--on:${luminance > 0.179 ? "#000" : "#fff"}`;
+}
+function image2(icon2) {
+  return `<img alt="" src="${icon2}">`;
+}
+function card(input, view, action2) {
+  const icon2 = png(input.providerIcon);
+  const brand = input.brand;
+  const mark = png(brand?.icon);
+  const plate = (input.providerBackground ?? input.presentation.artwork.find((a) => a.size)?.background) === "dark" ? "dark" : "light";
+  const theme = input.theme === "light" || input.theme === "dark" ? input.theme : "auto";
+  const account = view.account ? `<div class="account"><span>${escape(view.accountLabel)}</span><b>${escape(view.account)}</b></div>` : "";
+  const list6 = view.access.map(({ description, scope: scope3 }) => `<li>${escape(description)}${scope3 === description ? "" : `<code>${escape(scope3)}</code>`}</li>`).join("");
+  const access = list6 ? `<details open><summary>${view.stage === "connected" ? "Granted" : "Requested"} access (${view.access.length})</summary><ul>${list6}</ul></details>` : "";
+  return `<section class="pc" data-theme="${theme}" data-stage="${view.stage}" style="${colours(brand?.accent)}">
+  <div class="panel" part="panel">
+  <header><span class="mark" data-plate="${plate}" aria-hidden="true">${icon2 ? image2(icon2) : escape(Array.from(view.provider)[0] ?? "?")}</span>
+  ${brand ? `<span class="brand">${mark ? image2(mark) : ""}${escape(brand.name)}</span>` : ""}</header>
+  <div class="point">${escape(view.provider)}</div>
+  <div role="status"><h1>${escape(view.title)}</h1><p>${escape(view.body)}</p></div>
+  ${account || access ? `<div class="info">${account}${access}</div>` : ""}
+  ${action2 && view.stage === input.stage ? `<button type="button" class="act" part="action">${escape(action2)}</button>` : ""}
+  </div></section>`;
+}
+function connectionPage(input) {
+  const view = connectionView(input);
+  const title = [...new Set([view.title, view.title.endsWith(view.provider) ? void 0 : view.provider, input.brand?.name].filter(Boolean))].join(" \xB7 ");
+  const favicon = png(input.brand?.icon) ?? png(input.providerIcon);
+  return `<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>${escape(title)}</title>${favicon ? `<link rel="icon" type="image/png" href="${favicon}">` : ""}
+<style>${css}
+body{margin:0}.pc{min-height:100vh;min-height:100dvh;padding:20px;display:grid;align-items:center;background:var(--ground)}
+.pc .panel{width:100%}</style></head>
+<body><main>${card(input, view)}</main></body></html>`;
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-QM3KRB7Y.js
+var line = (max) => string2().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine((s) => s.trim() === s);
+var name = string2().regex(/^[a-z0-9]{1,31}$/);
+var scope2 = line(256).refine((key) => !["__proto__", "prototype", "constructor"].includes(key));
+var iconIndex = number2().int().min(0).max(15);
+var presentation = strictObject({
+  schemaVersion: literal(1),
+  provider: strictObject({ id: name, label: line(80) }),
+  artwork: array(strictObject({
+    iconIndex,
+    purpose: _enum(["plugin", "provider"]),
+    background: _enum(["light", "dark", "either"]),
+    size: number2().int().min(1).max(1024).optional()
+  })).min(1).max(16),
+  connection: strictObject({
+    accountLabel: line(80),
+    instructions: line(500),
+    setup: strictObject({ kind: literal("provider_registration"), audience: literal("admin") }).optional(),
+    scopeDescriptions: record(scope2, line(240)).refine((map2) => Object.keys(map2).length <= 128).optional()
+  }).optional()
+});
+var PRESENTATION_SCHEMA = validator("presentation.v1", presentation);
+var projection = object({
+  version: literal(1),
+  plugin: object({
+    name,
+    title: line(80),
+    icons: array(object({ src: string2().max(200), type: string2() })).min(1)
+  }),
+  accounts: object({ via: _enum(["mcp", "integration"]) }).optional()
+});
+function parsePresentation(raw, capabilities) {
+  const result = PRESENTATION_SCHEMA.check(raw);
+  if (!result.ok) throw new Error("Invalid presentation.v1.json");
+  const data = result.value;
+  const parsed = projection.safeParse(capabilities);
+  if (!parsed.success) throw new Error("Missing plugin identity or invalid account mechanism");
+  const { plugin: plugin2, accounts } = parsed.data;
+  if (plugin2.name !== data.provider.id || plugin2.title !== data.provider.label) throw new Error("Presentation does not match the plugin");
+  if (Boolean(accounts) !== Boolean(data.connection)) throw new Error("Connection metadata must match account support");
+  const seen = /* @__PURE__ */ new Set();
+  for (const art of data.artwork) {
+    const icon2 = plugin2.icons[art.iconIndex];
+    if (icon2 === void 0 || seen.has(art.iconIndex)) throw new Error("Unknown or duplicate icon index");
+    seen.add(art.iconIndex);
+    const format = icon2.type === "image/png" ? "png" : icon2.type === "image/svg+xml" ? "svg" : void 0;
+    if (!format || !/^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(png|svg)$/.test(icon2.src) || !icon2.src.endsWith("." + format)) {
+      throw new Error("Expected a package-relative PNG or SVG icon");
+    }
+    if (format === "png" !== (art.size !== void 0)) throw new Error("Only PNG icons require a pixel size");
+  }
+  return data;
+}
+
+// src/manifest.ts
+import { readFileSync as readFileSync4 } from "node:fs";
+var pkg = JSON.parse(readFileSync4(new URL("../package.json", new URL("./manifest.js", import.meta.url).href), "utf8"));
+function assertManifest(value) {
+  const checked = checkManifest(value);
+  if (!checked.ok) {
+    throw new GwsError("OPTIONS_INVALID", `package.json capabilities: ${checked.problems.join("; ")}`, {
+      next: "Fix package.json capabilities; the plugin refuses to load until the contract accepts it."
+    });
+  }
+  return checked.value;
+}
+var manifest = assertManifest(pkg.capabilities);
+var packageVersion = pkg.version;
+
+// src/callback-page.ts
+var presentation2 = parsePresentation(JSON.parse(readFileSync5(new URL("../presentation.v1.json", new URL("./callback-page.js", import.meta.url).href), "utf8")), manifest);
+var providerIcon = `data:image/png;base64,${readFileSync5(new URL("../assets/icon-128.png", new URL("./callback-page.js", import.meta.url).href), "base64")}`;
+function respond(response, status, stage, title, body) {
+  if (response.writableEnded) return;
+  const page = connectionPage({ presentation: presentation2, providerIcon, stage, ...title && { title }, ...body && { body } });
+  response.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    connection: "close",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer"
+  });
+  response.end(page);
+}
 
 // src/provider/auth/identity.ts
 var GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
@@ -32790,19 +32960,6 @@ async function closeServer(server) {
     });
   });
 }
-function respond(response, status, title, body) {
-  if (response.writableEnded) return;
-  response.writeHead(status, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "no-store",
-    "Connection": "close",
-    // The page is self-contained: inline style, no request and no script.
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer"
-  });
-  response.end(signInPage({ title, body }));
-}
 var fixedPortListeners = /* @__PURE__ */ new Map();
 var fixedPortQueue = /* @__PURE__ */ new Map();
 async function withFixedPortLock(port, fn) {
@@ -32892,54 +33049,54 @@ async function authorizeGoogle(input) {
   const handle = async (request, response) => {
     try {
       if (request.method !== "GET") {
-        respond(response, 405, "Method not allowed", "Return to your app and open the Google sign-in link.");
+        respond(response, 405, "failed", "Method not allowed", "Return to your app and open the Google sign-in link.");
         return;
       }
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!redirect.paths.includes(requestUrl.pathname)) {
-        respond(response, 404, "Sign-in page not found", "Return to your app and open the Google sign-in link.");
+        respond(response, 404, "failed", "Sign-in page not found", "Return to your app and open the Google sign-in link.");
         return;
       }
       if (finishPromise !== void 0) {
-        respond(response, 409, "Sign-in already finished", "This sign-in attempt has already completed.");
+        respond(response, 409, "failed", "Sign-in already finished", "This sign-in attempt has already completed.");
         return;
       }
       const stateParam = requestUrl.searchParams.get("state") ?? "";
       const oauthError = requestUrl.searchParams.get("error");
       const code2 = requestUrl.searchParams.get("code");
       if (!stateParam && !oauthError && !code2) {
-        respond(response, 400, "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.");
+        respond(response, 400, "waiting", "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.");
         return;
       }
       if (!stateMatches(stateParam, state)) {
-        respond(response, 400, "Sign-in failed", "This response does not match your sign-in. Return to your app and try again.");
+        respond(response, 400, "failed", "Sign-in failed", "This response does not match your sign-in. Return to your app and try again.");
         await finish(new Error("Google sign-in failed: OAuth state did not match. Start the sign-in again."));
         return;
       }
       if (oauthError) {
         const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed";
         if (oauthError === "access_denied") {
-          respond(response, 400, "Google access declined", "Return to your app if you want to try again.");
+          respond(response, 400, "cancelled", "Google access declined", "Return to your app if you want to try again.");
         } else {
-          respond(response, 400, "Sign-in failed", "Google could not approve this request. Return to your app and try again.");
+          respond(response, 400, "failed", "Sign-in failed", "Google could not approve this request. Return to your app and try again.");
         }
         await finish(new Error(`Google sign-in failed: ${oauthCode}.`));
         return;
       }
       if (!code2) {
-        respond(response, 400, "Sign-in failed", "The response from Google was incomplete. Return to your app and try again.");
+        respond(response, 400, "failed", "Sign-in failed", "The response from Google was incomplete. Return to your app and try again.");
         await finish(new Error("Google sign-in failed: the callback did not include an authorization code."));
         return;
       }
       if (processing) {
-        respond(response, 409, "Sign-in already in progress", "This sign-in attempt is already being completed.");
+        respond(response, 409, "verifying", "Sign-in already in progress", "This sign-in attempt is already being completed.");
         return;
       }
       processing = true;
       try {
         const credential = await exchangeAndFinish(code2);
         if (finishPromise === void 0) {
-          respond(response, 200, "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.");
+          respond(response, 200, "received", "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.");
         }
         await finish(void 0, credential);
       } catch (error3) {
@@ -32947,6 +33104,7 @@ async function authorizeGoogle(input) {
           respond(
             response,
             500,
+            "failed",
             "Sign-in failed",
             "Your app could not complete Google sign-in. Return to your app and try again."
           );
@@ -32955,7 +33113,7 @@ async function authorizeGoogle(input) {
       }
     } catch {
       if (finishPromise === void 0) {
-        respond(response, 500, "Sign-in failed", "Your app could not read the Google response. Return to your app and try again.");
+        respond(response, 500, "failed", "Sign-in failed", "Your app could not read the Google response. Return to your app and try again.");
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."));
     }
@@ -33084,10 +33242,10 @@ async function revokeGoogle(input) {
 function googleIntegration(alias2, profile, integrationID, options = {}) {
   const configured = { account: profile.oauthClient, plugin: options.pluginClient };
   const accountRedirect = profile.redirect ?? options.redirect;
-  const name = "Google Workspace";
+  const name2 = "Google Workspace";
   return {
     integrationID,
-    name,
+    name: name2,
     alias: alias2,
     method: {
       id: GOOGLE_METHOD_ID,
@@ -33105,12 +33263,12 @@ function googleIntegration(alias2, profile, integrationID, options = {}) {
       const client = resolveClient({ ...configured, pasted, previous });
       if (!client) {
         throw new Error(
-          `AUTH_CLIENT_REQUIRED: No OAuth client is configured for ${alias2}. Next step: Run /connect and choose ${name}, then enter your Desktop OAuth client ID and secret, or ask your administrator.`
+          `AUTH_CLIENT_REQUIRED: No OAuth client is configured for ${alias2}. Next step: Run /connect and choose ${name2}, then enter your Desktop OAuth client ID and secret, or ask your administrator.`
         );
       }
       return authorizeGoogle({ alias: alias2, client, access, scopes: signInScopes(profile, access), redirect, options: options.auth });
     },
-    refresh: (credential) => refreshGoogle({ alias: alias2, name, credential, options: options.auth }),
+    refresh: (credential) => refreshGoogle({ alias: alias2, name: name2, credential, options: options.auth }),
     revoke: (credential) => revokeGoogle({ credential, options: options.auth }),
     // The account's name in /connect: the verified email the sign-in returned, else the alias.
     label: (credential) => readSignIn(credential.metadata)?.email ?? alias2
@@ -33293,7 +33451,7 @@ function wait(ms, signal) {
 async function registerMcpAccounts(ctx, request) {
   const serverNames = integrationIds(request.config.accounts);
   const integrations = request.integrations ?? /* @__PURE__ */ new Map();
-  for (const [alias2, name] of serverNames) if (!integrations.has(alias2)) integrations.set(alias2, name);
+  for (const [alias2, name2] of serverNames) if (!integrations.has(alias2)) integrations.set(alias2, name2);
   const registration = await registerAccounts(ctx, {
     manifest: request.manifest,
     options: ctx.options,
@@ -33303,9 +33461,9 @@ async function registerMcpAccounts(ctx, request) {
   const stopped = new AbortController();
   const activeFlows = /* @__PURE__ */ new Set();
   const attached = /* @__PURE__ */ new Map();
-  const serverIntegration = async (name) => {
+  const serverIntegration = async (name2) => {
     try {
-      return (await ctx.mcp.list()).data.find((server) => server.name === name)?.integrationID;
+      return (await ctx.mcp.list()).data.find((server) => server.name === name2)?.integrationID;
     } catch {
       return void 0;
     }
@@ -33318,8 +33476,8 @@ async function registerMcpAccounts(ctx, request) {
       return false;
     }
   };
-  const attach2 = async (alias2, name) => {
-    const id = await serverIntegration(name);
+  const attach2 = async (alias2, name2) => {
+    const id = await serverIntegration(name2);
     if (id === void 0 || stopped.signal.aborted) return;
     const held = attached.get(alias2);
     if (held?.id === id && !await genericReturned(id)) return;
@@ -33348,10 +33506,10 @@ async function registerMcpAccounts(ctx, request) {
   let checking;
   let again = false;
   const check2 = async () => {
-    for (const [alias2, name] of serverNames) {
+    for (const [alias2, name2] of serverNames) {
       if (stopped.signal.aborted) return;
       try {
-        await attach2(alias2, name);
+        await attach2(alias2, name2);
       } catch (error3) {
         const reason = `accounts.${alias2}: the Gmail MCP server's sign-in could not be attached: ${messageOf(error3)}`;
         if (!problems.includes(reason)) problems.push(reason);
@@ -33667,11 +33825,11 @@ function accountsListHandler(input) {
     async run() {
       const status = await input.runtimeStatus();
       const accounts = status.accounts.filter((account) => account.connected && account.needsAuth !== true).map((account) => {
-        const name = account.name ?? accountLabel(input.title, account.alias);
+        const name2 = account.name ?? accountLabel(input.title, account.alias);
         return {
           account: account.alias,
           ...account.email === void 0 ? {} : { email: account.email },
-          name,
+          name: name2,
           scopes: [...account.grantedScopes ?? []],
           active: true
         };
@@ -34262,17 +34420,17 @@ function mimeRecipients(raw) {
   const end = /\r?\n\r?\n/.exec(message2);
   const head = (end ? message2.slice(0, end.index) : message2).replace(/\r?\n[ \t]+/g, " ");
   const lines = head.split(/\r?\n/);
-  if (!lines.every((line) => line === "" || /^[!-9;-~]+[ \t]*:/.test(line))) return void 0;
-  return lines.filter((line) => /^(?:to|cc|bcc)[ \t]*:/i.test(line)).map((line) => line.slice(line.indexOf(":") + 1));
+  if (!lines.every((line2) => line2 === "" || /^[!-9;-~]+[ \t]*:/.test(line2))) return void 0;
+  return lines.filter((line2) => /^(?:to|cc|bcc)[ \t]*:/i.test(line2)).map((line2) => line2.slice(line2.indexOf(":") + 1));
 }
 function headers(message2) {
   const list6 = record4(record4(message2)["payload"])["headers"];
   if (!Array.isArray(list6)) return void 0;
   const out = /* @__PURE__ */ new Map();
   for (const header of list6) {
-    const name = text4(record4(header)["name"])?.toLowerCase();
+    const name2 = text4(record4(header)["name"])?.toLowerCase();
     const value = record4(header)["value"];
-    if (name && typeof value === "string") out.set(name, [...out.get(name) ?? [], value]);
+    if (name2 && typeof value === "string") out.set(name2, [...out.get(name2) ?? [], value]);
   }
   return out;
 }
@@ -34453,14 +34611,14 @@ function aclScopeInto(out, type, value) {
 }
 var aclChange = (request) => {
   const out = new Collector();
-  const scope2 = record4(record4(request.body)["scope"]);
-  if (Object.keys(scope2).length > 0) aclScopeInto(out, text4(scope2["type"]), scope2["value"]);
+  const scope3 = record4(record4(request.body)["scope"]);
+  if (Object.keys(scope3).length > 0) aclScopeInto(out, text4(scope3["type"]), scope3["value"]);
   const ruleId = text4(record4(request.params)["ruleId"]);
   if (ruleId) {
     const colon = ruleId.indexOf(":");
     aclScopeInto(out, colon < 0 ? ruleId : ruleId.slice(0, colon), colon < 0 ? void 0 : ruleId.slice(colon + 1));
   }
-  if (Object.keys(scope2).length === 0 && !ruleId) out.fail("the ACL scope could not be read");
+  if (Object.keys(scope3).length === 0 && !ruleId) out.fail("the ACL scope could not be read");
   return plan(out);
 };
 function bodyAddress(field2, optional3) {
@@ -34476,8 +34634,8 @@ function bodyAddress(field2, optional3) {
 }
 var chatMember = (request) => {
   const out = new Collector();
-  const name = text4(record4(record4(request.body)["member"])["name"]);
-  if (name?.startsWith("users/") && name.includes("@")) out.text(name.slice("users/".length));
+  const name2 = text4(record4(record4(request.body)["member"])["name"]);
+  if (name2?.startsWith("users/") && name2.includes("@")) out.text(name2.slice("users/".length));
   else out.fail("the member is not named by email (users/<email>)");
   return plan(out);
 };
@@ -34590,8 +34748,8 @@ function messageFacts(message2) {
   const time4 = Number(message2.internalDate);
   if (typeof message2.id !== "string" || message2.id === "" || !Number.isSafeInteger(time4) || time4 <= 0) return void 0;
   const headers3 = message2.payload?.headers ?? [];
-  const header = (name) => headers3.find((entry) => entry.name?.toLowerCase() === name)?.value ?? "";
-  const people = PEOPLE.flatMap(([name, role]) => addressList(header(name)).map((person) => ({ role, ...person })));
+  const header = (name2) => headers3.find((entry) => entry.name?.toLowerCase() === name2)?.value ?? "";
+  const people = PEOPLE.flatMap(([name2, role]) => addressList(header(name2)).map((person) => ({ role, ...person })));
   return {
     id: message2.id,
     ...message2.threadId ? { threadId: message2.threadId } : {},
@@ -34628,7 +34786,7 @@ function htmlText(html) {
 }
 function decodeEntities(text6) {
   const NAMED = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
-  return text6.replace(/&(nbsp|lt|gt|quot|apos|#39);/gi, (_match, name) => NAMED[name.toLowerCase()] ?? "").replace(/&#(\d{1,7});/g, (match, code2) => codePoint(Number(code2)) ?? match).replace(/&#x([0-9a-f]{1,6});/gi, (match, code2) => codePoint(Number.parseInt(code2, 16)) ?? match).replace(/&amp;/gi, "&");
+  return text6.replace(/&(nbsp|lt|gt|quot|apos|#39);/gi, (_match, name2) => NAMED[name2.toLowerCase()] ?? "").replace(/&#(\d{1,7});/g, (match, code2) => codePoint(Number(code2)) ?? match).replace(/&#x([0-9a-f]{1,6});/gi, (match, code2) => codePoint(Number.parseInt(code2, 16)) ?? match).replace(/&amp;/gi, "&");
 }
 function codePoint(code2) {
   return code2 > 0 && code2 <= 1114111 && (code2 < 55296 || code2 > 57343) ? String.fromCodePoint(code2) : void 0;
@@ -34636,17 +34794,17 @@ function codePoint(code2) {
 function stripQuoted(text6) {
   const lines = text6.replace(/\r\n?/g, "\n").split("\n");
   const kept = [];
-  for (const [index2, line] of lines.entries()) {
-    const trimmed = line.trim();
+  for (const [index2, line2] of lines.entries()) {
+    const trimmed = line2.trim();
     const next = (lines[index2 + 1] ?? "").trim();
-    if (line === "-- " || line === "--") break;
+    if (line2 === "-- " || line2 === "--") break;
     if (/^(?:Sent from my |Get Outlook for )/i.test(trimmed)) break;
     if (/^On\b/.test(trimmed) && (/\bwrote:$/i.test(trimmed) || /\bwrote:$/i.test(`${trimmed} ${next}`))) break;
     if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(trimmed)) break;
     if (/^_{8,}$/.test(trimmed) && /^From:\s/i.test(next)) break;
     if (/^From:\s/i.test(trimmed) && /^(?:Sent|Date):\s/i.test(next)) break;
     if (trimmed.startsWith(">")) continue;
-    kept.push(line.trimEnd());
+    kept.push(line2.trimEnd());
   }
   return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -34655,8 +34813,8 @@ function addressList(value) {
   for (const item2 of splitAddresses(value)) {
     const addresses = [...new Set(addressesIn(item2).addresses)];
     const angle = item2.indexOf("<");
-    const name = addresses.length === 1 && angle > 0 ? item2.slice(0, angle).trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\\(.)/g, "$1").trim() : "";
-    for (const address of addresses) people.push(name && name.toLowerCase() !== address ? { address, name } : { address });
+    const name2 = addresses.length === 1 && angle > 0 ? item2.slice(0, angle).trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\\(.)/g, "$1").trim() : "";
+    for (const address of addresses) people.push(name2 && name2.toLowerCase() !== address ? { address, name: name2 } : { address });
   }
   return people;
 }
@@ -34716,8 +34874,8 @@ var SCHEMA_OUTPUT = json2(SchemaOutput);
 var READ_INPUT = json2(RequestInput.omit({ account: true }));
 var READ_OUTPUT = json2(ReadOutput);
 var PLAN_INPUT = json2(RequestInput.omit({ account: true }));
-function titleOf(name) {
-  const spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+function titleOf(name2) {
+  const spaced = name2.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 function withTitles(schema) {
@@ -34732,10 +34890,10 @@ function withTitles(schema) {
         continue;
       }
       const properties = {};
-      for (const [name, property] of Object.entries(child)) {
+      for (const [name2, property] of Object.entries(child)) {
         const visited = visit(property);
         const record9 = typeof visited === "object" && visited !== null && !Array.isArray(visited) ? visited : void 0;
-        properties[name] = record9 !== void 0 && record9["title"] === void 0 ? { ...record9, title: titleOf(name) } : visited;
+        properties[name2] = record9 !== void 0 && record9["title"] === void 0 ? { ...record9, title: titleOf(name2) } : visited;
       }
       out[key] = properties;
     }
@@ -35020,21 +35178,6 @@ function commitHandler(runtime, category) {
 // src/provider/sources/calendar-events.ts
 import { createHash as createHash8 } from "node:crypto";
 
-// src/manifest.ts
-import { readFileSync as readFileSync4 } from "node:fs";
-var pkg = JSON.parse(readFileSync4(new URL("../package.json", new URL("./manifest.js", import.meta.url).href), "utf8"));
-function assertManifest(value) {
-  const checked = checkManifest(value);
-  if (!checked.ok) {
-    throw new GwsError("OPTIONS_INVALID", `package.json capabilities: ${checked.problems.join("; ")}`, {
-      next: "Fix package.json capabilities; the plugin refuses to load until the contract accepts it."
-    });
-  }
-  return checked.value;
-}
-var manifest = assertManifest(pkg.capabilities);
-var packageVersion = pkg.version;
-
 // src/provider/domain/version.ts
 var PACKAGE_NAME = "@we-the-rebel-alliance/gws-plugin";
 
@@ -35267,7 +35410,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const opened = windowOf(request.cursor === void 0 ? void 0 : stateOf(request.cursor, account, named, calendar), request, now);
   let page = opened.window;
   const openedAt = page.i;
-  const scope2 = { calendars: [named] };
+  const scope3 = { calendars: [named] };
   const pack = (state) => {
     const history2 = typeof state["j"] === "string" && state["j"].length > 0 ? state["j"].split(".") : [];
     for (let keep2 = history2.length; keep2 >= 0; keep2--) {
@@ -35295,7 +35438,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
       [],
       pack({ a: account, o: digest(calendar), g: CHECKPOINT, w: page.w, x: page.x, i: page.i, n: 0, ...count === void 0 ? {} : { c: count } }),
       true,
-      { scope: scope2, plugin: PLUGIN_PACKAGE, asOf: at }
+      { scope: scope3, plugin: PLUGIN_PACKAGE, asOf: at }
     );
   };
   const steps = [];
@@ -35474,7 +35617,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
       pack(cursorAt(count)),
       count < steps.length || !complete,
       {
-        scope: scope2,
+        scope: scope3,
         plugin: PLUGIN_PACKAGE,
         asOf: at,
         refused: refused2,
@@ -35540,9 +35683,9 @@ var step = (id, by) => {
   return (value < 0n ? 0n : value).toString();
 };
 var before = (a, b) => BigInt(a) < BigInt(b);
-var binding2 = (account, scope2) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: scope2 ?? {} });
-function stateOf2(cursor, account, mailbox, scope2) {
-  const decoded = decodeBoundCursor(binding2(account, scope2), cursor);
+var binding2 = (account, scope3) => ({ plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, scope: scope3 ?? {} });
+function stateOf2(cursor, account, mailbox, scope3) {
+  const decoded = decodeBoundCursor(binding2(account, scope3), cursor);
   const state = decoded.ok ? decoded.state : void 0;
   const refuse3 = () => new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', this scope and its mailbox`);
   if (!state || state["a"] !== account || state["o"] !== mailbox) throw refuse3();
@@ -35683,9 +35826,9 @@ function retryable(error3) {
 async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = async (operation, params, fields) => record6((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data);
   const status = (error3) => GwsError.from(error3)?.status;
-  const scope2 = readScope(request);
-  const inboxOnly = isInboxOnlyQuery(scope2.query);
-  const canFollowHistory = scope2.query === void 0 || inboxOnly;
+  const scope3 = readScope(request);
+  const inboxOnly = isInboxOnlyQuery(scope3.query);
+  const canFollowHistory = scope3.query === void 0 || inboxOnly;
   const profile = await read("gmail.users.getProfile", {}, "emailAddress,historyId");
   const address = typeof profile["emailAddress"] === "string" ? profile["emailAddress"].trim().toLowerCase() : "";
   const head = historyId(profile["historyId"]);
@@ -35701,7 +35844,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     let complete = false;
     for (let page = 0; page < SEARCH_PAGES; page++) {
       const after = t > 0 ? `after:${Math.max(0, Math.floor(t / 1e3) - 1)} ` : "";
-      const query = scope2.query === void 0 ? "" : `${scope2.query} `;
+      const query = scope3.query === void 0 ? "" : `${scope3.query} `;
       const q = `${after}${query}${NOISE_QUERY}`;
       const data = await read("gmail.users.messages.list", { q, maxResults: want === void 0 ? PAGE_SIZE3 : Math.min(PAGE_SIZE3, want), ...pageToken ? { pageToken } : {} }, "messages(id),nextPageToken");
       ids.push(...list3(data["messages"]).flatMap((message2) => typeof message2["id"] === "string" ? [message2["id"]] : []));
@@ -35783,7 +35926,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     }
     return { added, removals, addSeqs: addSeqs2, state: state2, more: true };
   };
-  const started = request.cursor === void 0 ? scope2.order === "newest" ? { p: "n", h: head, t: request.since ?? 0 } : { p: "s", h0: head, t: startTime(request, now) } : stateOf2(request.cursor, account, mailbox, request.scope);
+  const started = request.cursor === void 0 ? scope3.order === "newest" ? { p: "n", h: head, t: request.since ?? 0 } : { p: "s", h0: head, t: startTime(request, now) } : stateOf2(request.cursor, account, mailbox, request.scope);
   let state = started;
   const newest = started.p === "n" ? started : void 0;
   const candidates = [];
@@ -35988,9 +36131,9 @@ var list4 = (value) => Array.isArray(value) ? value.map(record7) : [];
 function headers2(message2) {
   const found = /* @__PURE__ */ new Map();
   for (const header of list4(record7(message2["payload"])["headers"])) {
-    const name = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
+    const name2 = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
     const value = typeof header["value"] === "string" ? header["value"] : "";
-    if (name !== "" && value !== "" && !found.has(name)) found.set(name, value);
+    if (name2 !== "" && value !== "" && !found.has(name2)) found.set(name2, value);
   }
   return found;
 }
@@ -36013,16 +36156,16 @@ function gmailAttention(runtime, now = Date.now) {
     const read = async (operation, params, fields) => record7((await runtime.read({ account, operation, params: { userId: "me", ...params }, fields }, ctx)).data);
     const listed = await read("gmail.users.messages.list", { q: GMAIL_ATTENTION_QUERY, maxResults: MAX_ITEMS }, "messages(id,threadId),nextPageToken");
     const threads = /* @__PURE__ */ new Set();
-    const messages = [];
+    const messages2 = [];
     for (const message2 of list4(listed["messages"])) {
       const id = typeof message2["id"] === "string" ? message2["id"] : "";
       const threadId = typeof message2["threadId"] === "string" ? message2["threadId"] : "";
       if (id === "" || threadId === "" || threads.has(threadId)) continue;
       threads.add(threadId);
-      messages.push({ id, threadId });
-      if (messages.length >= MAX_ITEMS) break;
+      messages2.push({ id, threadId });
+      if (messages2.length >= MAX_ITEMS) break;
     }
-    const got = await each(messages, FETCHES2, async (message2) => {
+    const got = await each(messages2, FETCHES2, async (message2) => {
       try {
         return await read("gmail.users.messages.get", { id: message2.id, format: "metadata" }, MESSAGE_FIELDS2);
       } catch (error3) {
@@ -36163,7 +36306,7 @@ var ImageSources = class {
       if (typeof value === "string") {
         if (pictureField(key, parent) && value.length <= IMAGE_URL_MAX) this.add(account, value);
       } else if (Array.isArray(value)) for (const item2 of value) walk(item2, void 0, key, depth + 1);
-      else if (value !== null && typeof value === "object") for (const [name, item2] of Object.entries(value)) walk(item2, name, key ?? parent, depth + 1);
+      else if (value !== null && typeof value === "object") for (const [name2, item2] of Object.entries(value)) walk(item2, name2, key ?? parent, depth + 1);
     };
     walk(data, void 0, void 0, 0);
   }
@@ -36361,14 +36504,14 @@ function imagesRead(runtime, options = {}) {
 
 // src/handlers/images-read.ts
 function imagesReadHandler(runtime) {
-  const image2 = imagesRead(runtime);
+  const image3 = imagesRead(runtime);
   return {
     description: "Read one picture from a Drive link or a Google image address, as a PNG, JPEG or WebP data URI. Untrusted content.",
     input: IMAGES_READ_INPUT,
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {
       try {
-        const answer = await image2(input["url"], call.signal, { account: call.account, sessionId: call.sessionID, hostedWithoutToken: true });
+        const answer = await image3(input["url"], call.signal, { account: call.account, sessionId: call.sessionID, hostedWithoutToken: true });
         return {
           data: { dataUri: `data:${answer.mime};base64,${answer.base64}`, alt: "A picture from Google Workspace" },
           asOf: (/* @__PURE__ */ new Date()).toISOString(),
@@ -36410,11 +36553,11 @@ async function threadFacts(runtime, account, threadId, ctx) {
   }
   const headers3 = /* @__PURE__ */ new Map();
   for (const header2 of list5(record8(last?.["payload"])["headers"])) {
-    const name = text5(header2["name"]).toLowerCase();
+    const name2 = text5(header2["name"]).toLowerCase();
     const value = typeof header2["value"] === "string" ? header2["value"] : "";
-    if (name !== "" && value !== "" && !headers3.has(name)) headers3.set(name, value);
+    if (name2 !== "" && value !== "" && !headers3.has(name2)) headers3.set(name2, value);
   }
-  const header = (name) => headers3.get(name) ?? "";
+  const header = (name2) => headers3.get(name2) ?? "";
   const from = senderOf(header("reply-to") || header("from"));
   return {
     threadId,
@@ -36725,7 +36868,7 @@ function probeHandler(runtimeStatus) {
         );
       }
       const operationScopes = commandIndex().methods.get(probed.operation)?.scopes ?? [];
-      const scopes = [...new Set((account.grantedScopes ?? []).filter((scope2) => probed.scopes.test(scope2) || operationScopes.includes(scope2)))].slice(0, 64);
+      const scopes = [...new Set((account.grantedScopes ?? []).filter((scope3) => probed.scopes.test(scope3) || operationScopes.includes(scope3)))].slice(0, 64);
       return probeResult({ source: source2, account: call.account, owner: { id: `mailto:${account.email}`, label: account.email } }, { scopes });
     }
   };
@@ -36843,8 +36986,8 @@ function shortfallFor(operation, profile, grantedScopes2) {
   if (reason === "domain-wide-delegation") return { what, fix: "provider_admin" };
   const read = signInScopes(profile, "read");
   const write4 = signInScopes(profile, "write");
-  const canRead = accepted.some((scope2) => read.includes(scope2));
-  const canWrite = accepted.some((scope2) => write4.includes(scope2));
+  const canRead = accepted.some((scope3) => read.includes(scope3));
+  const canWrite = accepted.some((scope3) => write4.includes(scope3));
   if (!canRead && !canWrite) return { what, fix: "settings" };
   if (profile.mode === "broker") {
     if (!canRead && !offersWrite(profile)) return { what, fix: "settings" };
@@ -36860,8 +37003,8 @@ function declaredOperations(manifest2) {
     for (const operation of method.operations ?? []) operations.add(operation);
   }
   for (const action2 of manifest2.actions) {
-    for (const name of [action2.preview, action2.commit]) {
-      for (const operation of manifest2.methods[name]?.operations ?? []) operations.add(operation);
+    for (const name2 of [action2.preview, action2.commit]) {
+      for (const operation of manifest2.methods[name2]?.operations ?? []) operations.add(operation);
     }
   }
   for (const source2 of manifest2.sources) {
@@ -37058,13 +37201,13 @@ var Audit = class {
   constructor(config3, version3, writer) {
     this.config = config3;
     this.version = version3;
-    this.write = writer ?? (async (line, signal) => {
+    this.write = writer ?? (async (line2, signal) => {
       await mkdir(dirname3(this.config.path), { recursive: true, mode: 448 });
       if (signal.aborted) return;
       const size = await stat(this.config.path).then((found) => found.size, () => 0);
-      if (size > 0 && size + Buffer.byteLength(line) > AUDIT_MAX_BYTES) await rename(this.config.path, `${this.config.path}.1`);
+      if (size > 0 && size + Buffer.byteLength(line2) > AUDIT_MAX_BYTES) await rename(this.config.path, `${this.config.path}.1`);
       if (signal.aborted) return;
-      await writeFile(this.config.path, line, { flag: "a", mode: 384, signal });
+      await writeFile(this.config.path, line2, { flag: "a", mode: 384, signal });
     });
   }
   config;
@@ -37123,8 +37266,8 @@ var Audit = class {
   }
   pump() {
     if (this.active || this.closed || this.stalled) return;
-    const line = this.queue.shift();
-    if (line === void 0) return;
+    const line2 = this.queue.shift();
+    if (line2 === void 0) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       this.degraded = true;
@@ -37134,7 +37277,7 @@ var Audit = class {
     }, WRITE_TIMEOUT_MS);
     this.active = { controller, timer };
     void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) return this.write(line, controller.signal);
+      if (!controller.signal.aborted) return this.write(line2, controller.signal);
     }).catch(() => {
       this.degraded = true;
     }).finally(() => {
@@ -37322,12 +37465,12 @@ function parseNativeManifest(raw) {
       if (!isRecord5(value) || !isRecord5(value.executable)) invalid3(`has a bad entry for ${module} ${key}`);
       const asset = value;
       const exe = asset.executable;
-      const name = plain7(asset.name, `${module} ${key}`);
+      const name2 = plain7(asset.name, `${module} ${key}`);
       const url2 = asset.url;
-      const expected = `https://github.com/${repository}/releases/download/${tag}/${name}`;
+      const expected = `https://github.com/${repository}/releases/download/${tag}/${name2}`;
       if (url2 !== expected) invalid3(`names a URL other than the release asset for ${module} ${key}`);
       platforms[key] = {
-        name,
+        name: name2,
         url: url2,
         bytes: positive(asset.bytes, `${module} ${key}`),
         sha256: digest2(asset.sha256, `${module} ${key}`),
@@ -37679,8 +37822,8 @@ import { chmodSync, mkdirSync as mkdirSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute5, join as join7 } from "node:path";
 function pluginPaths(env = process.env, platform = process.platform, home = homedir4()) {
-  const xdg = (name) => {
-    const value = env[name];
+  const xdg = (name2) => {
+    const value = env[name2];
     return value && isAbsolute5(value) ? value : void 0;
   };
   const mac4 = platform === "darwin";
@@ -37784,7 +37927,7 @@ function runProcess(options) {
 }
 
 // src/provider/process/workdir.ts
-import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync } from "node:fs";
+import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync6, rmSync as rmSync2, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join8 } from "node:path";
 var PREFIX2 = "gws-";
@@ -37815,9 +37958,9 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
     return removed;
   }
   const uid = process.getuid?.();
-  for (const name of names) {
-    if (!/^gws-(?:probe-)?[A-Za-z0-9]{6}$/.test(name)) continue;
-    const dir = join8(root, name);
+  for (const name2 of names) {
+    if (!/^gws-(?:probe-)?[A-Za-z0-9]{6}$/.test(name2)) continue;
+    const dir = join8(root, name2);
     try {
       const stat4 = lstatSync2(dir);
       if (!stat4.isDirectory() || uid !== void 0 && stat4.uid !== uid) continue;
@@ -37825,7 +37968,7 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
       if (age < DAY_MS) continue;
       let owner;
       try {
-        owner = Number.parseInt(readFileSync5(join8(dir, OWNER), "utf8"), 10);
+        owner = Number.parseInt(readFileSync6(join8(dir, OWNER), "utf8"), 10);
       } catch {
         owner = void 0;
       }
@@ -38002,11 +38145,11 @@ function isRecord6(value) {
 }
 
 // src/provider/auth/status.ts
-function connectStep(name, integrationID) {
-  return `run /connect and choose ${name}, or run opencode auth login ${integrationID}`;
+function connectStep(name2, integrationID) {
+  return `run /connect and choose ${name2}, or run opencode auth login ${integrationID}`;
 }
 function accountSignInStatus(input) {
-  const { name, integrationID, profile, connection } = input;
+  const { name: name2, integrationID, profile, connection } = input;
   if (profile.mode === "broker") {
     const access2 = defaultAccess(profile);
     const signIn2 = connection?.signIn;
@@ -38027,7 +38170,7 @@ function accountSignInStatus(input) {
         nextStep: connection.nextStep ?? `Re-authorise Google Workspace for '${input.alias}' in your workspace connector settings.`
       };
     }
-    const missing2 = signInScopes(profile, signIn2.access).filter((scope2) => !signIn2.grantedScopes.includes(scope2));
+    const missing2 = signInScopes(profile, signIn2.access).filter((scope3) => !signIn2.grantedScopes.includes(scope3));
     return {
       connected: true,
       access: signIn2.access,
@@ -38043,14 +38186,14 @@ function accountSignInStatus(input) {
     return { connected: false, nextStep: `Set ${variable ?? "the credentials variable"} and restart OpenCode.` };
   }
   const configured = resolveClient({ account: profile.oauthClient, plugin: input.pluginClient });
-  const connect = connectStep(name, integrationID);
+  const connect = connectStep(name2, integrationID);
   const access = defaultAccess(profile);
   if (!connection?.connected) {
     return {
       connected: false,
       access,
       ...configured ? { clientSource: configured.source } : {},
-      nextStep: configured ? `To sign in, ${connect}.` : `Run /connect and choose ${name}, then enter your Desktop OAuth client ID and secret, or ask your administrator.`
+      nextStep: configured ? `To sign in, ${connect}.` : `Run /connect and choose ${name2}, then enter your Desktop OAuth client ID and secret, or ask your administrator.`
     };
   }
   const signIn = connection.signIn;
@@ -38064,7 +38207,7 @@ function accountSignInStatus(input) {
       nextStep: `To sign in again, ${connect}.`
     };
   }
-  const missing = signInScopes(profile, signIn.access).filter((scope2) => !signIn.grantedScopes.includes(scope2));
+  const missing = signInScopes(profile, signIn.access).filter((scope3) => !signIn.grantedScopes.includes(scope3));
   return {
     connected: true,
     access: signIn.access,
@@ -38250,8 +38393,8 @@ var Accounts = class {
     }
     const read = signInScopes(profile, "read");
     const write4 = signInScopes(profile, "write");
-    const onDemand = accepted.filter((scope2) => ON_DEMAND_SCOPES[scope2] !== void 0);
-    if (onDemand.length > 0 && accepted.every((scope2) => !read.includes(scope2) && !write4.includes(scope2))) {
+    const onDemand = accepted.filter((scope3) => ON_DEMAND_SCOPES[scope3] !== void 0);
+    if (onDemand.length > 0 && accepted.every((scope3) => !read.includes(scope3) && !write4.includes(scope3))) {
       const wanted = onDemand.slice(0, 3);
       return new GwsError(
         "AUTH_SCOPE_MISSING",
@@ -38298,7 +38441,7 @@ var Accounts = class {
       });
     }
     const named = accepted.slice(0, 5).map(shortScope).join(", ");
-    const next = accepted.some((scope2) => read.includes(scope2)) ? `to sign in again, ${connect}, and approve every scope Google lists.` : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`;
+    const next = accepted.some((scope3) => read.includes(scope3)) ? `to sign in again, ${connect}, and approve every scope Google lists.` : `to sign in again, ${connect}, and choose Read and write; or add one of them to accounts.${account}.scopes.`;
     return new GwsError("AUTH_SCOPE_MISSING", `The sign-in for '${account}' has not granted a scope ${operation} needs (one of: ${named})`, {
       next: capitalize(next),
       account,
@@ -39415,9 +39558,9 @@ var Operations = class {
     const cached4 = this.addresses.get(account);
     if (cached4 && Date.now() - cached4.at < ADDRESS_TTL_MS) return cached4.address;
     const enabled = this.runtime.config.accounts[account]?.enabledServices ?? [];
-    const services = [.../* @__PURE__ */ new Set([service2, ...Object.keys(ACCOUNT_ADDRESS_READS)])].filter((name) => Object.hasOwn(ACCOUNT_ADDRESS_READS, name) && enabled.includes(name));
-    for (const name of services) {
-      const read = ACCOUNT_ADDRESS_READS[name];
+    const services = [.../* @__PURE__ */ new Set([service2, ...Object.keys(ACCOUNT_ADDRESS_READS)])].filter((name2) => Object.hasOwn(ACCOUNT_ADDRESS_READS, name2) && enabled.includes(name2));
+    for (const name2 of services) {
+      const read = ACCOUNT_ADDRESS_READS[name2];
       try {
         const address = read.extract(await this.readJson(read.operation, read.params, account, ctx));
         if (address) {
@@ -39681,7 +39824,7 @@ var Runtime = class _Runtime {
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync as readdirSync2, readFileSync as readFileSync6 } from "node:fs";
+import { readdirSync as readdirSync2, readFileSync as readFileSync7 } from "node:fs";
 import { join as join12 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { Skill } from "@opencode/plugin";
@@ -39718,23 +39861,23 @@ function readSkills(directory = SKILLS) {
   }
   const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
   if (names.length === 0) throw invalid4("skills/", "holds no <name>/SKILL.md");
-  return names.map((name) => {
-    const file2 = `skills/${name}/SKILL.md`;
+  return names.map((name2) => {
+    const file2 = `skills/${name2}/SKILL.md`;
     let text6;
     try {
-      text6 = readFileSync6(join12(directory, name, "SKILL.md"), "utf8");
+      text6 = readFileSync7(join12(directory, name2, "SKILL.md"), "utf8");
     } catch {
       throw invalid4(file2, "is missing");
     }
     const parsed = frontmatter(text6, file2);
     if (parsed.name === void 0 || parsed.name === "") throw invalid4(file2, "has no frontmatter name");
-    if (parsed.name !== name) throw invalid4(file2, `names "${parsed.name}", not its directory "${name}"`);
+    if (parsed.name !== name2) throw invalid4(file2, `names "${parsed.name}", not its directory "${name2}"`);
     if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid4(file2, "has no frontmatter description");
     if (parsed.description.trim() === ">" || parsed.description.trim() === "|" || parsed.description.trim() === ">-" || parsed.description.trim() === "|-") {
       throw invalid4(file2, `has the frontmatter description "${parsed.description.trim()}", which is only a block marker; indent the text below it`);
     }
     if (parsed.content === "") throw invalid4(file2, "has no content below its frontmatter");
-    return { id: name, name: parsed.name, description: parsed.description, path: join12(directory, name, "SKILL.md"), content: parsed.content };
+    return { id: name2, name: parsed.name, description: parsed.description, path: join12(directory, name2, "SKILL.md"), content: parsed.content };
   });
 }
 async function registerSkills(context2, skills = readSkills()) {
