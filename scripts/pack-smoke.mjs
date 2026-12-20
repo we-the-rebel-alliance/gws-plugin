@@ -5,7 +5,8 @@
  * promises is proven. With `OPENCODE_BIN_2_4_5` set, it also starts that stock CLI and checks the plugin becomes active
  * and answers `status` over RPC.
  *
- * The tarball carries no gws binary and no runtime dependency; the plugin downloads its pinned executable on first use.
+ * The tarball carries no gwscli binary and no runtime dependency; with access all the plugin downloads its pinned
+ * executable on first use. The packaged manifest/native.json must name the package version's release tag.
  */
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -67,13 +68,22 @@ function checkTarball(tarball, version) {
     .split("\n")
     .filter(Boolean)
     .map((path) => path.replace(/^package\//, ""))
-  const required = ["package.json", "presentation.v1.json", "assets/icon.svg", "assets/icon-128.png", "assets/icon-256.png", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "telemetry/catalogue.json", "NOTICE", "licenses/gws/LICENSE", "licenses/gws/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
+  const required = ["package.json", "presentation.v1.json", "assets/icon.svg", "assets/icon-128.png", "assets/icon-256.png", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "telemetry/catalogue.json", "NOTICE", "licenses/gwscli/LICENSE", "licenses/gwscli/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
   for (const path of required) check(listing.includes(path), `the tarball lacks ${path}`)
   const notice = run("tar", ["-xOzf", tarball, "package/NOTICE"])
   check(notice.includes("## yaml 2.9.1 (ISC)") && notice.includes("Copyright Eemeli Aro <eemeli@gmail.com>"), "NOTICE lacks the bundled yaml ISC notice")
-  const gwsNotice = run("tar", ["-xOzf", tarball, "package/licenses/gws/NOTICE"])
-  check(gwsNotice.includes("manifest/native.json"), "licenses/gws/NOTICE does not name the packaged manifest/native.json")
-  check(!listing.some((path) => /(^|\/)gws$/.test(path)), "the tarball contains a gws binary")
+  const gwsNotice = run("tar", ["-xOzf", tarball, "package/licenses/gwscli/NOTICE"])
+  check(gwsNotice.includes("Open Source Licenses"), "licenses/gwscli/NOTICE lacks the upstream notices")
+  const nativeManifest = JSON.parse(run("tar", ["-xOzf", tarball, "package/manifest/native.json"]))
+  const tag = `v${version}`
+  check(nativeManifest.tag === tag, `manifest/native.json names ${nativeManifest.tag}, not ${tag}`)
+  const nativeEntries = Object.entries(nativeManifest.modules?.gwscli ?? {})
+  check(nativeEntries.length > 0, "manifest/native.json names no gwscli targets")
+  for (const [target, entry] of nativeEntries) {
+    const url = entry?.url
+    check(typeof url === "string" && url.includes(`/releases/download/${tag}/`), `manifest/native.json URL for ${target} does not name ${tag}`)
+  }
+  check(!listing.some((path) => /(^|\/)gwscli$/.test(path)), "the tarball contains a gwscli binary")
   check(!listing.some((path) => /\.d\.[cm]?ts$/.test(path)), "the tarball contains type declarations")
   check(!listing.some((path) => path.startsWith("views/")), "the tarball contains a legacy view")
   const pkg = packageJson(ROOT)
@@ -137,7 +147,7 @@ async function kitHostLoad(installed, version) {
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
-    check(runHost.tools.length === 28, `the installed package registers ${runHost.tools.length} tools, not 28`)
+    check(runHost.tools.length === 18, `the installed package registers ${runHost.tools.length} tools, not 18`)
     check(runHost.rpc?.id === PLUGIN_ID, `the RPC id is ${runHost.rpc?.id}, not gws`)
     const status = await runHost.call("status", {})
     check(status.ok, `status over RPC failed: ${status.ok ? "" : status.message}`)
@@ -145,11 +155,11 @@ async function kitHostLoad(installed, version) {
     check(answer?.name === PLUGIN_ID && answer?.version === version, "status does not name gws and its version")
     check(answer?.host?.range === HOST_RANGE, "status does not carry the host range")
     check(Array.isArray(answer?.accounts) && answer.accounts.length === 2, "status does not list two accounts")
-    const missing = await runHost.call("events_list", {})
-    check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `events_list without an account answered ${missing.ok ? "a page" : missing.code}`)
-    const unknown = await runHost.call("events_list", { account: "nobodyhere" })
-    check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `events_list with an unknown alias answered ${unknown.ok ? "a page" : unknown.code}`)
-    console.log("ok contract host harness at the range floor 2.5.1: 28 tools, one RPC id, status and two-account refusals")
+    const missing = await runHost.call("read", { operation: "gmail.search_threads" })
+    check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `read without an account answered ${missing.ok ? "a result" : missing.code}`)
+    const unknown = await runHost.call("read", { account: "nobodyhere", operation: "gmail.search_threads" })
+    check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `read with an unknown alias answered ${unknown.ok ? "a result" : unknown.code}`)
+    console.log("ok contract host harness at the range floor 2.5.1: 18 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }

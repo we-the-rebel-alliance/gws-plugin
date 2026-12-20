@@ -3,11 +3,51 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-**Pending changes**
+## 0.1.0 (2026-12-20)
 
-- Pin `plugin-contract` `v0.10.0`, commit `2b82d278d07186852382fba26b51f974f3529466`.
-- Check the connection metadata and exported artwork in the packed plugin.
-- Use the shared neutral callback page and confirm the account in the host after approval.
+Breaking greenfield release for Google's 2027 AI-agent rules.
+
+- **Contract and presentation baseline:** adopts `plugin-contract` `v0.10.0`, checks the packaged connection metadata and exported artwork in the packed plugin, and uses the shared neutral callback page with host account confirmation.
+- **Official gwscli only:** replaces the community `gws` 0.22.5 REST/Discovery client with the official Google
+  Workspace CLI `gwscli` 1.0.24.1047115588, pinned by SHA-256 and byte size for macOS arm64/x64 and Linux arm64/x64,
+  verified on first use, and invoked with an argv array and `shell: false`.
+- **Google 2027 compliance:** direct REST operations and the Gmail MCP special case are removed. All 101 gwscli
+  commands across Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People run through official gwscli.
+  The plugin instructs users to mark OAuth clients **Use this client for an AI-powered agent** and enable the product
+  API plus `*mcp.googleapis.com` service.
+- **Integration-held credentials:** accounts now use the contract's `integration` mechanism (`gws`, `gws-<alias>`).
+  Tokens are read from OpenCode, a broker, an environment variable or a service-account JWT minted in memory, and are
+  passed only through `GWSCLI_OAUTH_TOKEN`. gwscli runs with a private HOME/XDG directory and telemetry disabled.
+- **Human-in-the-loop approval bridge:** gwscli's stderr/stdin confirmation prompt is parsed and shown as an OpenCode
+  session form. Only the person can answer; any failure or cancellation sends `DENY_ONCE` and maps to
+  `PERMISSION_DENIED` with the contract's final next-step sentence.
+- **New method surface:** `status`, `accounts_list`, `catalog`, `schema`, `read`, `probe`, `plan_write`, `plan_send`,
+  `plan_share`, `plan_delete`, `plan_export`, matching `commit_*` methods, and `plan_revoke`/`commit_revoke`. Plans are
+  pure previews; commits run the stored argv and recheck file fingerprints and export destinations.
+- **Policy and local files:** deny-only rules for services, classes, operations, accounts, recipients, external
+  recipients, public sharing, read roots and write roots. Uploads and exports need explicit roots, size caps and
+  SHA-256 fingerprint checks.
+- **Data retention:** local audit metadata (`plugin.gws.*` CloudEvents) is kept at most 30 days and pruned on startup
+  and hourly; revoking an alias deletes its plugin metadata. Tests and fixtures are synthetic only.
+- **Sources, actions, helpers and admin ops removed:** the old Gmail/Calendar event sources, snapshots, mail actions and
+  Admin SDK/Discovery paths are gone. `changed` remains as the post-commit bus nudge.
+
+## 0.0.11 (2026-12-20)
+
+- **JSON-safe tool results (#142):** successful read, schema, plan and commit answers omit optional keys instead of
+  emitting `undefined`, so OpenCode's output encoding accepts them. Covers schema request and response fields, pagination,
+  plan previews, helper previews and commit receipts, with regression tests and a JSON-clean invariant across all
+  register methods.
+- **First-use executable download and release manifest (#141):** the runtime supplies the download gate for operation
+  calls (`access: "all"` downloads on first use; `ask-changes` and `read-only` refuse and name `/gws-install` or
+  `binary.path`), adds the `/gws-install` command, makes the executable diagnostics actionable, verifies the release
+  manifest tag matches the package version, and rewrites `manifest/native.json` to the release tag in release prep.
+- **Conditional Gmail MCP handoff (#142):** the plugin tracks each Gmail MCP server's live status from OpenCode, hands
+  Gmail mailbox operations to the MCP tools only while the server is `connected`, keeps its own gws Gmail operations
+  available otherwise, restores Gmail-covered operations to the register method declarations, and shows a status
+  shortfall with the Google OAuth-client fix when the server is failed or needs sign-in.
+- **Housekeeping:** `AGENTS.md` method count, stale host-range text, and documentation for `/gws-install`, conditional
+  Gmail MCP use and fallback.
 
 ## 0.0.10 (2026-12-19)
 
@@ -15,7 +55,7 @@ All notable changes to the Google Workspace plugin are recorded here. The format
 
 ## 0.0.9 (2026-12-19)
 
-- **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4", "2.5.1"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.
+- **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.
 - **Session-scoped broker credentials (`src/provider/auth/broker.ts`, `src/provider/accounts.ts`, `src/accounts.ts`):** forwards `sessionID` into `connectorToken` and keys in-memory broker credential caches by `(alias, sessionID)`.
 
 ## 0.0.8 (2026-12-18)

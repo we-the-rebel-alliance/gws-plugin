@@ -5,7 +5,7 @@ name: Release
 # the committed `dist/` as it is. The reusable workflow checks that the tag is on the default branch and names the
 # package's version, and it never publishes to npm. Nothing is published to npm; the Release is the publication.
 #
-# This plugin also ships the pinned `gws` executables its native install downloads. The reusable release carries the
+# This plugin also ships the pinned official `gwscli` executables its native install downloads. The reusable release carries the
 # package files only, so `native` attaches the committed gzips and `native.json` after the Release exists, each checked
 # against the manifest that pins it. The reusable checksum file covers the package files; `native.json` pins every gzip.
 #
@@ -47,17 +47,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Write native.json for the tag being released
+      - name: Build the pinned official gwscli files
+        run: |
+          set -euo pipefail
+          node scripts/build-native.mjs --release "$RUNNER_TEMP/native" --tag "$GITHUB_REF_NAME" --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+      - name: The produced files match the committed manifest
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          node scripts/release-native.mjs --tag "$TAG" --out "$RUNNER_TEMP/native.json"
-          cp native/provenance.json "$RUNNER_TEMP/native-provenance.json"
-      - name: The committed files are the ones the manifest pins
-        run: |
           set -euo pipefail
-          node -e 'const m = require("./manifest/native.json"); for (const entry of Object.values(m.modules.gws)) console.log(entry.sha256 + "  native/" + entry.name)' > "$RUNNER_TEMP/native-sums"
-          sha256sum --check --quiet "$RUNNER_TEMP/native-sums"
+          node -e 'const tag = process.env.TAG; const committed = require("./manifest/native.json"); if (committed.tag !== tag) throw new Error("manifest/native.json names " + committed.tag + ", not " + tag); const built = require(process.env.RUNNER_TEMP + "/native/native-manifest.json"); if (JSON.stringify(committed.modules) !== JSON.stringify(built.modules)) throw new Error("built gwscli assets do not match manifest/native.json"); for (const entry of Object.values(committed.modules.gwscli)) { const expected = "https://github.com/" + committed.repository + "/releases/download/" + tag + "/" + entry.name; if (entry.url !== expected) throw new Error("manifest/native.json URL for " + entry.name + " is not " + expected) }'
+          cp manifest/native.json "$RUNNER_TEMP/native.json"
+          cp native/provenance.json "$RUNNER_TEMP/native-provenance.json"
       - name: Attach the native files to the Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,5 +66,5 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          mapfile -t files < <(node -e 'const m = require("./manifest/native.json"); for (const entry of Object.values(m.modules.gws)) console.log("native/" + entry.name)')
+          mapfile -t files < <(node -e 'const m = require("./manifest/native.json"); for (const entry of Object.values(m.modules.gwscli)) console.log(process.env.RUNNER_TEMP + "/native/" + entry.name)')
           gh release upload "$TAG" "$RUNNER_TEMP/native.json" "$RUNNER_TEMP/native-provenance.json" "${files[@]}" --repo "$REPO"

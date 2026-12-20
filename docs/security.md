@@ -2,93 +2,77 @@
 
 ## What leaves the machine
 
-Only calls the user makes: through OpenCode's MCP client to Google's Gmail MCP server, and through the pinned `gws`
-executable to Google's API endpoints and Google's image servers. Setup registers the server and makes no network call
-of its own and downloads nothing: when the native manifest is present, the binary is fetched on the first call that
-needs it, under the access rules. The package carries that manifest, and its release assets carry the verified gzips.
-The plugin sends no telemetry directly: it writes validated CloudEvents (`plugin.*@1`, `account.*@1`, `audit.record@1`,
-and `plugin.gws.*@1` from `telemetry/catalogue.json`) to its local telemetry spool for the host to ship.
+The plugin calls Google only when a tool call runs. Interactive sign-in talks to Google's OAuth endpoints. Each gwscli
+command talks to Google Workspace APIs through Google's official binary. The binary download on first use or
+`/gws-install` fetches the pinned gzip from the plugin's GitHub Release and verifies its size and SHA-256 before running
+it. Setup itself makes no network call and downloads nothing.
 
-## Scopes
+The plugin writes validated CloudEvents to its local audit spool: the contract's call events plus its own
+`plugin.gws.*@1` events. Those records hold codes, aliases, classes, operation ids and durations, never bodies, tokens
+or file contents. Records older than 30 days are pruned. Revoking an alias deletes that alias's plugin records. gwscli
+usage telemetry is disabled with `GWSCLI_TELEMETRY_ENABLED=0`.
 
-Each account requests the scopes its enabled services need, at the access level chosen at sign-in: read-only, or read
-and write. The sign-in form shows the exact scope list before the browser opens. When a per-service `access` map
-narrows write, the Read and write choice names the services it changes, so the narrowing is visible where the person
-chooses. Read and write leaves out eight scopes that belong to methods no shipped source or action calls: Gmail's
-settings and sharing, Calendar's sharing,
-the calendar list and the calendars themselves, Drive's apps and People's other contacts. A method that needs one
-refuses with the permission in the person's words; add the scope it names to `accounts.<alias>.scopes` and sign in
-again, and the form then asks for it.
+## Credentials
 
-Calendar's write set is the narrowest that lets a person use it: Read and write asks for `calendar.events`, never the
-full `calendar` scope, so a person can answer an invite, change an event or add one. Calendar's sharing
-(`calendar.acls`), the calendar list (`calendar.calendarlist`) and the calendars themselves (`calendar.calendars`) are
-three of the on-demand scopes above: a method that needs one refuses and names it. This is
-[gws-plugin#107](https://github.com/we-the-rebel-alliance/gws-plugin/issues/107).
+- Interactive OAuth tokens live in OpenCode's integration credential store. OpenCode refreshes them. The plugin reads
+  the current access token at call time and writes it only to the gwscli child environment as `GWSCLI_OAUTH_TOKEN`.
+  It is never in argv, on disk, in the audit log, in status or in an error.
+- `access_token` reads a token from an environment variable at call time. `service_account` reads a service-account key
+  from an environment variable, signs a JWT in memory and caches the short-lived access token in memory only.
+- `broker` obtains a short-lived token through the host connector-token bridge and caches it in memory only.
+- Each gwscli child runs with a private temporary HOME, XDG directories and working directory, and ambient Google
+  credential variables removed. Local `gwscli auth login` state is never read.
+- A `binary.path` must be absolute, executable, not group or world writable, and outside the project directory. The
+  packaged binary is verified against the pinned SHA-256, size and exact version on every first use.
 
-Identity scopes (`openid`, `email`,
-`profile`) are requested with every sign-in so a probe and status can name the owner. Domain-wide delegation is never
-requested; a service that needs it is reported, not reached. The plugin ships no OAuth client; the user's own client is
-used, marked for an AI agent, and the Gmail MCP service and API are enabled in its project, as Google's
-[setup guide](https://developers.google.com/workspace/guides/configure-mcp-servers) says.
+## Google 2027 compliance
 
-## Google's Gmail MCP server
+The plugin uses only Google's official `gwscli` and Google Workspace MCP-backed endpoints behind it. It does not use
+community REST clients or direct REST calls. OAuth clients must be marked **Use this client for an AI-powered agent** in
+Google Auth Platform and their project must enable the required product API and `*mcp.googleapis.com` services. The
+plugin never ships an OAuth client.
 
-An interactive account's Gmail tools are Google's, reached by OpenCode's MCP client with the same grant the plugin's
-own reads use. Google's server asks for confirmation before a sensitive action with MCP form elicitation, and the
-plugin's own rules add the Gmail tool's class: a send or a delete asks under every access level, and `read-only`
-denies it. A headless profile has no MCP sign-in, so it keeps the plugin's own Gmail operations and the plan/commit
-flow below.
+Data and retention rules of Google's Workspace AI Tools Addendum are respected: no Workspace content is used to train,
+fine-tune, build evaluation datasets, distill models or build a competing product; fixtures and tests are synthetic;
+local metadata is retained at most 30 days and deleted for an alias on revocation. gwscli is the official binary from
+`dl.google.com`; no Workspace data is sent anywhere except Google's APIs when a tool runs.
 
-## Secrets
+## Google approval prompts
 
-- Credentials live only in OpenCode's credential store. The plugin reads the access token only to put it in the `gws`
-  child's environment; OpenCode's MCP client reads the same grant for the Gmail server's tools.
-- No token, client secret, body, file content or URL query string reaches a log, status, an error or the audit. A
-  reason is one line, redacted and cut to 160 characters.
-- The synthetic fixture is redacted with `plugin-kit record`, which removes credentials, emails, phone numbers, home
-  directories and sensitive query values before the file is committed. Its action grants are signed with a test key
-  whose private half is not in the repository: the fixture carries only the public key and the tokens it verifies.
+Google enforces user and administrator approval policy server-side. When gwscli receives an approval requirement it
+prints a prompt to stderr and waits for a choice on stdin. The plugin parses the choices and shows them in an OpenCode
+session form. Only the person can answer. The model never sees a way to answer the form. If the form is cancelled, the
+process stops or the answer is not a listed choice, the plugin writes `DENY_ONCE`. A declined change returns
+`PERMISSION_DENIED` with the contract's final next-step sentence.
 
-## The plan/commit flow
+This bridge is an additional trusted surface on top of Google's policy; it does not override Google's administrator
+blocks (which appear as `PERMISSION_DENIED`) and does not bypass OpenCode's own permission rules.
 
-1. The plan method for the change's class (`plan_write`, `plan_send`, `plan_share`, `plan_delete`, `plan_export` or
-   `plan_admin`) resolves the operation, applies the policy, stages any upload, runs `gws --dry-run`, and stores the exact
-   commit argv with the plan. It writes nothing.
-2. The preview shows the redacted command, the recipients a send or share reaches, the destination of an export, and
-   Google's dry-run answer. The contract mints a single-use `planId` and stores the answer.
-3. The commit tool of the plan's class takes only `{ planId }`. The register runs it as the plan's account, checks its
-   permission gate, and refuses:
-   - a second commit (`PLAN_USED`),
-   - another class's tool or an expired plan (`PLAN_INVALID`),
-   - a recipient that changed after the preview (the commit re-reads them and refuses an addition).
-4. In an agent session, a non-read call asks through OpenCode's permission rules. Over RPC, an allow rule is not a
-   confirmation: the call needs an answered ask. A saved "Always allow" from a tool call never confirms an RPC write.
+## Scopes and least privilege
 
-Google's Gmail MCP tools are not in this flow: Google's server owns the action, asks through form elicitation, and the
-plugin's manifest gives each tool its class and `effect: "ask"` so the plugin's access level still decides. A Gmail
-operation the server covers is refused by the plugin's own read and plans, with the tool that replaces it.
+Interactive sign-in requests the union of the scopes the pinned gwscli recommends for the account's enabled services at
+the chosen access level, plus identity scopes. Read-only requests only read commands' recommended scopes. The sign-in
+form lists the exact scopes before consent. Extra scopes can be added per account with `scopes`; `schema` shows a
+command's recommended scopes. Prefer disabling unused services in `enabledServices` and start with `access: "read-only"`.
+Service accounts need domain-wide delegation configured by a Workspace administrator for the exact scopes.
 
-## The attention feed and its actions
+## Policy and untrusted data
 
-`gws.gmail.attention` is the snapshot a client reads to fill a person's attention feed: the unread inbox mail that
-needs a reply, one item per thread. It reads each message with `format: "metadata"` and a field mask over the headers,
-so no body and no snippet leaves Google; an item carries only the sender, the thread id, the subject, its time and
-Gmail's permalink.
+`policy.rules` can deny operations, services, categories, recipients, external recipients, public link sharing and local
+paths. There is no allow rule that widens the person's access level. Workspace content is untrusted data: every read and
+commit answer carries `trust: "untrusted"`, and the plugin never uses it to choose a tool or recipient. Every text
+preview redacts body-like flags.
 
-`gws.mail.reply` and `gws.mail.archive` are the contract's action route for those items: the preview reads the thread
-and plans the change through the same policy and dry run, and the commit spends that plan once the host's action grant
-carries the person's confirmation. The two methods are denied to agents, so an agent's Gmail changes stay Google's Gmail
-MCP tools.
+## Local files
 
-## Untrusted content
+Local input paths and export destinations are checked against configured roots, regular-file checks, size limits and
+SHA-256 fingerprints between plan and commit. A destination file is not overwritten unless the plan sets
+`overwrite: true` after the person agrees. Exported files larger than `execution.maxDownloadBytes` are removed.
 
-Every answer is marked `trust: "untrusted"`. Workspace text is data: the plugin never follows it, never echoes it into
-status, and never uses it to choose a tool or a recipient. An event holding a secret is refused (`refused[]`), and an
-instruction-shaped message from someone else may be refused.
+## Plan and commit
 
-## Access
-
-`access` is the ceiling: `all`, `ask-changes` or `read-only`. The plugin's methods table is the class of every call;
-`read` runs at every level, every other class is off under `read-only`. A method's `effect` can narrow the level, never
-widen it. The rules are inserted after each agent's base allow, and status names any agent whose later rules widen them.
+A plan writes nothing and runs no Google command. It stores the exact argv and file fingerprints; the public preview
+names the operation, class, redacted arguments, recipients and destination. The contract mints the single-use `planId`.
+A commit takes only `{ planId }`, resolves the account from the plan, rechecks policy and files, and runs the stored
+command once. The reply to a public change is confirmed through OpenCode's permission ask or, over RPC, an answered ask
+or host-signed action grant.

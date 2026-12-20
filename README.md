@@ -35,88 +35,77 @@ plugin-contract · native gws · OpenMono docs
 
 <!-- header:end -->
 
-Google Workspace for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws`
-0.22.5 catalogue. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each account; everything
-else runs on a pinned, verified `gws` executable with the same Google sign-in. It is for a person or a team who works in
-OpenCode and wants the Workspace in the agent's hands, with every change the plugin owns previewed as a plan before it
-is made. Several accounts can be signed in at once, one per alias, and the plugin ships no OAuth client.
+Google Workspace for OpenCode runs the official Google Workspace CLI (`gwscli`) for Gmail, Calendar, Drive, Docs,
+Sheets, Slides, Chat, Tasks and People. It uses Google's agent-ready interfaces required for external AI agents from
+1 February 2027: a verified official `gwscli` binary and Google OAuth tokens held by OpenCode integrations. Every change
+is previewed as a plan and run only by its matching one-time commit. Several Google accounts can be signed in at once,
+one per alias. The plugin ships no OAuth client and makes no runtime dependencies.
 
 ## What it does
 
-- Search, read and triage Gmail with Google's own Gmail tools, passed through unchanged for each account alias.
-- Read Calendar, Drive, Docs, Sheets, Tasks, Chat, Meet, Classroom, Forms, Keep, Slides, People and Admin Reports
-  through the pinned `gws` catalogue.
-- Change a document, a sheet, a file, a calendar or a Gmail setting only after a dry-run plan names the command, its
-  recipients and Google's answer, and a matching one-time commit makes it.
-- Keep several Google accounts apart, one per alias, each with its own MCP server and sign-in.
-- Receive Gmail messages and calendar meetings as cursor-based events, and today's agenda, a Drive image or the mail
-  that needs a reply as a snapshot an app can render. The mail snapshot carries each item's sender, thread id and Gmail
-  permalink and never its body, and a client replies or archives through `gws.mail.reply` and `gws.mail.archive`.
-- Check the plugin's state and every account's sign-in with `status`, and a source's scopes with `probe`.
+- **Official gwscli only.** The plugin downloads the official Google Workspace CLI from `dl.google.com`, pins its
+  SHA-256 and version, and passes each access token through `GWSCLI_OAUTH_TOKEN` so it never appears in argv or on disk.
+- **All nine services.** Search and change Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People through
+  the 101 commands of the pinned gwscli catalogue. Use `catalog` to find an operation id and `schema` for live flags,
+  scopes and output structure.
+- **Plan, then commit.** `plan_write`, `plan_send`, `plan_share`, `plan_delete` and `plan_export` preview the exact
+  command, recipients and local destination. `commit_*` takes only the single-use `planId`. Export writes a local file
+  only inside configured write roots.
+- **Google's own approvals.** When gwscli asks for confirmation on stderr, the plugin renders the choices in a trusted
+  OpenCode session form and pipes the person's answer to stdin. The model cannot answer the form.
+- **Accounts through OpenCode integrations.** Interactive accounts use `/connect` or `opencode auth login gws-<alias>`;
+  headless accounts use an environment token, a service-account key with domain-wide delegation, or the host
+  connector-token broker.
+- **Google 2027 rules.** OAuth clients are marked **Use this client for an AI-powered agent** in Google Auth Platform;
+  the plugin never uses direct REST clients. Local audit metadata is kept at most 30 days and an account's metadata is
+  purged on revoke. gwscli telemetry is disabled.
+- **Deny-only policy.** Rules can deny service, category, operation, recipient domains, external recipients, public
+  sharing or local paths. Nothing in policy can widen the person's access level.
 
 ## Contract
 
-- **For:** Google Workspace in OpenCode, for a person or a team who works there and for the OpenCode host we run. The
-  plugin gives the agent Gmail, Calendar, Drive, Docs, Sheets, Tasks and the rest of the pinned `gws` 0.22.5 catalogue,
-  with every change it owns previewed as a plan and committed once.
-- **Not for:** the OpenCode host's own code, the plugin contract or our managed deployment. OpenCode holds the host,
-  its sessions and its permission boundary; `plugin-contract` holds the contract language and its conformance kit;
-  `deploy` holds our deployment.
-- **Publishes:** GitHub Releases on the `v0.0.0` line, never npm. Each release carries the packed
-  `@we-the-rebel-alliance/gws-plugin` tarball, the plugin-contract v0 `conformance.json`, `SHA256SUMS`, the `gws`
-  0.22.5 executable for `darwin-arm64`, `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gws-<target>.gz`,
-  `native.json` (schema 1) and `native-provenance.json` (the `gws` provenance record, with its SLSA provenance v1
-  attestation).
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.10.0`, pinned to commit
-  `2b82d278d07186852382fba26b51f974f3529466`; OpenCode `>=2.5.1 <2.7.0` through `@opencode/plugin` 2.6.4; Google's
-  Gmail MCP server at `https://gmailmcp.googleapis.com/mcp/v1` (API `v1`); and the `gws` 0.22.5 executable from
-  `googleworkspace/cli`, pinned by version and the SHA-256 digests in `native/provenance.json` and
-  `manifest/native.json`.
-- **Run by:** today a person's own OpenCode installs it from the release tag. The managed service's host holds its
-  curated pin until it moves to this repository's `v0.0.0` line (app#8745); `deploy` does not run it.
+- **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
+  the plugin declares accounts and methods through `plugin-contract` v0.10.0.
+- **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
+- **Publishes:** GitHub Releases on the `v0.1.0` line, never npm. Each release carries the packed package, the
+  `plugin-contract` conformance report, `SHA256SUMS`, the official `gwscli` binary gzip for `darwin-arm64`,
+  `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gwscli-<target>.gz`, `native.json` and
+  `native-provenance.json`.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.10.0`, OpenCode `>=2.5.1 <2.7.0` through
+  `@opencode/plugin` 2.6.4, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 
 ## Connection screens
 
-Apps can read `./package.json`, `./presentation.v1.json` and the Google provider artwork
-(`./icon.svg`, `./icon-128.png`, `./icon-256.png`) without loading `./server`.
-See [connection screens for your app](docs/accounts.md#connection-screens-for-your-app) for a
-working example and how to review the permissions for a specific account.
-
-## Highlights
-
-- **Gmail on Google's MCP server.** One Gmail server per alias, with Google's 30 Gmail tools passed through and
-  classified one by one: a send or a delete asks first, and the plugin's own reads refuse an operation the server
-  covers.
-- **One pipeline for every other service.** Resolve, classify, apply the policy, build the command, run it and parse the
-  answer. The pinned executable is spawned with an argv array and never a shell.
-- **A pinned, verified executable.** `gws` 0.22.5 is checked against its SHA-256 and against a provenance manifest; a
-  writable or project-local copy is refused, and nothing found on `PATH` is ever run.
-- **Plan, then commit.** Six classes (`write`, `send`, `share`, `delete`, `export` and `admin`) each have one dry-run
-  plan and one commit. The commit takes only its single-use `planId`, and a recipient that changed after the preview is
-  refused. The two mail actions have their own preview and commit pair, so a client replies or archives from the
-  attention feed after the person confirms.
-- **Deny-only policy and an admin gate.** Rules constrain services, categories, operations, recipients, public sharing,
-  file roots and page sizes; nothing here can widen the access level.
-- **No runtime dependencies.** The built entry is committed, so the install needs no build step.
-- **Workspace text is data.** Every answer is marked `trust: "untrusted"`; a title never chooses the next tool or a
-  recipient, and status never carries content.
-- **The contract's error shape.** Every failure reads `CODE: What happened. Next step: What to do.`
+Apps can read `./package.json`, `./presentation.v1.json` and the Google provider artwork (`./icon.svg`,
+`./icon-128.png`, `./icon-256.png`) without loading `./server`. See
+[connection screens for your app](docs/accounts.md#connection-screens-for-your-app).
 
 ## 30-second start
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.0
 
-# open OpenCode, run /connect and choose Google Workspace,
-# paste a Desktop OAuth client's ID and secret and approve the scopes, then ask:
-# "What is on my calendar today?"
+# open OpenCode and sign in:
+# /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
+# then ask: "What is on my calendar today?" or "Search my unread mail from this week."
 opencode
 ```
 
-A Desktop OAuth client must be marked **Use this client for an AI-powered agent** in Google Auth Platform, and its
-project must enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. [Installation](docs/getting-started/installation.md)
-has the two settings and the headless alternative.
+The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
+(each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
+`/gws-install` once or set `binary.path` to the official `gwscli` executable.
+
+## Highlights
+
+- **Pinned official binary.** `gwscli` 1.0.24.1047115588 is checked against its pinned SHA-256 and size; a writable or
+  project-local `binary.path` is refused and nothing on `PATH` runs.
+- **Live command discovery.** `catalog` lists the 101 pinned commands; `schema` runs `gwscli --help --show-scopes` and
+  `--schema` for exact flags and output structure.
+- **Human-in-the-loop bridge.** gwscli approval prompts become OpenCode session forms; a cancelled form or any error
+  sends `DENY_ONCE`.
+- **No runtime dependencies.** The built bundle is committed; Node built-ins and `@opencode/plugin` are the only imports.
+- **Untrusted content.** Every read and commit answer is marked `trust: "untrusted"`.
 
 ## Documentation
 
@@ -127,15 +116,11 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 - **Guides**: [accounts](docs/accounts.md), [writing changes](docs/guides/changes.md),
   [automations](docs/automations.md), [troubleshooting](docs/guides/troubleshooting.md), [security](docs/security.md).
 - **Reference**: [contract](docs/reference/contract.md), [capabilities](docs/capabilities.md),
-  [Gmail's MCP server](docs/reference/gmail-mcp-server.md), [errors](docs/reference/errors.md).
+  [errors](docs/reference/errors.md).
 - **Development**: [architecture](docs/development/architecture.md), [testing](docs/development/testing.md),
   [CI](docs/development/ci.md), [release](docs/development/release.md).
 
-
 ## Capabilities
-
-The `mcp:` rows are Google's Gmail MCP tools, passed through under each account's server name; every other row is the
-plugin's own method.
 
 <!-- generated:capabilities -->
 ### Methods
@@ -146,84 +131,29 @@ plugin's own method.
 | `accounts_list` | read | none | none |
 | `catalog` | read | optional | none |
 | `schema` | read | optional | none |
-| `read` | read | optional | `admin-reports.activities.list`, `admin-reports.customerUsageReports.get`, `admin-reports.entityUsageReports.get`, `admin-reports.userUsageReport.get`, `calendar.acl.get`, `calendar.acl.list`, `calendar.agenda`, `calendar.calendarList.get`, `calendar.calendarList.list`, `calendar.calendars.get`, `calendar.colors.get`, `calendar.events.get`, `calendar.events.instances`, `calendar.events.list`, `calendar.settings.get`, `calendar.settings.list`, `chat.customEmojis.get`, `chat.customEmojis.list`, `chat.media.download`, `chat.spaces.findDirectMessage`, `chat.spaces.findGroupChats`, `chat.spaces.get`, `chat.spaces.list`, `chat.spaces.members.get`, `chat.spaces.members.list`, `chat.spaces.messagePins.list`, `chat.spaces.messages.attachments.get`, `chat.spaces.messages.get`, `chat.spaces.messages.list`, `chat.spaces.messages.reactions.list`, `chat.spaces.search`, `chat.spaces.spaceEvents.get`, `chat.spaces.spaceEvents.list`, `chat.users.availability.get`, `chat.users.sections.items.list`, `chat.users.sections.list`, `chat.users.spaces.getSpaceReadState`, `chat.users.spaces.spaceNotificationSetting.get`, `chat.users.spaces.threads.getThreadReadState`, `classroom.courses.aliases.list`, `classroom.courses.announcements.addOnAttachments.get`, `classroom.courses.announcements.addOnAttachments.list`, `classroom.courses.announcements.get`, `classroom.courses.announcements.getAddOnContext`, `classroom.courses.announcements.list`, `classroom.courses.courseWork.addOnAttachments.get`, `classroom.courses.courseWork.addOnAttachments.list`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.get`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.list`, `classroom.courses.courseWork.get`, `classroom.courses.courseWork.getAddOnContext`, `classroom.courses.courseWork.list`, `classroom.courses.courseWork.rubrics.get`, `classroom.courses.courseWork.rubrics.list`, `classroom.courses.courseWork.studentSubmissions.get`, `classroom.courses.courseWork.studentSubmissions.list`, `classroom.courses.courseWorkMaterials.addOnAttachments.get`, `classroom.courses.courseWorkMaterials.addOnAttachments.list`, `classroom.courses.courseWorkMaterials.get`, `classroom.courses.courseWorkMaterials.getAddOnContext`, `classroom.courses.courseWorkMaterials.list`, `classroom.courses.get`, `classroom.courses.getGradingPeriodSettings`, `classroom.courses.list`, `classroom.courses.posts.addOnAttachments.get`, `classroom.courses.posts.addOnAttachments.list`, `classroom.courses.posts.addOnAttachments.studentSubmissions.get`, `classroom.courses.posts.getAddOnContext`, `classroom.courses.studentGroups.list`, `classroom.courses.studentGroups.studentGroupMembers.list`, `classroom.courses.students.get`, `classroom.courses.students.list`, `classroom.courses.teachers.get`, `classroom.courses.teachers.list`, `classroom.courses.topics.get`, `classroom.courses.topics.list`, `classroom.invitations.get`, `classroom.invitations.list`, `classroom.userProfiles.get`, `classroom.userProfiles.guardianInvitations.get`, `classroom.userProfiles.guardianInvitations.list`, `classroom.userProfiles.guardians.get`, `classroom.userProfiles.guardians.list`, `docs.documents.get`, `drive.about.get`, `drive.accessproposals.get`, `drive.accessproposals.list`, `drive.approvals.get`, `drive.approvals.list`, `drive.apps.get`, `drive.apps.list`, `drive.changes.getStartPageToken`, `drive.changes.list`, `drive.comments.get`, `drive.comments.list`, `drive.drives.get`, `drive.drives.list`, `drive.files.download`, `drive.files.generateIds`, `drive.files.get`, `drive.files.list`, `drive.files.listLabels`, `drive.operations.get`, `drive.permissions.get`, `drive.permissions.list`, `drive.replies.get`, `drive.replies.list`, `drive.revisions.get`, `drive.revisions.list`, `events.operations.get`, `forms.forms.get`, `forms.forms.responses.get`, `forms.forms.responses.list`, `gmail.users.getProfile`, `gmail.users.history.list`, `gmail.users.labels.get`, `gmail.users.messages.attachments.get`, `gmail.users.settings.cse.identities.get`, `gmail.users.settings.cse.identities.list`, `gmail.users.settings.cse.keypairs.get`, `gmail.users.settings.cse.keypairs.list`, `gmail.users.settings.delegates.get`, `gmail.users.settings.delegates.list`, `gmail.users.settings.filters.get`, `gmail.users.settings.forwardingAddresses.get`, `gmail.users.settings.forwardingAddresses.list`, `gmail.users.settings.getAutoForwarding`, `gmail.users.settings.getImap`, `gmail.users.settings.getLanguage`, `gmail.users.settings.getPop`, `gmail.users.settings.getVacation`, `gmail.users.settings.sendAs.get`, `gmail.users.settings.sendAs.list`, `keep.media.download`, `keep.notes.get`, `keep.notes.list`, `meet.conferenceRecords.get`, `meet.conferenceRecords.list`, `meet.conferenceRecords.participants.get`, `meet.conferenceRecords.participants.list`, `meet.conferenceRecords.participants.participantSessions.get`, `meet.conferenceRecords.participants.participantSessions.list`, `meet.conferenceRecords.recordings.get`, `meet.conferenceRecords.recordings.list`, `meet.conferenceRecords.smartNotes.get`, `meet.conferenceRecords.smartNotes.list`, `meet.conferenceRecords.transcripts.entries.get`, `meet.conferenceRecords.transcripts.entries.list`, `meet.conferenceRecords.transcripts.get`, `meet.conferenceRecords.transcripts.list`, `meet.spaces.get`, `meet.spaces.members.get`, `meet.spaces.members.list`, `people.contactGroups.batchGet`, `people.contactGroups.get`, `people.contactGroups.list`, `people.otherContacts.list`, `people.otherContacts.search`, `people.people.connections.list`, `people.people.get`, `people.people.getBatchGet`, `people.people.listDirectoryPeople`, `people.people.searchContacts`, `people.people.searchDirectoryPeople`, `script.processes.list`, `script.processes.listScriptProcesses`, `script.projects.get`, `script.projects.getContent`, `script.projects.getMetrics`, `script.projects.versions.get`, `script.projects.versions.list`, `sheets.read`, `sheets.spreadsheets.developerMetadata.get`, `sheets.spreadsheets.developerMetadata.search`, `sheets.spreadsheets.get`, `sheets.spreadsheets.getByDataFilter`, `sheets.spreadsheets.values.batchGet`, `sheets.spreadsheets.values.batchGetByDataFilter`, `sheets.spreadsheets.values.get`, `slides.presentations.get`, `slides.presentations.pages.get`, `slides.presentations.pages.getThumbnail`, `tasks.tasklists.get`, `tasks.tasklists.list`, `tasks.tasks.get`, `tasks.tasks.list`, `workflow.meeting-prep`, `workflow.standup-report`, `workflow.weekly-digest` |
-| `plan_write` | read | optional | `calendar.calendarList.insert`, `calendar.calendarList.patch`, `calendar.calendarList.update`, `calendar.calendarList.watch`, `calendar.calendars.get`, `calendar.calendars.insert`, `calendar.events.get`, `calendar.events.import`, `calendar.events.insert`, `calendar.events.move`, `calendar.events.patch`, `calendar.events.quickAdd`, `calendar.events.update`, `calendar.freebusy.query`, `calendar.settings.watch`, `chat.customEmojis.create`, `chat.media.upload`, `chat.spaces.completeImport`, `chat.spaces.create`, `chat.spaces.members.patch`, `chat.spaces.messagePins.create`, `chat.spaces.messages.patch`, `chat.spaces.messages.replaceCards`, `chat.spaces.messages.search`, `chat.spaces.messages.update`, `chat.spaces.patch`, `chat.spaces.setup`, `chat.users.availability.markAsActive`, `chat.users.availability.markAsAway`, `chat.users.availability.markAsDoNotDisturb`, `chat.users.availability.patch`, `chat.users.sections.create`, `chat.users.sections.items.move`, `chat.users.sections.patch`, `chat.users.sections.position`, `chat.users.spaces.spaceNotificationSetting.patch`, `chat.users.spaces.threads.updateThreadReadState`, `chat.users.spaces.updateSpaceReadState`, `classroom.courses.aliases.create`, `classroom.courses.announcements.addOnAttachments.create`, `classroom.courses.announcements.addOnAttachments.patch`, `classroom.courses.announcements.create`, `classroom.courses.announcements.modifyAssignees`, `classroom.courses.announcements.patch`, `classroom.courses.courseWork.addOnAttachments.create`, `classroom.courses.courseWork.addOnAttachments.patch`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.patch`, `classroom.courses.courseWork.create`, `classroom.courses.courseWork.modifyAssignees`, `classroom.courses.courseWork.patch`, `classroom.courses.courseWork.rubrics.create`, `classroom.courses.courseWork.rubrics.patch`, `classroom.courses.courseWork.studentSubmissions.modifyAttachments`, `classroom.courses.courseWork.studentSubmissions.patch`, `classroom.courses.courseWork.studentSubmissions.reclaim`, `classroom.courses.courseWork.studentSubmissions.return`, `classroom.courses.courseWork.studentSubmissions.turnIn`, `classroom.courses.courseWork.updateRubric`, `classroom.courses.courseWorkMaterials.addOnAttachments.create`, `classroom.courses.courseWorkMaterials.addOnAttachments.patch`, `classroom.courses.courseWorkMaterials.create`, `classroom.courses.courseWorkMaterials.patch`, `classroom.courses.create`, `classroom.courses.patch`, `classroom.courses.posts.addOnAttachments.create`, `classroom.courses.posts.addOnAttachments.patch`, `classroom.courses.posts.addOnAttachments.studentSubmissions.patch`, `classroom.courses.studentGroups.create`, `classroom.courses.studentGroups.patch`, `classroom.courses.students.create`, `classroom.courses.teachers.create`, `classroom.courses.topics.create`, `classroom.courses.topics.patch`, `classroom.courses.update`, `classroom.courses.updateGradingPeriodSettings`, `classroom.invitations.accept`, `classroom.userProfiles.guardianInvitations.create`, `classroom.userProfiles.guardianInvitations.patch`, `docs.documents.batchUpdate`, `docs.documents.create`, `drive.about.get`, `drive.comments.create`, `drive.comments.update`, `drive.drives.create`, `drive.drives.hide`, `drive.drives.unhide`, `drive.drives.update`, `drive.files.copy`, `drive.files.create`, `drive.files.modifyLabels`, `drive.files.update`, `drive.permissions.get`, `drive.replies.create`, `drive.replies.update`, `drive.revisions.update`, `forms.forms.batchUpdate`, `forms.forms.create`, `forms.forms.setPublishSettings`, `gmail.users.getProfile`, `gmail.users.messages.import`, `gmail.users.messages.insert`, `gmail.users.settings.cse.identities.create`, `gmail.users.settings.cse.identities.patch`, `gmail.users.settings.cse.keypairs.create`, `gmail.users.settings.cse.keypairs.disable`, `gmail.users.settings.cse.keypairs.enable`, `gmail.users.settings.sendAs.create`, `gmail.users.settings.sendAs.patch`, `gmail.users.settings.sendAs.smimeInfo.delete`, `gmail.users.settings.sendAs.smimeInfo.get`, `gmail.users.settings.sendAs.smimeInfo.insert`, `gmail.users.settings.sendAs.smimeInfo.list`, `gmail.users.settings.sendAs.smimeInfo.setDefault`, `gmail.users.settings.sendAs.update`, `gmail.users.settings.sendAs.verify`, `gmail.users.settings.updateImap`, `gmail.users.settings.updateLanguage`, `gmail.users.settings.updatePop`, `gmail.users.settings.updateVacation`, `keep.notes.create`, `meet.spaces.create`, `meet.spaces.endActiveConference`, `meet.spaces.members.patch`, `meet.spaces.patch`, `people.contactGroups.create`, `people.contactGroups.update`, `people.otherContacts.copyOtherContactToMyContactsGroup`, `people.people.batchCreateContacts`, `people.people.batchUpdateContacts`, `people.people.createContact`, `people.people.updateContact`, `people.people.updateContactPhoto`, `script.projects.create`, `script.projects.updateContent`, `sheets.spreadsheets.batchUpdate`, `sheets.spreadsheets.create`, `sheets.spreadsheets.sheets.copyTo`, `sheets.spreadsheets.values.append`, `sheets.spreadsheets.values.batchUpdate`, `sheets.spreadsheets.values.batchUpdateByDataFilter`, `sheets.spreadsheets.values.update`, `slides.presentations.batchUpdate`, `slides.presentations.create`, `tasks.tasklists.insert`, `tasks.tasklists.patch`, `tasks.tasklists.update`, `tasks.tasks.insert`, `tasks.tasks.move`, `tasks.tasks.patch`, `tasks.tasks.update` |
-| `plan_send` | read | optional | `calendar.calendars.get`, `calendar.events.get`, `calendar.events.import`, `calendar.events.insert`, `calendar.events.move`, `calendar.events.patch`, `calendar.events.quickAdd`, `calendar.events.update`, `chat.spaces.messages.create`, `chat.spaces.messages.reactions.create`, `drive.about.get`, `drive.approvals.comment`, `drive.approvals.reassign`, `drive.approvals.start`, `drive.permissions.get` |
-| `plan_share` | read | optional | `calendar.acl.delete`, `calendar.acl.insert`, `calendar.acl.patch`, `calendar.acl.update`, `calendar.acl.watch`, `calendar.calendars.get`, `calendar.events.get`, `chat.spaces.members.create`, `chat.spaces.members.delete`, `classroom.courses.studentGroups.studentGroupMembers.create`, `classroom.invitations.create`, `classroom.invitations.delete`, `drive.about.get`, `drive.accessproposals.resolve`, `drive.approvals.approve`, `drive.approvals.cancel`, `drive.approvals.decline`, `drive.permissions.create`, `drive.permissions.delete`, `drive.permissions.get`, `drive.permissions.update`, `gmail.users.getProfile`, `gmail.users.settings.delegates.create`, `gmail.users.settings.delegates.delete`, `gmail.users.settings.forwardingAddresses.create`, `gmail.users.settings.forwardingAddresses.delete`, `gmail.users.settings.updateAutoForwarding`, `keep.notes.permissions.batchCreate`, `keep.notes.permissions.batchDelete`, `meet.spaces.members.batchUpdate`, `meet.spaces.members.create`, `people.contactGroups.members.modify` |
-| `plan_delete` | read | optional | `calendar.calendarList.delete`, `calendar.calendars.clear`, `calendar.calendars.delete`, `calendar.calendars.get`, `calendar.events.delete`, `calendar.events.get`, `chat.customEmojis.delete`, `chat.spaces.delete`, `chat.spaces.messagePins.delete`, `chat.spaces.messages.delete`, `chat.spaces.messages.reactions.delete`, `chat.users.sections.delete`, `classroom.courses.aliases.delete`, `classroom.courses.announcements.addOnAttachments.delete`, `classroom.courses.announcements.delete`, `classroom.courses.courseWork.addOnAttachments.delete`, `classroom.courses.courseWork.delete`, `classroom.courses.courseWork.rubrics.delete`, `classroom.courses.courseWorkMaterials.addOnAttachments.delete`, `classroom.courses.courseWorkMaterials.delete`, `classroom.courses.delete`, `classroom.courses.posts.addOnAttachments.delete`, `classroom.courses.studentGroups.delete`, `classroom.courses.studentGroups.studentGroupMembers.delete`, `classroom.courses.students.delete`, `classroom.courses.teachers.delete`, `classroom.courses.topics.delete`, `classroom.userProfiles.guardians.delete`, `drive.about.get`, `drive.comments.delete`, `drive.drives.delete`, `drive.files.delete`, `drive.files.emptyTrash`, `drive.files.update`, `drive.permissions.get`, `drive.replies.delete`, `drive.revisions.delete`, `gmail.users.drafts.delete`, `gmail.users.getProfile`, `gmail.users.labels.delete`, `gmail.users.messages.batchDelete`, `gmail.users.messages.delete`, `gmail.users.settings.cse.identities.delete`, `gmail.users.settings.cse.keypairs.obliterate`, `gmail.users.settings.filters.delete`, `gmail.users.settings.sendAs.delete`, `gmail.users.threads.delete`, `keep.notes.delete`, `meet.spaces.members.delete`, `people.contactGroups.delete`, `people.people.batchDeleteContacts`, `people.people.deleteContact`, `people.people.deleteContactPhoto`, `sheets.spreadsheets.values.batchClear`, `sheets.spreadsheets.values.batchClearByDataFilter`, `sheets.spreadsheets.values.clear`, `tasks.tasklists.delete`, `tasks.tasks.clear`, `tasks.tasks.delete` |
-| `plan_export` | read | optional | `admin-reports.activities.list`, `admin-reports.customerUsageReports.get`, `admin-reports.entityUsageReports.get`, `admin-reports.userUsageReport.get`, `calendar.acl.get`, `calendar.acl.list`, `calendar.agenda`, `calendar.calendarList.get`, `calendar.calendarList.list`, `calendar.calendars.get`, `calendar.colors.get`, `calendar.events.get`, `calendar.events.instances`, `calendar.events.list`, `calendar.settings.get`, `calendar.settings.list`, `chat.customEmojis.get`, `chat.customEmojis.list`, `chat.media.download`, `chat.spaces.findDirectMessage`, `chat.spaces.findGroupChats`, `chat.spaces.get`, `chat.spaces.list`, `chat.spaces.members.get`, `chat.spaces.members.list`, `chat.spaces.messagePins.list`, `chat.spaces.messages.attachments.get`, `chat.spaces.messages.get`, `chat.spaces.messages.list`, `chat.spaces.messages.reactions.list`, `chat.spaces.search`, `chat.spaces.spaceEvents.get`, `chat.spaces.spaceEvents.list`, `chat.users.availability.get`, `chat.users.sections.items.list`, `chat.users.sections.list`, `chat.users.spaces.getSpaceReadState`, `chat.users.spaces.spaceNotificationSetting.get`, `chat.users.spaces.threads.getThreadReadState`, `classroom.courses.aliases.list`, `classroom.courses.announcements.addOnAttachments.get`, `classroom.courses.announcements.addOnAttachments.list`, `classroom.courses.announcements.get`, `classroom.courses.announcements.getAddOnContext`, `classroom.courses.announcements.list`, `classroom.courses.courseWork.addOnAttachments.get`, `classroom.courses.courseWork.addOnAttachments.list`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.get`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.list`, `classroom.courses.courseWork.get`, `classroom.courses.courseWork.getAddOnContext`, `classroom.courses.courseWork.list`, `classroom.courses.courseWork.rubrics.get`, `classroom.courses.courseWork.rubrics.list`, `classroom.courses.courseWork.studentSubmissions.get`, `classroom.courses.courseWork.studentSubmissions.list`, `classroom.courses.courseWorkMaterials.addOnAttachments.get`, `classroom.courses.courseWorkMaterials.addOnAttachments.list`, `classroom.courses.courseWorkMaterials.get`, `classroom.courses.courseWorkMaterials.getAddOnContext`, `classroom.courses.courseWorkMaterials.list`, `classroom.courses.get`, `classroom.courses.getGradingPeriodSettings`, `classroom.courses.list`, `classroom.courses.posts.addOnAttachments.get`, `classroom.courses.posts.addOnAttachments.list`, `classroom.courses.posts.addOnAttachments.studentSubmissions.get`, `classroom.courses.posts.getAddOnContext`, `classroom.courses.studentGroups.list`, `classroom.courses.studentGroups.studentGroupMembers.list`, `classroom.courses.students.get`, `classroom.courses.students.list`, `classroom.courses.teachers.get`, `classroom.courses.teachers.list`, `classroom.courses.topics.get`, `classroom.courses.topics.list`, `classroom.invitations.get`, `classroom.invitations.list`, `classroom.userProfiles.get`, `classroom.userProfiles.guardianInvitations.get`, `classroom.userProfiles.guardianInvitations.list`, `classroom.userProfiles.guardians.get`, `classroom.userProfiles.guardians.list`, `docs.documents.get`, `drive.about.get`, `drive.accessproposals.get`, `drive.accessproposals.list`, `drive.approvals.get`, `drive.approvals.list`, `drive.apps.get`, `drive.apps.list`, `drive.changes.getStartPageToken`, `drive.changes.list`, `drive.comments.get`, `drive.comments.list`, `drive.drives.get`, `drive.drives.list`, `drive.files.download`, `drive.files.export`, `drive.files.generateIds`, `drive.files.get`, `drive.files.list`, `drive.files.listLabels`, `drive.operations.get`, `drive.permissions.get`, `drive.permissions.list`, `drive.replies.get`, `drive.replies.list`, `drive.revisions.get`, `drive.revisions.list`, `events.operations.get`, `forms.forms.get`, `forms.forms.responses.get`, `forms.forms.responses.list`, `gmail.read`, `gmail.triage`, `gmail.users.drafts.get`, `gmail.users.drafts.list`, `gmail.users.getProfile`, `gmail.users.history.list`, `gmail.users.labels.get`, `gmail.users.labels.list`, `gmail.users.messages.attachments.get`, `gmail.users.messages.get`, `gmail.users.messages.list`, `gmail.users.settings.cse.identities.get`, `gmail.users.settings.cse.identities.list`, `gmail.users.settings.cse.keypairs.get`, `gmail.users.settings.cse.keypairs.list`, `gmail.users.settings.delegates.get`, `gmail.users.settings.delegates.list`, `gmail.users.settings.filters.get`, `gmail.users.settings.filters.list`, `gmail.users.settings.forwardingAddresses.get`, `gmail.users.settings.forwardingAddresses.list`, `gmail.users.settings.getAutoForwarding`, `gmail.users.settings.getImap`, `gmail.users.settings.getLanguage`, `gmail.users.settings.getPop`, `gmail.users.settings.getVacation`, `gmail.users.settings.sendAs.get`, `gmail.users.settings.sendAs.list`, `gmail.users.threads.get`, `gmail.users.threads.list`, `keep.media.download`, `keep.notes.get`, `keep.notes.list`, `meet.conferenceRecords.get`, `meet.conferenceRecords.list`, `meet.conferenceRecords.participants.get`, `meet.conferenceRecords.participants.list`, `meet.conferenceRecords.participants.participantSessions.get`, `meet.conferenceRecords.participants.participantSessions.list`, `meet.conferenceRecords.recordings.get`, `meet.conferenceRecords.recordings.list`, `meet.conferenceRecords.smartNotes.get`, `meet.conferenceRecords.smartNotes.list`, `meet.conferenceRecords.transcripts.entries.get`, `meet.conferenceRecords.transcripts.entries.list`, `meet.conferenceRecords.transcripts.get`, `meet.conferenceRecords.transcripts.list`, `meet.spaces.get`, `meet.spaces.members.get`, `meet.spaces.members.list`, `people.contactGroups.batchGet`, `people.contactGroups.get`, `people.contactGroups.list`, `people.otherContacts.list`, `people.otherContacts.search`, `people.people.connections.list`, `people.people.get`, `people.people.getBatchGet`, `people.people.listDirectoryPeople`, `people.people.searchContacts`, `people.people.searchDirectoryPeople`, `script.processes.list`, `script.processes.listScriptProcesses`, `script.projects.get`, `script.projects.getContent`, `script.projects.getMetrics`, `script.projects.versions.get`, `script.projects.versions.list`, `sheets.read`, `sheets.spreadsheets.developerMetadata.get`, `sheets.spreadsheets.developerMetadata.search`, `sheets.spreadsheets.get`, `sheets.spreadsheets.getByDataFilter`, `sheets.spreadsheets.values.batchGet`, `sheets.spreadsheets.values.batchGetByDataFilter`, `sheets.spreadsheets.values.get`, `slides.presentations.get`, `slides.presentations.pages.get`, `slides.presentations.pages.getThumbnail`, `tasks.tasklists.get`, `tasks.tasklists.list`, `tasks.tasks.get`, `tasks.tasks.list`, `workflow.meeting-prep`, `workflow.standup-report`, `workflow.weekly-digest` |
-| `plan_admin` | read | optional | `admin-reports.activities.watch`, `admin-reports.channels.stop`, `calendar.calendars.get`, `calendar.events.get`, `drive.about.get`, `drive.files.generateCseToken`, `drive.permissions.get`, `gmail.users.drafts.get`, `gmail.users.getProfile`, `gmail.users.messages.get` |
-| `plan_reply_mail` | read | optional | `gmail.users.getProfile`, `gmail.users.threads.get`, `gmail.reply`, `gmail.users.messages.get` |
-| `plan_archive_mail` | read | optional | `gmail.users.threads.get`, `gmail.users.threads.modify` |
-| `events_list` | read | optional | `gmail.users.getProfile`, `gmail.users.history.list`, `gmail.users.messages.list`, `gmail.users.messages.get`, `calendar.calendarList.get`, `calendar.events.list` |
-| `calendar_today` | read | optional | `calendar.calendars.get`, `calendar.events.list` |
-| `images_read` | read | optional | `drive.files.get` |
-| `gmail_attention` | read | optional | `gmail.users.messages.list`, `gmail.users.messages.get` |
-| `probe` | read | optional | none |
-| `mcp:apply_sensitive_message_label` | delete | optional | none |
-| `mcp:apply_sensitive_thread_label` | delete | optional | none |
-| `mcp:create_draft` | write | optional | none |
-| `mcp:create_filter` | write | optional | none |
-| `mcp:create_label` | write | optional | none |
-| `mcp:forward` | send | optional | none |
-| `mcp:get_draft` | read | optional | none |
-| `mcp:get_message` | read | optional | none |
-| `mcp:get_thread` | read | optional | none |
-| `mcp:label_message` | write | optional | none |
-| `mcp:label_thread` | write | optional | none |
-| `mcp:list_drafts` | read | optional | none |
-| `mcp:list_filters` | read | optional | none |
-| `mcp:list_labels` | read | optional | none |
-| `mcp:mark_message_spam` | write | optional | none |
-| `mcp:mark_thread_spam` | write | optional | none |
-| `mcp:reply` | send | optional | none |
-| `mcp:search_threads` | read | optional | none |
-| `mcp:send_message` | send | optional | none |
-| `mcp:trash_message` | delete | optional | none |
-| `mcp:trash_thread` | delete | optional | none |
-| `mcp:unlabel_message` | write | optional | none |
-| `mcp:unlabel_thread` | write | optional | none |
-| `mcp:unmark_message_spam` | write | optional | none |
-| `mcp:unmark_thread_spam` | write | optional | none |
-| `mcp:untrash_message` | delete | optional | none |
-| `mcp:untrash_thread` | delete | optional | none |
-| `mcp:update_draft` | write | optional | none |
-| `mcp:update_label` | write | optional | none |
-| `mcp:update_message_labels` | write | optional | none |
-| `write` | write | none | `calendar.calendarList.insert`, `calendar.calendarList.patch`, `calendar.calendarList.update`, `calendar.calendarList.watch`, `calendar.calendars.get`, `calendar.calendars.insert`, `calendar.events.get`, `calendar.events.import`, `calendar.events.insert`, `calendar.events.move`, `calendar.events.patch`, `calendar.events.quickAdd`, `calendar.events.update`, `calendar.freebusy.query`, `calendar.settings.watch`, `chat.customEmojis.create`, `chat.media.upload`, `chat.spaces.completeImport`, `chat.spaces.create`, `chat.spaces.members.patch`, `chat.spaces.messagePins.create`, `chat.spaces.messages.patch`, `chat.spaces.messages.replaceCards`, `chat.spaces.messages.search`, `chat.spaces.messages.update`, `chat.spaces.patch`, `chat.spaces.setup`, `chat.users.availability.markAsActive`, `chat.users.availability.markAsAway`, `chat.users.availability.markAsDoNotDisturb`, `chat.users.availability.patch`, `chat.users.sections.create`, `chat.users.sections.items.move`, `chat.users.sections.patch`, `chat.users.sections.position`, `chat.users.spaces.spaceNotificationSetting.patch`, `chat.users.spaces.threads.updateThreadReadState`, `chat.users.spaces.updateSpaceReadState`, `classroom.courses.aliases.create`, `classroom.courses.announcements.addOnAttachments.create`, `classroom.courses.announcements.addOnAttachments.patch`, `classroom.courses.announcements.create`, `classroom.courses.announcements.modifyAssignees`, `classroom.courses.announcements.patch`, `classroom.courses.courseWork.addOnAttachments.create`, `classroom.courses.courseWork.addOnAttachments.patch`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.patch`, `classroom.courses.courseWork.create`, `classroom.courses.courseWork.modifyAssignees`, `classroom.courses.courseWork.patch`, `classroom.courses.courseWork.rubrics.create`, `classroom.courses.courseWork.rubrics.patch`, `classroom.courses.courseWork.studentSubmissions.modifyAttachments`, `classroom.courses.courseWork.studentSubmissions.patch`, `classroom.courses.courseWork.studentSubmissions.reclaim`, `classroom.courses.courseWork.studentSubmissions.return`, `classroom.courses.courseWork.studentSubmissions.turnIn`, `classroom.courses.courseWork.updateRubric`, `classroom.courses.courseWorkMaterials.addOnAttachments.create`, `classroom.courses.courseWorkMaterials.addOnAttachments.patch`, `classroom.courses.courseWorkMaterials.create`, `classroom.courses.courseWorkMaterials.patch`, `classroom.courses.create`, `classroom.courses.patch`, `classroom.courses.posts.addOnAttachments.create`, `classroom.courses.posts.addOnAttachments.patch`, `classroom.courses.posts.addOnAttachments.studentSubmissions.patch`, `classroom.courses.studentGroups.create`, `classroom.courses.studentGroups.patch`, `classroom.courses.students.create`, `classroom.courses.teachers.create`, `classroom.courses.topics.create`, `classroom.courses.topics.patch`, `classroom.courses.update`, `classroom.courses.updateGradingPeriodSettings`, `classroom.invitations.accept`, `classroom.userProfiles.guardianInvitations.create`, `classroom.userProfiles.guardianInvitations.patch`, `docs.documents.batchUpdate`, `docs.documents.create`, `drive.about.get`, `drive.comments.create`, `drive.comments.update`, `drive.drives.create`, `drive.drives.hide`, `drive.drives.unhide`, `drive.drives.update`, `drive.files.copy`, `drive.files.create`, `drive.files.modifyLabels`, `drive.files.update`, `drive.permissions.get`, `drive.replies.create`, `drive.replies.update`, `drive.revisions.update`, `forms.forms.batchUpdate`, `forms.forms.create`, `forms.forms.setPublishSettings`, `gmail.users.getProfile`, `gmail.users.messages.import`, `gmail.users.messages.insert`, `gmail.users.settings.cse.identities.create`, `gmail.users.settings.cse.identities.patch`, `gmail.users.settings.cse.keypairs.create`, `gmail.users.settings.cse.keypairs.disable`, `gmail.users.settings.cse.keypairs.enable`, `gmail.users.settings.sendAs.create`, `gmail.users.settings.sendAs.patch`, `gmail.users.settings.sendAs.smimeInfo.delete`, `gmail.users.settings.sendAs.smimeInfo.get`, `gmail.users.settings.sendAs.smimeInfo.insert`, `gmail.users.settings.sendAs.smimeInfo.list`, `gmail.users.settings.sendAs.smimeInfo.setDefault`, `gmail.users.settings.sendAs.update`, `gmail.users.settings.sendAs.verify`, `gmail.users.settings.updateImap`, `gmail.users.settings.updateLanguage`, `gmail.users.settings.updatePop`, `gmail.users.settings.updateVacation`, `keep.notes.create`, `meet.spaces.create`, `meet.spaces.endActiveConference`, `meet.spaces.members.patch`, `meet.spaces.patch`, `people.contactGroups.create`, `people.contactGroups.update`, `people.otherContacts.copyOtherContactToMyContactsGroup`, `people.people.batchCreateContacts`, `people.people.batchUpdateContacts`, `people.people.createContact`, `people.people.updateContact`, `people.people.updateContactPhoto`, `script.projects.create`, `script.projects.updateContent`, `sheets.spreadsheets.batchUpdate`, `sheets.spreadsheets.create`, `sheets.spreadsheets.sheets.copyTo`, `sheets.spreadsheets.values.append`, `sheets.spreadsheets.values.batchUpdate`, `sheets.spreadsheets.values.batchUpdateByDataFilter`, `sheets.spreadsheets.values.update`, `slides.presentations.batchUpdate`, `slides.presentations.create`, `tasks.tasklists.insert`, `tasks.tasklists.patch`, `tasks.tasklists.update`, `tasks.tasks.insert`, `tasks.tasks.move`, `tasks.tasks.patch`, `tasks.tasks.update` |
-| `send` | send | none | `calendar.calendars.get`, `calendar.events.get`, `calendar.events.import`, `calendar.events.insert`, `calendar.events.move`, `calendar.events.patch`, `calendar.events.quickAdd`, `calendar.events.update`, `chat.spaces.messages.create`, `chat.spaces.messages.reactions.create`, `drive.about.get`, `drive.approvals.comment`, `drive.approvals.reassign`, `drive.approvals.start`, `drive.permissions.get` |
-| `share` | share | none | `calendar.acl.delete`, `calendar.acl.insert`, `calendar.acl.patch`, `calendar.acl.update`, `calendar.acl.watch`, `calendar.calendars.get`, `calendar.events.get`, `chat.spaces.members.create`, `chat.spaces.members.delete`, `classroom.courses.studentGroups.studentGroupMembers.create`, `classroom.invitations.create`, `classroom.invitations.delete`, `drive.about.get`, `drive.accessproposals.resolve`, `drive.approvals.approve`, `drive.approvals.cancel`, `drive.approvals.decline`, `drive.permissions.create`, `drive.permissions.delete`, `drive.permissions.get`, `drive.permissions.update`, `gmail.users.getProfile`, `gmail.users.settings.delegates.create`, `gmail.users.settings.delegates.delete`, `gmail.users.settings.forwardingAddresses.create`, `gmail.users.settings.forwardingAddresses.delete`, `gmail.users.settings.updateAutoForwarding`, `keep.notes.permissions.batchCreate`, `keep.notes.permissions.batchDelete`, `meet.spaces.members.batchUpdate`, `meet.spaces.members.create`, `people.contactGroups.members.modify` |
-| `delete` | delete | none | `calendar.calendarList.delete`, `calendar.calendars.clear`, `calendar.calendars.delete`, `calendar.calendars.get`, `calendar.events.delete`, `calendar.events.get`, `chat.customEmojis.delete`, `chat.spaces.delete`, `chat.spaces.messagePins.delete`, `chat.spaces.messages.delete`, `chat.spaces.messages.reactions.delete`, `chat.users.sections.delete`, `classroom.courses.aliases.delete`, `classroom.courses.announcements.addOnAttachments.delete`, `classroom.courses.announcements.delete`, `classroom.courses.courseWork.addOnAttachments.delete`, `classroom.courses.courseWork.delete`, `classroom.courses.courseWork.rubrics.delete`, `classroom.courses.courseWorkMaterials.addOnAttachments.delete`, `classroom.courses.courseWorkMaterials.delete`, `classroom.courses.delete`, `classroom.courses.posts.addOnAttachments.delete`, `classroom.courses.studentGroups.delete`, `classroom.courses.studentGroups.studentGroupMembers.delete`, `classroom.courses.students.delete`, `classroom.courses.teachers.delete`, `classroom.courses.topics.delete`, `classroom.userProfiles.guardians.delete`, `drive.about.get`, `drive.comments.delete`, `drive.drives.delete`, `drive.files.delete`, `drive.files.emptyTrash`, `drive.files.update`, `drive.permissions.get`, `drive.replies.delete`, `drive.revisions.delete`, `gmail.users.drafts.delete`, `gmail.users.getProfile`, `gmail.users.labels.delete`, `gmail.users.messages.batchDelete`, `gmail.users.messages.delete`, `gmail.users.settings.cse.identities.delete`, `gmail.users.settings.cse.keypairs.obliterate`, `gmail.users.settings.filters.delete`, `gmail.users.settings.sendAs.delete`, `gmail.users.threads.delete`, `keep.notes.delete`, `meet.spaces.members.delete`, `people.contactGroups.delete`, `people.people.batchDeleteContacts`, `people.people.deleteContact`, `people.people.deleteContactPhoto`, `sheets.spreadsheets.values.batchClear`, `sheets.spreadsheets.values.batchClearByDataFilter`, `sheets.spreadsheets.values.clear`, `tasks.tasklists.delete`, `tasks.tasks.clear`, `tasks.tasks.delete` |
-| `export` | export | none | `admin-reports.activities.list`, `admin-reports.customerUsageReports.get`, `admin-reports.entityUsageReports.get`, `admin-reports.userUsageReport.get`, `calendar.acl.get`, `calendar.acl.list`, `calendar.agenda`, `calendar.calendarList.get`, `calendar.calendarList.list`, `calendar.calendars.get`, `calendar.colors.get`, `calendar.events.get`, `calendar.events.instances`, `calendar.events.list`, `calendar.settings.get`, `calendar.settings.list`, `chat.customEmojis.get`, `chat.customEmojis.list`, `chat.media.download`, `chat.spaces.findDirectMessage`, `chat.spaces.findGroupChats`, `chat.spaces.get`, `chat.spaces.list`, `chat.spaces.members.get`, `chat.spaces.members.list`, `chat.spaces.messagePins.list`, `chat.spaces.messages.attachments.get`, `chat.spaces.messages.get`, `chat.spaces.messages.list`, `chat.spaces.messages.reactions.list`, `chat.spaces.search`, `chat.spaces.spaceEvents.get`, `chat.spaces.spaceEvents.list`, `chat.users.availability.get`, `chat.users.sections.items.list`, `chat.users.sections.list`, `chat.users.spaces.getSpaceReadState`, `chat.users.spaces.spaceNotificationSetting.get`, `chat.users.spaces.threads.getThreadReadState`, `classroom.courses.aliases.list`, `classroom.courses.announcements.addOnAttachments.get`, `classroom.courses.announcements.addOnAttachments.list`, `classroom.courses.announcements.get`, `classroom.courses.announcements.getAddOnContext`, `classroom.courses.announcements.list`, `classroom.courses.courseWork.addOnAttachments.get`, `classroom.courses.courseWork.addOnAttachments.list`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.get`, `classroom.courses.courseWork.addOnAttachments.studentSubmissions.list`, `classroom.courses.courseWork.get`, `classroom.courses.courseWork.getAddOnContext`, `classroom.courses.courseWork.list`, `classroom.courses.courseWork.rubrics.get`, `classroom.courses.courseWork.rubrics.list`, `classroom.courses.courseWork.studentSubmissions.get`, `classroom.courses.courseWork.studentSubmissions.list`, `classroom.courses.courseWorkMaterials.addOnAttachments.get`, `classroom.courses.courseWorkMaterials.addOnAttachments.list`, `classroom.courses.courseWorkMaterials.get`, `classroom.courses.courseWorkMaterials.getAddOnContext`, `classroom.courses.courseWorkMaterials.list`, `classroom.courses.get`, `classroom.courses.getGradingPeriodSettings`, `classroom.courses.list`, `classroom.courses.posts.addOnAttachments.get`, `classroom.courses.posts.addOnAttachments.list`, `classroom.courses.posts.addOnAttachments.studentSubmissions.get`, `classroom.courses.posts.getAddOnContext`, `classroom.courses.studentGroups.list`, `classroom.courses.studentGroups.studentGroupMembers.list`, `classroom.courses.students.get`, `classroom.courses.students.list`, `classroom.courses.teachers.get`, `classroom.courses.teachers.list`, `classroom.courses.topics.get`, `classroom.courses.topics.list`, `classroom.invitations.get`, `classroom.invitations.list`, `classroom.userProfiles.get`, `classroom.userProfiles.guardianInvitations.get`, `classroom.userProfiles.guardianInvitations.list`, `classroom.userProfiles.guardians.get`, `classroom.userProfiles.guardians.list`, `docs.documents.get`, `drive.about.get`, `drive.accessproposals.get`, `drive.accessproposals.list`, `drive.approvals.get`, `drive.approvals.list`, `drive.apps.get`, `drive.apps.list`, `drive.changes.getStartPageToken`, `drive.changes.list`, `drive.comments.get`, `drive.comments.list`, `drive.drives.get`, `drive.drives.list`, `drive.files.download`, `drive.files.export`, `drive.files.generateIds`, `drive.files.get`, `drive.files.list`, `drive.files.listLabels`, `drive.operations.get`, `drive.permissions.get`, `drive.permissions.list`, `drive.replies.get`, `drive.replies.list`, `drive.revisions.get`, `drive.revisions.list`, `events.operations.get`, `forms.forms.get`, `forms.forms.responses.get`, `forms.forms.responses.list`, `gmail.read`, `gmail.triage`, `gmail.users.drafts.get`, `gmail.users.drafts.list`, `gmail.users.getProfile`, `gmail.users.history.list`, `gmail.users.labels.get`, `gmail.users.labels.list`, `gmail.users.messages.attachments.get`, `gmail.users.messages.get`, `gmail.users.messages.list`, `gmail.users.settings.cse.identities.get`, `gmail.users.settings.cse.identities.list`, `gmail.users.settings.cse.keypairs.get`, `gmail.users.settings.cse.keypairs.list`, `gmail.users.settings.delegates.get`, `gmail.users.settings.delegates.list`, `gmail.users.settings.filters.get`, `gmail.users.settings.filters.list`, `gmail.users.settings.forwardingAddresses.get`, `gmail.users.settings.forwardingAddresses.list`, `gmail.users.settings.getAutoForwarding`, `gmail.users.settings.getImap`, `gmail.users.settings.getLanguage`, `gmail.users.settings.getPop`, `gmail.users.settings.getVacation`, `gmail.users.settings.sendAs.get`, `gmail.users.settings.sendAs.list`, `gmail.users.threads.get`, `gmail.users.threads.list`, `keep.media.download`, `keep.notes.get`, `keep.notes.list`, `meet.conferenceRecords.get`, `meet.conferenceRecords.list`, `meet.conferenceRecords.participants.get`, `meet.conferenceRecords.participants.list`, `meet.conferenceRecords.participants.participantSessions.get`, `meet.conferenceRecords.participants.participantSessions.list`, `meet.conferenceRecords.recordings.get`, `meet.conferenceRecords.recordings.list`, `meet.conferenceRecords.smartNotes.get`, `meet.conferenceRecords.smartNotes.list`, `meet.conferenceRecords.transcripts.entries.get`, `meet.conferenceRecords.transcripts.entries.list`, `meet.conferenceRecords.transcripts.get`, `meet.conferenceRecords.transcripts.list`, `meet.spaces.get`, `meet.spaces.members.get`, `meet.spaces.members.list`, `people.contactGroups.batchGet`, `people.contactGroups.get`, `people.contactGroups.list`, `people.otherContacts.list`, `people.otherContacts.search`, `people.people.connections.list`, `people.people.get`, `people.people.getBatchGet`, `people.people.listDirectoryPeople`, `people.people.searchContacts`, `people.people.searchDirectoryPeople`, `script.processes.list`, `script.processes.listScriptProcesses`, `script.projects.get`, `script.projects.getContent`, `script.projects.getMetrics`, `script.projects.versions.get`, `script.projects.versions.list`, `sheets.read`, `sheets.spreadsheets.developerMetadata.get`, `sheets.spreadsheets.developerMetadata.search`, `sheets.spreadsheets.get`, `sheets.spreadsheets.getByDataFilter`, `sheets.spreadsheets.values.batchGet`, `sheets.spreadsheets.values.batchGetByDataFilter`, `sheets.spreadsheets.values.get`, `slides.presentations.get`, `slides.presentations.pages.get`, `slides.presentations.pages.getThumbnail`, `tasks.tasklists.get`, `tasks.tasklists.list`, `tasks.tasks.get`, `tasks.tasks.list`, `workflow.meeting-prep`, `workflow.standup-report`, `workflow.weekly-digest` |
-| `admin` | admin | none | `admin-reports.activities.watch`, `admin-reports.channels.stop`, `calendar.calendars.get`, `calendar.events.get`, `drive.about.get`, `drive.files.generateCseToken`, `drive.permissions.get`, `gmail.users.drafts.get`, `gmail.users.getProfile`, `gmail.users.messages.get` |
-| `reply_mail` | send | none | `gmail.reply` |
-| `archive_mail` | write | none | `gmail.users.threads.modify` |
+| `read` | read | optional | `calendar.get_event`, `calendar.list_calendars`, `calendar.list_events`, `calendar.search_events`, `calendar.suggest_time`, `chat.get_notification_settings`, `chat.list_memberships`, `chat.list_messages`, `chat.search_conversations`, `chat.search_messages`, `docs.read_doc`, `drive.download_file_content`, `drive.get_file_metadata`, `drive.get_file_permissions`, `drive.get_shared_drive_metadata`, `drive.list_file_revisions`, `drive.list_recent_files`, `drive.list_shared_drives`, `drive.read_file_content`, `drive.search_files`, `gmail.get_draft`, `gmail.get_message`, `gmail.get_thread`, `gmail.list_drafts`, `gmail.list_filters`, `gmail.list_labels`, `gmail.search_threads`, `people.get_user_profile`, `people.search_contacts`, `people.search_directory_people`, `sheets.get_spreadsheet`, `sheets.get_values`, `slides.read_presentation`, `slides.read_slide_page`, `slides.read_slide_page_thumbnail`, `tasks.get_task`, `tasks.list_task_lists`, `tasks.list_tasks` |
+| `probe` | read | optional | `people.get_user_profile` |
+| `plan_write` | read | optional | `chat.create_conversation`, `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
+| `plan_send` | read | optional | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
+| `plan_share` | read | optional | `chat.add_membership`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file` |
+| `plan_delete` | read | optional | `calendar.delete_event`, `drive.trash_file`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
+| `plan_export` | read | optional | `drive.download_file_content` |
 | `plan_revoke` | read | optional | none |
-| `revoke` | write | optional | none |
+| `commit_write` | write | none | `chat.create_conversation`, `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
+| `commit_send` | send | none | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
+| `commit_share` | share | none | `chat.add_membership`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file` |
+| `commit_delete` | delete | none | `calendar.delete_event`, `drive.trash_file`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
+| `commit_export` | export | none | `drive.download_file_content` |
+| `commit_revoke` | write | none | none |
 
 ### Sources
 
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
-| `gws.gmail` | events | `message` | `events_list` | free |
-| `gws.gmail.attention` | snapshot | `inbox` | `gmail_attention` | free |
-| `gws.calendar` | events | `meeting` | `events_list` | free |
-| `gws.calendar.today` | snapshot | `agenda` | `calendar_today` | free |
-| `gws.image` | snapshot | `image` | `images_read` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
-|---|---|---|---|
-| `gws.mail.reply` | notify | `plan_reply_mail` | `reply_mail` |
-| `gws.mail.archive` | local | `plan_archive_mail` | `archive_mail` |
-| `gws.write` | notify | `plan_write` | `write` |
-| `gws.send` | notify | `plan_send` | `send` |
-| `gws.share` | notify | `plan_share` | `share` |
-| `gws.delete` | irreversible | `plan_delete` | `delete` |
-| `gws.export` | local | `plan_export` | `export` |
-| `gws.admin` | irreversible | `plan_admin` | `admin` |
-| `gws.revoke` | local | `plan_revoke` | `revoke` |
+None.
 
 ### Bus events
 
@@ -231,9 +161,6 @@ plugin's own method.
 <!-- /generated:capabilities -->
 
 ## Errors
-
-Every failure reads `CODE: What happened. Next step: What to do.` [Errors](docs/reference/errors.md) explains the shape
-and the common ones.
 
 <!-- generated:errors -->
 | Code | Meaning |
@@ -263,47 +190,11 @@ and the common ones.
 
 ## Development
 
-You need Node 24.
-
 ```sh
 npm ci --ignore-scripts
+npm run fetch:gwscli
 npm run check
 ```
 
-`npm run check` is the whole gate: lint, typecheck, the bundle and the committed bundle's freshness, the unit tests,
-the contract's conformance and fixtures, the host test on OpenCode 2.6.4, the pack check and the generated docs drift.
-CI runs the same gate in the `check` job, builds this site in the `docs` job with `mkdocs build --strict`, guards the
-brand in the `brand` job and lints the workflows in the `actionlint` job; the required `ci` job fails unless every one
-succeeded.
-
-To build the site locally:
-
-```sh
-python3 -m venv .venv && .venv/bin/pip install -r docs/requirements.txt
-.venv/bin/mkdocs build --strict
-```
-
-[CONTRIBUTING.md](CONTRIBUTING.md) has the pull request rules, the manifest-first order for a new capability and the
-fixture rules.
-
-## Release
-
-Releases are tags, not npm packages. A consumer pins the tag:
-
-```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#vX.Y.Z
-```
-
-A release is prepared in one pull request with the version in `package.json` and `package-lock.json` and the
-`CHANGELOG.md` section. The owner pushes the tag after `master`'s CI passed; the release workflow calls the
-organisation's reusable plugin release, which checks that the tag names the version and publishes the tarball,
-`conformance.json` and bare-filename `SHA256SUMS`. A second job attaches the native files the reusable release does
-not carry: the `gws-<target>.gz` files, `native.json` (which names the release's tag) and `native-provenance.json`.
-Never push a tag or publish by hand. [Release](docs/development/release.md) has the detail.
-
-## Licence
-
-MIT. See [LICENSE](LICENSE).
-
-Google Workspace, Gmail, Google Calendar, Google Drive, Google Docs and Google Sheets are trademarks of Google LLC.
-This plugin is not affiliated with or endorsed by Google.
+`npm run check` runs brand checks, lint, typecheck, bundle, unit tests, contract conformance, host tests, pack smoke and
+docs drift. See [testing](docs/development/testing.md).
