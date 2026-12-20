@@ -1,4 +1,4 @@
-import { cancelledError, throwIfCancelled } from "./errors.js"
+import { cancelledError, throwIfCancelled } from "../errors.js"
 
 /** Revocation for retained callbacks and asynchronous work owned by one runtime. */
 export class Lifecycle {

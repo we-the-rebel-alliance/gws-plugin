@@ -93,7 +93,7 @@ export function accountSignInStatus(input: StatusInputs): AccountSignInStatus {
     }
   }
   if (profile.mode !== "interactive") {
-    const variable = profile.mode === "credentials_file" ? profile.credentialsFileEnv : profile.tokenEnv
+    const variable = profile.mode === "service_account" ? profile.credentialsFileEnv : profile.tokenEnv
     if (variable && (input.env ?? process.env)[variable]) return { connected: true }
     return { connected: false, nextStep: `Set ${variable ?? "the credentials variable"} and restart OpenCode.` }
   }

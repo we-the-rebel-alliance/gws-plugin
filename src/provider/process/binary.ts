@@ -1,30 +1,23 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { GWS_TARGETS, type Platform, gwsTarget } from "../domain/backend.js"
+import { GWS_TARGETS, GWS_VERSION, type Platform, gwsTarget } from "../domain/backend.js"
 import type { PluginConfig } from "../domain/types.js"
 import { NativeError, cachedNative, installNative, readNativeManifest } from "./install.js"
 
 /**
- * Resolve the `gws` binary. An explicit `binary.path` is admitted by location and ownership here. Without it, the
- * binary is the unmodified upstream gws 0.22.5 for this platform, which the plugin's release manifest pins: it is
- * downloaded on first use from the plugin's GitHub Release, checked against the manifest's sha256 values and the
- * upstream pin in GWS_TARGETS, then cached. There is no PATH lookup. The runtime's probe then requires the exact
- * version for both.
+ * Resolve the official `gwscli` binary. An explicit `binary.path` is admitted by location and ownership here. Without
+ * it, the binary is the unmodified official gwscli 1.0.24.1047115588 for this platform, which the plugin's release
+ * manifest pins: it is downloaded on first use from the plugin's GitHub Release, checked against the manifest and the
+ * upstream pin in GWS_TARGETS, then cached. There is no PATH lookup. The runtime's probe requires the exact version.
  */
 
-const BINARY_PATH_RULE = 'an absolute path to a gws 0.22.5 executable that is not group or world writable and is outside the project directory'
+const BINARY_PATH_RULE = `an absolute path to a gwscli 1.0.24.1047115588 executable that is not group or world writable and is outside the project directory`
 const OVERRIDE = `Set "binary.path" to ${BINARY_PATH_RULE}`
+const MODULE = "gwscli"
 
-/** What the resolver needs from the call: the cache, the network seam, and the access rules' say on a download. */
 export interface NativeInput {
-  /** The plugin's cache folder: the verified executable lives under it. */
   readonly cacheRoot: string
-  /**
-   * Called only when the binary is not cached and has to be downloaded. The runtime supplies it for operation calls:
-   * `access: "all"` allows the download; `ask-changes` and `read-only` throw a refusal that names `/gws-install` and
-   * `binary.path`. Status calls the resolver without it, so status never downloads.
-   */
   readonly mayDownload?: () => Promise<void>
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
@@ -57,8 +50,6 @@ function assertTrusted(path: string, projectDirectory: string | undefined): stri
     if ((mode & 0o002) !== 0) {
       throw new Error(`BINARY_TRUST_FAILED: World-writable ancestor: ${dir} (mode ${mode.toString(8)})`)
     }
-    // A group-writable ancestor is acceptable when the group is one the
-    // current user belongs to; it is not acceptable for any other group.
     if ((mode & 0o020) !== 0 && !groups.has(stat.gid)) {
       throw new Error(`BINARY_TRUST_FAILED: Group-writable ancestor owned by a foreign group: ${dir} (mode ${mode.toString(8)}, gid ${stat.gid})`)
     }
@@ -83,7 +74,6 @@ function describePlatform(platform: Platform): string {
   return `${platform.os} ${platform.cpu}${platform.os === "linux" ? (platform.glibc ? " (glibc)" : " (not glibc)") : ""}`
 }
 
-/** The directory holding the nearest package.json above `from` (a module URL or a path inside the installed plugin). */
 function packageRoot(from: string): string {
   let dir = dirname(from.startsWith("file:") ? fileURLToPath(from) : from)
   for (;;) {
@@ -94,7 +84,6 @@ function packageRoot(from: string): string {
   }
 }
 
-/** The installed plugin's package version, which the release manifest's tag must name. */
 function packageVersion(root: string): string {
   let parsed: unknown
   try {
@@ -109,41 +98,33 @@ function packageVersion(root: string): string {
   return version
 }
 
-/** Turns a native-installer refusal into this plugin's refusal, with its next step. */
 function refusal(error: unknown): Error {
   if (!(error instanceof NativeError)) return error as Error
   const code = error.code === "NATIVE_HASH_MISMATCH" || error.code === "NATIVE_SIZE_MISMATCH" ? "BINARY_TRUST_FAILED" : "GWS_UNAVAILABLE"
   return new Error(`${code}: ${error.message.replace(/^NATIVE_[A-Z_]+: /, "")}. Next step: ${error.next}`)
 }
 
-/**
- * The cached executable must be a regular file, not a link, owner-executable and not writable by others. Its bytes
- * were checked against the manifest's sha256 (which equals the upstream pin, see resolvePackagedBinary) when it was
- * installed or found by `cachedNative`.
- */
 function checkExecutable(path: string): string {
   const stat = lstatSync(path)
-  // A download is installed with mode 0755; admit any subset of 0755 that keeps owner read and execute.
   const mode = stat.mode & 0o7777
   if (!stat.isFile() || (mode & 0o500) !== 0o500 || (mode & ~0o755) !== 0) {
-    throw new Error(`BINARY_TRUST_FAILED: The cached gws must be a regular file, not a link, with owner read/execute and no permissions outside 0755. Next step: Remove ${path}, then run /gws-install to download and verify it again, or set "binary.path" to ${BINARY_PATH_RULE}.`)
+    throw new Error(
+      `BINARY_TRUST_FAILED: The cached gwscli must be a regular file, not a link, with owner read/execute and no permissions outside 0755. Next step: Remove ${path}, then run /gws-install to download and verify it again, or set "binary.path" to ${BINARY_PATH_RULE}.`,
+    )
   }
   return path
 }
 
-/**
- * The gws binary for this platform, from the plugin's release manifest: the cached copy when it verifies, otherwise a
- * download, which `mayDownload` must allow first. The manifest must pin the upstream gws 0.22.5 for the platform.
- */
+/** The official gwscli binary for this platform from the plugin's release manifest. */
 export async function resolvePackagedBinary(native: NativeInput, platform: Platform = currentPlatform(), from: string = import.meta.url): Promise<string> {
   const target = gwsTarget(platform)
   if (!target) {
-    throw new Error(`GWS_UNAVAILABLE: No gws binary is released for ${describePlatform(platform)}; releases exist for macOS arm64 and x64 and Linux arm64 and x64 with glibc. Next step: ${OVERRIDE}.`)
+    throw new Error(`GWS_UNAVAILABLE: No gwscli binary is released for ${describePlatform(platform)}; releases exist for macOS arm64 and x64 and Linux arm64 and x64 with glibc. Next step: ${OVERRIDE}.`)
   }
   const root = packageRoot(from)
   const manifest = await readNativeManifest(root)
   if (manifest === undefined) {
-    throw new Error(`GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gws binary. Next step: ${OVERRIDE}, or install a release of the plugin.`)
+    throw new Error(`GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gwscli binary. Next step: ${OVERRIDE}, or install a release of the plugin.`)
   }
   const version = packageVersion(root)
   if (manifest.tag !== `v${version}`) {
@@ -151,15 +132,15 @@ export async function resolvePackagedBinary(native: NativeInput, platform: Platf
       `BINARY_TRUST_FAILED: The release manifest names tag ${manifest.tag}, but this plugin is version ${version}. Next step: Reinstall the plugin from a release whose manifest names v${version}, or set "binary.path" to ${BINARY_PATH_RULE}.`,
     )
   }
-  const entry = manifest.modules.gws?.[target]
-  if (entry === undefined || entry.executable.sha256 !== GWS_TARGETS[target]!.sha256) {
-    throw new Error(`BINARY_TRUST_FAILED: The release manifest does not pin the upstream gws 0.22.5 for ${target}. Next step: Reinstall the plugin from a release whose manifest is valid, or set "binary.path" to ${BINARY_PATH_RULE}.`)
+  const entry = manifest.modules[MODULE]?.[target]
+  if (entry === undefined || entry.executable.sha256 !== GWS_TARGETS[target]!.sha256 || entry.executable.bytes !== GWS_TARGETS[target]!.bytes || entry.executable.name !== MODULE) {
+    throw new Error(`BINARY_TRUST_FAILED: The release manifest does not pin the official gwscli ${GWS_VERSION} for ${target}. Next step: Reinstall the plugin from a release whose manifest is valid, or set "binary.path" to ${BINARY_PATH_RULE}.`)
   }
-  const options = { manifest, module: "gws", key: target, cacheRoot: native.cacheRoot, installCommand: "Run /gws-install", signal: native.signal, fetchImpl: native.fetchImpl }
+  const options = { manifest, module: MODULE, key: target, cacheRoot: native.cacheRoot, installCommand: "Run /gws-install", signal: native.signal, fetchImpl: native.fetchImpl }
   let path = await cachedNative(options)
   if (path === undefined) {
     if (native.mayDownload === undefined) {
-      throw new Error(`GWS_UNAVAILABLE: gws is not installed yet. Next step: Run /gws-install, which downloads and verifies it, or set "binary.path" to ${BINARY_PATH_RULE}.`)
+      throw new Error(`GWS_UNAVAILABLE: gwscli is not installed yet. Next step: Run /gws-install, which downloads and verifies it, or set "binary.path" to ${BINARY_PATH_RULE}.`)
     }
     await native.mayDownload()
     try {
@@ -171,7 +152,7 @@ export async function resolvePackagedBinary(native: NativeInput, platform: Platf
   return checkExecutable(path)
 }
 
-/** The configured binary (admitted by location and ownership), or the release's gws for this platform. */
+/** The configured binary (admitted by location and ownership), or the release's gwscli for this platform. */
 export async function resolveBinary(config: PluginConfig, projectDirectory: string | undefined, native: NativeInput): Promise<string> {
   return config.binary.path ? assertTrusted(config.binary.path, projectDirectory) : resolvePackagedBinary(native)
 }
