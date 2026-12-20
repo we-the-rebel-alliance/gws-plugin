@@ -6,7 +6,6 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NAMES } from "../../scripts/brand-guard.mjs"
-import { GOOGLE_WORKSPACE_BRAND } from "../../src/provider/auth/brand.js"
 import { readAnswer } from "../../src/provider/auth/form.js"
 import {
   GOOGLE_AUTHORIZE_ENDPOINT,
@@ -402,39 +401,58 @@ describe("loopback browser flow", () => {
 })
 
 describe("callback answers", () => {
-  /** One answer: its status, its heading, its sentence, and the contract's one page in the deployment's brand. */
-  async function expectBrand(response: Response, status: number, title: string, sentence: string): Promise<void> {
+  async function expectPage(response: Response, status: number, title: string, sentence: string): Promise<void> {
     expect(response.status).toBe(status)
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8")
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     const page = await response.text()
-    // The plugin's own words first, then the page the contract gives every sign-in.
     expect(page).toContain(`<title>${title}</title>`)
+    expect(page).toContain("<main>")
     expect(page).toContain(`<h1>${title}</h1>`)
     expect(page).toContain(`<p>${sentence}</p>`)
-    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.name)
-    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markLight)
-    expect(page).toContain(GOOGLE_WORKSPACE_BRAND.markDark)
     for (const name of NAMES) expect(page.toLowerCase(), name).not.toContain(name)
-    // Self-contained: no script, no image, no link, and nothing fetched.
-    expect(page).not.toMatch(/<script|<img\b|<link\b|@import|\ssrc=|\shref=/i)
+    expect(page).not.toMatch(/OpenCode|terminal|connected|class="brand"|untrusted-text|auth-code|access_denied/i)
+    expect(page).not.toMatch(/<script|<svg\b|<img\b|<link\b|@import|\ssrc=|\shref=/i)
   }
 
-  it("renders every answer through the contract's one page, in the deployment's brand", async () => {
+  it("uses a neutral page and does not claim a stored connection after exchanging the code", async () => {
     const mock = await tokenServer(() => ({ status: 200, body: { ["access_token"]: "a", ["refresh_token"]: "r", expires_in: 60 } }))
     try {
-      // A refused Google answer, on an attempt of its own: Google's code reaches the page as text.
-      const refused = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize(pasted())
-      const settled = refused.callback.catch(() => undefined)
-      await expectBrand(await completeCallback(refused, { error: "access_denied", state: stateOf(refused) }), 400, "Sign-in failed", "Google returned: access_denied.")
-      await settled
-
       const authorization = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize({ ...pasted(), access: "read" })
       const callback = new URL(new URL(authorization.url).searchParams.get("redirect_uri")!)
-      await expectBrand(await fetch(callback, { method: "POST" }), 405, "Method not allowed", "Use the sign-in link from OpenCode.")
-      await expectBrand(await fetch(new URL("/other", callback)), 404, "Not found", "This is not the OAuth callback.")
-      await expectBrand(await fetch(callback), 400, "Waiting for Google sign-in", "Open the sign-in link from OpenCode.")
-      await expectBrand(await completeCallback(authorization, { code: "auth-code", state: stateOf(authorization) }), 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
+      await expectPage(await fetch(callback, { method: "POST" }), 405, "Method not allowed", "Return to your app and open the Google sign-in link.")
+      await expectPage(await fetch(new URL("/other", callback)), 404, "Sign-in page not found", "Return to your app and open the Google sign-in link.")
+      await expectPage(await fetch(callback), 400, "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.")
+      const response = await completeCallback(authorization, { code: "auth-code", state: stateOf(authorization), brand: "untrusted-text" })
+      await expectPage(response, 200, "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.")
       expect((await authorization.callback).refresh).toBe("r")
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it.each([
+    ["access_denied", "Google access declined", "Return to your app if you want to try again."],
+    ["untrusted-text", "Sign-in failed", "Google could not approve this request. Return to your app and try again."],
+    ["", "Sign-in failed", "The response from Google was incomplete. Return to your app and try again."],
+  ] as const)("explains a refused or incomplete response without reflecting Google's input (%s)", async (error, title, sentence) => {
+    const flow = await integration(defaultProfile(), { auth: { tokenEndpoint: "http://127.0.0.1:1/token" } }).authorize(pasted())
+    const settled = flow.callback.catch((reason: unknown) => reason)
+    await expectPage(await completeCallback(flow, { error, error_description: "untrusted-text", state: stateOf(flow) }), 400, title, sentence)
+    expect(await settled).toBeInstanceOf(Error)
+  })
+
+  it("explains a failed exchange without exposing provider details", async () => {
+    const mock = await tokenServer(() => ({ status: 400, body: { error: "untrusted-text" } }))
+    try {
+      const flow = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize(pasted())
+      const settled = flow.callback.catch((reason: unknown) => reason)
+      const response = await completeCallback(flow, { code: "auth-code", state: stateOf(flow) })
+      await expectPage(response, 500, "Sign-in failed", "Your app could not complete Google sign-in. Return to your app and try again.")
+      expect(await settled).toBeInstanceOf(Error)
     } finally {
       await mock.close()
     }

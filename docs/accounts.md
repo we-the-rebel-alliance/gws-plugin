@@ -53,6 +53,40 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
   no MCP sign-in, so it keeps the plugin's own Gmail operations, and the Gmail tools ask it to sign in if called.
 - One OAuth client may serve every alias; set it once in `oauthClient` or paste it at the first sign-in.
 
+## Connection screens for your app
+
+Your app can display the provider, icon and permission descriptions without starting the plugin.
+Read the metadata and artwork from the **same installed package**. This Node example works in a
+CommonJS module. It loads only JSON and image bytes.
+
+```js
+const { readFileSync } = require("node:fs")
+const { capabilities } = require("@we-the-rebel-alliance/gws-plugin/package.json")
+const presentation = require("@we-the-rebel-alliance/gws-plugin/presentation.v1.json")
+const icon = readFileSync(require.resolve("@we-the-rebel-alliance/gws-plugin/icon-128.png"))
+```
+
+Check the version and match `provider.id` and `provider.label` to `capabilities.plugin.name` and
+`capabilities.plugin.title`. Each `artwork` entry indexes `capabilities.plugin.icons`.
+The package exports `./icon.svg`, `./icon-128.png` and `./icon-256.png`. Use the Google mark on
+a light background, with the provider name beside it. Keep your app's own name and logo separate.
+For browser use, serve the PNG as a static image. Avoid inserting SVG markup into the page.
+
+Use the active account's sign-in method and the user's access choice to determine the permission
+request. Look up only those scope IDs in `connection.scopeDescriptions`. Show the raw ID when a
+custom scope has no description. Google can grant fewer permissions than requested. After the host
+saves the sign-in, check the account with `status` and the relevant source with `probe` before
+showing it as ready.
+
+For a managed deployment, configure the OAuth client separately from the end user's connection
+screen. The setup hint is for the administrator. A broker account uses the host's managed flow
+and offers no local Google form. An interactive account can still use the Desktop client form
+when the host has not configured a client.
+
+Apply your brand from trusted app settings to the steps you own. Google renders its own consent
+screen. The local callback stays neutral and confirms receipt of approval after the code exchange.
+It ignores any branding in the redirect URL.
+
 ## Choosing an account
 
 Every method declared `accounts: "optional"` takes `account`. With one account it may be left out; with several,

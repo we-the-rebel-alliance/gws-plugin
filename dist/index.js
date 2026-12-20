@@ -32237,7 +32237,7 @@ function clientFields(configured) {
       key: "clientSecret",
       type: "string",
       title: "OAuth client secret",
-      description: "The secret of the same Desktop app client. Google treats it as non-confidential for installed apps; it is kept with the sign-in in OpenCode's credential store.",
+      description: "The secret of the same Desktop app client. Google treats it as non-confidential for installed apps. Your app keeps it with the sign-in in its credential store.",
       required: false,
       placeholder: "GOCSPX-\u2026",
       pattern: pattern(CLIENT_SECRET_PATTERN),
@@ -32251,7 +32251,7 @@ function hostFields(redirect) {
       key: "clientJson",
       type: "string",
       title: "OAuth client JSON",
-      description: `Google's downloaded client JSON, {"installed": \u2026} or {"web": \u2026}. When set, it replaces the client ID and secret. Kept with the sign-in in OpenCode's credential store.`,
+      description: `Google's downloaded client JSON, {"installed": \u2026} or {"web": \u2026}. When set, it replaces the client ID and secret. Your app keeps it with the sign-in in its credential store.`,
       required: false,
       hidden: true
     },
@@ -32603,14 +32603,6 @@ function signInClient(metadata) {
 import { createHash as createHash6, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
-// src/provider/auth/brand.ts
-var MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img"><path d="M180.5 98c0-6.24-.53-12.25-1.54-18H96v34h47.37c-2.04 11-8.21 20.37-17.56 26.64v22.12h28.5c16.63-15.32 26.19-37.98 26.19-64.76z" fill="#4285F4"/><path d="M125.82 140.64C117.95 145.92 107.83 149 96 149c-22.9 0-42.33-15.45-49.27-36.27H17.36v22.79C31.84 164.28 61.61 184 96 184c23.75 0 43.75-7.8 58.32-21.24l-28.5-22.12z" fill="#34A853"/><path d="M44 96c0-5.82.97-11.45 2.73-16.73v-22.8H17.36C11.38 68.36 8 81.78 8 96s3.38 27.64 9.36 39.53l29.37-22.79C44.97 107.45 44 101.82 44 96z" fill="#FBBC05"/><path d="M96 43c12.93 0 24.52 4.45 33.66 13.16l25.22-25.22C139.63 16.72 119.74 8 96 8 61.61 8 31.84 27.72 17.36 56.47l29.37 22.79C53.67 58.45 73.1 43 96 43z" fill="#EA4335"/><path d="M8 8h176v176H8z" fill="none"/></svg>';
-var GOOGLE_WORKSPACE_BRAND = Object.freeze({
-  name: "Google Workspace",
-  markLight: MARK,
-  markDark: MARK
-});
-
 // src/provider/auth/identity.ts
 var GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 var MAX_TOKEN_LENGTH = 16 * 1024;
@@ -32804,12 +32796,12 @@ function respond(response, status, title, body) {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
-    // The page is self-contained: inline style and inline mark, no request and no script.
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    // The page is self-contained: inline style, no request and no script.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer"
   });
-  response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }));
+  response.end(signInPage({ title, body }));
 }
 var fixedPortListeners = /* @__PURE__ */ new Map();
 var fixedPortQueue = /* @__PURE__ */ new Map();
@@ -32900,12 +32892,12 @@ async function authorizeGoogle(input) {
   const handle = async (request, response) => {
     try {
       if (request.method !== "GET") {
-        respond(response, 405, "Method not allowed", "Use the sign-in link from OpenCode.");
+        respond(response, 405, "Method not allowed", "Return to your app and open the Google sign-in link.");
         return;
       }
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!redirect.paths.includes(requestUrl.pathname)) {
-        respond(response, 404, "Not found", "This is not the OAuth callback.");
+        respond(response, 404, "Sign-in page not found", "Return to your app and open the Google sign-in link.");
         return;
       }
       if (finishPromise !== void 0) {
@@ -32916,22 +32908,26 @@ async function authorizeGoogle(input) {
       const oauthError = requestUrl.searchParams.get("error");
       const code2 = requestUrl.searchParams.get("code");
       if (!stateParam && !oauthError && !code2) {
-        respond(response, 400, "Waiting for Google sign-in", "Open the sign-in link from OpenCode.");
+        respond(response, 400, "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.");
         return;
       }
       if (!stateMatches(stateParam, state)) {
-        respond(response, 400, "Sign-in failed", "The OAuth state did not match. Start the sign-in again.");
+        respond(response, 400, "Sign-in failed", "This response does not match your sign-in. Return to your app and try again.");
         await finish(new Error("Google sign-in failed: OAuth state did not match. Start the sign-in again."));
         return;
       }
       if (oauthError) {
         const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed";
-        respond(response, 400, "Sign-in failed", `Google returned: ${oauthCode}.`);
+        if (oauthError === "access_denied") {
+          respond(response, 400, "Google access declined", "Return to your app if you want to try again.");
+        } else {
+          respond(response, 400, "Sign-in failed", "Google could not approve this request. Return to your app and try again.");
+        }
         await finish(new Error(`Google sign-in failed: ${oauthCode}.`));
         return;
       }
       if (!code2) {
-        respond(response, 400, "Sign-in failed", "The callback did not include an authorization code.");
+        respond(response, 400, "Sign-in failed", "The response from Google was incomplete. Return to your app and try again.");
         await finish(new Error("Google sign-in failed: the callback did not include an authorization code."));
         return;
       }
@@ -32943,7 +32939,7 @@ async function authorizeGoogle(input) {
       try {
         const credential = await exchangeAndFinish(code2);
         if (finishPromise === void 0) {
-          respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.");
+          respond(response, 200, "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.");
         }
         await finish(void 0, credential);
       } catch (error3) {
@@ -32952,14 +32948,14 @@ async function authorizeGoogle(input) {
             response,
             500,
             "Sign-in failed",
-            "OpenCode could not complete the Google token exchange. Check the terminal for the next step."
+            "Your app could not complete Google sign-in. Return to your app and try again."
           );
         }
         await finish(error3 instanceof Error ? error3 : new Error("Google sign-in failed: the token exchange failed."));
       }
     } catch {
       if (finishPromise === void 0) {
-        respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.");
+        respond(response, 500, "Sign-in failed", "Your app could not read the Google response. Return to your app and try again.");
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."));
     }
