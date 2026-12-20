@@ -7,6 +7,7 @@ import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/st
 import { shortfallFor } from "./auth/shortfall.js"
 import type { Audit } from "./domain/audit.js"
 import type { AuthProblemCode, AuthState } from "./domain/auth-state.js"
+import type { GmailMcpStatus } from "./domain/mcp.js"
 import { GwsError, throwIfCancelled } from "./domain/errors.js"
 import { adminAccountStep, authProblem, parseResult, privilegeName, type AuthRemediation, type NativeErrorMode } from "./domain/result.js"
 import { delegationRequired, restriction } from "./domain/restricted.js"
@@ -44,7 +45,8 @@ export interface CallContext {
   readonly tracestate?: string
   /**
    * Called only when this call must download the gws binary first. It throws to refuse, so the access rules decide
-   * whether a download happens on a model's call; without it the download is refused.
+   * whether a download happens on a model's call. The runtime supplies the access gate when a call omits it; status
+   * calls `binaryFor` directly, so status never downloads.
    */
   mayDownload?: () => Promise<void>
 }
@@ -80,6 +82,8 @@ export interface RuntimeOptions {
    * repeats; best-effort, so a failure never fails the call.
    */
   onAuthState?: (account: string, state: AuthState, signal?: AbortSignal) => void | Promise<void>
+  /** The live connection state of the alias's Gmail MCP server, when the host setup tracks it. */
+  mcpStatus?: (alias: string) => GmailMcpStatus | undefined
 }
 
 /** What a gws run tells the runtime about the account's sign-in state. */
@@ -122,10 +126,6 @@ export class Accounts {
   }
 
   /**
-   * The binary as status reports it: the verified copy the cache or an override holds, resolved without a download
-   * (status never asks for or makes a change). Not installed yet is reported as an empty path, not an error.
-   */
-  /**
    * The binary's state for status. Status never downloads (no mayDownload), so a missing binary is refused here with its
    * coded message and next step, and that refusal is reported as `problem`, not swallowed.
    */
@@ -145,11 +145,13 @@ export class Accounts {
         const integrationID = this.integrationId(alias)
         const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias, signal, sessionID) : undefined
         const signIn = accountSignInStatus({ alias, name: this.names.get(alias) ?? "Google Workspace", integrationID, profile, pluginClient: config.oauthClient, connection })
+        const gmailMcp = options.mcpStatus?.(alias)
         return {
           alias,
           mode: profile.mode,
           services: profile.enabledServices,
           ...(profile.mode === "interactive" ? { integrationID } : {}),
+          ...(gmailMcp === undefined ? {} : { gmailMcp }),
           ...signIn,
         }
       }),

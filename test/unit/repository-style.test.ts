@@ -153,6 +153,18 @@ describe("the repository's style", () => {
     expect(scripts("../../.github/workflows/release.yml").join("\n")).not.toContain("--clobber")
   })
 
+  it("checks that the committed native manifest names the tag being released", () => {
+    const text = scripts("../../.github/workflows/release.yml").join("\n")
+    expect(text).toContain('const manifest = require("./manifest/native.json")')
+    expect(text).toContain("if (manifest.tag !== tag)")
+    expect(text).toContain('"/releases/download/" + tag + "/" + entry.name')
+    const check = findLine("../../.github/workflows/release.yml", /if \(manifest\.tag !== tag\)/)
+    const attach = findLine("../../.github/workflows/release.yml", /^gh release upload /)
+    expect(check, "release.yml does not check the committed manifest tag").toBeDefined()
+    expect(attach, "release.yml does not attach the native files").toBeDefined()
+    expect(check!.at).toBeLessThan(attach!.at)
+  })
+
   it("writes no SHA256SUMS line with a ./ prefix", () => {
     const text = scripts("../../.github/workflows/release.yml").join("\n")
     expect(text).not.toMatch(/sha256sum[^\n]*\.\//)

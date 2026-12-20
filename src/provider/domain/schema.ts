@@ -31,7 +31,7 @@ export function parseSchemaOutput(id: string, stdout: string, stderr: string): R
     scopes: raw.scopes ?? [],
     parameterOrder: raw.parameterOrder ?? [],
     parameters: raw.parameters ?? {},
-    requestBody: raw.requestBody,
-    response: raw.response,
+    ...(raw.requestBody === undefined ? {} : { requestBody: raw.requestBody }),
+    ...(raw.response === undefined ? {} : { response: raw.response }),
   }
 }

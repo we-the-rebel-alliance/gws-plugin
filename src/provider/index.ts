@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Audit, defaultTelemetryPath } from "./domain/audit.js"
 import { GWS_VERSION } from "./domain/backend.js"
+import { GwsError } from "./domain/errors.js"
 import type { CommitOutput, PlanOutput, ReadOutput, RequestInput, SchemaOutput } from "./domain/contract.js"
 import { ImageSources } from "./domain/images.js"
 import { Lifecycle } from "./domain/lifecycle.js"
@@ -58,7 +59,7 @@ export class Runtime {
 
   /** The path of the verified binary; the call must have resolved it (every operation does, through `invocation`). */
   requireBinary(): string {
-    if (this.resolved === undefined) throw new Error("GWS_UNAVAILABLE: gws has not been resolved for this call. Next step: Call the tool again.")
+    if (this.resolved === undefined) throw new Error('GWS_UNAVAILABLE: gws has not been resolved for this call. Next step: Run /gws-install, or set "binary.path" to an absolute path to a gws 0.22.5 executable.')
     return this.resolved.binary
   }
 
@@ -70,12 +71,43 @@ export class Runtime {
 
   /**
    * The binary for a call, resolved once. A download happens only when the call's `mayDownload` allows it (the access
-   * rules decide). A failure is not kept, so a later call tries again.
+   * rules decide). A failure is not kept, so a later call tries again. Status calls this directly with no gate, so
+   * status never downloads.
    */
   binaryFor(ctx: Pick<CallContext, "signal" | "mayDownload">): Promise<string> {
     if (this.resolved !== undefined) return Promise.resolve(this.resolved.binary)
     this.resolving ??= this.loadBinary(ctx).finally(() => { this.resolving = undefined })
     return this.resolving
+  }
+
+  /**
+   * The download gate an operation call gets when it supplies none. At access "all" the first-use download runs. At
+   * ask-changes and read-only the call is refused with the command that installs it and the binary.path alternative.
+   */
+  private downloadGate(): () => Promise<void> {
+    if (this.config.access === "all") return async () => undefined
+    const access = this.config.access
+    return async () => {
+      throw new GwsError(
+        "GWS_UNAVAILABLE",
+        `gws is not installed yet, and automatic download is disabled at access "${access}"`,
+        { next: 'Run /gws-install, which downloads and verifies it, or set "binary.path" to an absolute path to a gws 0.22.5 executable.', keepCase: true },
+      )
+    }
+  }
+
+  /**
+   * Resolve and verify the binary for a person-typed command such as /gws-install, with an explicit allow gate. The
+   * person asked for it, so ask-changes and read-only do not refuse it. Returns the verified path and `--version` line.
+   */
+  async install(signal?: AbortSignal): Promise<{ readonly path: string; readonly version: string }> {
+    const composed = this.lifetime.compose(signal)
+    return this.lifetime.track(async () => {
+      this.assertActive(composed)
+      const path = await this.binaryFor({ signal: composed, mayDownload: async () => undefined })
+      this.assertActive(composed)
+      return { path, version: this.version }
+    })
   }
 
   private async loadBinary(ctx: Pick<CallContext, "signal" | "mayDownload">): Promise<string> {
@@ -112,7 +144,7 @@ export class Runtime {
     const signal = this.lifetime.compose(ctx.signal)
     return this.lifetime.track(async () => {
       this.assertActive(signal)
-      await this.binaryFor({ signal, mayDownload: ctx.mayDownload })
+      await this.binaryFor({ signal, mayDownload: ctx.mayDownload ?? this.downloadGate() })
       this.assertActive(signal)
       return start({ ...ctx, signal, progress: update => { if (!signal.aborted) ctx.progress?.(update) } })
     })
@@ -132,7 +164,8 @@ export class Runtime {
 
   /**
    * Builds the runtime. Setup makes no network call and runs no binary: the gws binary is resolved, and probed, by the
-   * first call that needs it (see `binaryFor`), so a download is always a call's, under its access rules.
+   * first call that needs it (see `binaryFor`), so a download is always a call's, under the runtime's access gate, or
+   * the person's `/gws-install` command.
    */
   static async create(config: PluginConfig, options: RuntimeOptions): Promise<Runtime> {
     return new Runtime(config, options)
@@ -152,11 +185,12 @@ export class Runtime {
   }
 
   /**
-   * Whether the account's Gmail surface is Google's Gmail MCP server. An interactive account signs in to that server;
-   * a headless one has no MCP sign-in, so it keeps the plugin's own Gmail operations.
+   * Whether the account's Gmail surface is handed to Google's Gmail MCP server. An interactive account needs the host's
+   * live MCP state to report that server connected; without that state, or while it is pending, failed, disabled,
+   * needs_auth or missing, the plugin keeps its own gws Gmail operations available.
    */
   gmailOnMcp(account: string): boolean {
-    return this.config.accounts[account]?.mode === "interactive"
+    return this.config.accounts[account]?.mode === "interactive" && this.options.mcpStatus?.(account) === "connected"
   }
 
   /** Versions, the binary, and each account's sign-in state, read from OpenCode's credential store. */

@@ -8,7 +8,7 @@ afterAll(async () => {
 })
 
 describe("access: read-only", () => {
-  it("allows reads and denies every non-read on the real 2.5.1 host", async () => {
+  it("allows reads and denies every non-read on the real 2.6.4 host", async () => {
     run = await accessHost("read-only")
     expect(run.refusal).toBeUndefined()
     expect(run.failure).toBeUndefined()

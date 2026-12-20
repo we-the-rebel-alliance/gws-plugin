@@ -2,7 +2,7 @@
   "schema": 1,
   "plugin": "gws-plugin",
   "repository": "we-the-rebel-alliance/gws-plugin",
-  "tag": "v0.0.0",
+  "tag": "v0.0.11",
   "built": {
     "commit": "021b0391bec68e38f586d7c33f19c58f1bfebdf9",
     "run": 45390961891,
@@ -12,7 +12,7 @@
     "gws": {
       "darwin-arm64": {
         "name": "gws-darwin-arm64.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-darwin-arm64.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.11/gws-darwin-arm64.gz",
         "bytes": 6247829,
         "sha256": "6bc944e69490d2a826235d6ad96e95e18bbecb6f412c54a54d3b8ecb988c87c3",
         "executable": {
@@ -23,7 +23,7 @@
       },
       "darwin-x64": {
         "name": "gws-darwin-x64.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-darwin-x64.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.11/gws-darwin-x64.gz",
         "bytes": 6424868,
         "sha256": "d55a4a32b1aa5b8ad39d5a07948760a551dcceeff7336f61b2487be6e5db60a0",
         "executable": {
@@ -34,7 +34,7 @@
       },
       "linux-arm64-gnu": {
         "name": "gws-linux-arm64-gnu.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-linux-arm64-gnu.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.11/gws-linux-arm64-gnu.gz",
         "bytes": 6742568,
         "sha256": "4877f811c4237e64bfb46177c75f357ed4b621ba5dc2ac607fed91857b2897ab",
         "executable": {
@@ -45,7 +45,7 @@
       },
       "linux-x64-gnu": {
         "name": "gws-linux-x64-gnu.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-linux-x64-gnu.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.11/gws-linux-x64-gnu.gz",
         "bytes": 6790472,
         "sha256": "e32496e20905603b8660611f0e3563c44256e0c5b7ec72bcf342f4ec22017fbd",
         "executable": {
