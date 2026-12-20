@@ -52,7 +52,7 @@ calls the organisation's reusable plugin release, which packs the package files 
 
 | What | From | Pin |
 | --- | --- | --- |
-| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.9.0` in `package.json`, commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` in `package-lock.json` |
+| `@we-the-rebel-alliance/plugin-contract` | [`plugin-contract`](https://github.com/we-the-rebel-alliance/plugin-contract) | `v0.10.0` in `package.json`, commit `2b82d278d07186852382fba26b51f974f3529466` in `package-lock.json` |
 | OpenCode | OpenCode | `>=2.5.1 <2.7.0`, through `@opencode/plugin` 2.6.4 and `@opencode/sdk` 2.6.4 |
 | Google's Gmail MCP server | Google | API `v1` at `https://gmailmcp.googleapis.com/mcp/v1` |
 | Google Workspace APIs | Google | the operations and their API versions in the pinned `gws` 0.22.5 catalogue |

@@ -401,15 +401,23 @@ describe("loopback browser flow", () => {
 })
 
 describe("callback answers", () => {
-  async function expectPage(response: Response, status: number, title: string, sentence: string): Promise<void> {
+  async function expectPage(response: Response, status: number, stage: string, title: string, sentence: string): Promise<void> {
     expect(response.status).toBe(status)
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8")
     expect(response.headers.get("cache-control")).toBe("no-store")
     expect(response.headers.get("referrer-policy")).toBe("no-referrer")
     expect(response.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-    const page = await response.text()
-    expect(page).toContain(`<title>${title}</title>`)
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    const html = await response.text()
+    const icon = `data:image/png;base64,${readFileSync(new URL("../../assets/icon-128.png", import.meta.url), "base64")}`
+    const favicon = `<link rel="icon" type="image/png" href="${icon}">`
+    const mark = `<img alt="" src="${icon}">`
+    expect(html).toContain(favicon)
+    expect(html).toContain(mark)
+    const page = html.replace(favicon, "").replace(mark, "")
+    expect(page).toContain(`data-stage="${stage}"`)
+    expect(page).toContain('<div class="point">Google Workspace</div>')
+    expect(page).toContain(`<title>${title} · Google Workspace</title>`)
     expect(page).toContain("<main>")
     expect(page).toContain(`<h1>${title}</h1>`)
     expect(page).toContain(`<p>${sentence}</p>`)
@@ -423,11 +431,11 @@ describe("callback answers", () => {
     try {
       const authorization = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize({ ...pasted(), access: "read" })
       const callback = new URL(new URL(authorization.url).searchParams.get("redirect_uri")!)
-      await expectPage(await fetch(callback, { method: "POST" }), 405, "Method not allowed", "Return to your app and open the Google sign-in link.")
-      await expectPage(await fetch(new URL("/other", callback)), 404, "Sign-in page not found", "Return to your app and open the Google sign-in link.")
-      await expectPage(await fetch(callback), 400, "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.")
+      await expectPage(await fetch(callback, { method: "POST" }), 405, "failed", "Method not allowed", "Return to your app and open the Google sign-in link.")
+      await expectPage(await fetch(new URL("/other", callback)), 404, "failed", "Sign-in page not found", "Return to your app and open the Google sign-in link.")
+      await expectPage(await fetch(callback), 400, "waiting", "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.")
       const response = await completeCallback(authorization, { code: "auth-code", state: stateOf(authorization), brand: "untrusted-text" })
-      await expectPage(response, 200, "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.")
+      await expectPage(response, 200, "received", "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.")
       expect((await authorization.callback).refresh).toBe("r")
     } finally {
       await mock.close()
@@ -441,7 +449,7 @@ describe("callback answers", () => {
   ] as const)("explains a refused or incomplete response without reflecting Google's input (%s)", async (error, title, sentence) => {
     const flow = await integration(defaultProfile(), { auth: { tokenEndpoint: "http://127.0.0.1:1/token" } }).authorize(pasted())
     const settled = flow.callback.catch((reason: unknown) => reason)
-    await expectPage(await completeCallback(flow, { error, error_description: "untrusted-text", state: stateOf(flow) }), 400, title, sentence)
+    await expectPage(await completeCallback(flow, { error, error_description: "untrusted-text", state: stateOf(flow) }), 400, error === "access_denied" ? "cancelled" : "failed", title, sentence)
     expect(await settled).toBeInstanceOf(Error)
   })
 
@@ -451,7 +459,7 @@ describe("callback answers", () => {
       const flow = await integration(defaultProfile(), { auth: { tokenEndpoint: mock.url } }).authorize(pasted())
       const settled = flow.callback.catch((reason: unknown) => reason)
       const response = await completeCallback(flow, { code: "auth-code", state: stateOf(flow) })
-      await expectPage(response, 500, "Sign-in failed", "Your app could not complete Google sign-in. Return to your app and try again.")
+      await expectPage(response, 500, "failed", "Sign-in failed", "Your app could not complete Google sign-in. Return to your app and try again.")
       expect(await settled).toBeInstanceOf(Error)
     } finally {
       await mock.close()
