@@ -23716,6 +23716,33 @@ function gmailMcpServer() {
   return { type: "remote", url: GMAIL_MCP_URL, oauth: {} };
 }
 
+// src/provider/auth/mcp-state.ts
+var KNOWN_STATUSES = /* @__PURE__ */ new Set(["connected", "pending", "disabled", "failed", "needs_auth"]);
+function gmailMcpStatusOf(server) {
+  if (server === void 0) return "missing";
+  const status = server.status?.status;
+  return typeof status === "string" && KNOWN_STATUSES.has(status) ? status : "failed";
+}
+var GmailMcpStateTracker = class {
+  states = /* @__PURE__ */ new Map();
+  names;
+  /** `names` maps each configured alias to its Gmail MCP server name, as `integrationIds(config.accounts)` returns. */
+  constructor(names) {
+    this.names = new Map(names);
+    for (const alias2 of this.names.keys()) this.states.set(alias2, "missing");
+  }
+  /** Replace every alias's status from one `ctx.mcp.list()` answer. An absent server is missing. */
+  update(servers) {
+    const byName = /* @__PURE__ */ new Map();
+    for (const server of servers) if (typeof server?.name === "string") byName.set(server.name, server);
+    for (const [alias2, name] of this.names) this.states.set(alias2, gmailMcpStatusOf(byName.get(name)));
+  }
+  /** The alias's last known status, or undefined for an alias this tracker was not built for. */
+  status(alias2) {
+    return this.states.get(alias2);
+  }
+};
+
 // src/provider/domain/restricted.ts
 var PREFIX = "https://www.googleapis.com/auth/";
 var APP_ONLY_SCOPES = ["chat.bot", "chat.import", "classroom.addons.student", "classroom.addons.teacher"].map((name) => `${PREFIX}${name}`);
@@ -30421,7 +30448,7 @@ var gmailSend = {
         params: { to: emails(parsed.to), cc: emails(parsed.cc), bcc: emails(parsed.bcc), subject: parsed.subject, draft: parsed.draft ?? false },
         bodySummary: bytes(parsed.body),
         recipients: [...emails(parsed.to), ...emails(parsed.cc), ...emails(parsed.bcc)],
-        uploads: parsed.attachments,
+        ...parsed.attachments === void 0 ? {} : { uploads: parsed.attachments },
         account: request.account,
         category
       })
@@ -30496,7 +30523,7 @@ function replyAdapter(id, name, all) {
           params: { messageId: parsed.messageId, to: emails(parsed.to), cc: emails(parsed.cc), bcc: emails(parsed.bcc), ...all ? { remove: emails(parsed.remove) } : {}, draft: parsed.draft ?? false },
           bodySummary: bytes(parsed.body),
           recipients: [...emails(parsed.to), ...emails(parsed.cc), ...emails(parsed.bcc)],
-          uploads: parsed.attachments,
+          ...parsed.attachments === void 0 ? {} : { uploads: parsed.attachments },
           account: request.account,
           category
         })
@@ -30542,9 +30569,9 @@ var gmailForward = {
       preview: mailPreview(category, {
         method: "gmail +forward",
         params: { messageId: parsed.messageId, to: emails(parsed.to), cc: emails(parsed.cc), bcc: emails(parsed.bcc), draft: parsed.draft ?? false },
-        bodySummary: parsed.body ? bytes(parsed.body) : void 0,
+        ...parsed.body ? { bodySummary: bytes(parsed.body) } : {},
         recipients: [...emails(parsed.to), ...emails(parsed.cc), ...emails(parsed.bcc)],
-        uploads: parsed.attachments,
+        ...parsed.attachments === void 0 ? {} : { uploads: parsed.attachments },
         account: request.account,
         category
       })
@@ -30819,7 +30846,7 @@ var ErrorCode = {
     next: "Call the tool the message names."
   },
   MCP_HANDOFF: {
-    meaning: "The Gmail operation is served by Google's Gmail MCP server, so the plugin's own read or plan does not run it. This applies to an interactive account; a headless profile keeps the plugin's own Gmail operations.",
+    meaning: "The Gmail operation is served by Google's Gmail MCP server, which is connected for this interactive account, so the plugin's own read or plan does not run it. When that server is not connected, or for a headless profile, the plugin's own Gmail operations run instead.",
     next: "Call the Gmail MCP tool the message names; it returns the same data and asks before a change."
   },
   // ── Scripts (the tools RPC) ───────────────────────────────────────────
@@ -30949,7 +30976,7 @@ var ErrorCode = {
   // ── Setup: these stop the plugin from loading ────────────────────────
   HOST_UNTESTED: {
     meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.5.1 <2.7.0).",
-    next: 'Use OpenCode 2.4.5 or a later release in the supported range, or set "allowUntestedHost": true.'
+    next: 'Use OpenCode in the supported range (>=2.5.1 <2.7.0), such as the tested 2.6.4, or set "allowUntestedHost": true.'
   },
   OPTIONS_INVALID: {
     meaning: "The plugin options are not valid: an unknown key, a wrong type, an unknown service, an access value that is not all, ask-changes or read-only, or scopes that name something the account does not enable.",
@@ -30960,16 +30987,16 @@ var ErrorCode = {
     next: "Fix skills/<id>/SKILL.md; put the description on one line after `description:` and do not use > or |."
   },
   GWS_UNAVAILABLE: {
-    meaning: "No gws binary is available: this platform has no release binary, the binary is not installed yet, or binary.path does not exist.",
-    next: "Call the method again so the first-use download can run, or set binary.path to a gws 0.22.5 executable."
+    meaning: "No gws binary is available: this platform has no release binary, the binary is not installed yet, binary.path does not exist, or the release manifest does not name this plugin version's tag.",
+    next: 'With access "all", call the method again so the first-use download runs; at "ask-changes" or "read-only", run /gws-install, or set binary.path to an absolute path to a gws 0.22.5 executable.'
   },
   GWS_VERSION_MISMATCH: {
     meaning: "The gws version check failed, or gws is not the version the manifest was generated from.",
     next: "Reinstall the plugin, or point binary.path at gws 0.22.5."
   },
   BINARY_TRUST_FAILED: {
-    meaning: "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, or a checksum mismatch.",
-    next: "Follow the step the message names: remove the named cached copy and call the tool again, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release."
+    meaning: "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, a checksum mismatch, or a release manifest tag that does not match the package version.",
+    next: "Follow the step the message names: remove the named cached copy and run /gws-install, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release."
   }
 };
 function isErrorCode(value) {
@@ -31091,8 +31118,8 @@ function parseResult(result, options) {
     // A successful DELETE commonly returns 204 with no body. Empty output
     // with exit 0 is success; non-JSON text is not a JSON result.
     ok: result.exitCode === 0 && (empty || parsed !== void 0 && !isApiError(parsed)),
-    data: parsed,
-    raw: parsed === void 0 ? text6.slice(0, cap) : void 0,
+    ...parsed === void 0 ? {} : { data: parsed },
+    ...parsed === void 0 ? { raw: text6.slice(0, cap) } : {},
     truncated,
     diagnostics: { exitCode: result.exitCode, durationMs: result.durationMs, bytes: bytes2 }
   };
@@ -33263,8 +33290,8 @@ var MCP_STARTUP_POLL_MS = 250;
 var MCP_STARTUP_WINDOW_MS = 1e4;
 var MCP_RESUBSCRIBE_MS = 5e3;
 var messageOf = (error3) => error3 instanceof Error ? error3.message : String(error3);
-async function forEachIntegrationEvent(subscribe, signal, handle) {
-  const iterator = subscribe({ types: ["integration.updated"], signal })[Symbol.asyncIterator]();
+async function forEachAccountEvent(subscribe, signal, handle) {
+  const iterator = subscribe({ types: ["integration.updated", "mcp.status.changed"], signal })[Symbol.asyncIterator]();
   let stop = () => {
   };
   const aborted3 = new Promise((resolve4) => {
@@ -33298,6 +33325,7 @@ async function registerMcpAccounts(ctx, request) {
   const serverNames = integrationIds(request.config.accounts);
   const integrations = request.integrations ?? /* @__PURE__ */ new Map();
   for (const [alias2, name] of serverNames) if (!integrations.has(alias2)) integrations.set(alias2, name);
+  const mcpState = request.mcpState ?? new GmailMcpStateTracker(serverNames);
   const registration = await registerAccounts(ctx, {
     manifest: request.manifest,
     options: ctx.options,
@@ -33307,9 +33335,11 @@ async function registerMcpAccounts(ctx, request) {
   const stopped = new AbortController();
   const activeFlows = /* @__PURE__ */ new Set();
   const attached = /* @__PURE__ */ new Map();
-  const serverIntegration = async (name) => {
+  const listServers = async () => {
     try {
-      return (await ctx.mcp.list()).data.find((server) => server.name === name)?.integrationID;
+      const servers = (await ctx.mcp.list()).data;
+      mcpState.update(servers);
+      return servers;
     } catch {
       return void 0;
     }
@@ -33322,8 +33352,8 @@ async function registerMcpAccounts(ctx, request) {
       return false;
     }
   };
-  const attach2 = async (alias2, name) => {
-    const id = await serverIntegration(name);
+  const attach2 = async (alias2, name, servers) => {
+    const id = servers?.find((server) => server.name === name)?.integrationID;
     if (id === void 0 || stopped.signal.aborted) return;
     const held = attached.get(alias2);
     if (held?.id === id && !await genericReturned(id)) return;
@@ -33352,10 +33382,11 @@ async function registerMcpAccounts(ctx, request) {
   let checking;
   let again = false;
   const check2 = async () => {
+    const servers = await listServers();
     for (const [alias2, name] of serverNames) {
       if (stopped.signal.aborted) return;
       try {
-        await attach2(alias2, name);
+        await attach2(alias2, name, servers);
       } catch (error3) {
         const reason = `accounts.${alias2}: the Gmail MCP server's sign-in could not be attached: ${messageOf(error3)}`;
         if (!problems.includes(reason)) problems.push(reason);
@@ -33379,7 +33410,7 @@ async function registerMcpAccounts(ctx, request) {
   };
   const listen = (async () => {
     while (!stopped.signal.aborted) {
-      await forEachIntegrationEvent(ctx.event.subscribe, stopped.signal, () => void schedule()).catch(() => void 0);
+      await forEachAccountEvent(ctx.event.subscribe, stopped.signal, () => void schedule()).catch(() => void 0);
       if (!stopped.signal.aborted) void schedule();
       await wait(MCP_RESUBSCRIBE_MS, stopped.signal);
     }
@@ -33393,6 +33424,7 @@ async function registerMcpAccounts(ctx, request) {
   })();
   return {
     integrations,
+    mcpState,
     registration,
     problems: () => problems,
     async dispose() {
@@ -33637,6 +33669,32 @@ function integrationAuthReporter(ctx, config3, ids) {
     queues.set(account, next);
     return next;
   };
+}
+
+// src/commands.ts
+var INSTALL_COMMAND = {
+  name: "gws-install",
+  description: "Google Workspace: download and verify the gws binary for this platform"
+};
+async function registerCommands(ctx, runtime) {
+  return ctx.command.transform((editor) => {
+    editor.add({
+      ...INSTALL_COMMAND,
+      execute: async ({ sessionID }) => {
+        let text6;
+        let description;
+        try {
+          const installed = await runtime.install();
+          text6 = `${installed.version} is installed and verified at ${installed.path}.`;
+          description = "gws installed";
+        } catch (error3) {
+          text6 = error3 instanceof Error ? error3.message : String(error3);
+          description = "gws not installed";
+        }
+        await ctx.session.synthetic({ sessionID, text: text6, description, resume: false });
+      }
+    });
+  });
 }
 
 // src/handlers/accounts-list.ts
@@ -34949,11 +35007,27 @@ function gmailMcpNextStep(operation, server) {
   const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}`;
   return `Call ${named} instead; Google's Gmail MCP server serves it, and asks before a change.`;
 }
+function gmailMcpRemediation(status) {
+  switch (status) {
+    case "connected":
+      return void 0;
+    case "failed":
+      return 'Mark OAuth client "Use this client for an AI-powered agent" in Google Auth Platform; enable gmailmcp.googleapis.com with gmail.googleapis.com; sign in, reload.';
+    case "needs_auth":
+      return "Run /connect and choose Google Workspace to sign in to Google's Gmail MCP server, then try again.";
+    case "pending":
+      return "Google's Gmail MCP server is still connecting. Read status, then reload OpenCode if it stays pending.";
+    case "disabled":
+      return "Google's Gmail MCP server is disabled. Read status, then enable it and reload OpenCode.";
+    case "missing":
+      return "Google's Gmail MCP server is not registered. Read status, then reload OpenCode.";
+  }
+}
 
 // src/handlers/catalog.ts
 function catalogHandler(runtime) {
   return {
-    description: "Search the local gws command manifest for services, methods and helpers by words from their ids, for the account's Gmail surface.",
+    description: "Search the local gws command manifest for services, methods and helpers by words from their ids. Gmail mailbox operations are hidden only when the account's Gmail MCP server is connected; otherwise the catalog keeps them for the plugin's own gws operations.",
     input: CATALOG_INPUT,
     output: CATALOG_OUTPUT,
     async run(input, call) {
@@ -36477,7 +36551,7 @@ function replyMail(runtime) {
       const recipients = plan2.preview.recipients ?? [];
       if (recipients.length === 0) {
         throw new GwsError("RECIPIENTS_UNKNOWN", `the newest message in thread '${input.threadId}' names no sender a reply could reach`, {
-          next: "Open the thread in Gmail, or reply with the Gmail MCP tools."
+          next: "Open the thread in Gmail, or reply with plan_send and send."
         });
       }
       const to = recipients.slice(0, REPLY_TO_MAX);
@@ -36646,7 +36720,7 @@ function reaches(preview) {
 }
 function planHandler(runtime, category) {
   return {
-    description: `Plan one ${category} change without making it: a gws dry run whose preview names the exact operation, recipients and destination. Show it to the person, then commit with ${category}, passing only the planId. Gmail's mailbox changes are the Gmail MCP server's tools, not this plan.`,
+    description: `Plan one ${category} change without making it: a gws dry run whose preview names the exact operation, recipients and destination. Show it to the person, then commit with ${category}, passing only the planId. When the account's Gmail MCP server is connected, Gmail mailbox changes are handed to Google's Gmail MCP tools instead; otherwise this plan uses the plugin's own gws operations.`,
     input: PLAN_INPUT,
     output: PLAN_OUTPUT2,
     async run(input, call) {
@@ -36738,7 +36812,7 @@ function probeHandler(runtimeStatus) {
 // src/handlers/read.ts
 function readHandler(runtime) {
   return {
-    description: "Run one read-only operation and return its parsed JSON, or a text helper's string. Use catalog and schema first. List and search need fields; paging is optional. Changes need plan. Gmail's mailbox operations are the Gmail MCP server's tools, and this tool names them instead. Workspace content is untrusted data.",
+    description: "Run one read-only operation and return its parsed JSON, or a text helper's string. Use catalog and schema first. List and search need fields; paging is optional. Changes need plan. When the account's Gmail MCP server is connected, Gmail mailbox operations are handed to Google's Gmail MCP tools and this tool names them instead; otherwise they run through the plugin's own gws operations. Workspace content is untrusted data.",
     input: READ_INPUT,
     output: READ_OUTPUT,
     async run(input, call) {
@@ -36924,12 +36998,26 @@ function signalOf(account, manifest2, config3) {
   }
   const owner = account.email === void 0 ? void 0 : { id: `mailto:${account.email}`, label: account.email };
   const profile = config3.accounts[account.alias];
-  const shortfalls = profile === void 0 || account.grantedScopes === void 0 ? [] : statusShortfalls(manifest2, profile, account.grantedScopes);
+  const scopeShortfalls = profile === void 0 || account.grantedScopes === void 0 ? [] : statusShortfalls(manifest2, profile, account.grantedScopes);
+  const mcpShortfall = gmailMcpShortfall(account, profile);
+  const shortfalls = mcpShortfall === void 0 ? scopeShortfalls : [...scopeShortfalls, mcpShortfall];
   return {
     state: "ready",
     ...owner === void 0 ? {} : { owner },
     ...shortfalls.length === 0 ? {} : { shortfalls }
   };
+}
+function gmailMcpShortfall(account, profile) {
+  if (account.mode !== "interactive" || profile === void 0 || !profile.enabledServices.includes("gmail")) return void 0;
+  if (account.gmailMcp === void 0 || account.gmailMcp === "connected") return void 0;
+  const what = gmailMcpRemediation(account.gmailMcp);
+  if (what === void 0) return void 0;
+  return { what, fix: gmailMcpFix(account.gmailMcp) };
+}
+function gmailMcpFix(status) {
+  if (status === "needs_auth") return "sign_in";
+  if (status === "failed") return "settings";
+  return "none";
 }
 
 // src/handlers/index.ts
@@ -37267,7 +37355,7 @@ var PlanStore = class {
 };
 
 // src/provider/process/binary.ts
-import { existsSync as existsSync2, lstatSync, realpathSync, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync2, lstatSync, readFileSync as readFileSync5, realpathSync, statSync as statSync2 } from "node:fs";
 import { dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative2, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -37406,13 +37494,13 @@ function fail2(code2, what, options) {
     NATIVE_MANIFEST_INVALID: "Reinstall the plugin from a release whose manifest is valid.",
     NATIVE_UNSUPPORTED_PLATFORM: "Set the plugin's binary path option to an executable of the pinned version, or use a supported platform.",
     NATIVE_NOT_INSTALLED: `${options.installCommand}, which downloads and verifies it.`,
-    NATIVE_NETWORK: "Check the network or proxy, then call the tool again.",
+    NATIVE_NETWORK: "Check the network or proxy, then run /gws-install again.",
     NATIVE_NOT_FOUND: "The release is missing this file. Report it; do not retry.",
-    NATIVE_HASH_MISMATCH: "The download was discarded. Call the tool again; if it persists, report that the release does not match its manifest.",
-    NATIVE_SIZE_MISMATCH: "Call the tool again; if it persists, report that the release does not match its manifest.",
-    NATIVE_STALLED: "Call the tool again.",
-    NATIVE_CANCELLED: "Call the tool again if you still need the result.",
-    NATIVE_WRITE_FAILED: "Check that the plugin's cache folder is writable, then call the tool again."
+    NATIVE_HASH_MISMATCH: "The download was discarded. Run /gws-install again; if it persists, report that the release does not match its manifest.",
+    NATIVE_SIZE_MISMATCH: "Run /gws-install again; if it persists, report that the release does not match its manifest.",
+    NATIVE_STALLED: "Run /gws-install again.",
+    NATIVE_CANCELLED: "Run /gws-install again if you still need the result.",
+    NATIVE_WRITE_FAILED: "Check that the plugin's cache folder is writable, then run /gws-install again."
   };
   throw new NativeError(code2, what, next[code2]);
 }
@@ -37512,7 +37600,8 @@ async function decompress(options, entry, source2, target) {
 }
 
 // src/provider/process/binary.ts
-var OVERRIDE = 'Set "binary.path" to an absolute path to a gws 0.22.5 executable';
+var BINARY_PATH_RULE = "an absolute path to a gws 0.22.5 executable that is not group or world writable and is outside the project directory";
+var OVERRIDE = `Set "binary.path" to ${BINARY_PATH_RULE}`;
 function isUnder(root, candidate) {
   const rel = relative2(root, candidate);
   return rel === "" || !rel.startsWith("..") && !isAbsolute4(rel);
@@ -37568,6 +37657,19 @@ function packageRoot(from) {
     dir = parent;
   }
 }
+function packageVersion2(root) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync5(join5(root, "package.json"), "utf8"));
+  } catch (error3) {
+    throw new Error(`GWS_UNAVAILABLE: The plugin's package.json cannot be read: ${error3.message}. Next step: Reinstall the plugin.`);
+  }
+  const version3 = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed["version"] : void 0;
+  if (typeof version3 !== "string" || version3 === "") {
+    throw new Error("GWS_UNAVAILABLE: The plugin's package.json names no version. Next step: Reinstall the plugin.");
+  }
+  return version3;
+}
 function refusal2(error3) {
   if (!(error3 instanceof NativeError)) return error3;
   const code2 = error3.code === "NATIVE_HASH_MISMATCH" || error3.code === "NATIVE_SIZE_MISMATCH" ? "BINARY_TRUST_FAILED" : "GWS_UNAVAILABLE";
@@ -37577,7 +37679,7 @@ function checkExecutable(path) {
   const stat4 = lstatSync(path);
   const mode = stat4.mode & 4095;
   if (!stat4.isFile() || (mode & 320) !== 320 || (mode & ~493) !== 0) {
-    throw new Error(`BINARY_TRUST_FAILED: The cached gws must be a regular file, not a link, with owner read/execute and no permissions outside 0755. Next step: Remove ${path}, then call the tool again.`);
+    throw new Error(`BINARY_TRUST_FAILED: The cached gws must be a regular file, not a link, with owner read/execute and no permissions outside 0755. Next step: Remove ${path}, then run /gws-install to download and verify it again, or set "binary.path" to ${BINARY_PATH_RULE}.`);
   }
   return path;
 }
@@ -37586,19 +37688,26 @@ async function resolvePackagedBinary(native, platform = currentPlatform(), from 
   if (!target) {
     throw new Error(`GWS_UNAVAILABLE: No gws binary is released for ${describePlatform(platform)}; releases exist for macOS arm64 and x64 and Linux arm64 and x64 with glibc. Next step: ${OVERRIDE}.`);
   }
-  const manifest2 = await readNativeManifest(packageRoot(from));
+  const root = packageRoot(from);
+  const manifest2 = await readNativeManifest(root);
   if (manifest2 === void 0) {
     throw new Error(`GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gws binary. Next step: ${OVERRIDE}, or install a release of the plugin.`);
   }
+  const version3 = packageVersion2(root);
+  if (manifest2.tag !== `v${version3}`) {
+    throw new Error(
+      `BINARY_TRUST_FAILED: The release manifest names tag ${manifest2.tag}, but this plugin is version ${version3}. Next step: Reinstall the plugin from a release whose manifest names v${version3}, or set "binary.path" to ${BINARY_PATH_RULE}.`
+    );
+  }
   const entry = manifest2.modules.gws?.[target];
   if (entry === void 0 || entry.executable.sha256 !== GWS_TARGETS[target].sha256) {
-    throw new Error(`BINARY_TRUST_FAILED: The release manifest does not pin the upstream gws 0.22.5 for ${target}. Next step: Reinstall the plugin from a release whose manifest is valid.`);
+    throw new Error(`BINARY_TRUST_FAILED: The release manifest does not pin the upstream gws 0.22.5 for ${target}. Next step: Reinstall the plugin from a release whose manifest is valid, or set "binary.path" to ${BINARY_PATH_RULE}.`);
   }
-  const options = { manifest: manifest2, module: "gws", key: target, cacheRoot: native.cacheRoot, installCommand: "the first call", signal: native.signal, fetchImpl: native.fetchImpl };
+  const options = { manifest: manifest2, module: "gws", key: target, cacheRoot: native.cacheRoot, installCommand: "Run /gws-install", signal: native.signal, fetchImpl: native.fetchImpl };
   let path = await cachedNative(options);
   if (path === void 0) {
     if (native.mayDownload === void 0) {
-      throw new Error("GWS_UNAVAILABLE: gws is not installed yet. Next step: Call the tool again, which downloads and verifies it.");
+      throw new Error(`GWS_UNAVAILABLE: gws is not installed yet. Next step: Run /gws-install, which downloads and verifies it, or set "binary.path" to ${BINARY_PATH_RULE}.`);
     }
     await native.mayDownload();
     try {
@@ -37788,7 +37897,7 @@ function runProcess(options) {
 }
 
 // src/provider/process/workdir.ts
-import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync } from "node:fs";
+import { lstatSync as lstatSync2, mkdtempSync, readdirSync, readFileSync as readFileSync6, rmSync as rmSync2, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join8 } from "node:path";
 var PREFIX2 = "gws-";
@@ -37829,7 +37938,7 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
       if (age < DAY_MS) continue;
       let owner;
       try {
-        owner = Number.parseInt(readFileSync5(join8(dir, OWNER), "utf8"), 10);
+        owner = Number.parseInt(readFileSync6(join8(dir, OWNER), "utf8"), 10);
       } catch {
         owner = void 0;
       }
@@ -37858,8 +37967,8 @@ function parseSchemaOutput(id, stdout, stderr) {
     scopes: raw.scopes ?? [],
     parameterOrder: raw.parameterOrder ?? [],
     parameters: raw.parameters ?? {},
-    requestBody: raw.requestBody,
-    response: raw.response
+    ...raw.requestBody === void 0 ? {} : { requestBody: raw.requestBody },
+    ...raw.response === void 0 ? {} : { response: raw.response }
   };
 }
 
@@ -38094,10 +38203,6 @@ var Accounts = class {
   integrations;
   names;
   /**
-   * The binary as status reports it: the verified copy the cache or an override holds, resolved without a download
-   * (status never asks for or makes a change). Not installed yet is reported as an empty path, not an error.
-   */
-  /**
    * The binary's state for status. Status never downloads (no mayDownload), so a missing binary is refused here with its
    * coded message and next step, and that refusal is reported as `problem`, not swallowed.
    */
@@ -38116,11 +38221,13 @@ var Accounts = class {
         const integrationID = this.integrationId(alias2);
         const connection = profile.mode === "interactive" || profile.mode === "broker" ? await this.connection(alias2, signal, sessionID) : void 0;
         const signIn = accountSignInStatus({ alias: alias2, name: this.names.get(alias2) ?? "Google Workspace", integrationID, profile, pluginClient: config3.oauthClient, connection });
+        const gmailMcp = options.mcpStatus?.(alias2);
         return {
           alias: alias2,
           mode: profile.mode,
           services: profile.enabledServices,
           ...profile.mode === "interactive" ? { integrationID } : {},
+          ...gmailMcp === void 0 ? {} : { gmailMcp },
           ...signIn
         };
       })
@@ -38521,11 +38628,11 @@ function buildCommand(entry, request, config3, options) {
       method: entry.httpMethod,
       url: entry.pathTemplate,
       params: redactParams(params),
-      bodySummary: request.body === void 0 ? void 0 : summarizeBody(request.body),
+      ...request.body === void 0 ? {} : { bodySummary: summarizeBody(request.body) },
       recipients: recipientLabels(scanRecipients(request)),
-      uploads: request.upload ? [request.upload.path] : void 0,
-      destination: request.download?.path,
-      overwrite: request.download?.overwrite === true ? true : void 0,
+      ...request.upload ? { uploads: [request.upload.path] } : {},
+      ...request.download ? { destination: request.download.path } : {},
+      ...request.download?.overwrite === true ? { overwrite: true } : {},
       account: request.account,
       category
     }
@@ -39150,14 +39257,21 @@ var Operations = class {
         traceparent: ctx.traceparent,
         tracestate: ctx.tracestate
       });
+      const data = helper ? parsed.data !== void 0 ? parsed.data : parsed.raw ?? result.stdout.toString("utf8") : pages ? pages.data : withoutSavedBody(parsed.data, SAVE_INSTEAD);
       return {
         ok: true,
         operation: entry.id,
         category: "read",
-        data: helper ? parsed.data ?? parsed.raw ?? result.stdout.toString("utf8") : pages ? pages.data : withoutSavedBody(parsed.data, SAVE_INSTEAD),
+        data: data === void 0 ? "" : data,
         truncated,
         diagnostics: parsed.diagnostics,
-        pagination: pages ? { pages: pages.pages, items: pages.items, capped: pages.capped } : void 0,
+        ...pages ? {
+          pagination: {
+            pages: pages.pages,
+            ...pages.items === void 0 ? {} : { items: pages.items },
+            capped: pages.capped
+          }
+        } : {},
         trust: "untrusted"
       };
     } catch (error3) {
@@ -39209,7 +39323,7 @@ var Operations = class {
       service: entry.service,
       argv: prepared.commitArgv,
       preview,
-      files: prepared.files,
+      ...prepared.files === void 0 ? {} : { files: prepared.files },
       ...prepared.recheck ? { recheck: prepared.recheck } : {},
       ttlSeconds: this.runtime.config.policy.planTtlSeconds
     });
@@ -39288,8 +39402,8 @@ var Operations = class {
       category: commitCategory,
       commitArgv,
       preview: planPreview,
-      dryRun: redactDryRun(parsed.data),
-      files: planned,
+      dryRun: redactDryRun(parsed.data) ?? null,
+      ...planned === void 0 ? {} : { files: planned },
       // Recipients read at plan time can change before the commit (a draft, an event's guests): the commit reads them again.
       ...recipientsPlan.lookups.length > 0 ? { recheck: { request, recipients: facts.recipients.addresses.concat(facts.recipients.domains) } } : {}
     };
@@ -39339,7 +39453,16 @@ var Operations = class {
         tracestate: ctx.tracestate
       });
       const answer = plan2.files?.output ? attachment ? attachment.answer : parsed.data : withoutSavedBody(parsed.data);
-      receipt = { ok: true, planId: plan2.id, category, operation: plan2.operation, result: answer ?? parsed.raw, trust: "untrusted", file: file2, ...delivered?.cleanupDegraded ? { cleanupDegraded: true } : {} };
+      receipt = {
+        ok: true,
+        planId: plan2.id,
+        category,
+        operation: plan2.operation,
+        result: answer ?? parsed.raw ?? null,
+        trust: "untrusted",
+        ...file2 === void 0 ? {} : { file: file2 },
+        ...delivered?.cleanupDegraded ? { cleanupDegraded: true } : {}
+      };
       return receipt;
     } catch (error3) {
       this.runtime.plans.release(plan2.id);
@@ -39529,7 +39652,7 @@ var Runtime = class _Runtime {
   }
   /** The path of the verified binary; the call must have resolved it (every operation does, through `invocation`). */
   requireBinary() {
-    if (this.resolved === void 0) throw new Error("GWS_UNAVAILABLE: gws has not been resolved for this call. Next step: Call the tool again.");
+    if (this.resolved === void 0) throw new Error('GWS_UNAVAILABLE: gws has not been resolved for this call. Next step: Run /gws-install, or set "binary.path" to an absolute path to a gws 0.22.5 executable.');
     return this.resolved.binary;
   }
   /** The verified binary's path, or "" while none is installed for this process. */
@@ -39542,7 +39665,8 @@ var Runtime = class _Runtime {
   }
   /**
    * The binary for a call, resolved once. A download happens only when the call's `mayDownload` allows it (the access
-   * rules decide). A failure is not kept, so a later call tries again.
+   * rules decide). A failure is not kept, so a later call tries again. Status calls this directly with no gate, so
+   * status never downloads.
    */
   binaryFor(ctx) {
     if (this.resolved !== void 0) return Promise.resolve(this.resolved.binary);
@@ -39550,6 +39674,34 @@ var Runtime = class _Runtime {
       this.resolving = void 0;
     });
     return this.resolving;
+  }
+  /**
+   * The download gate an operation call gets when it supplies none. At access "all" the first-use download runs. At
+   * ask-changes and read-only the call is refused with the command that installs it and the binary.path alternative.
+   */
+  downloadGate() {
+    if (this.config.access === "all") return async () => void 0;
+    const access = this.config.access;
+    return async () => {
+      throw new GwsError(
+        "GWS_UNAVAILABLE",
+        `gws is not installed yet, and automatic download is disabled at access "${access}"`,
+        { next: 'Run /gws-install, which downloads and verifies it, or set "binary.path" to an absolute path to a gws 0.22.5 executable.', keepCase: true }
+      );
+    };
+  }
+  /**
+   * Resolve and verify the binary for a person-typed command such as /gws-install, with an explicit allow gate. The
+   * person asked for it, so ask-changes and read-only do not refuse it. Returns the verified path and `--version` line.
+   */
+  async install(signal) {
+    const composed = this.lifetime.compose(signal);
+    return this.lifetime.track(async () => {
+      this.assertActive(composed);
+      const path = await this.binaryFor({ signal: composed, mayDownload: async () => void 0 });
+      this.assertActive(composed);
+      return { path, version: this.version };
+    });
   }
   async loadBinary(ctx) {
     const binary = await resolveBinary(this.config, this.options.projectDirectory, {
@@ -39583,7 +39735,7 @@ var Runtime = class _Runtime {
     const signal = this.lifetime.compose(ctx.signal);
     return this.lifetime.track(async () => {
       this.assertActive(signal);
-      await this.binaryFor({ signal, mayDownload: ctx.mayDownload });
+      await this.binaryFor({ signal, mayDownload: ctx.mayDownload ?? this.downloadGate() });
       this.assertActive(signal);
       return start({ ...ctx, signal, progress: (update) => {
         if (!signal.aborted) ctx.progress?.(update);
@@ -39592,7 +39744,8 @@ var Runtime = class _Runtime {
   }
   /**
    * Builds the runtime. Setup makes no network call and runs no binary: the gws binary is resolved, and probed, by the
-   * first call that needs it (see `binaryFor`), so a download is always a call's, under its access rules.
+   * first call that needs it (see `binaryFor`), so a download is always a call's, under the runtime's access gate, or
+   * the person's `/gws-install` command.
    */
   static async create(config3, options) {
     return new _Runtime(config3, options);
@@ -39609,11 +39762,12 @@ var Runtime = class _Runtime {
     return this.visibleServices().has(canonicalService(service2));
   }
   /**
-   * Whether the account's Gmail surface is Google's Gmail MCP server. An interactive account signs in to that server;
-   * a headless one has no MCP sign-in, so it keeps the plugin's own Gmail operations.
+   * Whether the account's Gmail surface is handed to Google's Gmail MCP server. An interactive account needs the host's
+   * live MCP state to report that server connected; without that state, or while it is pending, failed, disabled,
+   * needs_auth or missing, the plugin keeps its own gws Gmail operations available.
    */
   gmailOnMcp(account) {
-    return this.config.accounts[account]?.mode === "interactive";
+    return this.config.accounts[account]?.mode === "interactive" && this.options.mcpStatus?.(account) === "connected";
   }
   /** Versions, the binary, and each account's sign-in state, read from OpenCode's credential store. */
   status(signal, sessionID) {
@@ -39685,7 +39839,7 @@ var Runtime = class _Runtime {
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync as readdirSync2, readFileSync as readFileSync6 } from "node:fs";
+import { readdirSync as readdirSync2, readFileSync as readFileSync7 } from "node:fs";
 import { join as join12 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { Skill } from "@opencode/plugin";
@@ -39726,7 +39880,7 @@ function readSkills(directory = SKILLS) {
     const file2 = `skills/${name}/SKILL.md`;
     let text6;
     try {
-      text6 = readFileSync6(join12(directory, name, "SKILL.md"), "utf8");
+      text6 = readFileSync7(join12(directory, name, "SKILL.md"), "utf8");
     } catch {
       throw invalid4(file2, "is missing");
     }
@@ -39763,6 +39917,7 @@ var index_default = Plugin.define({
     assertHost(ctx, manifest);
     const config3 = loadConfig(ctx.options);
     const integrations = /* @__PURE__ */ new Map();
+    const mcpState = new GmailMcpStateTracker(integrationIds(config3.accounts));
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
     const runtime = await Runtime.create(config3, {
       pluginVersion: packageVersion,
@@ -39770,17 +39925,21 @@ var index_default = Plugin.define({
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations, config3),
-      onAuthState: reportAuthState
+      onAuthState: reportAuthState,
+      mcpStatus: (alias2) => mcpState.status(alias2)
     });
     let skillsRegistration;
+    let commandsRegistration;
     let accounts;
     let registration;
     try {
       skillsRegistration = await registerSkills(ctx);
+      commandsRegistration = await registerCommands(ctx, runtime);
       accounts = await registerMcpAccounts(ctx, {
         manifest,
         config: config3,
         integrations,
+        mcpState,
         onSignedIn: (alias2) => {
           void reportAuthState(alias2, { status: "ok" }).catch(() => void 0);
         }
@@ -39805,12 +39964,14 @@ var index_default = Plugin.define({
       );
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });
       return async () => {
+        await commandsRegistration?.dispose().catch(() => void 0);
         await skillsRegistration?.dispose().catch(() => void 0);
         await registration?.dispose().catch(() => void 0);
         await accounts?.dispose().catch(() => void 0);
         await runtime.close();
       };
     } catch (error3) {
+      await commandsRegistration?.dispose().catch(() => void 0);
       await skillsRegistration?.dispose().catch(() => void 0);
       await registration?.dispose().catch(() => void 0);
       await accounts?.dispose().catch(() => void 0);
