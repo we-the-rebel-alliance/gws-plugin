@@ -1,365 +1,223 @@
 #!/usr/bin/env node
 /**
- * Generate the gws command manifest.
+ * Generate the official gwscli command catalogue.
  *
- * The manifest is the coverage contract: every gws service, resource,
- * method, and `+helper` is enumerated from the pinned gws's own help
- * output, then annotated with the resolved HTTP method, scopes, the first
- * sentence of its Discovery description, and the plugin risk category.
- * `npm run drift` warns when gws and the manifest diverge.
- *
- * gws is the one the plugin runs: this platform's pinned executable that
- * `npm run fetch:gws` puts in .cache/gws, checked against native/provenance.json,
- * or an explicit `--gws` path. Never a `gws` on PATH.
- * `gws schema` reads public Discovery documents, so a first run needs the
- * network.
+ * The plugin ships the pinned official Google Workspace CLI (`gwscli`). This script enumerates its service commands,
+ * flags, scopes and descriptions into `manifest/generated.json`, which the runtime loads. Command signatures may change
+ * between gwscli versions, so the plugin pins one version and regenerates this file when that pin moves.
  *
  * Usage:
- *   node scripts/generate-manifest.mjs [--gws <absolute path>] [--services gmail,drive] [--out path]
- *   node scripts/generate-manifest.mjs --check    never writes: exits 1 when the checkout's manifest differs
+ *   node scripts/generate-manifest.mjs [--gwscli <absolute path>] [--out <path>]
+ *   node scripts/generate-manifest.mjs --check [--gwscli <absolute path>]
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
-import { hostTarget } from "./build-native.mjs"
+import { fileURLToPath } from "node:url"
 import { manifestText } from "./manifest-format.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 
-/** Exit with a usage or environment error. */
-export function fail(message) {
-  process.stderr.write(`[gws] ${message}\n`)
+const WRITE_CATEGORIES = {
+  "calendar.create_event": "send",
+  "calendar.update_event": "send",
+  "calendar.delete_event": "delete",
+  "calendar.respond_to_event": "send",
+  "chat.send_message": "send",
+  "chat.add_reaction": "send",
+  "chat.add_membership": "share",
+  "chat.remove_membership": "share",
+  "chat.update_membership": "share",
+  "chat.create_conversation": "write",
+  "chat.mark_as_read": "write",
+  "chat.mark_as_unread": "write",
+  "chat.update_notification_settings": "write",
+  "docs.update_doc": "write",
+  "drive.add_comment_reply": "send",
+  "drive.copy_file": "write",
+  "drive.create_file": "write",
+  "drive.request_access": "send",
+  "drive.resolve_comment_thread": "write",
+  "drive.share_file": "share",
+  "drive.trash_file": "delete",
+  "drive.update_file": "write",
+  "drive.upload_file_revision": "write",
+  "gmail.apply_sensitive_message_label": "write",
+  "gmail.apply_sensitive_thread_label": "write",
+  "gmail.create_draft": "write",
+  "gmail.create_filter": "write",
+  "gmail.create_label": "write",
+  "gmail.forward": "send",
+  "gmail.label_message": "write",
+  "gmail.label_thread": "write",
+  "gmail.mark_message_spam": "write",
+  "gmail.mark_thread_spam": "write",
+  "gmail.reply": "send",
+  "gmail.send_message": "send",
+  "gmail.trash_message": "delete",
+  "gmail.trash_thread": "delete",
+  "gmail.unlabel_message": "write",
+  "gmail.unlabel_thread": "write",
+  "gmail.unmark_message_spam": "write",
+  "gmail.unmark_thread_spam": "write",
+  "gmail.untrash_message": "write",
+  "gmail.untrash_thread": "write",
+  "gmail.update_draft": "write",
+  "gmail.update_label": "write",
+  "gmail.update_message_labels": "write",
+  "sheets.append_values": "write",
+  "sheets.batch_clear_values": "delete",
+  "sheets.copy_sheet_to_another_spreadsheet": "write",
+  "sheets.insert_dimension": "write",
+  "sheets.update_formulas": "write",
+  "sheets.update_spreadsheet": "write",
+  "sheets.update_values": "write",
+  "slides.update_presentation": "write",
+  "tasks.complete_task": "write",
+  "tasks.create_task": "write",
+  "tasks.create_task_list": "write",
+  "tasks.delete_task": "delete",
+  "tasks.move_task": "write",
+  "tasks.uncomplete_task": "write",
+  "tasks.undelete_task": "write",
+  "tasks.update_task": "write",
+  "tasks.update_task_list": "write",
+}
+
+const FLAG_TYPES = new Set(["string", "stringArray", "stringSlice", "strings", "int", "int32", "int64", "uint", "uint32", "uint64", "float", "float32", "float64", "bool", "duration", "bytesHex"])
+const INTERNAL_FLAGS = new Set(["help", "oauth_token", "schema", "show-scopes", "showScopes"])
+
+function fail(message) {
+  process.stderr.write(`[manifest] ${message}\n`)
   process.exit(2)
 }
 
-/**
- * The gws binary the plugin runs: `--gws <absolute path>`, or this platform's pinned executable that `npm run fetch:gws`
- * put in .cache/gws, checked against native/provenance.json before it is used.
- */
-export async function resolveGws(args) {
-  const index = args.indexOf("--gws")
+function resolveBinary(args) {
+  const index = args.indexOf("--gwscli")
   if (index !== -1) {
     const path = args[index + 1]
-    if (!path || !isAbsolute(path)) fail("--gws needs the absolute path of a gws executable")
+    if (!path || !isAbsolute(path)) fail("--gwscli needs the absolute path of a gwscli executable")
     return path
   }
-  const target = hostTarget(JSON.parse(readFileSync(join(ROOT, "native", "provenance.json"), "utf8")))
-  const path = join(ROOT, ".cache", "gws", target ?? "none", "gws")
-  if (target === undefined || !existsSync(path)) fail(`no gws binary for ${process.platform}-${process.arch}: run npm run fetch:gws, or pass --gws <absolute path>.`)
+  const target = process.platform === "darwin" ? (process.arch === "arm64" ? "darwin-arm64" : "darwin-x64") : process.arch === "arm64" ? "linux-arm64-gnu" : "linux-x64-gnu"
+  const path = join(ROOT, ".cache", "gwscli", target, "gwscli")
+  if (!existsSync(path)) fail(`no gwscli binary at ${path}: run npm run fetch:gwscli, or pass --gwscli <absolute path>.`)
   return path
 }
 
-/** A runner for one gws binary: argv in, stdout out. */
-export function gwsRunner(binary) {
-  return (args) =>
-    execFileSync(binary, args, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 30_000,
-    })
+function run(binary, args, timeout = 30_000) {
+  return execFileSync(binary, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout, maxBuffer: 8 * 1024 * 1024 })
 }
 
-/** The first line of `gws --version`, for example "gws 0.22.5". */
-export function gwsVersion(gws) {
-  return gws(["--version"]).split("\n")[0].trim()
+function parseParagraph(help, usageAt) {
+  const head = help.slice(0, usageAt).trim()
+  const first = head.split(/\n\s*\n/u)[0] ?? head
+  const plain = first.replace(/\s+/gu, " ").replace(/^#+\s*/u, "").trim()
+  if (plain.length <= 240) return plain
+  const cut = plain.slice(0, 239)
+  return `${cut.slice(0, Math.max(1, cut.lastIndexOf(" "))).trim()}…`
 }
 
-function commandBlock(text) {
-  const lines = text.split("\n")
-  const start = lines.findIndex((line) => line.trim() === "Commands:")
-  if (start === -1) return []
-  const out = []
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const line = lines[index]
-    if (!line.trim()) break
-    const match = /^\s{2}(\S+)\s+(.*)$/.exec(line)
-    if (match && match[1] !== "help") out.push({ name: match[1], description: match[2] })
-  }
-  return out
-}
-
-/** The service aliases gws lists in its help. */
-export function serviceList(gws) {
-  const text = gws(["--help"])
-  const block = text.split("SERVICES:")[1]?.split("ENVIRONMENT:")[0] ?? ""
-  return block
-    .split("\n")
-    .map((line) => /^\s{4}(\S+)\s+/.exec(line)?.[1])
-    .filter((name) => Boolean(name) && name !== "help")
-}
-
-const OVERRIDES = [
-  // Access grants and mailbox hand-off (mutations only; list/get stay reads).
-  { match: "gmail.users.settings.delegates", methods: ["create", "delete"], category: "share" },
-  { match: "gmail.users.settings.forwardingaddresses", methods: ["create", "delete"], category: "share" },
-  { match: "gmail.users.settings.updateautoforwarding", category: "share" },
-  { match: "gmail.users.settings.cse.keypairs.obliterate", category: "delete" },
-  { match: "gmail.users.settings.sendas.smimeinfo", category: "write" },
-  { match: "people.contactgroups.members", methods: ["modify"], category: "share" },
-
-  // Messages that reach other people.
-  { match: "chat.spaces.messages", methods: ["create"], category: "send" },
-
-  // Data-loss operations that are not HTTP DELETE.
-  { match: "sheets.spreadsheets.values.clear", category: "delete" },
-  { match: "sheets.spreadsheets.values.batchclear", category: "delete" },
-  { match: "sheets.spreadsheets.values.batchclearbydatafilter", category: "delete" },
-  { match: "sheets.spreadsheets.values.batchupdate", category: "write" },
-
-  // POST reads.
-  { match: "sheets.spreadsheets.getbydatafilter", category: "read" },
-  { match: "sheets.spreadsheets.values.batchgetbydatafilter", category: "read" },
-  { match: "sheets.spreadsheets.developermetadata.search", category: "read" },
-  { match: "drive.files.download", category: "read" },
-  { match: "drive.files.generatecsetoken", category: "admin" },
-
-  // Persistent exports.
-  { match: "drive.files.export", category: "export" },
-  { match: "drive.revisions.export", category: "export" },
-
-  // Sharing posture: revokes and ACL changes are share operations too.
-  { match: "drive.permissions", methods: ["create", "update", "delete"], category: "share" },
-  { match: "calendar.acl", methods: ["insert", "update", "patch", "delete"], category: "share" },
-  { match: "chat.spaces.members", methods: ["create", "delete"], category: "share" },
-  { match: "classroom.invitations", methods: ["create", "delete"], category: "share" },
-  { match: "drive.accessproposals.resolve", category: "share" },
-  { match: "drive.approvals.approve", category: "share" },
-  { match: "drive.approvals.decline", category: "share" },
-  { match: "drive.approvals.start", category: "send" },
-  { match: "drive.approvals.reassign", category: "send" },
-  { match: "drive.approvals.comment", category: "send" },
-
-  // Deprecated surfaces are denied, never silently writable.
-  { match: "drive.teamdrives", category: "deny" },
-
-  // Watch lifecycle.
-  { match: "gmail.users.watch", category: "watch" },
-  { match: "gmail.users.stop", category: "watch" },
-  { match: "calendar.events.watch", category: "watch" },
-  { match: "calendar.channels.stop", category: "watch" },
-  { match: "drive.files.watch", category: "watch" },
-  { match: "drive.changes.watch", category: "watch" },
-  { match: "drive.channels.stop", category: "watch" },
-  { match: "events.subscriptions", category: "watch" },
-
-  // Deploy remains a separate authority.
-  { match: "script.projects.deployments", category: "deploy" },
-  { match: "script.projects.versions.create", category: "deploy" },
-  { match: "script.scripts.run", category: "deploy" },
-
-  // Watch lifecycle: push-notification registrations are not writes.
-  { match: "forms.forms.watches", category: "watch" },
-  { match: "classroom.registrations", category: "watch" },
-]
-
-const ADMIN_SERVICES = new Set([
-  "admin-reports",
-  "admin-directory",
-  "vault",
-  "vaultgroups",
-  "groupssettings",
-  "licensing",
-  "cloudidentity",
-  "alertcenter",
-  "modelarmor",
-])
-
-const HELPER_CATEGORIES = [
-  [/(^|\.)\+?(send|reply|reply-all|forward)$/, "send"],
-  [/(^|\.)\+?(read|triage|agenda)$/, "read"],
-  [/(^|\.)\+?watch$/, "watch"],
-  [/(^|\.)\+?(upload|write|append|insert)$/, "write"],
-]
-
-function classify(service, path, method, httpMethod) {
-  const id = [service, ...path, method].join(".").toLowerCase()
-  for (const override of OVERRIDES) {
-    if (id !== override.match && !id.startsWith(`${override.match}.`)) continue
-    if (override.methods && !override.methods.includes(method.toLowerCase())) continue
-    return override.category
-  }
-
-  if (ADMIN_SERVICES.has(service)) {
-    return httpMethod === "GET" ? "read" : "admin"
-  }
-  if (service === "events") return httpMethod === "GET" ? "read" : "watch"
-  if (service === "script" && /deploy/.test(method.toLowerCase())) return "deploy"
-
-  if (httpMethod === "GET") return "read"
-  if (httpMethod === "DELETE") return "delete"
-  if (httpMethod === "PUT" || httpMethod === "PATCH") return "write"
-
-  const methodName = method.toLowerCase()
-  const resourceName = path.join(".").toLowerCase()
-  if (/(send|reply|forward|notify|invite|comment|reassign)/.test(methodName)) return "send"
-  if (/(permission|acl|share|delegate|forwarding|membership|member|accessproposal|approval)/.test(`${resourceName}.${methodName}`)) {
-    return "share"
-  }
-  if (/(delete|clear|purge|revoke|cancel|trash|obliterate|remove)/.test(methodName)) return "delete"
-  if (/(export|download)/.test(methodName)) return "export"
-  return "write"
-}
-
-function helperCategory(service, name) {
-  const id = `${service}.${name}`.toLowerCase()
-  if (service === "events") return "watch"
-  if (service === "script") return "deploy"
-  if (service === "modelarmor") return "admin"
-  if (service === "workflow") {
-    if (id.includes("file-announce")) return "send"
-    if (id.includes("email-to-task")) return "write"
-    return "read"
-  }
-  for (const [pattern, category] of HELPER_CATEGORIES) {
-    if (pattern.test(id)) return category
-  }
-  return "write"
-}
-
-/**
- * The first sentence of a Discovery description, as plain text of at most
- * 160 characters; undefined when there is none.
- */
-export function firstSentence(text) {
-  if (typeof text !== "string") return undefined
-  const plain = text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim()
-  if (!plain) return undefined
-  const end = /(?<!\b(?:e\.g|i\.e|etc|vs))\.(?=\s|$)/.exec(plain)
-  const sentence = end ? plain.slice(0, end.index + 1) : plain
-  if (sentence.length <= 160) return sentence
-  const cut = sentence.slice(0, 159)
-  return `${cut.slice(0, cut.lastIndexOf(" ")).replace(/[\s,;:]+$/, "")}…`
-}
-
-function resolveMethod(gws, service, commandPath) {
-  const method = commandPath[commandPath.length - 1]
-  const resources = commandPath.slice(0, -1)
-  const dotted = [service, ...commandPath].join(".")
-  let raw
-  try {
-    raw = JSON.parse(gws(["schema", dotted]))
-  } catch (error) {
-    return {
-      id: dotted,
-      service,
-      path: resources,
-      method,
-      httpMethod: "UNKNOWN",
-      pathTemplate: null,
-      scopes: [],
-      category: "deny",
-      schemaError: String(error?.message ?? error).slice(0, 300),
+function parseFlags(help, usageAt) {
+  const lines = help.slice(usageAt).split("\n")
+  const flags = {}
+  for (const line of lines) {
+    if (/^Global Flags:/u.test(line)) break
+    const match = /^\s{2,}(?:-\w, )?--([A-Za-z0-9_]+)(?:\s+([A-Za-z0-9_]+))?\s{2,}(.*)$/u.exec(line)
+    if (!match) continue
+    const name = match[1]
+    if (INTERNAL_FLAGS.has(name)) continue
+    let type = match[2]
+    let description = match[3] ?? ""
+    if (!type || !FLAG_TYPES.has(type)) {
+      description = `${type ?? ""} ${description}`.trim()
+      type = "bool"
     }
+    // A short option such as `-o` may be followed by its long name on the same line; the regex already reads the long name.
+    if (name === "help") continue
+    const required = /^(?:Required\.|Required\b)/u.test(description) || /\(required\)/iu.test(description)
+    flags[name] = { type, ...(required ? { required: true } : {}) }
   }
-  if (raw?.error) {
-    return {
-      id: dotted,
-      service,
-      path: resources,
-      method,
-      httpMethod: "UNKNOWN",
-      pathTemplate: null,
-      scopes: [],
-      category: "deny",
-      schemaError: String(raw.error.message ?? "schema error").slice(0, 300),
-    }
-  }
-  const httpMethod = String(raw.httpMethod ?? "UNKNOWN").toUpperCase()
-  const description = firstSentence(raw.description)
-  return {
-    id: dotted,
-    service,
-    path: resources,
-    method,
-    httpMethod,
-    pathTemplate: raw.path ?? null,
-    scopes: Array.isArray(raw.scopes) ? raw.scopes : [],
-    category: classify(service, resources, method, httpMethod),
-    ...(description ? { description } : {}),
-  }
+  return flags
 }
 
-/**
- * Enumerate one service's methods and helpers from gws's help. With
- * `resolve`, each method is annotated from `gws schema`; without it, a
- * method is only its id.
- */
-export function walk(gws, service, path, acc, resolve = true) {
-  const text = gws([service, ...path, "--help"])
-  for (const command of commandBlock(text)) {
-    if (command.name.startsWith("+")) {
-      acc.helpers.push({
-        id: `${service}.${command.name.replace(/^\+/, "")}`,
-        service,
-        name: command.name,
-        description: command.description,
-        category: helperCategory(service, command.name),
-      })
-      continue
-    }
-    const childPath = [...path, command.name]
-    const childText = gws([service, ...childPath, "--help"])
-    const children = commandBlock(childText)
-    if (children.length > 0) {
-      walk(gws, service, childPath, acc, resolve)
-    } else {
-      acc.methods.push(resolve ? resolveMethod(gws, service, childPath) : { id: [service, ...childPath].join(".") })
-    }
-  }
+function parseScopes(help) {
+  const recommended = /Recommended Minimal Scopes:\n((?:\s+- .*\n)+)/u.exec(help)?.[1]
+  const all = /All Supported Scopes:\n((?:\s+- .*\n)+)/u.exec(help)?.[1]
+  const list = (text) => (text ? text.split("\n").map((line) => line.trim().slice(2).trim()).filter(Boolean) : [])
+  return { scopes: list(recommended), allScopes: list(all) }
 }
 
-async function main() {
+function parseVersion(output) {
+  const line = output.trim().split("\n")[0] ?? ""
+  const match = /^gwscli version ([0-9][0-9A-Za-z.-]*)$/u.exec(line)
+  if (!match) fail(`unrecognised gwscli version output: ${JSON.stringify(line)}`)
+  return `gwscli version ${match[1]}`
+}
+
+function main() {
   const args = process.argv.slice(2)
   const check = args.includes("--check")
-  const gws = gwsRunner(await resolveGws(args))
-  const servicesIndex = args.indexOf("--services")
   const outIndex = args.indexOf("--out")
-  const requested = servicesIndex === -1 ? null : args[servicesIndex + 1].split(",").map((s) => s.trim()).filter(Boolean)
   const out = outIndex === -1 ? join(ROOT, "manifest", "generated.json") : args[outIndex + 1]
+  const binary = resolveBinary(args)
+  const version = parseVersion(run(binary, ["version"]))
+  const listing = JSON.parse(run(binary, ["commands"], 60_000))
+  const commands = listing.commands ?? []
+  if (!Array.isArray(commands) || commands.length === 0) fail("gwscli commands returned no commands")
 
-  const all = serviceList(gws)
-  const services = requested ?? all
-  const unknown = services.filter((service) => !all.includes(service))
-  if (unknown.length > 0) throw new Error(`unknown service(s): ${unknown.join(", ")}`)
-
+  const records = []
+  for (const [index, command] of commands.entries()) {
+    const service = command.service
+    const tool = command.tool
+    const id = `${service}.${tool}`
+    let help
+    try {
+      help = run(binary, [service, tool, "--help", "--show-scopes"], 60_000)
+    } catch (error) {
+      fail(`${id} help failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`)
+    }
+    const usageAt = help.search(/\nUsage:\n/u)
+    const usage = usageAt === -1 ? help.length : usageAt
+    const readOnly = command.annotations?.readOnlyHint === true
+    const category = readOnly ? "read" : WRITE_CATEGORIES[id] ?? "write"
+    const { scopes, allScopes } = parseScopes(help)
+    const flags = parseFlags(help, usage)
+    records.push({
+      id,
+      service,
+      tool,
+      category,
+      description: parseParagraph(help, usage),
+      ...(typeof command.description === "string" && command.description !== "" ? { toolDescription: command.description.slice(0, 240) } : {}),
+      flags,
+      scopes,
+      ...(allScopes.length > 0 ? { allScopes } : {}),
+    })
+    if ((index + 1) % 20 === 0) process.stderr.write(`[manifest] ${index + 1}/${commands.length}\n`)
+  }
+  records.sort((left, right) => left.id.localeCompare(right.id))
+  const services = [...new Set(records.map((record) => record.service))].sort()
   const result = {
-    gwsVersion: gwsVersion(gws),
+    gwscliVersion: version,
     generatedAt: new Date().toISOString(),
-    services: [],
+    services,
+    commands: records,
   }
-
-  for (const service of services) {
-    process.stderr.write(`[manifest] ${service}\n`)
-    const acc = { alias: service, methods: [], helpers: [] }
-    walk(gws, service, [], acc)
-    acc.methods.sort((a, b) => a.id.localeCompare(b.id))
-    acc.helpers.sort((a, b) => a.id.localeCompare(b.id))
-    result.services.push(acc)
-  }
-
-  const methods = result.services.reduce((sum, service) => sum + service.methods.length, 0)
-  const helpers = result.services.reduce((sum, service) => sum + service.helpers.length, 0)
   const text = manifestText(result)
   if (check) {
-    // The generation stamp is not part of what the checkout must match, so both sides drop it.
-    const withoutStamp = (value) => value.replace(/"generatedAt":"[^"]*",?/, "")
+    const withoutStamp = (value) => value.replace(/"generatedAt":"[^"]*",?/u, "")
     if (!existsSync(out) || withoutStamp(readFileSync(out, "utf8")) !== withoutStamp(text)) {
-      process.stderr.write(
-        `[manifest] ${out} does not match what this gws reports (${result.services.length} services, ${methods} methods, ` +
-          `${helpers} helpers). Next step: Run npm run manifest and commit the result, then npm run docs.\n`,
-      )
-      process.exit(1)
+      fail(`${out} does not match what this gwscli reports (${services.length} services, ${records.length} commands). Next step: run npm run manifest and commit the result.`)
     }
-    process.stderr.write(`[manifest] ${out} matches: ${result.services.length} services, ${methods} methods, ${helpers} helpers\n`)
+    process.stderr.write(`[manifest] ${out} matches: ${services.length} services, ${records.length} commands\n`)
     return
   }
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, text)
-  process.stderr.write(`[manifest] wrote ${out}: ${result.services.length} services, ${methods} methods, ${helpers} helpers\n`)
+  const unmapped = records.filter((record) => record.category !== "read" && !Object.hasOwn(WRITE_CATEGORIES, record.id))
+  if (unmapped.length > 0) process.stderr.write(`[manifest] defaulted write class for: ${unmapped.map((record) => record.id).join(", ")}\n`)
+  process.stderr.write(`[manifest] wrote ${out}: ${services.length} services, ${records.length} commands\n`)
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main()
+main()

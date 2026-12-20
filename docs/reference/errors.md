@@ -1,33 +1,24 @@
 # Errors
 
-Every failure reads `CODE: What happened. Next step: What to do.` The code is stable, so a script can branch on it; the
-next step says what a person can do now.
+Every failure reads `CODE: What happened. Next step: What to do.` The code is stable for scripts; the next step tells a
+person what to do now.
 
-The full table of codes is generated from the contract into the
-[README](https://github.com/we-the-rebel-alliance/gws-plugin#errors), one line for each. This page explains the shape
-and groups the codes by what they mean.
+## Groups
 
-## The shape
+| Group | Codes | Meaning |
+|---|---|---|
+| Sign-in | `NEEDS_SIGN_IN`, `SCOPE_MISSING` | the account's token is missing, invalid or lacks a scope |
+| Accounts | `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN` | the call named no alias with several configured, or an unknown alias |
+| Input | `INPUT_INVALID`, `SCHEMA_VIOLATION` | the input does not match the schema, a gwscli flag is wrong, or the answer is malformed |
+| Change gates | `PLAN_INVALID`, `PLAN_USED`, `PERMISSION_DENIED` | the plan is missing, expired, used, of another class, denied by policy, or the person declined a Google approval |
+| Limits | `RATE_LIMITED`, `TOO_LARGE` | Google quota/rate limit reached, or output/file exceeded a configured cap |
+| Host | `HOST_UNTESTED`, `OPTIONS_INVALID` | OpenCode outside the tested range, or plugin options invalid |
+| Provider | `UNAVAILABLE` | gwscli, the binary download, Google API or network failed |
 
-```
-CODE: What happened. Next step: What to do.
-```
+## Google 2027 notes
 
-The code never carries a token, a body, a file's content or a URL query string. An error names the account, the
-operation and the class where one applies, and never the content that failed.
-
-## The groups
-
-| Group | Codes | What it means |
-| --- | --- | --- |
-| Sign-in | `NEEDS_SIGN_IN`, `SCOPE_MISSING`, `GRANT_INVALID` | the account's grant is missing, too narrow or spent |
-| Accounts | `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`, `ACCOUNT_MISMATCH` | the call named no alias, an unknown alias or another account's item |
-| Input | `INPUT_INVALID`, `SOURCE_UNKNOWN`, `SCHEMA_VIOLATION` | the call does not match the method's schema or the answer does not match the contract's |
-| Cursors | `CURSOR_INVALID`, `CURSOR_EXPIRED` | the cursor is malformed, belongs to another read, or its history is gone |
-| Change gates | `PLAN_INVALID`, `PLAN_USED`, `PERMISSION_DENIED` | the plan is missing, expired, used or of another class, or a deny rule refused the call |
-| Limits | `RATE_LIMITED`, `BUDGET_EXCEEDED`, `TOO_LARGE`, `SOURCE_DISABLED` | the provider asked to slow down, the read would cost more than allowed, the answer is too large or the source is off |
-| Host | `HOST_UNTESTED`, `OPTIONS_INVALID` | OpenCode is outside the tested range, or the plugin's options do not match their schema |
-| Provider | `UNAVAILABLE` | the provider or the `gws` process failed, or a guard refused the call |
-
-[Capabilities](../capabilities.md) has the class of every method. [Security](../security.md) has the plan and commit
-flow in full, and [Troubleshooting](../guides/troubleshooting.md) has what to do for the common ones.
+`RATE_LIMITED` can come from the project's Standard Tier daily quota (5,000 requests per day per project per product) or
+from per-minute limits. `NEEDS_SIGN_IN` and `SCOPE_MISSING` from an interactive account usually mean the OAuth client is
+not marked for an AI-powered agent, the required product API or `*mcp.googleapis.com` service is not enabled, or the
+consent did not include the scope. Correct those in Google Cloud and sign in again, or mint a new token with the scopes
+`gwscli --show-scopes` reports.
