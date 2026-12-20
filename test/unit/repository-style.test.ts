@@ -123,7 +123,7 @@ describe("the repository's style", () => {
       devDependencies?: Record<string, string>
       capabilities: { plugin: { host: { opencode: string; tested: string[] } } }
     }
-    expect(pkg.version).toBe("0.0.10")
+    expect(pkg.version).toBe("0.0.11")
     expect(pkg.devDependencies?.["@we-the-rebel-alliance/plugin-contract"]).toBe(
       "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.9.0",
     )
@@ -151,6 +151,18 @@ describe("the repository's style", () => {
     expect(attach, "release.yml does not attach the native files").toBeDefined()
     expect(check!.at).toBeLessThan(attach!.at)
     expect(scripts("../../.github/workflows/release.yml").join("\n")).not.toContain("--clobber")
+  })
+
+  it("checks that the committed native manifest names the tag being released", () => {
+    const text = scripts("../../.github/workflows/release.yml").join("\n")
+    expect(text).toContain('const manifest = require("./manifest/native.json")')
+    expect(text).toContain("if (manifest.tag !== tag)")
+    expect(text).toMatch(/releases\/download\/\$\{tag\}\/\$\{entry\.name\}/)
+    const check = findLine("../../.github/workflows/release.yml", /if \(manifest\.tag !== tag\)/)
+    const attach = findLine("../../.github/workflows/release.yml", /^gh release upload /)
+    expect(check, "release.yml does not check the committed manifest tag").toBeDefined()
+    expect(attach, "release.yml does not attach the native files").toBeDefined()
+    expect(check!.at).toBeLessThan(attach!.at)
   })
 
   it("writes no SHA256SUMS line with a ./ prefix", () => {

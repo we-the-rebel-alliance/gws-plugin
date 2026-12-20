@@ -141,10 +141,11 @@ describe("capabilities", () => {
     })
   })
 
-  it("follows the tool that answers a Gmail thread, not read", () => {
-    // The pattern names the pass-through tool for every alias; read no longer declares the operation.
+  it("keeps the covered Gmail operations for the plugin fallback while the MCP tool stays pass-through", () => {
+    // The pattern names the pass-through tool for every alias; read still declares the operation for fallback.
     expect(manifest.methods["mcp:get_thread"]?.class).toBe("read")
-    expect(manifest.methods.read?.operations).not.toContain("gmail.users.threads.get")
+    expect(manifest.methods["mcp:get_thread"]?.effect).toBeUndefined()
+    expect(manifest.methods.read?.operations).toContain("gmail.users.threads.get")
   })
 
   it("names no tool that is not declared, and keeps every skill description within 300 characters", () => {
