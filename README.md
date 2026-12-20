@@ -73,12 +73,25 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   `native-provenance.json`.
 - **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.10.0`, OpenCode `>=2.5.1 <2.7.0` through
   `@opencode/plugin` 2.6.4, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
+- **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
+  build step.
 
 ## Connection screens
 
 Apps can read `./package.json`, `./presentation.v1.json` and the Google provider artwork (`./icon.svg`,
 `./icon-128.png`, `./icon-256.png`) without loading `./server`. See
 [connection screens for your app](docs/accounts.md#connection-screens-for-your-app).
+
+## Highlights
+
+- **Pinned official binary.** `gwscli` 1.0.24.1047115588 is checked against its pinned SHA-256 and size; a writable or
+  project-local `binary.path` is refused and nothing on `PATH` runs.
+- **Live command discovery.** `catalog` lists the 101 pinned commands; `schema` runs `gwscli --help --show-scopes` and
+  `--schema` for exact flags and output structure.
+- **Human-in-the-loop bridge.** gwscli approval prompts become OpenCode session forms; a cancelled form or any error
+  sends `DENY_ONCE`.
+- **No runtime dependencies.** The built bundle is committed; Node built-ins and `@opencode/plugin` are the only imports.
+- **Untrusted content.** Every read and commit answer is marked `trust: "untrusted"`.
 
 ## 30-second start
 
@@ -95,17 +108,6 @@ opencode
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
 `/gws-install` once or set `binary.path` to the official `gwscli` executable.
-
-## Highlights
-
-- **Pinned official binary.** `gwscli` 1.0.24.1047115588 is checked against its pinned SHA-256 and size; a writable or
-  project-local `binary.path` is refused and nothing on `PATH` runs.
-- **Live command discovery.** `catalog` lists the 101 pinned commands; `schema` runs `gwscli --help --show-scopes` and
-  `--schema` for exact flags and output structure.
-- **Human-in-the-loop bridge.** gwscli approval prompts become OpenCode session forms; a cancelled form or any error
-  sends `DENY_ONCE`.
-- **No runtime dependencies.** The built bundle is committed; Node built-ins and `@opencode/plugin` are the only imports.
-- **Untrusted content.** Every read and commit answer is marked `trust: "untrusted"`.
 
 ## Documentation
 
