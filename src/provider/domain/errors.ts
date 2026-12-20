@@ -101,7 +101,7 @@ export const ErrorCode = {
   },
   MCP_HANDOFF: {
     meaning:
-      "The Gmail operation is served by Google's Gmail MCP server, so the plugin's own read or plan does not run it. This applies to an interactive account; a headless profile keeps the plugin's own Gmail operations.",
+      "The Gmail operation is served by Google's Gmail MCP server, which is connected for this interactive account, so the plugin's own read or plan does not run it. When that server is not connected, or for a headless profile, the plugin's own Gmail operations run instead.",
     next: "Call the Gmail MCP tool the message names; it returns the same data and asks before a change.",
   },
 
@@ -245,7 +245,7 @@ export const ErrorCode = {
   // ── Setup: these stop the plugin from loading ────────────────────────
   HOST_UNTESTED: {
     meaning: "The OpenCode version is outside the supported range in package.json opencode.host (>=2.5.1 <2.7.0).",
-    next: 'Use OpenCode 2.4.5 or a later release in the supported range, or set "allowUntestedHost": true.',
+    next: 'Use OpenCode in the supported range (>=2.5.1 <2.7.0), such as the tested 2.6.4, or set "allowUntestedHost": true.',
   },
   OPTIONS_INVALID: {
     meaning:
@@ -258,8 +258,10 @@ export const ErrorCode = {
     next: "Fix skills/<id>/SKILL.md; put the description on one line after `description:` and do not use > or |.",
   },
   GWS_UNAVAILABLE: {
-    meaning: "No gws binary is available: this platform has no release binary, the binary is not installed yet, or binary.path does not exist.",
-    next: "Call the method again so the first-use download can run, or set binary.path to a gws 0.22.5 executable.",
+    meaning:
+      "No gws binary is available: this platform has no release binary, the binary is not installed yet, binary.path does not exist, or the release manifest does not name this plugin version's tag.",
+    next:
+      'With access "all", call the method again so the first-use download runs; at "ask-changes" or "read-only", run /gws-install, or set binary.path to an absolute path to a gws 0.22.5 executable.',
   },
   GWS_VERSION_MISMATCH: {
     meaning: "The gws version check failed, or gws is not the version the manifest was generated from.",
@@ -267,8 +269,8 @@ export const ErrorCode = {
   },
   BINARY_TRUST_FAILED: {
     meaning:
-      "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, or a checksum mismatch.",
-    next: "Follow the step the message names: remove the named cached copy and call the tool again, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release.",
+      "The gws binary failed a trust check: a relative path, not a regular file, group- or world-writable, inside the project, a writable ancestor, a checksum mismatch, or a release manifest tag that does not match the package version.",
+    next: "Follow the step the message names: remove the named cached copy and run /gws-install, move the binary.path executable to a location only you can write, or reinstall the plugin from a valid release.",
   },
 } as const satisfies Record<string, ErrorEntry>
 

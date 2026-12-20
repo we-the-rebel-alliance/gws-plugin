@@ -49,8 +49,10 @@ const next = await tools.gws.events_list({ source: "calendar", account: "work", 
 `gws.gmail.attention` is a snapshot, not an event feed: a client reads it through `tools.gws.gmail_attention` when it
 draws the person's attention feed, with no cursor. It returns the unread inbox threads that ask the person, each with
 its sender, thread id and Gmail permalink and never its body. The action route calls `gws.mail.reply` or
-`gws.mail.archive` with the item's id; both are denied to agents, so an agent replies with `gws_reply` and archives
-with `gws_label_thread`.
+`gws.mail.archive` with the item's id; both are denied to agents (`effect: deny`). An agent replies with `gws_reply`
+and archives with `gws_label_thread` while Google's Gmail MCP tools are registered, and otherwise replies with
+`plan_send` then `send` using `gmail.reply` and archives with `plan_write` then `write` using
+`gmail.users.threads.modify`.
 
 ## Gmail: one search, and the newest matches
 

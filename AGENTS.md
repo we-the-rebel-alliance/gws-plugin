@@ -10,9 +10,9 @@ The user's Google Workspace: Gmail, Calendar, Drive, Docs, Sheets, Tasks and eve
 0.22.5 catalogue. It is an `mcp` plugin for Gmail: one server per account alias at Google's Gmail MCP endpoint, with the
 plugin's Google sign-in on the integration OpenCode gives it. Gmail's mailbox tools are Google's, declared as `mcp:`
 rows; the plugin keeps the sources and acts the server does not offer, and runs a verified `gws` executable with an argv
-array, never a shell, for the rest. It declares 25 register methods: nine reads, eight dry-run plans, six per-class
-commits and the two mail actions' commits; every change it owns is one plan and its matching commit, and each pair plus
-the mail actions is one `capabilities.actions` entry under a host-signed grant.
+array, never a shell, for the rest. It declares 28 register methods: the reads, six dry-run plan classes and six
+per-class commits, the two mail action pairs, and revoke; every change it owns is one plan and its matching commit, and
+each pair plus the mail actions is one `capabilities.actions` entry under a host-signed grant.
 
 ## Names
 

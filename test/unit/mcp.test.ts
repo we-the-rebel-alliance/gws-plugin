@@ -3,12 +3,13 @@ import { describe, expect, it } from "vitest"
 import { refuseGmailMcp } from "../../src/handlers/mcp.js"
 import { manifest } from "../../src/manifest.js"
 import { catalog, commandIndex } from "../../src/provider/domain/manifest.js"
-import { GMAIL_MCP_COVERAGE, gmailMcpNextStep, gmailMcpOperations } from "../../src/provider/domain/mcp.js"
+import { GMAIL_MCP_COVERAGE, gmailMcpNextStep, gmailMcpOperations, gmailMcpRemediation, type GmailMcpStatus } from "../../src/provider/domain/mcp.js"
 import type { Runtime } from "../../src/provider/index.js"
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8")
 
-const interactive = { gmailOnMcp: () => true } as unknown as Runtime
+const withStatus = (status: GmailMcpStatus | undefined) => ({ gmailOnMcp: () => status === "connected" }) as unknown as Runtime
+const interactive = withStatus("connected")
 const headless = { gmailOnMcp: () => false } as unknown as Runtime
 
 describe("Google's Gmail MCP server", () => {
@@ -36,28 +37,75 @@ describe("Google's Gmail MCP server", () => {
     expect(manifest.methods["mcp:*"]).toBeUndefined()
   })
 
-  it("takes the covered operations out of read and the plans the server replaces", () => {
-    const covered = new Set(gmailMcpOperations())
+  it("restores every covered operation to the register methods that run the plugin fallback", () => {
+    const index = commandIndex()
+    for (const operation of gmailMcpOperations()) {
+      const category = index.methods.get(operation)?.category ?? index.helpers.get(operation)?.category
+      if (category === "read") {
+        expect(manifest.methods.read?.operations, operation).toContain(operation)
+        continue
+      }
+      expect(["write", "send", "delete"], operation).toContain(category)
+      expect(manifest.methods[`plan_${category}`]?.operations, `${operation} plan`).toContain(operation)
+      expect(manifest.methods[category!]?.operations, operation).toContain(operation)
+    }
     for (const method of ["read", "plan_write", "plan_send", "plan_delete", "write", "send", "delete"]) {
       const operations = manifest.methods[method]?.operations ?? []
-      expect(operations.filter((operation) => covered.has(operation)), method).toEqual([])
+      expect(new Set(operations).size, method).toBe(operations.length)
+      expect(operations, method).toEqual([...operations].sort())
     }
-    // An export to a file is an act Google's server does not offer, so the export class keeps the Gmail reads.
+    // An export to a file and an admin audit are acts Google's server does not offer, so those classes keep the reads.
     expect(manifest.methods["export"]?.operations).toContain("gmail.users.messages.get")
     expect(manifest.methods["plan_export"]?.operations).toContain("gmail.users.messages.list")
+    expect(manifest.methods["admin"]?.operations).toContain("gmail.users.messages.get")
+    expect(manifest.methods["plan_admin"]?.operations).toContain("gmail.users.messages.get")
+    // The special mail actions keep their own operations and gain no unrelated covered operations.
+    expect(manifest.methods["plan_reply_mail"]?.operations).not.toContain("gmail.users.messages.send")
+    expect(manifest.methods["archive_mail"]?.operations).not.toContain("gmail.users.messages.trash")
     // The Gmail source still reads history through the plugin's own pipeline.
     const source = manifest.sources.find((entry) => entry.id === "gws.gmail")
     expect(source?.operations).toContain("gmail.users.history.list")
   })
 
-  it("refuses a covered operation only for an interactive account, and names the alias's tool", () => {
+  it("refuses a covered operation only while the Gmail MCP server is connected, and names the alias's tool", () => {
     expect(() => refuseGmailMcp(interactive, "gmail.users.messages.send", "work", "plan_send")).toThrow(
       /^MCP_HANDOFF: Gmail\.users\.messages\.send is served by Google's Gmail MCP server, and plan_send no longer runs it\. Next step: Call `gws-work_send_message` instead/,
     )
+    expect(() => refuseGmailMcp(interactive, "gmail.users.messages.list", "work", "read")).toThrow(/gws-work_search_threads/)
+    expect(() => refuseGmailMcp(interactive, "gmail.users.messages.modify", "work", "plan_write")).toThrow(/gws-work_update_message_labels/)
+    for (const status of ["failed", "needs_auth", "pending", "disabled", "missing"] as const) {
+      const runtime = withStatus(status)
+      expect(() => refuseGmailMcp(runtime, "gmail.users.messages.send", "work", "plan_send"), status).not.toThrow()
+      expect(() => refuseGmailMcp(runtime, "gmail.users.messages.modify", "work", "plan_write"), status).not.toThrow()
+      expect(() => refuseGmailMcp(runtime, "gmail.users.messages.list", "work", "read"), status).not.toThrow()
+      expect(() => refuseGmailMcp(runtime, "gmail.users.messages.trash", "work", "plan_delete"), status).not.toThrow()
+    }
     expect(() => refuseGmailMcp(headless, "gmail.users.messages.send", "work", "plan_send")).not.toThrow()
     expect(() => refuseGmailMcp(interactive, "drive.files.list", "work", "read")).not.toThrow()
     expect(() => refuseGmailMcp(interactive, "gmail.users.messages.get", "work", "plan_export")).not.toThrow()
     expect(() => refuseGmailMcp(interactive, "gmail.users.messages.get", "work", "plan_admin")).not.toThrow()
+  })
+
+  it("gives actionable remediation for each non-connected state, with no raw error and no named MCP tool", () => {
+    expect(gmailMcpRemediation("connected")).toBeUndefined()
+    for (const status of ["failed", "needs_auth", "pending", "disabled", "missing"] as const) {
+      const text = gmailMcpRemediation(status) ?? ""
+      expect(text.length, status).toBeGreaterThan(0)
+      expect(text.length, status).toBeLessThanOrEqual(160)
+      expect(text, status).not.toMatch(/\bgws_/)
+    }
+    const failed = gmailMcpRemediation("failed") ?? ""
+    expect(failed).toContain("AI-powered agent")
+    expect(failed).toContain("Google Auth Platform")
+    expect(failed).toContain("gmailmcp.googleapis.com")
+    expect(failed).toContain("gmail.googleapis.com")
+    expect(failed).toContain("reload")
+    expect(gmailMcpRemediation("needs_auth")).toContain("/connect")
+    for (const status of ["pending", "disabled", "missing"] as const) {
+      const text = gmailMcpRemediation(status) ?? ""
+      expect(text).toContain("status")
+      expect(text).toContain("reload")
+    }
   })
 
   it("hides a covered operation from the catalog and keeps one the server does not cover", () => {

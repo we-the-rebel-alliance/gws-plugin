@@ -2,6 +2,7 @@ import type { Credential, Plugin } from "@opencode/plugin"
 import { accountLabel, registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { gmailMcpServer } from "./provider/auth/mcp.js"
+import { GmailMcpStateTracker, type GmailMcpServerEntry } from "./provider/auth/mcp-state.js"
 import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
 import { readSignIn, renewableSignIn, signInClient, type SignIn } from "./provider/auth/credential.js"
@@ -114,6 +115,8 @@ interface IntegrationEditor {
 export interface McpAccounts {
   /** One integration id per alias, filled as OpenCode creates each server's integration. */
   readonly integrations: Map<string, string>
+  /** The shared live connection state each alias's Gmail MCP server reported. */
+  readonly mcpState: GmailMcpStateTracker
   readonly registration: AccountsRegistration
   problems(): readonly string[]
   dispose(): Promise<void>
@@ -125,13 +128,13 @@ const MCP_RESUBSCRIBE_MS = 5_000
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-/** Calls `handle` for each event of `types` until `signal` aborts or the stream ends. */
-async function forEachIntegrationEvent(
+/** Calls `handle` for each account event of `types` until `signal` aborts or the stream ends. */
+async function forEachAccountEvent(
   subscribe: Plugin.Context["event"]["subscribe"],
   signal: AbortSignal,
   handle: () => void,
 ): Promise<void> {
-  const iterator = subscribe({ types: ["integration.updated"], signal })[Symbol.asyncIterator]()
+  const iterator = subscribe({ types: ["integration.updated", "mcp.status.changed"], signal })[Symbol.asyncIterator]()
   let stop = () => {}
   const aborted = new Promise<undefined>((resolve) => {
     stop = () => resolve(undefined)
@@ -167,8 +170,10 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
  * Register one Google Workspace MCP server per alias and put the plugin's Google sign-in on each server's integration.
  *
  * OpenCode creates a server's integration after `registerAccounts` returns, so the attach is retried for a short
- * startup window and again whenever an integration changes. A failure is recorded for status, never thrown: a server
- * whose sign-in could not be attached still appears, and status names the problem.
+ * startup window and again whenever an integration or MCP server status changes. The shared tracker keeps only each
+ * server's status, never its raw error, so the provider can fall back to its own Gmail operations when the server is
+ * not connected. A failure is recorded for status, never thrown: a server whose sign-in could not be attached still
+ * appears, and status names the problem.
  *
  * The server's own generic OAuth method is removed: Google requires an OAuth client marked for an AI agent, and the
  * plugin's form is where the person enters it. The Gmail MCP endpoint is the one server this plugin builds on; the
@@ -180,12 +185,14 @@ export async function registerMcpAccounts(
     readonly manifest: Manifest
     readonly config: PluginConfig
     readonly integrations?: Map<string, string>
+    readonly mcpState?: GmailMcpStateTracker
     readonly onSignedIn?: (alias: string) => void
   },
 ): Promise<McpAccounts> {
   const serverNames = integrationIds(request.config.accounts)
   const integrations = request.integrations ?? new Map<string, string>()
   for (const [alias, name] of serverNames) if (!integrations.has(alias)) integrations.set(alias, name)
+  const mcpState = request.mcpState ?? new GmailMcpStateTracker(serverNames)
   const registration = await registerAccounts(ctx, {
     manifest: request.manifest,
     options: ctx.options as Readonly<Record<string, unknown>> | undefined,
@@ -196,9 +203,12 @@ export async function registerMcpAccounts(
   const activeFlows = new Set<() => Promise<void>>()
   const attached = new Map<string, { readonly id: string; dispose: () => Promise<void> }>()
 
-  const serverIntegration = async (name: string): Promise<string | undefined> => {
+  /** Read both each server's integration id and its live status, and refresh the shared tracker. Never keeps an error. */
+  const listServers = async (): Promise<readonly GmailMcpServerEntry[] | undefined> => {
     try {
-      return (await ctx.mcp.list()).data.find((server) => server.name === name)?.integrationID
+      const servers = (await ctx.mcp.list()).data as readonly GmailMcpServerEntry[]
+      mcpState.update(servers)
+      return servers
     } catch {
       return undefined
     }
@@ -213,8 +223,8 @@ export async function registerMcpAccounts(
     }
   }
 
-  const attach = async (alias: string, name: string): Promise<void> => {
-    const id = await serverIntegration(name)
+  const attach = async (alias: string, name: string, servers: readonly GmailMcpServerEntry[] | undefined): Promise<void> => {
+    const id = servers?.find((server) => server.name === name)?.integrationID
     if (id === undefined || stopped.signal.aborted) return
     const held = attached.get(alias)
     if (held?.id === id && !(await genericReturned(id))) return
@@ -245,10 +255,11 @@ export async function registerMcpAccounts(
   let checking: Promise<void> | undefined
   let again = false
   const check = async (): Promise<void> => {
+    const servers = await listServers()
     for (const [alias, name] of serverNames) {
       if (stopped.signal.aborted) return
       try {
-        await attach(alias, name)
+        await attach(alias, name, servers)
       } catch (error) {
         const reason = `accounts.${alias}: the Gmail MCP server's sign-in could not be attached: ${messageOf(error)}`
         if (!problems.includes(reason)) problems.push(reason)
@@ -273,7 +284,7 @@ export async function registerMcpAccounts(
 
   const listen = (async () => {
     while (!stopped.signal.aborted) {
-      await forEachIntegrationEvent(ctx.event.subscribe, stopped.signal, () => void schedule()).catch(() => undefined)
+      await forEachAccountEvent(ctx.event.subscribe, stopped.signal, () => void schedule()).catch(() => undefined)
       if (!stopped.signal.aborted) void schedule()
       await wait(MCP_RESUBSCRIBE_MS, stopped.signal)
     }
@@ -288,6 +299,7 @@ export async function registerMcpAccounts(
 
   return {
     integrations,
+    mcpState,
     registration,
     problems: () => problems,
     async dispose() {

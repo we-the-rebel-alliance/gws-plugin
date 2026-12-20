@@ -7,6 +7,7 @@ import { GMAIL_MCP_URL } from "../../src/provider/auth/mcp.js"
 import { integrationConnection, integrationTokenProvider, registerMcpAccounts } from "../../src/accounts.js"
 import { accountSignInStatus } from "../../src/provider/auth/status.js"
 import { CONNECTOR_TOKEN_SYMBOL, createBrokerCredentialCache, resolveBrokerCredential } from "../../src/provider/auth/broker.js"
+import type { GmailMcpStatus } from "../../src/provider/domain/mcp.js"
 import { testConfig, testRuntime } from "../support/config.js"
 import { manifest } from "../../src/manifest.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
@@ -17,6 +18,9 @@ const options = {
     personal: { mode: "access_token", enabledServices: ["drive"], tokenEnv: "GWS_PERSONAL_TOKEN" },
   },
 }
+
+type ListedStatus = { status: string; error?: string }
+type ListedServer = { name: string; integrationID: string; config: Record<string, unknown>; status: ListedStatus }
 
 interface FakeMethod {
   id: string
@@ -38,9 +42,10 @@ interface FakeIntegration {
 }
 
 /** A context with the two transforms, one integration per server, and no connection yet. */
-function fakeContext(rawOptions: Record<string, unknown>) {
+function fakeContext(rawOptions: Record<string, unknown>, statuses: Record<string, ListedStatus> = {}) {
   const integrations = new Map<string, FakeIntegration>()
-  const servers = new Map<string, { name: string; integrationID: string; config: Record<string, unknown> }>()
+  const servers = new Map<string, ListedServer>()
+  const subscriptions: Array<{ types?: readonly string[]; signal?: AbortSignal }> = []
   const integrationEditor = {
     get(id: string) {
       const found = integrations.get(id)
@@ -75,7 +80,7 @@ function fakeContext(rawOptions: Record<string, unknown>) {
     set(name: string, config: Record<string, unknown>) {
       // The host names a server's integration itself; the plugin must follow that id, not the server name.
       const integrationID = `mcp_${name}`
-      servers.set(name, { name, integrationID, config })
+      servers.set(name, { name, integrationID, config, status: statuses[name] ?? { status: "connected" } })
       if (!integrations.has(integrationID)) {
         integrations.set(integrationID, { id: integrationID, name: integrationID, methods: [{ id: "host-oauth", type: "oauth", label: "OAuth" }], registrations: [] })
       }
@@ -103,15 +108,17 @@ function fakeContext(rawOptions: Record<string, unknown>) {
       get: async ({ integrationID }: { integrationID: string }) => ({ data: integrations.get(integrationID) }),
     },
     event: {
-      subscribe: () =>
-        ({
+      subscribe: (input: { types?: readonly string[]; signal?: AbortSignal } = {}) => {
+        subscriptions.push(input)
+        return {
           async *[Symbol.asyncIterator]() {
             // No event arrives in a test.
           },
-        }) as AsyncIterable<never>,
+        } as AsyncIterable<never>
+      },
     },
   }
-  return { context: context as unknown as Plugin.Context, integrations, servers }
+  return { context: context as unknown as Plugin.Context, integrations, servers, subscriptions }
 }
 
 const wait = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -155,6 +162,71 @@ describe("accounts", () => {
       expect(accounts.problems()).toEqual([])
     } finally {
       await accounts.dispose()
+    }
+  })
+
+  it("tracks server status from MCP polling, ignores raw errors, subscribes to status changes, and attaches when failed", async () => {
+    const failure = "HTTP 403 raw catalogue body that must never leak"
+    const fake = fakeContext(options, {
+      "gws-work": { status: "failed", error: failure },
+      "gws-personal": { status: "needs_auth", error: failure },
+    })
+    const config = loadConfig(options)
+    const accounts = await registerMcpAccounts(fake.context, { manifest, config })
+    try {
+      await wait(80)
+      expect(accounts.mcpState.status("work")).toBe("failed")
+      expect(accounts.mcpState.status("personal")).toBe("needs_auth")
+      expect(fake.subscriptions.some((entry) => entry.types?.includes("integration.updated") && entry.types?.includes("mcp.status.changed"))).toBe(true)
+      // A failed server still gets the plugin's sign-in on its integration.
+      expect(accounts.integrations.get("work")).toBe("mcp_gws-work")
+      expect(fake.integrations.get("mcp_gws-work")?.methods.map((method) => method.id)).toContain("google")
+      // Raw host MCP error text is not kept in the tracker or recorded as a problem.
+      const states = (accounts.mcpState as unknown as { states: Map<string, unknown> }).states
+      expect([...states.values()]).toEqual(["failed", "needs_auth"])
+      expect(JSON.stringify([...states.entries()])).not.toContain(failure)
+      expect(accounts.problems().join("\n")).not.toContain(failure)
+      // The startup poll refreshes the shared state when a server becomes connected.
+      fake.servers.get("gws-work")!.status = { status: "connected", error: failure }
+      await wait(320)
+      expect(accounts.mcpState.status("work")).toBe("connected")
+    } finally {
+      await accounts.dispose()
+    }
+  })
+
+  it("reports gmailOnMcp only for a connected interactive account and carries gmailMcp in runtime status", async () => {
+    let current: GmailMcpStatus | undefined = "connected"
+    const runtime = await testRuntime({}, { mcpStatus: () => current })
+    try {
+      expect(runtime.gmailOnMcp("personal")).toBe(true)
+      expect((await runtime.status()).accounts[0]?.gmailMcp).toBe("connected")
+      for (const status of ["failed", "needs_auth", "pending", "disabled", "missing"] as const) {
+        current = status
+        expect(runtime.gmailOnMcp("personal"), status).toBe(false)
+        expect((await runtime.status()).accounts[0]?.gmailMcp, status).toBe(status)
+      }
+      current = undefined
+      expect(runtime.gmailOnMcp("personal")).toBe(false)
+      expect((await runtime.status()).accounts[0]?.gmailMcp).toBeUndefined()
+    } finally {
+      await runtime.close()
+    }
+    const withoutCallback = await testRuntime()
+    try {
+      expect(withoutCallback.gmailOnMcp("personal")).toBe(false)
+      expect((await withoutCallback.status()).accounts[0]?.gmailMcp).toBeUndefined()
+    } finally {
+      await withoutCallback.close()
+    }
+    const headless = await testRuntime(
+      { accounts: { personal: { mode: "access_token", enabledServices: ["gmail"], tokenEnv: "GWS_TEST_TOKEN" } } },
+      { mcpStatus: () => "connected" },
+    )
+    try {
+      expect(headless.gmailOnMcp("personal")).toBe(false)
+    } finally {
+      await headless.close()
     }
   })
 

@@ -3,7 +3,8 @@ import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { AccountView, RuntimeStatus } from "../provider/domain/status.js"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { statusShortfalls } from "../provider/auth/shortfall.js"
-import type { PluginConfig, Shortfall } from "../provider/domain/types.js"
+import { gmailMcpRemediation, type GmailMcpStatus } from "../provider/domain/mcp.js"
+import type { AccountProfile, PluginConfig, Shortfall } from "../provider/domain/types.js"
 import { STATUS_OUTPUT } from "./schemas.js"
 import type { StatusState } from "./state.js"
 
@@ -58,10 +59,27 @@ function signalOf(
   }
   const owner = account.email === undefined ? undefined : { id: `mailto:${account.email}`, label: account.email }
   const profile = config.accounts[account.alias]
-  const shortfalls = profile === undefined || account.grantedScopes === undefined ? [] : statusShortfalls(manifest, profile, account.grantedScopes)
+  const scopeShortfalls = profile === undefined || account.grantedScopes === undefined ? [] : statusShortfalls(manifest, profile, account.grantedScopes)
+  const mcpShortfall = gmailMcpShortfall(account, profile)
+  const shortfalls = mcpShortfall === undefined ? scopeShortfalls : [...scopeShortfalls, mcpShortfall]
   return {
     state: "ready",
     ...(owner === undefined ? {} : { owner }),
     ...(shortfalls.length === 0 ? {} : { shortfalls }),
   }
+}
+
+/** A ready interactive account with Gmail enabled warns when its Gmail MCP server is not connected; the gws fallback works. */
+function gmailMcpShortfall(account: AccountView, profile: AccountProfile | undefined): Shortfall | undefined {
+  if (account.mode !== "interactive" || profile === undefined || !profile.enabledServices.includes("gmail")) return undefined
+  if (account.gmailMcp === undefined || account.gmailMcp === "connected") return undefined
+  const what = gmailMcpRemediation(account.gmailMcp)
+  if (what === undefined) return undefined
+  return { what, fix: gmailMcpFix(account.gmailMcp) }
+}
+
+function gmailMcpFix(status: GmailMcpStatus): Shortfall["fix"] {
+  if (status === "needs_auth") return "sign_in"
+  if (status === "failed") return "settings"
+  return "none"
 }

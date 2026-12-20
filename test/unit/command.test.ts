@@ -3,6 +3,7 @@ import { buildCommand, maskExample } from "../../src/provider/domain/command.js"
 import { isApiError, parseResult, redactDryRun } from "../../src/provider/domain/result.js"
 import type { MethodEntry } from "../../src/provider/domain/types.js"
 import { testConfig } from "../support/config.js"
+import { expectJsonClean } from "../support/json.js"
 import { request as requestFor, type RequestExtras } from "../support/requests.js"
 
 const entry = (overrides: Partial<MethodEntry> = {}): MethodEntry => ({
@@ -129,6 +130,16 @@ describe("result parser", () => {
     const parsed = parseResult(result(""), { maxInlineBytes: 1024 })
     expect(parsed.ok).toBe(true)
     expect(parsed.data).toBeUndefined()
+    expect(Object.hasOwn(parsed, "data")).toBe(false)
+    expect(Object.hasOwn(parsed, "raw")).toBe(true)
+    expectJsonClean(parsed)
+  })
+
+  it("omits raw when data parsed and keeps the result JSON clean", () => {
+    const parsed = parseResult(result('{"messages":[]}'), { maxInlineBytes: 1024 })
+    expect(Object.hasOwn(parsed, "data")).toBe(true)
+    expect(Object.hasOwn(parsed, "raw")).toBe(false)
+    expectJsonClean(parsed)
   })
 
   it("treats an API error payload as failure even with exit code 0", () => {

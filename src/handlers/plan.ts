@@ -21,7 +21,8 @@ export function planHandler(runtime: Runtime, category: CommitCategory): MethodH
   return {
     description:
       `Plan one ${category} change without making it: a gws dry run whose preview names the exact operation, recipients and destination. ` +
-      `Show it to the person, then commit with ${category}, passing only the planId. Gmail's mailbox changes are the Gmail MCP server's tools, not this plan.`,
+      `Show it to the person, then commit with ${category}, passing only the planId. When the account's Gmail MCP server is ` +
+      `connected, Gmail mailbox changes are handed to Google's Gmail MCP tools instead; otherwise this plan uses the plugin's own gws operations.`,
     input: PLAN_INPUT,
     output: PLAN_OUTPUT,
     async run(input, call) {
