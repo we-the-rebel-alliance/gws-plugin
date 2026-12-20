@@ -3,68 +3,66 @@
 ## Layers
 
 ```
-src/index.ts        one register call: host gate, skills, provider, MCP server, handlers
-src/accounts.ts     the mcp mechanism: one Gmail server per alias, the Google sign-in, token, connection, auth-state
-src/skills.ts       registers every skills/<id>/SKILL.md through ctx.skill.transform
-src/handlers/       one handler per method; schemas and error mapping
-src/provider/       the gws client, Google's Gmail MCP endpoint and the operation pipeline
+src/index.ts          one register call: host gate, runtime, session approval bridge, integrations, commands, skills
+src/accounts.ts       OpenCode integration mechanism wiring, OAuth method, token provider, connection status, revoke
+src/approval.ts       trusted session-form bridge for gwscli stderr/stdin approval prompts
+src/handlers/         contract methods, input/output schemas and one error mapping
+src/provider/         host-agnostic runtime:
+  catalogue.ts        loads the pinned gwscli command catalogue
+  accounts.ts         account status, token resolution, service-account JWT minting, process execution, failure mapping
+  operations.ts       resolve, validate flags, policy, plan preview, commit, export/upload checks, schema help
+  policy.ts           deny-only selectors, recipient rules, public sharing, file roots
+  audit.ts            30-day local metadata spool with per-account purge
+  auth/               Google OAuth flow, credential metadata, scopes and shortfall helpers
+  process/            binary resolver, installer, private child env, HITL parser, capped process runner
+  domain/             config schema, types, scopes derived from the catalogue, redirect validation
+scripts/               bundle, native binary fetch/verification, catalogue generation, pack smoke
 ```
 
-The handler layer knows the contract; it never spawns a process or reads a credential. The provider layer knows gws and
-Google; it never registers a tool, an RPC id or a permission rule. `src/provider/domain/` holds the catalogue, policy,
-recipient rules, plans, configuration, audit, error table and the Gmail operations Google's MCP server covers;
-`src/provider/process/` holds the binary resolution, the child process, staging and the image fetch;
-`src/provider/sources/` holds the events and snapshot readers.
+## Provider model
 
-## Google's Gmail MCP server
+The only network path for Workspace data is the pinned official `gwscli` binary. `src/provider/process/binary.ts`
+resolves a verified binary from the release manifest or an explicitly trusted `binary.path`; the runtime probes `gwscli
+version` and rejects any version other than `gwscli version 1.0.24.1047115588`. `schema` runs `--help --show-scopes` and
+`--schema`. Every operational command runs with an argv array, `shell: false`, a private temporary HOME/XDG/cwd, and
+`GWSCLI_OAUTH_TOKEN` in the environment only. `GWSCLI_TELEMETRY_ENABLED=0` disables gwscli telemetry.
 
-`src/provider/auth/mcp.ts` is the only place the Gmail endpoint is named. Setup registers one server per alias through
-the contract's `accounts` module, then attaches the plugin's Google sign-in to the integration OpenCode gives it, in
-place of the generic OAuth method. The server's tools are the Gmail surface for an interactive account: `read`,
-`plan_write`, `plan_send` and `plan_delete` refuse an operation in `src/provider/domain/mcp.ts` and name the tool; the
-catalogue hides those operations. `plan_export` and `plan_admin` keep them, because an export to a file and an admin
-audit are acts the server does not offer. A headless profile keeps the plugin's own Gmail operations, because it has no
-MCP sign-in.
+`src/provider/catalogue.ts` reads `manifest/generated.json`, produced from the pinned binary's `commands`, help and
+scope output. It holds descriptions, flag names/types/required marks, categories and recommended scopes for 101 commands.
 
-The other Google services stay on the pinned gws executable. Google publishes one MCP server per product, and the
-contract registers one server per alias; registering nine would leave eight outside the generated permission rules.
-The research behind the endpoint, the tool classes and the client settings is in
-[Gmail's MCP server](../reference/gmail-mcp-server.md).
+## Accounts and tokens
 
-## The provider client
+The manifest declares `accounts.via: "integration"`. `registerAccounts` from plugin-contract creates one integration per
+alias (`gws`, `gws-<alias>`) and attaches the plugin's Google OAuth method for interactive profiles. OpenCode stores and
+refreshes tokens. At call time the token provider reads the active OAuth credential, or a broker token, or an
+environment access token, or mints a service-account domain-wide delegation token in memory. Tokens never reach argv,
+disk, status, audit records or errors.
 
-- **Binary.** `src/provider/process/binary.ts` resolves one pinned gws 0.22.5 executable from `native/provenance.json`
-  and the release manifest `manifest/native.json`, checks its SHA-256 and refuses a writable or project-local copy. A
-  call may download it only when the access rules allow the first-use write. The package carries `manifest/native.json`,
-  whose tag and asset URLs the release writes for the tag it publishes, and its release assets carry the verified
-  `gws-<target>.gz` files; `binary.path` can name a system copy instead.
-- **Command catalogue.** `manifest/generated.json` is generated from the pinned gws by `npm run manifest` (cases in
-  `scripts/generate-manifest.mjs`). Runtime code resolves every request to a catalogue entry before it spawns anything.
-- **Process.** `src/provider/process/run.ts` spawns with an argv array and `shell: false`, with a timeout, output caps
-  and the call's cancellation signal. Only this directory spawns `gws`.
-- **Reads and writes.** `src/provider/operations.ts` is one pipeline: resolve → classify → policy → build → run → parse.
-  A read is audited as `operation.read`; a plan runs `--dry-run` and stores the exact commit argv; a commit re-stages
-  its files, applies the stored argv, audits the outcome and emits the contract's `changed` nudge.
-- **Policy.** Deny-only rules constrain services, categories, operations, recipients, public sharing, file roots and
-  page sizes. The admin gate is separate: `admin.enabled`, `admin.allowedServices` and a required reason on every admin
-  plan.
+## Plans and commits
 
-## State and caches
+A plan is pure preview: validate operation, flags, service visibility and policy; check upload files/export destination;
+build a redacted argv preview and recipient summary; return the exact argv and file fingerprints as private plan data.
+The contract register mints the single-use `planId` and stores the answer. A commit receives `call.plan`, rechecks the
+category, account, policy, files and destination, runs the exact stored argv, parses stdout, and for an export returns
+the file path, size and SHA-256. The commit handler emits `changed` after success.
 
-- Plans live in memory, bound to the session, agent and account, for `policy.planTtlSeconds` (15 minutes by default).
-  A plan commits once; a failed handler uses it up, and a refused permission releases it.
-- The account's own address and the calendar day's read are kept in memory for a short time. Nothing else is cached.
-- The telemetry log writes one CloudEvent (`plugin.gws.*@1`, catalogued in `telemetry/catalogue.json`) per operational
-  call into the plugin's telemetry spool (`$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl`) unless `audit.path`
-  names another file. It records codes, accounts, categories, operations and durations, never a body, token or URL query.
-- The gws binary and its Discovery cache live under the plugin's cache directory. A headless credentials-file account
-  gets its own gws directory there.
+## Approvals
+
+gwscli writes approval prompts to stderr and reads a choice identifier from stdin. `process/run.ts` watches stderr for
+an `(Options: ...)` prompt, parses identifiers and calls the approval handler with the prompt and choices. The handler
+creates an OpenCode session form (`ctx.session.form.create`), polls it, and returns the person's selected identifier;
+otherwise it returns `DENY_ONCE`. The runner writes the choice to stdin. A declined decision marks the result and maps
+to `PERMISSION_DENIED` with the contract's final next-step sentence.
+
+## Local data
+
+The audit spool writes CloudEvents (`plugin.gws.plugin_loaded`, `operation_read`, `operation_plan`, `operation_commit`)
+to `$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl` unless `audit.path` is set. Startup and hourly pruning remove
+entries older than 30 days; revoke removes that alias's `plugin.gws.*` entries while leaving contract call telemetry.
 
 ## OpenCode APIs
 
-The plugin uses `@opencode/plugin` 2.6.4 only: `ctx.mcp` for the Gmail server per alias, `ctx.integration` for the
-sign-in methods, credentials and auth-state reports on each server's integration, `ctx.options`, `ctx.app.version`,
-`ctx.location.directory`, `ctx.skill.transform` for the packaged skills, and `ctx.agent.list()` through the contract's
-`unguardedAgents`. Every door (agent tool, Code Mode, RPC) and every permission rule comes from the contract's
-`register`; the plugin writes none of them. The Gmail MCP tools get their rules from the manifest's `mcp:` rows, which
-the contract's access module derives for each alias's server name.
+The plugin uses only `@opencode/plugin` 2.6.4: `ctx.integration` for account sign-in, connections and auth state,
+`ctx.session.form` for trusted human approval, `ctx.command.transform` and `ctx.session.synthetic` for `/gws-install`,
+`ctx.skill.transform` for packaged skills, `ctx.location.directory`, `ctx.app.version`, and `ctx.options`. All tools,
+Code Mode entries and RPC methods come from plugin-contract's `register`.

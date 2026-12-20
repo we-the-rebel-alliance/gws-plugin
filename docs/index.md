@@ -1,20 +1,29 @@
-# Google Workspace plugin for OpenCode
+# Google Workspace through official gwscli
 
-Google Workspace is Gmail, Calendar, Drive, Docs, Sheets, Tasks and the other services a person works in all day. This
-plugin puts them in OpenCode: Google's own Gmail MCP server carries the mailbox tools, and a pinned, verified `gws`
-0.22.5 executable carries Calendar, Drive, Docs, Sheets and the rest, both on the same Google sign-in.
+This plugin connects OpenCode to Google Workspace through Google's official Workspace CLI (`gwscli`). It covers Gmail,
+Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People, with plan and commit tools, several account aliases and a
+trusted bridge for Google's own approval prompts.
 
-It is for a person or a team who works in OpenCode and wants the Workspace in the agent's hands without giving up the
-gate: every change the plugin owns is a dry-run plan with its command, its recipients and Google's answer, and only a
-matching one-time commit makes it. Several accounts can be signed in at once, one per alias, and the plugin ships no
-OAuth client.
+## Why official gwscli
 
-## Where to start
+From 1 February 2027 Google's Workspace AI Tools Addendum requires external AI agents and harnesses to reach Workspace
+data through Google Workspace MCP servers or the official `gwscli`, not direct REST clients. The plugin downloads and
+verifies the official binary from `dl.google.com`, pins version `1.0.24.1047115588`, and passes each account token in
+`GWSCLI_OAUTH_TOKEN`. It never bundles an OAuth client.
 
-- [Installation](getting-started/installation.md): add the plugin, sign in and fetch the executable.
-- [Quickstart](getting-started/quickstart.md): the first read, the first change and a second account.
-- [Configuration](configuration.md): every option and a full example.
-- [Accounts](accounts.md): one Gmail MCP server per alias.
-- [Writing changes](guides/changes.md): the six class plans and their commits, and the two mail actions.
-- [Capabilities](capabilities.md): every method, source and pass-through tool.
-- [Security](security.md): what leaves the machine and what the plugin never does.
+## What you get
+
+- 101 gwscli service commands across nine services, discovered through `catalog` and inspected live through `schema`.
+- `read` for reads, and plan/commit pairs for five change classes: `write`, `send`, `share`, `delete` and `export`.
+- Interactive OpenCode integration sign-in, environment access tokens, host broker tokens, and service accounts with
+  domain-wide delegation.
+- Deny-only recipient, path and operation policy.
+- Local audit metadata retained for at most 30 days and purged for an account when it is revoked.
+- Google approval prompts rendered as trusted OpenCode session forms, never answered by the model.
+
+## Next steps
+
+- [Install](getting-started/installation.md)
+- [Quickstart](getting-started/quickstart.md)
+- [Accounts](accounts.md)
+- [Security](security.md)

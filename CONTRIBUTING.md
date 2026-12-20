@@ -1,40 +1,28 @@
 # Contributing
 
 The plugin follows [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
-on [plugin-contract v0](https://github.com/we-the-rebel-alliance/plugin-contract).
-Read `AGENTS.md` first; it lists the layout, the rules and the contract wiring.
+on plugin-contract v0. Read `AGENTS.md` first for the layout, rules and contract wiring.
 
 ## Change a capability
 
-1. Edit `package.json` `capabilities` (method, source or option) first.
-2. Add or change the handler in `src/handlers/`, with the provider call in `src/provider/`.
-3. Add unit tests. For a source or an account, record a fixture with `npx plugin-kit record --account <alias>`.
-4. A write needs a planning read for its class and the matching commit; each plan covers exactly its own class.
-5. Run `npx plugin-kit docs`, then `npm run check`. Both must be green; a skipped gate is a failure.
+1. Edit `package.json` `capabilities` first, including operation lists for each read and plan/commit method.
+2. When the gwscli pin changes, run `npm run manifest` from the verified binary.
+3. Add or change handlers in `src/handlers/` and provider logic in `src/provider/`.
+4. Add synthetic unit tests and host tests. Never record real Workspace content.
+5. Run `npx plugin-kit docs`, then `npm run check`. Both must be green.
 
 ## Checks
 
 | Command | Runs |
 |---|---|
-| `npm run check` | fetch the pinned gws, lint, typecheck, bundle, unit, `plugin-kit check`, host, pack, docs drift |
-| `npx plugin-kit check` | manifest, methods, accounts, sources, bus, status, T0 and T1 |
+| `npm run check` | fetch gwscli, lint, typecheck, bundle, unit tests, plugin-kit check, host tests, pack smoke, docs drift |
+| `npx plugin-kit check` | manifest, methods, accounts, bus, status, T0 and T1 |
 | `npx plugin-kit docs --check` | generated sections are current |
-| `npm run test:host` | the built bundle on the real OpenCode 2.6.4 host |
-| `npm run test:pack` | the packed tarball installs and starts |
-| `npm run docs` | regenerates the generated doc sections |
-| `.venv/bin/mkdocs build --strict` | the docs site builds as CI's `docs` job does |
+| `npm run test:host` | built bundle in the real OpenCode 2.6.4 host |
+| `npm run test:pack` | packed tarball installs and loads |
+| `.venv/bin/mkdocs build --strict` | docs site builds strictly |
 
-Set `OPENCODE_BIN_2_4_5` to a stock OpenCode 2.4.5 binary, the range floor, to run the pack test against it.
+## Releases
 
-## Fixtures
-
-`fixtures/conformance.json` is the plugin's evidence to the conformance kit. The current file is recorded from the
-synthetic accounts and the plugin's own handlers; the conformance kit replays it, so a changed answer fails the gate
-instead of drifting. Record from real accounts with `npx plugin-kit record --account <alias>`; the kit redacts
-credentials, emails, phone numbers and home directories before it writes.
-
-## Release
-
-The lead cuts releases after a pull request merges. `plugin-kit release <version>` creates the local tag; CI publishes
-the GitHub release from it. Never push a tag or publish by hand. [docs/development/release.md](docs/development/release.md)
-has the steps, the files and the version line.
+Releases are signed tags on `master`. Follow [docs/development/release.md](docs/development/release.md). Never commit
+real credentials or Workspace data.

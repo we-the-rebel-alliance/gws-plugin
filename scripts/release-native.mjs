@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Write the release copy of `manifest/native.json` for the tag being released.
+ * Write the release form of `manifest/native.json` for the tag being released.
  *
  * The `native` workflow builds the `gws` files on master and records its own tag, commit and run in the candidate
- * manifest. The binaries are the pinned upstream `gws`, so a later release does not rebuild them: it keeps the `built`
- * record and writes the tag it releases into `tag` and every asset URL. The release runs this before `npm pack`, so the
- * tarball's `manifest/native.json` and the attached `native.json` both name the release tag. A tag other than
+ * manifest. The binaries are the pinned upstream `gws`, so a later release does not rebuild them: release prep runs
+ * this script to rewrite the committed `manifest/native.json`, keeping the `built` record and digests and writing the
+ * release tag into `tag` and every asset URL before `npm pack`. The tarball's `manifest/native.json` therefore already
+ * names the release tag. The release workflow's `native` job verifies the committed manifest and uses this script to
+ * produce the tag copy it attaches; it does not rewrite the packed tarball after the fact. A tag other than
  * `v<package.json version>` is refused, so a release cannot publish a manifest for another version.
  *
  * Usage:

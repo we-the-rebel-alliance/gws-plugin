@@ -1,91 +1,73 @@
 # Configuration
 
-The plugin's options are validated at setup. `access`, `accounts` and `allowUntestedHost` are the contract's; the rest
-are gws-specific.
+Options are set in `opencode.json`. The generated table lists every option and profile field.
 
 <!-- generated:configuration -->
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin's methods may do: everything, reads without asking and changes after an ask, or reads only. |
-| `accounts` | object | none | One profile per account alias. With no accounts option there is one default account. |
+| `accounts` | object | none | One profile per account alias. With no accounts option there is one default interactive account. |
 | `allowUntestedHost` | boolean | `false` | Start outside the tested OpenCode range. |
-| `services` | array | none | The services the model may see, such as gmail or drive. Default: every service the accounts enable. |
-| `oauthClient` | value | none | A Google OAuth client: a Desktop app's ID and secret, or Google's downloaded client JSON. None ships with the plugin. |
+| `services` | array | none | The services the model may see. Default: every service the accounts enable. |
+| `oauthClient` | value | none | A Google OAuth client marked Use this client for an AI-powered agent. None ships with the plugin. |
 | `redirectUri` | string | none | The absolute URL Google redirects to, when the host supplies one. |
 | `callbackPort` | integer | none | The local port the redirect reaches. |
-| `oauth` | object | none | Optional OAuth redirect settings when OpenCode runs on a remote host whose HTTPS proxy forwards callbacks to `127.0.0.1:<callbackPort>`. |
+| `oauth` | object | none |  |
 | `connectorTokenEndpoint` | string | none | Optional host connector-token broker URL for broker-mode accounts. |
-| `policy` | object | `{}` | Deny-only content and recipient rules, and how long a plan stays committable. |
-| `execution` | object | `{}` | Limits and the timeout for gws runs and file transfers. |
-| `audit` | object | `{}` | Whether to record one JSON line per call, and where. |
-| `binary` | object | `{}` | An alternative gws 0.22.5 executable; the pinned download needs the lead's manifest/native.json and gws-<target>.gz assets. |
-| `admin` | object | `{}` | Allow admin-class operations, require a reason, and choose the admin services. |
+| `policy` | object | `{}` | Deny-only content, recipient and path rules. |
+| `execution` | object | `{}` | Limits, timeout and allowed local file roots for gwscli runs. |
+| `audit` | object | `{}` | Whether to record local audit metadata, where, and its 30-day retention. |
+| `binary` | object | `{}` | An alternative official gwscli 1.0.24.1047115588 executable. With access all the pinned download runs on first use. At ask-changes or read-only, run /gws-install once or set binary.path. |
 <!-- /generated:configuration -->
 
-## A redirect for a remote host, from the environment
-
-`GWS_OAUTH_REDIRECT_URI` and `GWS_OAUTH_CALLBACK_PORT` set the same pair as `redirectUri` and `callbackPort`, for a
-deployment that would rather configure them in the environment than in `opencode.json`.
-
-- **Both or neither.** The two are read only as a pair. When only one is set, or a value is malformed, setup fails
-  with `OPTIONS_INVALID` and a next step that names both variables; a variable set to the empty string counts as unset.
-- **`GWS_OAUTH_REDIRECT_URI`** must be a valid redirect URL: an absolute `https:` URL, or an `http:` URL whose host is
-  `127.0.0.1`, `[::1]` or `localhost`. It must carry no user name, no password and no fragment.
-- **`GWS_OAUTH_CALLBACK_PORT`** must be a whole number from 1 to 65535, the local port the forwarded callback reaches.
-- **The plugin options win.** The environment is read only when neither `redirectUri` nor `callbackPort` is set on its
-  scope. An explicit top-level `redirectUri`/`callbackPort` (or top-level `oauth`) turns the environment off, and so does
-  an account's own `accounts.<alias>.redirectUri`/`callbackPort` (or `accounts.<alias>.oauth`) for that account. A
-  half-set environment pair is still an error once it is read, because half a redirect is never what was meant.
-
-```sh
-GWS_OAUTH_REDIRECT_URI=https://gws.example.test/oauth/google
-GWS_OAUTH_CALLBACK_PORT=8766
-```
-
-The listener answers three paths on the loopback port: the redirect's own pathname, `/callback`, and `/`. The last two
-are always accepted so a reverse proxy that terminates TLS and forwards to `/` or `/callback` still completes the
-sign-in; any other path is answered `404`.
-
-## Examples
-
-One interactive account with the default services:
+## Example
 
 ```json
 {
-  "plugins": [{ "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.10" }]
-}
-```
-
-Two accounts, a narrower service list, and changes that ask first:
-
-```json
-{
-  "plugins": [
-    {
-      "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.10",
-      "options": {
-        "access": "ask-changes",
-        "services": ["gmail", "calendar", "drive"],
-        "accounts": {
-          "work": { "enabledServices": ["gmail", "calendar", "drive"] },
-          "personal": { "mode": "access_token", "enabledServices": ["drive"], "tokenEnv": "GWS_PERSONAL_TOKEN" }
-        }
+  "access": "ask-changes",
+  "accounts": {
+    "work": {
+      "mode": "interactive",
+      "enabledServices": ["gmail", "calendar", "drive", "docs", "sheets"],
+      "access": "write",
+      "oauthClient": {
+        "clientId": "1234567890-abc.apps.googleusercontent.com",
+        "clientSecret": "GOCSPX-example"
       }
+    },
+    "headless": {
+      "mode": "access_token",
+      "enabledServices": ["drive"],
+      "tokenEnv": "WORK_GOOGLE_ACCESS_TOKEN"
     }
-  ]
-}
-```
-
-A deny-only recipient rule:
-
-```json
-{
-  "options": {
-    "policy": {
-      "rules": [
-        { "id": "internal-only", "effect": "deny", "categories": ["send", "share"], "allowedRecipientDomains": ["example.com"] }
-      ]
-    }
+  },
+  "execution": {
+    "allowedReadRoots": ["/home/me/Documents"],
+    "allowedWriteRoots": ["/home/me/Downloads"]
   }
 }
 ```
+
+## Modes
+
+- `interactive`: sign in through OpenCode with `/connect`. OpenCode holds and refreshes the OAuth credential.
+- `access_token`: read a short-lived Google access token from `tokenEnv` at call time. The token must come from an
+  OAuth client marked for an AI-powered agent, or from a service account with domain-wide delegation.
+- `service_account`: read a service-account key JSON from `credentialsFileEnv`, impersonate `subject` through
+  domain-wide delegation, and mint short-lived access tokens in memory only.
+- `broker`: ask the host connector-token broker for a short-lived token. Use `broker.endpoint` or the top-level
+  `connectorTokenEndpoint` when the host exposes it.
+
+## Policy
+
+`policy.rules` is deny-only. A rule with only selectors (`categories`, `services`, `operations`, `accounts`) denies the
+matching calls. A rule with recipient or path constraints denies calls that break those constraints. Recipient rules
+cover send and share operations with parseable recipients; an operation whose recipients cannot be parsed is refused
+when a recipient rule applies. `allowExternalRecipients: false` needs `accounts.<alias>.domains`. Local file input needs
+`execution.allowedReadRoots`; export needs `execution.allowedWriteRoots`.
+
+## Local data
+
+The audit log is written to `$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl` unless `audit.path` names another
+file. The plugin keeps metadata for at most 30 days and prunes older entries on startup and periodically. Revoking an
+account deletes its plugin metadata entries. The log never contains message bodies, tokens or file contents.

@@ -17,7 +17,7 @@ env:
 
 jobs:
   native:
-    name: native (gws)
+    name: native (gwscli)
     runs-on: boxd-public
     timeout-minutes: 20
     permissions:
@@ -43,7 +43,7 @@ jobs:
           node-version: 24
           package-manager-cache: false # no caches in release builds
 
-      # Each executable is the pinned upstream release, checked against native/provenance.json before it is gzipped. The
+      # Each executable is the pinned official gwscli build, checked against native/provenance.json before it is gzipped. The
       # tag is v<version> of package.json at this commit: the release tag the manifest's download URLs name.
       - name: Build the release files for every platform
         run: node scripts/build-native.mjs --release "$RUNNER_TEMP/native" --tag "v$(node -p 'require("./package.json").version')" --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
@@ -62,7 +62,7 @@ jobs:
           mv "$RUNNER_TEMP/native/native-manifest.json" "$staged/native-manifest/native.json"
           for target in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu; do
             mkdir -p "$staged/native-$target"
-            mv "$RUNNER_TEMP/native/gws-$target.gz" "$staged/native-$target/"
+            mv "$RUNNER_TEMP/native/gwscli-$target.gz" "$staged/native-$target/"
           done
           ls -R "$staged"
 

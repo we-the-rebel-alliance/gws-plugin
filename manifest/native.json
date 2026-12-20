@@ -2,56 +2,56 @@
   "schema": 1,
   "plugin": "gws-plugin",
   "repository": "we-the-rebel-alliance/gws-plugin",
-  "tag": "v0.0.0",
+  "tag": "v0.1.0",
   "built": {
-    "commit": "021b0391bec68e38f586d7c33f19c58f1bfebdf9",
-    "run": 45390961891,
+    "commit": "616ee839b7210a4bfe9b114854abd6c7508a2c1b",
+    "run": 1,
     "workflow": "native"
   },
   "modules": {
-    "gws": {
+    "gwscli": {
       "darwin-arm64": {
-        "name": "gws-darwin-arm64.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-darwin-arm64.gz",
-        "bytes": 6247829,
-        "sha256": "6bc944e69490d2a826235d6ad96e95e18bbecb6f412c54a54d3b8ecb988c87c3",
+        "name": "gwscli-darwin-arm64.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.1.0/gwscli-darwin-arm64.gz",
+        "bytes": 4570258,
+        "sha256": "0b574023e423bec92a90bfa335babba1b5b400d96445c68795030d255c6e99c1",
         "executable": {
-          "name": "gws",
-          "bytes": 15371280,
-          "sha256": "0f27b8b0815bf09cdf95da48d3c604f05ceb8f16bf5c9f0ba355b1f957cdd47e"
+          "name": "gwscli",
+          "bytes": 11622048,
+          "sha256": "a293341ce2a6e4bde7dde03ab9f7f94e4a1981b7578e90123864ea9e22ce7117"
         }
       },
       "darwin-x64": {
-        "name": "gws-darwin-x64.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-darwin-x64.gz",
-        "bytes": 6424868,
-        "sha256": "d55a4a32b1aa5b8ad39d5a07948760a551dcceeff7336f61b2487be6e5db60a0",
+        "name": "gwscli-darwin-x64.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.1.0/gwscli-darwin-x64.gz",
+        "bytes": 5014248,
+        "sha256": "0488b6f362d56d2af3ce02dc0c47a81f891ff62c7b6af0394570771b7ec10c8a",
         "executable": {
-          "name": "gws",
-          "bytes": 16210932,
-          "sha256": "cfaf3c184ffe4ed4609cc6fbd75cc64ffa97b4cb7a71ceb7302ab8e89cd3f163"
+          "name": "gwscli",
+          "bytes": 12431232,
+          "sha256": "9f36df74199ab0399d4753e036bc31afbc704fe2339b16729df430ad7d3ea0f8"
         }
       },
       "linux-arm64-gnu": {
-        "name": "gws-linux-arm64-gnu.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-linux-arm64-gnu.gz",
-        "bytes": 6742568,
-        "sha256": "4877f811c4237e64bfb46177c75f357ed4b621ba5dc2ac607fed91857b2897ab",
+        "name": "gwscli-linux-arm64-gnu.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.1.0/gwscli-linux-arm64-gnu.gz",
+        "bytes": 4394437,
+        "sha256": "631cb0aaefdf64bee32eb61c73c9fbb3d3d5f701e5958cb2823bdeaa99d360aa",
         "executable": {
-          "name": "gws",
-          "bytes": 18113600,
-          "sha256": "b68337faf1436fb2b3a287207cd57fef784a20fb4ab4f2429e51c4e0cfa0b50b"
+          "name": "gwscli",
+          "bytes": 11337879,
+          "sha256": "ef4d2565c8be64e18ac7d05601d96ace12075df281acf6a55e55b48e5489fbce"
         }
       },
       "linux-x64-gnu": {
-        "name": "gws-linux-x64-gnu.gz",
-        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.0.0/gws-linux-x64-gnu.gz",
-        "bytes": 6790472,
-        "sha256": "e32496e20905603b8660611f0e3563c44256e0c5b7ec72bcf342f4ec22017fbd",
+        "name": "gwscli-linux-x64-gnu.gz",
+        "url": "https://github.com/we-the-rebel-alliance/gws-plugin/releases/download/v0.1.0/gwscli-linux-x64-gnu.gz",
+        "bytes": 4829946,
+        "sha256": "2b58b5e00c69844ffbdf63680ec8e2cc3fe2af091eadfb6f4d9a26a61d386c7c",
         "executable": {
-          "name": "gws",
-          "bytes": 19259000,
-          "sha256": "ab59c4bab4e7848740ba8cc3ef186152dab90121c45835b49bd1bf2a5c259b86"
+          "name": "gwscli",
+          "bytes": 12050583,
+          "sha256": "0df5230489498a73983fde3f1671068e801bee21ef93fc64dc6e186c902f0150"
         }
       }
     }

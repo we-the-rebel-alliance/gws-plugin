@@ -1,43 +1,23 @@
 # Release
 
-Releases are tags, not npm packages. A consumer pins the tag:
+Releases are GitHub tags and Releases, never npm.
 
-```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
-```
+## Prepare a release
 
-## Cutting a release
+1. Update `package.json` version and `manifest/native.json` tag to `v<version>` with matching asset URLs and digests.
+2. Run `npm run fetch:gwscli`, rebuild `native/gwscli-<target>.gz` when the linked gwscli pin changes, and update
+   `native/provenance.json` and `backend.ts` digests together.
+3. Update `CHANGELOG.md` and `fixtures/conformance.json` status version.
+4. Run `npm run manifest` if the gwscli version or catalogue changed.
+5. Run `npm run bundle` and the full `npm run check`.
+6. Commit with a signed commit, merge through pull request after CI passes, then tag `vX.Y.Z` on `master`.
 
-A release is prepared in one pull request, `chore(release): prepare vX.Y.Z`, with:
+The release workflow packs the committed package, publishes the GitHub Release, and attaches the committed
+`manifest/native.json`, `native/provenance.json` and every `native/gwscli-<target>.gz`. The release job checks that the
+committed manifest's tag matches the tag being released and every gzip digest matches.
 
-- the version in `package.json` and `package-lock.json`;
-- the `CHANGELOG.md` section;
-- `npx plugin-kit docs` if the manifest changed;
-- the `native/provenance.json` record for the `gws` version, and the candidate `manifest/native.json` the `native`
-  workflow produced on `master`, when the `gws` version changed.
+## Native binary pin
 
-The owner pushes the tag after `master`'s CI passed. The release workflow calls the organisation's reusable plugin
-release, pinned by commit, with `runner: boxd-public` and `contents: write` on the calling job. That workflow:
-
-1. checks that the tag is on the default branch and names the package's version;
-2. writes the conformance report with `npx plugin-kit check --json` from the committed `dist/`, and packs the package;
-3. writes `SHA256SUMS` from inside the release folder, so each sum names its file by bare name, and checks it with
-   `sha256sum -c SHA256SUMS`;
-4. creates the non-draft GitHub Release with the tarball, `conformance.json` and `SHA256SUMS`.
-
-The `native` job then attaches the files the native install downloads, after the Release exists: `native.json` for the
-tag being released, `native-provenance.json`, and every `gws-<target>.gz`. Each gzip is checked against the SHA-256
-`manifest/native.json` pins before it is uploaded, and the manifest pins each one again at install time. The reusable
-`SHA256SUMS` covers the package files; `native.json` is the pin for the native ones.
-
-The `gws` files are the pinned upstream binaries, built once by the `native` workflow on `master`; a release does not
-rebuild them. `manifest/native.json` in the repository keeps the tag of that native run, and the release writes its
-copy for the tag it publishes. A tag that is not `v<package.json version>` is refused. `npm run release:dry-run` prints
-the `native.json` the next release would attach and writes nothing.
-
-Never push a tag or publish by hand. Only the owner decides a release; an agent never pushes a tag on its own.
-
-## The version line
-
-Only the latest release on plugin-contract v0 is supported. While the plugin is `0.x`, a minor release may break; a
-vulnerability fix ships as a patch release on that line.
+Official gwscli binaries come from fixed `dl.google.com/workspace-cli/<platform>/gwscli` URLs, which may update in
+place. `native/provenance.json` pins the exact SHA-256 and byte size for each platform; `scripts/build-native.mjs`
+refuses a changed download. Update the pin deliberately alongside a gwscli version change.
