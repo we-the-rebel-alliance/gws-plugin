@@ -3,8 +3,10 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-**Pending changes**
+## 0.0.11 (2026-12-20)
 
+- Let hosts brand the connection screen and show descriptions for the Google scopes a sign-in requests.
+- Export the Google artwork and connection details without starting the plugin.
 - Pin `plugin-contract` `v0.10.0`, commit `2b82d278d07186852382fba26b51f974f3529466`.
 - Check the connection metadata and exported artwork in the packed plugin.
 - Use the shared neutral callback page and confirm the account in the host after approval.
