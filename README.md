@@ -75,6 +75,13 @@ is made. Several accounts can be signed in at once, one per alias, and the plugi
 - **Run by:** today a person's own OpenCode installs it from the release tag. The managed service's host holds its
   curated pin until it moves to this repository's `v0.0.0` line (app#8745); `deploy` does not run it.
 
+## Connection screens
+
+Apps can read `./package.json`, `./presentation.v1.json` and the Google provider artwork
+(`./icon.svg`, `./icon-128.png`, `./icon-256.png`) without loading `./server`.
+See [connection screens for your app](docs/accounts.md#connection-screens-for-your-app) for a
+working example and how to review the permissions for a specific account.
+
 ## Highlights
 
 - **Gmail on Google's MCP server.** One Gmail server per alias, with Google's 30 Gmail tools passed through and

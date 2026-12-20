@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -66,7 +67,7 @@ function checkTarball(tarball, version) {
     .split("\n")
     .filter(Boolean)
     .map((path) => path.replace(/^package\//, ""))
-  const required = ["package.json", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "telemetry/catalogue.json", "NOTICE", "licenses/gws/LICENSE", "licenses/gws/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
+  const required = ["package.json", "presentation.v1.json", "assets/icon.svg", "assets/icon-128.png", "assets/icon-256.png", "dist/index.js", "README.md", "LICENSE", "manifest/generated.json", "manifest/native.json", "telemetry/catalogue.json", "NOTICE", "licenses/gws/LICENSE", "licenses/gws/NOTICE", "skills/gws/SKILL.md", "skills/gws-recipes/SKILL.md"]
   for (const path of required) check(listing.includes(path), `the tarball lacks ${path}`)
   const notice = run("tar", ["-xOzf", tarball, "package/NOTICE"])
   check(notice.includes("## yaml 2.9.1 (ISC)") && notice.includes("Copyright Eemeli Aro <eemeli@gmail.com>"), "NOTICE lacks the bundled yaml ISC notice")
@@ -91,6 +92,36 @@ function install(project, tarball) {
   mkdirSync(join(project, "node_modules", "@opencode"), { recursive: true })
   symlinkSync(sdk, join(project, "node_modules", "@opencode", "plugin"), "dir")
   return installed
+}
+
+// Resolve exactly as a consuming app would, before the host imports any server code.
+function checkPresentation(project, installed) {
+  const local = createRequire(join(project, "package.json"))
+  function read(name, relative = name) {
+    const path = local.resolve(`${MAIN}/${name}`)
+    check(path === join(installed, relative), `incorrect export for ${name}`)
+    const content = readFileSync(path)
+    check(content.equals(readFileSync(join(ROOT, relative))), `packed ${name} differs from source`)
+    return content
+  }
+  const { plugin } = JSON.parse(read("package.json").toString("utf8")).capabilities
+  const { provider, artwork } = JSON.parse(read("presentation.v1.json").toString("utf8"))
+  check(provider.id === plugin.name && provider.label === plugin.title, "provider identity differs from capabilities")
+  check(artwork.length === plugin.icons.length, "presentation artwork does not cover the manifest")
+  for (const { iconIndex, size } of artwork) {
+    const icon = plugin.icons[iconIndex]
+    const name = size ? `icon-${size}.png` : "icon.svg"
+    check(icon.src === `assets/${name}`, `incorrect manifest path for ${name}`)
+    const content = read(name, icon.src)
+    if (size) {
+      check(icon.type === "image/png" && content.subarray(0, 8).toString("hex") === "89504e470d0a1a0a", `invalid PNG for ${name}`)
+      check(content.toString("ascii", 12, 16) === "IHDR" && content.readUInt32BE(16) === size && content.readUInt32BE(20) === size, `wrong dimensions for ${name}`)
+    } else {
+      const svg = content.toString("utf8")
+      check(icon.type === "image/svg+xml" && /^<svg\s/.test(svg) && !/<(script|image|foreignObject)|href=|url\(|\son\w+=/i.test(svg), "expected standalone provider SVG")
+    }
+  }
+  console.log("ok installed presentation, capabilities and three provider icon exports")
 }
 
 async function kitHostLoad(installed, version) {
@@ -207,7 +238,9 @@ async function main() {
     mkdirSync(join(root, "tarballs"))
     const tarball = pack(join(root, "tarballs"))
     checkTarball(tarball, version)
-    const installed = install(join(root, "project-install"), tarball)
+    const project = join(root, "project-install")
+    const installed = install(project, tarball)
+    checkPresentation(project, installed)
     const main = packageJson(installed)
     check(main.version === version, "the installed copy's version differs")
     check(main.exports?.["./server"] === "./dist/index.js", "the installed package has no ./server export")

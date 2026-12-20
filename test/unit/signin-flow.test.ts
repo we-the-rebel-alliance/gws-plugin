@@ -133,6 +133,17 @@ function methodFor(
 }
 
 describe("the sign-in observer", () => {
+  it("offers a local Google form only on the interactive account alongside a managed account", () => {
+    const config = testConfig({ accounts: { personal: { mode: "interactive" }, work: { mode: "broker" } } })
+    const factory = authFactory(host(), config)
+    expect(factory({ alias: "work" }, "mcp_gws-work")).toEqual([])
+    const methods = factory({ alias: "personal" }, "mcp_gws-personal")
+    expect(methods).toHaveLength(1)
+    expect(methods[0]?.integrationID).toBe("mcp_gws-personal")
+    expect(methods[0]?.authorize).toBeTypeOf("function")
+    expect(JSON.stringify(methods[0]?.method)).not.toMatch(/OpenCode/i)
+  })
+
   it("fires once on a completed sign-in and never on a cancelled one", async () => {
     const tokens = stubTokenExchange()
     closers.push(async () => tokens.restore())

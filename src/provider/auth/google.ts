@@ -4,7 +4,6 @@ import { accountLabel, accountName, signInPage } from "@we-the-rebel-alliance/pl
 import { checkClientRedirect, isLoopback, resolveRedirect, type Redirect } from "../domain/redirect.js"
 import { grantedScopes } from "../domain/scopes.js"
 import type { AccessLevel } from "../domain/types.js"
-import { GOOGLE_WORKSPACE_BRAND } from "./brand.js"
 import type { ClientChoice } from "./client.js"
 import { renewableSignIn, signInClient, signInMetadata } from "./credential.js"
 import { idTokenIdentity, type IdTokenExpectation, type SignInIdentity } from "./identity.js"
@@ -286,19 +285,19 @@ async function closeServer(server: Server): Promise<void> {
   })
 }
 
-/** One callback answer, in the contract's one sign-in page and the deployment's brand. */
+/** Keep the local receiver neutral. The app supplies its own identity in its connection UI. */
 function respond(response: ServerResponse, status: number, title: string, body: string): void {
   if (response.writableEnded) return
   response.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
-    // The page is self-contained: inline style and inline mark, no request and no script.
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    // The page is self-contained: inline style, no request and no script.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   })
-  response.end(signInPage({ title, body, brand: GOOGLE_WORKSPACE_BRAND }))
+  response.end(signInPage({ title, body }))
 }
 
 /**
@@ -409,12 +408,12 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
       if (request.method !== "GET") {
-        respond(response, 405, "Method not allowed", "Use the sign-in link from OpenCode.")
+        respond(response, 405, "Method not allowed", "Return to your app and open the Google sign-in link.")
         return
       }
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1")
       if (!redirect.paths.includes(requestUrl.pathname)) {
-        respond(response, 404, "Not found", "This is not the OAuth callback.")
+        respond(response, 404, "Sign-in page not found", "Return to your app and open the Google sign-in link.")
         return
       }
       if (finishPromise !== undefined) {
@@ -425,22 +424,26 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
       const oauthError = requestUrl.searchParams.get("error")
       const code = requestUrl.searchParams.get("code")
       if (!stateParam && !oauthError && !code) {
-        respond(response, 400, "Waiting for Google sign-in", "Open the sign-in link from OpenCode.")
+        respond(response, 400, "Waiting for Google sign-in", "Open the Google sign-in link in your app to continue.")
         return
       }
       if (!stateMatches(stateParam, state)) {
-        respond(response, 400, "Sign-in failed", "The OAuth state did not match. Start the sign-in again.")
+        respond(response, 400, "Sign-in failed", "This response does not match your sign-in. Return to your app and try again.")
         await finish(new Error("Google sign-in failed: OAuth state did not match. Start the sign-in again."))
         return
       }
       if (oauthError) {
         const oauthCode = /^[A-Za-z0-9_.-]{1,80}$/.test(oauthError) ? oauthError : "authorization failed"
-        respond(response, 400, "Sign-in failed", `Google returned: ${oauthCode}.`)
+        if (oauthError === "access_denied") {
+          respond(response, 400, "Google access declined", "Return to your app if you want to try again.")
+        } else {
+          respond(response, 400, "Sign-in failed", "Google could not approve this request. Return to your app and try again.")
+        }
         await finish(new Error(`Google sign-in failed: ${oauthCode}.`))
         return
       }
       if (!code) {
-        respond(response, 400, "Sign-in failed", "The callback did not include an authorization code.")
+        respond(response, 400, "Sign-in failed", "The response from Google was incomplete. Return to your app and try again.")
         await finish(new Error("Google sign-in failed: the callback did not include an authorization code."))
         return
       }
@@ -452,7 +455,8 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
       try {
         const credential = await exchangeAndFinish(code)
         if (finishPromise === undefined) {
-          respond(response, 200, "Google Workspace connected", "Authentication is complete. You can close this window.")
+          // The host still needs to save and check this account. Google may have granted only some of the requested scopes.
+          respond(response, 200, "Google approval received", "Return to your app to check your Google Workspace connection and permissions. You can close this tab.")
         }
         await finish(undefined, credential)
       } catch (error) {
@@ -461,14 +465,14 @@ export async function authorizeGoogle(input: GoogleAuthorizeInput): Promise<Goog
             response,
             500,
             "Sign-in failed",
-            "OpenCode could not complete the Google token exchange. Check the terminal for the next step.",
+            "Your app could not complete Google sign-in. Return to your app and try again.",
           )
         }
         await finish(error instanceof Error ? error : new Error("Google sign-in failed: the token exchange failed."))
       }
     } catch {
       if (finishPromise === undefined) {
-        respond(response, 500, "Sign-in failed", "OpenCode could not process the local OAuth callback.")
+        respond(response, 500, "Sign-in failed", "Your app could not read the Google response. Return to your app and try again.")
       }
       await finish(new Error("Google sign-in failed: the local OAuth callback could not be processed."))
     }
