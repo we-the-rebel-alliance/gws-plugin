@@ -2,10 +2,13 @@
 
 ## What leaves the machine
 
-Only calls the user makes: through OpenCode's MCP client to Google's Gmail MCP server, and through the pinned `gws`
-executable to Google's API endpoints and Google's image servers. Setup registers the server and makes no network call
-of its own and downloads nothing: when the native manifest is present, the binary is fetched on the first call that
-needs it, under the access rules. The package carries that manifest, and its release assets carry the verified gzips.
+Only calls the user makes: through OpenCode's MCP client to Google's Gmail MCP server while it is connected, and
+through the pinned `gws` executable to Google's API endpoints and Google's image servers. Setup registers the server and
+makes no network call of its own and downloads nothing. When the native manifest is present and `access` is `all`, the
+first call that needs the binary downloads it under the access rules. At `ask-changes` and `read-only`, a call never
+downloads it: the person runs `/gws-install`, which downloads and verifies the pinned gzip from the plugin's GitHub
+Release without calling a Google API, or sets `binary.path`. Status never downloads. The package carries that manifest,
+whose tag must match the package version, and its release assets carry the verified gzips.
 The plugin sends no telemetry directly: it writes validated CloudEvents (`plugin.*@1`, `account.*@1`, `audit.record@1`,
 and `plugin.gws.*@1` from `telemetry/catalogue.json`) to its local telemetry spool for the host to ship.
 
@@ -34,11 +37,15 @@ used, marked for an AI agent, and the Gmail MCP service and API are enabled in i
 
 ## Google's Gmail MCP server
 
-An interactive account's Gmail tools are Google's, reached by OpenCode's MCP client with the same grant the plugin's
-own reads use. Google's server asks for confirmation before a sensitive action with MCP form elicitation, and the
-plugin's own rules add the Gmail tool's class: a send or a delete asks under every access level, and `read-only`
-denies it. A headless profile has no MCP sign-in, so it keeps the plugin's own Gmail operations and the plan/commit
-flow below.
+While an interactive account's Gmail MCP server is connected, its Gmail tools are Google's, reached by OpenCode's MCP
+client with the same grant the plugin's own reads use. Google's server asks for confirmation before a sensitive action
+with MCP form elicitation, and the plugin's own rules add the Gmail tool's class: a send or a delete asks under every
+access level, and `read-only` denies it. The plugin tracks only the server's status; the host's raw MCP error text is
+never stored, logged or shown. When the server is not connected (`failed`, `needs_auth`, `pending`, `disabled` or
+`missing`), its tools are not registered and the plugin keeps its own Gmail operations under the plan/commit flow below.
+`status` shows a ready account's Gmail MCP shortfall with `fix: "settings"` for a failed server, `sign_in` for
+`needs_auth`, and `none` otherwise. A headless profile has no MCP sign-in, so it keeps the plugin's own Gmail operations
+too.
 
 ## Secrets
 
@@ -65,9 +72,11 @@ flow below.
 4. In an agent session, a non-read call asks through OpenCode's permission rules. Over RPC, an allow rule is not a
    confirmation: the call needs an answered ask. A saved "Always allow" from a tool call never confirms an RPC write.
 
-Google's Gmail MCP tools are not in this flow: Google's server owns the action, asks through form elicitation, and the
-plugin's manifest gives each tool its class and `effect: "ask"` so the plugin's access level still decides. A Gmail
-operation the server covers is refused by the plugin's own read and plans, with the tool that replaces it.
+While the Gmail MCP server is connected, Google's Gmail MCP tools are not in this flow: Google's server owns the
+action, asks through form elicitation, and the plugin's manifest gives each tool its class and `effect: "ask"` so the
+plugin's access level still decides. A Gmail operation the server covers is refused by the plugin's own read and plans,
+with the tool that replaces it. When the server is not connected, the covered Gmail operations run through this
+plan/commit flow instead.
 
 ## The attention feed and its actions
 
@@ -78,8 +87,8 @@ Gmail's permalink.
 
 `gws.mail.reply` and `gws.mail.archive` are the contract's action route for those items: the preview reads the thread
 and plans the change through the same policy and dry run, and the commit spends that plan once the host's action grant
-carries the person's confirmation. The two methods are denied to agents, so an agent's Gmail changes stay Google's Gmail
-MCP tools.
+carries the person's confirmation. The two methods are denied to agents: an agent uses Google's Gmail MCP tools while
+that server is connected, and the plugin's own plan and commit pairs otherwise.
 
 ## Untrusted content
 

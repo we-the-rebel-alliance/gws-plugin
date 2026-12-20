@@ -6,6 +6,7 @@ import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register
 import { createHandlers } from "../../src/handlers/index.js"
 import { manifest } from "../../src/manifest.js"
 import type { RuntimeStatus } from "../../src/provider/domain/status.js"
+import { gmailMcpRemediation } from "../../src/provider/domain/mcp.js"
 import { requestedScopes } from "../../src/provider/domain/scopes.js"
 import { account, testConfig } from "../support/config.js"
 
@@ -115,6 +116,75 @@ describe("status", () => {
       expect.arrayContaining([{ what: "Google Calendar: change your events", fix: "settings" }]),
     )
   })
+
+  it("warns a ready Gmail account when its Gmail MCP server is not connected, with bounded actionable wording", async () => {
+    const config = testConfig({ accounts: { work: account({ services: ["gmail"] }) } })
+    const grantedScopes = requestedScopes(["gmail"], "read")
+    const cases = [
+      ["failed", "settings", ["AI-powered agent", "Google Auth Platform", "gmailmcp.googleapis.com", "gmail.googleapis.com"]],
+      ["needs_auth", "sign_in", ["/connect"]],
+      ["pending", "none", ["status", "reload"]],
+      ["disabled", "none", ["status", "reload"]],
+      ["missing", "none", ["status", "reload"]],
+    ] as const
+    const rawError = "HTTP 403 raw catalogue body"
+    for (const [gmailMcp, fix, phrases] of cases) {
+      const accountView = {
+        alias: "work",
+        mode: "interactive" as const,
+        services: ["gmail"],
+        connected: true,
+        email: "ana@example.test",
+        grantedScopes,
+        gmailMcp,
+        rawError,
+      }
+      const live: RuntimeStatus = { ...status, accounts: [accountView] }
+      const answer = (await handlers({ status: async () => live, config }).status.run({}, call())) as {
+        accounts: Array<{ alias: string; state: string; shortfalls?: Array<{ what: string; fix: string; signIn?: unknown }> }>
+      }
+      const entry = answer.accounts.find((account) => account.alias === "work")
+      expect(entry?.state, gmailMcp).toBe("ready")
+      const expected = gmailMcpRemediation(gmailMcp)
+      const warning = entry?.shortfalls?.find((item) => item.what === expected)
+      expect(warning, gmailMcp).toEqual({ what: expected, fix })
+      expect(warning?.what.length, gmailMcp).toBeLessThanOrEqual(160)
+      expect(warning?.what, gmailMcp).not.toMatch(/\bgws_/)
+      for (const phrase of phrases) expect(warning?.what, gmailMcp).toContain(phrase)
+      expect(JSON.stringify(answer)).not.toContain(rawError)
+    }
+  })
+
+  it("adds no Gmail MCP warning when connected, unset, headless or Gmail is not enabled", async () => {
+    const mcpWarning = gmailMcpRemediation("failed")
+    const cases: Array<{ config: ReturnType<typeof testConfig>; account: RuntimeStatus["accounts"][number] }> = [
+      {
+        config: testConfig({ accounts: { work: account({ services: ["gmail"] }) } }),
+        account: { alias: "work", mode: "interactive", services: ["gmail"], connected: true, grantedScopes: requestedScopes(["gmail"], "read"), gmailMcp: "connected" },
+      },
+      {
+        config: testConfig({ accounts: { work: account({ services: ["gmail"] }) } }),
+        account: { alias: "work", mode: "interactive", services: ["gmail"], connected: true, grantedScopes: requestedScopes(["gmail"], "read") },
+      },
+      {
+        config: testConfig({ accounts: { work: { mode: "access_token", enabledServices: ["gmail"], tokenEnv: "GWS_TEST_TOKEN" } } }),
+        account: { alias: "work", mode: "access_token", services: ["gmail"], connected: true, gmailMcp: "failed" },
+      },
+      {
+        config: testConfig({ accounts: { work: account({ services: ["drive"] }) } }),
+        account: { alias: "work", mode: "interactive", services: ["drive"], connected: true, grantedScopes: requestedScopes(["drive"], "read"), gmailMcp: "failed" },
+      },
+    ]
+    for (const [index, { config, account }] of cases.entries()) {
+      const live: RuntimeStatus = { ...status, accounts: [account] }
+      const answer = (await handlers({ status: async () => live, config }).status.run({}, call())) as {
+        accounts: Array<{ alias: string; state: string; shortfalls?: Array<{ what: string }> }>
+      }
+      const entry = answer.accounts[0]
+      expect(entry?.state, String(index)).toBe("ready")
+      expect(Boolean(entry?.shortfalls?.some((item) => item.what === mcpWarning)), String(index)).toBe(false)
+    }
+  })
 })
 
 describe("status account events", () => {
@@ -215,10 +285,38 @@ describe("plan and commit", () => {
     await expect(table.plan_write.run({ operation: "gmail.send" }, call())).rejects.toThrow(/^PLAN_INVALID: plan_write: plan_write plans only write operations/)
   })
 
-  it("hands a covered Gmail operation to the server's tool for an interactive account", async () => {
-    const table = handlers({ ...runtime, gmailOnMcp: () => true })
+  it("hands a covered Gmail operation to the server's tool when the Gmail MCP server is connected", async () => {
+    const table = handlers({ ...runtime, gmailOnMcp: () => true, visibleServices: () => new Set(["gmail"]) })
     await expect(table.plan_send.run({ operation: "gmail.send" }, call())).rejects.toThrow(/^UNAVAILABLE: plan_send: .*gws-work_send_message/)
+    await expect(table.plan_send.run({ operation: "gmail.users.messages.send" }, call())).rejects.toThrow(/^UNAVAILABLE: plan_send: .*gws-work_send_message/)
     await expect(table.read.run({ operation: "gmail.users.messages.list" }, call())).rejects.toThrow(/^UNAVAILABLE: read: .*gws-work_search_threads/)
+    const hidden = (await table.catalog.run({ query: "gmail messages list", include: ["methods"] }, call())) as { entries: Array<{ id: string }> }
+    expect(hidden.entries.some((entry) => entry.id === "gmail.users.messages.list")).toBe(false)
+  })
+
+  it("keeps covered Gmail operations on the plugin pipeline and in the catalog when the Gmail MCP server is not connected", async () => {
+    const reads: string[] = []
+    const fallback = {
+      ...runtime,
+      gmailOnMcp: () => false,
+      visibleServices: () => new Set(["gmail"]),
+      inspect: (request: { operation: string }) => ({ account: "work", operation: request.operation, service: "gmail", category: "send" }),
+      read: async (request: { operation: string }) => {
+        reads.push(request.operation)
+        return { ok: true, operation: request.operation, category: "read", data: { messages: [] }, truncated: false, trust: "untrusted" }
+      },
+    }
+    const table = handlers(fallback)
+    await expect(table.read.run({ operation: "gmail.users.messages.list", fields: "messages(id)" }, call())).resolves.toMatchObject({
+      ok: true,
+      operation: "gmail.users.messages.list",
+    })
+    expect(reads).toEqual(["gmail.users.messages.list"])
+    await expect(
+      table.plan_send.run({ operation: "gmail.users.messages.send", input: { to: "sam@example.test", subject: "s", body: "b" } }, call()),
+    ).resolves.toMatchObject({ method: "send", gwsPlanId: "gws-plan-1" })
+    const listed = (await table.catalog.run({ query: "gmail messages list", include: ["methods"] }, call())) as { entries: Array<{ id: string }> }
+    expect(listed.entries.some((entry) => entry.id === "gmail.users.messages.list")).toBe(true)
   })
 
   it("plans with the committing method and a preview, and keeps the gws plan id private", async () => {

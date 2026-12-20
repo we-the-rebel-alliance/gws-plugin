@@ -2,13 +2,18 @@
  * Where Google's Gmail MCP server covers an operation the plugin also has, and the tool that serves it.
  *
  * The Gmail MCP server (https://gmailmcp.googleapis.com/mcp/v1, checked 28 November 2026) exposes a curated set of
- * mailbox tools. Those operations are not the plugin's own tools any more: `read`, `plan_send`, `plan_write` and
- * `plan_delete` refuse them and name the MCP tool instead, and `capabilities.methods` declares that tool as `mcp:<tool>`.
+ * mailbox tools. When that server is connected for an interactive account, those operations are handed to its tools:
+ * `read`, `plan_send`, `plan_write` and `plan_delete` refuse them and name the MCP tool instead, the catalog hides them,
+ * and `capabilities.methods` declares that tool as `mcp:<tool>`. When the server is not connected (failed, needs_auth,
+ * pending, disabled or missing), the plugin's own gws operations stay available and no MCP tool is named.
  *
  * The map is the one place the two surfaces meet. An operation that is not here stays the plugin's own, either because
  * the server has no tool for it (attachments, history, settings, permanent delete, export) or because it belongs to
  * another Google service.
  */
+
+/** The live connection state of one alias's Gmail MCP server. Never carries the host's raw error text. */
+export type GmailMcpStatus = "connected" | "pending" | "disabled" | "failed" | "needs_auth" | "missing"
 
 /** One covered operation: the server's tools that serve it, the first being the one to name in a next step. */
 export interface GmailMcpCoverage {
@@ -76,4 +81,25 @@ export function gmailMcpNextStep(operation: string, server: string): string | un
   const ids = coverage.tools.map((tool) => `\`${gmailMcpToolId(server, tool)}\``)
   const named = ids.length === 1 ? ids[0]! : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}`
   return `Call ${named} instead; Google's Gmail MCP server serves it, and asks before a change.`
+}
+
+/**
+ * What a person can do when Google's Gmail MCP server is not connected. Connected returns undefined. Every sentence is
+ * at most 160 characters, names no MCP tool that is unavailable, and never carries the host's raw error text.
+ */
+export function gmailMcpRemediation(status: GmailMcpStatus): string | undefined {
+  switch (status) {
+    case "connected":
+      return undefined
+    case "failed":
+      return 'Mark OAuth client "Use this client for an AI-powered agent" in Google Auth Platform; enable gmailmcp.googleapis.com with gmail.googleapis.com; sign in, reload.'
+    case "needs_auth":
+      return "Run /connect and choose Google Workspace to sign in to Google's Gmail MCP server, then try again."
+    case "pending":
+      return "Google's Gmail MCP server is still connecting. Read status, then reload OpenCode if it stays pending."
+    case "disabled":
+      return "Google's Gmail MCP server is disabled. Read status, then enable it and reload OpenCode."
+    case "missing":
+      return "Google's Gmail MCP server is not registered. Read status, then reload OpenCode."
+  }
 }

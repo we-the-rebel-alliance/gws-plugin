@@ -70,8 +70,8 @@ export function parseResult(
     // A successful DELETE commonly returns 204 with no body. Empty output
     // with exit 0 is success; non-JSON text is not a JSON result.
     ok: result.exitCode === 0 && (empty || (parsed !== undefined && !isApiError(parsed))),
-    data: parsed,
-    raw: parsed === undefined ? text.slice(0, cap) : undefined,
+    ...(parsed === undefined ? {} : { data: parsed }),
+    ...(parsed === undefined ? { raw: text.slice(0, cap) } : {}),
     truncated,
     diagnostics: { exitCode: result.exitCode, durationMs: result.durationMs, bytes },
   }

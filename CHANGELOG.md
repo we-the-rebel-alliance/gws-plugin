@@ -3,11 +3,23 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-**Pending changes**
+## 0.0.11 (2026-12-20)
 
-- Pin `plugin-contract` `v0.10.0`, commit `2b82d278d07186852382fba26b51f974f3529466`.
-- Check the connection metadata and exported artwork in the packed plugin.
-- Use the shared neutral callback page and confirm the account in the host after approval.
+- **JSON-safe tool results (#142):** successful read, schema, plan and commit answers omit optional keys instead of
+  emitting `undefined`, so OpenCode's output encoding accepts them. Covers schema request and response fields, pagination,
+  plan previews, helper previews and commit receipts, with regression tests and a JSON-clean invariant across all
+  register methods.
+- **First-use executable download and release manifest (#141):** the runtime supplies the download gate for operation
+  calls (`access: "all"` downloads on first use; `ask-changes` and `read-only` refuse and name `/gws-install` or
+  `binary.path`), adds the `/gws-install` command, makes the executable diagnostics actionable, verifies the release
+  manifest tag matches the package version, and rewrites `manifest/native.json` to the release tag in release prep.
+- **Conditional Gmail MCP handoff (#142):** the plugin tracks each Gmail MCP server's live status from OpenCode, hands
+  Gmail mailbox operations to the MCP tools only while the server is `connected`, keeps its own gws Gmail operations
+  available otherwise, restores Gmail-covered operations to the register method declarations, and shows a status
+  shortfall with the Google OAuth-client fix when the server is failed or needs sign-in.
+- **Housekeeping:** `AGENTS.md` method count, stale host-range text, and documentation for `/gws-install`, conditional
+  Gmail MCP use and fallback.
+- **Contract and presentation baseline:** pin `plugin-contract` `v0.10.0` (commit `2b82d278d07186852382fba26b51f974f3529466`), check packaged connection metadata and exported artwork, and use the shared neutral callback page with host account confirmation.
 
 ## 0.0.10 (2026-12-19)
 
@@ -15,7 +27,7 @@ All notable changes to the Google Workspace plugin are recorded here. The format
 
 ## 0.0.9 (2026-12-19)
 
-- **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4", "2.5.1"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.
+- **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.
 - **Session-scoped broker credentials (`src/provider/auth/broker.ts`, `src/provider/accounts.ts`, `src/accounts.ts`):** forwards `sessionID` into `connectorToken` and keys in-memory broker credential caches by `(alias, sessionID)`.
 
 ## 0.0.8 (2026-12-18)

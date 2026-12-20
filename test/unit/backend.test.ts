@@ -22,6 +22,8 @@ const target = gwsTarget(platform)
 const REPO = "we-the-rebel-alliance/gws-plugin"
 const { version: VERSION } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }
 const TAG = `v${VERSION}`
+const PATH_RULE = 'an absolute path to a gws 0.22.5 executable that is not group or world writable and is outside the project directory'
+const OVERRIDE = `Set "binary.path" to ${PATH_RULE}`
 
 const dirs: string[] = []
 function temporary(base = tmpdir()) {
@@ -43,26 +45,27 @@ let pinnedGzip: Buffer | undefined
 const gzip = () => (pinnedGzip ??= gzipSync(pinnedBinary(), { level: 9 }))
 
 /** A plugin package root with a release manifest that pins `gzip`, for this platform. */
-function release(overrides: { gz?: Buffer; executableSha?: string; withManifest?: boolean } = {}) {
+function release(overrides: { gz?: Buffer; executableSha?: string; withManifest?: boolean; tag?: string } = {}) {
   const root2 = temporary()
   const pkg = join(root2, "dist")
   mkdirSync(pkg, { recursive: true })
   writeFileSync(join(root2, "package.json"), JSON.stringify({ name: `github:${REPO}#${TAG}`, version: VERSION }))
   const gz = overrides.gz ?? gzip()
   const exe = pinnedBinary()
+  const manifestTag = overrides.tag ?? TAG
   if (overrides.withManifest !== false) {
     mkdirSync(join(root2, "manifest"))
     writeFileSync(join(root2, "manifest", "native.json"), JSON.stringify({
       schema: 1,
       plugin: "gws",
       repository: REPO,
-      tag: TAG,
+      tag: manifestTag,
       built: { commit: "a".repeat(40), run: 1, workflow: "native" },
       modules: {
         gws: {
           [target!]: {
             name: `gws-${target}.gz`,
-            url: `https://github.com/${REPO}/releases/download/${TAG}/gws-${target}.gz`,
+            url: `https://github.com/${REPO}/releases/download/${manifestTag}/gws-${target}.gz`,
             bytes: gz.byteLength,
             sha256: sha(gz),
             executable: { name: "gws", bytes: exe.byteLength, sha256: overrides.executableSha ?? provenance.targets[target!]!.binary.sha256 },
@@ -141,17 +144,36 @@ describe("the release binary", () => {
     expect(calls).toEqual([])
   })
 
-  it("without mayDownload, a missing binary is refused with the next step that downloads it", async () => {
+  it("without mayDownload, a missing binary is refused with /gws-install and binary.path as next steps", async () => {
     const { from } = release()
     await expect(resolvePackagedBinary({ cacheRoot: temporary() }, platform, from)).rejects.toThrow(
-      "GWS_UNAVAILABLE: gws is not installed yet. Next step: Call the tool again, which downloads and verifies it.",
+      `GWS_UNAVAILABLE: gws is not installed yet. Next step: Run /gws-install, which downloads and verifies it, or set "binary.path" to ${PATH_RULE}.`,
     )
+  })
+
+  it("uses a verified cached copy without mayDownload or a download hook", async () => {
+    const { from } = release()
+    const cache = temporary()
+    const installed = await resolvePackagedBinary(native(cache), platform, from)
+    const calls: string[] = []
+    const path = await resolvePackagedBinary({ cacheRoot: cache, fetchImpl: serving(gzip(), calls) }, platform, from)
+    expect(path).toBe(installed)
+    expect(calls).toEqual([])
+  })
+
+  it("refuses a release manifest whose tag does not match the package version, before any download", async () => {
+    const { from } = release({ tag: "v0.0.9" })
+    const calls: string[] = []
+    await expect(resolvePackagedBinary(native(temporary(), { fetchImpl: serving(gzip(), calls) }), platform, from)).rejects.toThrow(
+      `BINARY_TRUST_FAILED: The release manifest names tag v0.0.9, but this plugin is version ${VERSION}. Next step: Reinstall the plugin from a release whose manifest names ${TAG}, or set "binary.path" to ${PATH_RULE}.`,
+    )
+    expect(calls).toEqual([])
   })
 
   it("fails with GWS_UNAVAILABLE, and the override, when the copy has no release manifest", async () => {
     const { from } = release({ withManifest: false })
     await expect(resolvePackagedBinary(native(temporary()), platform, from)).rejects.toThrow(
-      /^GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gws binary\. Next step: Set "binary\.path" to an absolute path to a gws 0\.22\.5 executable, or install a release of the plugin\.$/,
+      `GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gws binary. Next step: ${OVERRIDE}, or install a release of the plugin.`,
     )
   })
 
@@ -178,7 +200,7 @@ describe("the release binary", () => {
     const notFound = (async () => new Response("", { status: 404 })) as typeof fetch
     await expect(resolvePackagedBinary(native(temporary(), { fetchImpl: notFound }), platform, from)).rejects.toThrow(/^GWS_UNAVAILABLE: .*is not in the release\. Next step: The release is missing this file\. Report it; do not retry\.$/)
     const offline = (async () => { throw new TypeError("fetch failed") }) as typeof fetch
-    await expect(resolvePackagedBinary(native(temporary(), { fetchImpl: offline }), platform, from)).rejects.toThrow(/^GWS_UNAVAILABLE: .*Next step: Check the network or proxy, then call the tool again\.$/)
+    await expect(resolvePackagedBinary(native(temporary(), { fetchImpl: offline }), platform, from)).rejects.toThrow(/^GWS_UNAVAILABLE: .*Next step: Check the network or proxy, then run \/gws-install again\.$/)
   })
 
   it("refuses a cached copy whose mode is unsafe, even when its bytes are right", async () => {
@@ -186,7 +208,9 @@ describe("the release binary", () => {
     const cache = temporary()
     const { path } = { path: await resolvePackagedBinary(native(cache), platform, from) }
     chmodSync(path, 0o775)
-    await expect(resolvePackagedBinary(native(cache), platform, from)).rejects.toThrow(/^BINARY_TRUST_FAILED: The cached gws must be a regular file/)
+    await expect(resolvePackagedBinary(native(cache), platform, from)).rejects.toThrow(
+      /^BINARY_TRUST_FAILED: The cached gws must be a regular file, not a link, with owner read\/execute and no permissions outside 0755\. Next step: Remove .+, then run \/gws-install to download and verify it again, or set "binary\.path" to an absolute path to a gws 0\.22\.5 executable that is not group or world writable and is outside the project directory\.$/,
+    )
   })
 
   it("refuses a cached copy that is a link, not the file it names", async () => {
@@ -215,7 +239,7 @@ describe("the release binary", () => {
   it("fails with GWS_UNAVAILABLE on an unsupported platform, without looking anywhere else", async () => {
     const { from } = release()
     await expect(resolvePackagedBinary(native(temporary()), { os: "win32", cpu: "x64", glibc: false }, from)).rejects.toThrow(
-      /^GWS_UNAVAILABLE: No gws binary is released for win32 x64; .*Next step: Set "binary\.path" to an absolute path to a gws 0\.22\.5 executable\.$/,
+      `GWS_UNAVAILABLE: No gws binary is released for win32 x64; releases exist for macOS arm64 and x64 and Linux arm64 and x64 with glibc. Next step: ${OVERRIDE}.`,
     )
   })
 
@@ -226,6 +250,12 @@ describe("explicit binary.path", () => {
     return testConfig({ binary, accounts: { test: account({ services: ["drive"] }) }, audit: { enabled: false } })
   }
   const cache = () => ({ cacheRoot: temporary() })
+
+  it("uses an explicit binary.path without a download hook", async () => {
+    const dir = temporary(root), binary = join(dir, "gws")
+    writeFileSync(binary, "#!/bin/sh\necho 'gws 0.22.5'\n", { mode: 0o755 })
+    expect(await resolveBinary(config({ path: binary }), undefined, cache())).toBe(realpathSync(binary))
+  })
 
   it("admits a path only under the location and ownership rules", async () => {
     const dir = temporary(root), binary = join(dir, "gws")

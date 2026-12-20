@@ -18,9 +18,16 @@ are gws-specific.
 | `policy` | object | `{}` | Deny-only content and recipient rules, and how long a plan stays committable. |
 | `execution` | object | `{}` | Limits and the timeout for gws runs and file transfers. |
 | `audit` | object | `{}` | Whether to record one JSON line per call, and where. |
-| `binary` | object | `{}` | An alternative gws 0.22.5 executable; the pinned download needs the lead's manifest/native.json and gws-<target>.gz assets. |
+| `binary` | object | `{}` | An alternative gws 0.22.5 executable. With access all the pinned download runs on first use. At ask-changes or read-only, run /gws-install once or set binary.path. |
 | `admin` | object | `{}` | Allow admin-class operations, require a reason, and choose the admin services. |
 <!-- /generated:configuration -->
+
+## The executable and access
+
+With `access: "all"` (the default), the first call that needs `gws` downloads the pinned 0.22.5 executable into the
+plugin's cache and verifies it. At `ask-changes` or `read-only`, calls do not download it: run `/gws-install` once, or
+set `binary.path` to an absolute path to a gws 0.22.5 executable that is not group or world writable and is outside the
+project directory. Status never downloads and reports a missing or mismatched binary as a problem.
 
 ## A redirect for a remote host, from the environment
 
@@ -52,7 +59,7 @@ One interactive account with the default services:
 
 ```json
 {
-  "plugins": [{ "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.10" }]
+  "plugins": [{ "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.11" }]
 }
 ```
 
@@ -62,7 +69,7 @@ Two accounts, a narrower service list, and changes that ask first:
 {
   "plugins": [
     {
-      "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.10",
+      "package": "github:we-the-rebel-alliance/gws-plugin#v0.0.11",
       "options": {
         "access": "ask-changes",
         "services": ["gmail", "calendar", "drive"],

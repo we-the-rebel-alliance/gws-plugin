@@ -4,10 +4,9 @@ import { gmailMcpNextStep } from "../provider/domain/mcp.js"
 import type { Runtime } from "../provider/index.js"
 
 /**
- * The Gmail operations Google's Gmail MCP server serves are not this plugin's tools any more. An interactive account
- * signs in once, the server's tools are the Gmail surface, and a call that still names a covered operation is refused
- * with the tool that replaces it. A headless profile keeps the plugin's own copy: it has no MCP sign-in, and its gws
- * calls must keep working.
+ * While an interactive account's Gmail MCP server is connected, the Gmail operations it serves are handed to its tools:
+ * a call that still names a covered operation is refused with the tool that replaces it. When that server is not
+ * connected, or for a headless profile, the plugin's own gws pipeline stays available and runs the operation.
  */
 export function refuseGmailMcp(runtime: Runtime, operation: string, account: string, action: string): void {
   if (!runtime.gmailOnMcp(account)) return
