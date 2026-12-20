@@ -52,7 +52,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          node -e 'const tag = process.env.TAG; const manifest = require("./manifest/native.json"); if (manifest.tag !== tag) throw new Error(`manifest/native.json names ${manifest.tag}, not ${tag}`); for (const [target, entry] of Object.entries(manifest.modules.gws)) { const expected = `https://github.com/${manifest.repository}/releases/download/${tag}/${entry.name}`; if (entry.url !== expected) throw new Error(`manifest/native.json ${target} URL is not ${expected}`) }'
+          node -e 'const tag = process.env.TAG; const manifest = require("./manifest/native.json"); if (manifest.tag !== tag) throw new Error("manifest/native.json names " + manifest.tag + ", not " + tag); for (const [target, entry] of Object.entries(manifest.modules.gws)) { const expected = "https://github.com/" + manifest.repository + "/releases/download/" + tag + "/" + entry.name; if (entry.url !== expected) throw new Error("manifest/native.json " + target + " URL is not " + expected) }'
       - name: Write native.json for the tag being released
         env:
           TAG: ${{ github.ref_name }}
