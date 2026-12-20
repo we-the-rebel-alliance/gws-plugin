@@ -42,11 +42,11 @@ the call needs an answered ask, and a saved "Always allow" from a tool call neve
 While an interactive account's Gmail MCP server is connected, Google's Gmail MCP server owns its mailbox actions. The
 manifest gives each tool its class and `effect: "ask"`, so the plugin's access level still decides, and Google's own
 form elicitation is the confirmation. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` refuse a
-Gmail operation the server covers and name the tool that replaces it, and the catalog hides those operations.
+Gmail operation the server covers and name the tool that replaces it, and the catalogue hides those operations.
 
 When that server is not connected (`failed`, `needs_auth`, `pending`, `disabled` or `missing`), its tools are not
 registered. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` then run the covered Gmail operations
-through the plan and commit flow, and the catalog keeps them. `status` shows a Gmail MCP shortfall on the ready account
+through the plan and commit flow, and the catalogue keeps them. `status` shows a Gmail MCP shortfall on the ready account
 while the fallback works: `fix: "settings"` for a failed server (mark the OAuth client **Use this client for an
 AI-powered agent** in Google Auth Platform and enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`, then sign
 in and reload), `fix: "sign_in"` for `needs_auth` (run `/connect`), and `fix: "none"` for pending, disabled or missing

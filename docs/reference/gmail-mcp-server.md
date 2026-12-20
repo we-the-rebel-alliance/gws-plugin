@@ -6,10 +6,10 @@ plugin registers that server once per account alias and passes its 30 Gmail tool
 `search_threads` and the other reads are `read`, and a send or a delete asks first.
 
 A Gmail operation those tools cover is handed to Google's server only while the server is connected for an
-interactive account. Then `read`, `plan_write`, `plan_send` and `plan_delete` refuse it and name the tool, the catalog
+interactive account. Then `read`, `plan_write`, `plan_send` and `plan_delete` refuse it and name the tool, the catalogue
 hides it, and the plugin's own gws operations do not run it. When the server is not connected (`failed`, `needs_auth`,
 `pending`, `disabled` or `missing`), the plugin's own gws operations stay available for those Gmail operations and the
-catalog keeps them; no Gmail MCP tool is named. `plan_export` and `plan_admin` always keep the covered reads, because
+catalogue keeps them; no Gmail MCP tool is named. `plan_export` and `plan_admin` always keep the covered reads, because
 an export to a file and an admin audit are acts Google's server does not offer. The plugin also keeps what the server
 does not offer: its Gmail sources, Gmail settings, attachments and history, exports to a file, and plan-then-commit for
 every other service.
