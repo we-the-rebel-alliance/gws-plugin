@@ -26,7 +26,8 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.0
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
-(`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`), `native.json` and `native-provenance.json`.
+(`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com` by the
+release workflow, `native.json` and `native-provenance.json`.
 
 ## Consumes
 
