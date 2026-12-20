@@ -157,7 +157,7 @@ describe("the repository's style", () => {
     const text = scripts("../../.github/workflows/release.yml").join("\n")
     expect(text).toContain('const manifest = require("./manifest/native.json")')
     expect(text).toContain("if (manifest.tag !== tag)")
-    expect(text).toMatch(/releases\/download\/\$\{tag\}\/\$\{entry\.name\}/)
+    expect(text).toContain('"/releases/download/" + tag + "/" + entry.name')
     const check = findLine("../../.github/workflows/release.yml", /if \(manifest\.tag !== tag\)/)
     const attach = findLine("../../.github/workflows/release.yml", /^gh release upload /)
     expect(check, "release.yml does not check the committed manifest tag").toBeDefined()
