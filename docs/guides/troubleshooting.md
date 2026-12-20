@@ -24,8 +24,16 @@ has the shape of every code.
 - **A scope neither choice asks for**: the call needs a scope such as Gmail settings or other contacts. The refusal
   names it; add it to `accounts.<alias>.scopes` and sign in again.
 - **Google refuses the token**: the OAuth client is not marked **Use this client for an AI-powered agent**, or its
-  project does not enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. See
+  project does not enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`. The plugin's Gmail MCP server reports
+  `failed`; `status` shows a Gmail MCP shortfall on the ready account with `fix: "settings"` and this next step: mark
+  the OAuth client **Use this client for an AI-powered agent** in Google Auth Platform, enable
+  `gmailmcp.googleapis.com` with `gmail.googleapis.com`, then sign in and reload. OpenCode's raw MCP error is never
+  stored or echoed. The plugin's own gws operations keep working meanwhile. See
   [Installation](../getting-started/installation.md).
+- **The Gmail MCP server needs sign-in**: `status` shows the shortfall with `fix: "sign_in"`. Run `/connect` and
+  choose Google Workspace. When it is pending, disabled or missing, the shortfall has `fix: "none"` and says to read
+  status and reload. Gmail mailbox operations stay on the plugin's own gws pipeline until the server reports
+  `connected`.
 
 ## Accounts
 
@@ -36,10 +44,14 @@ has the shape of every code.
 
 ## The executable
 
-- **`GWS_UNAVAILABLE`**: the first-use download was refused, or the release assets are missing. Check `binary.path` and
-  the release's `manifest/native.json`; retry once.
-- **`BINARY_TRUST_FAILED`**: the configured `binary.path` is not a trusted 0.22.5 executable, or the cached copy is
-  writable. Remove the cached copy under the plugin cache, or point `binary.path` at a copy only you can write.
+- **`GWS_UNAVAILABLE`**: no verified gws binary is available yet, or the first-use download was refused. With
+  `access: "all"` the first call downloads it. At `ask-changes` or `read-only`, run `/gws-install` once, or set
+  `binary.path` to an absolute path to a gws 0.22.5 executable that is not group or world writable and is outside the
+  project directory. If the release asset is missing, check `binary.path` and the release's `manifest/native.json`.
+- **`BINARY_TRUST_FAILED`**: the configured `binary.path` is not a trusted 0.22.5 executable, the cached copy is
+  writable or failed a trust check, or the release manifest does not name this plugin version's tag. Remove the cached
+  copy under the plugin cache and run `/gws-install`, point `binary.path` at a trusted copy, or reinstall the plugin
+  from a valid release.
 
 ## Changes
 
@@ -56,5 +68,7 @@ has the shape of every code.
 - **`CURSOR_INVALID`, `CURSOR_EXPIRED`**: a cursor belongs to the account, source and scope that issued it. Pass it
   with the same account, or start again without one.
 - **`TOO_LARGE`**: the answer is larger than the source's `maxBytes`. Narrow the read, or export it to a file.
-- **`UNAVAILABLE`**: the provider, the `gws` process or a guard failed. For an operation Google's Gmail MCP server now
-  covers, the next step names the tool to call instead. Otherwise retry once, then read `status` and the audit log.
+- **`UNAVAILABLE`**: the provider, the `gws` process or a guard failed. While an interactive account's Gmail MCP server
+  is connected, a covered Gmail operation's next step names the Gmail MCP tool to call instead. When that server is not
+  connected, the plugin's own gws operations run covered Gmail operations, so no MCP tool is named. Otherwise retry
+  once, then read `status` and the audit log.

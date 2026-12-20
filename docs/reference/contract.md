@@ -9,7 +9,8 @@ Google Workspace in OpenCode, for a person or a team who works there and for the
 is Gmail, Calendar, Drive, Docs, Sheets, Tasks and every other service in the pinned `gws` 0.22.5 catalogue. The plugin
 puts them in the agent's hands, keeps several Google accounts apart by alias, and makes every change it owns a dry-run
 plan followed by one matching commit. The Gmail mailbox tools are Google's own Gmail MCP server, passed through for each
-alias; the rest run on the pinned `gws` executable.
+alias while it is connected; when it is not connected, the plugin's own gws operations run them, and the rest run on
+the pinned `gws` executable.
 
 ## Not for
 
@@ -30,7 +31,7 @@ GitHub Releases are the only publication. There is no npm package. A release is 
 commit's CI passed, and the tag names `package.json`'s version. A consumer installs the tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.10
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.11
 ```
 
 Each release carries:

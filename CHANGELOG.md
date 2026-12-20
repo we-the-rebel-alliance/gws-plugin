@@ -3,6 +3,23 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.11 (2026-12-20)
+
+- **JSON-safe tool results (#142):** successful read, schema, plan and commit answers omit optional keys instead of
+  emitting `undefined`, so OpenCode's output encoding accepts them. Covers schema request and response fields, pagination,
+  plan previews, helper previews and commit receipts, with regression tests and a JSON-clean invariant across all
+  register methods.
+- **First-use executable download and release manifest (#141):** the runtime supplies the download gate for operation
+  calls (`access: "all"` downloads on first use; `ask-changes` and `read-only` refuse and name `/gws-install` or
+  `binary.path`), adds the `/gws-install` command, makes the executable diagnostics actionable, verifies the release
+  manifest tag matches the package version, and rewrites `manifest/native.json` to the release tag in release prep.
+- **Conditional Gmail MCP handoff (#142):** the plugin tracks each Gmail MCP server's live status from OpenCode, hands
+  Gmail mailbox operations to the MCP tools only while the server is `connected`, keeps its own gws Gmail operations
+  available otherwise, restores Gmail-covered operations to the register method declarations, and shows a status
+  shortfall with the Google OAuth-client fix when the server is failed or needs sign-in.
+- **Housekeeping:** `AGENTS.md` method count, stale host-range text, and documentation for `/gws-install`, conditional
+  Gmail MCP use and fallback.
+
 ## 0.0.10 (2026-12-19)
 
 - **Release tag bump:** bumps release version to `0.0.10` (`v0.0.9` tag already existed on repository).

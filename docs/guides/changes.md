@@ -39,11 +39,19 @@ the call needs an answered ask, and a saved "Always allow" from a tool call neve
 
 ## Google's Gmail tools are not in this flow
 
-Google's Gmail MCP server owns its mailbox actions. The manifest gives each tool its class and `effect: "ask"`, so the
-plugin's access level still decides, and Google's own form elicitation is the confirmation. The plugin's own `read`,
-`plan_write`, `plan_send` and `plan_delete` refuse a Gmail operation the server covers and name the tool that replaces
-it. `plan_export` and `plan_admin` keep those operations, because an export to a file and an admin audit are acts the
-server does not offer.
+While an interactive account's Gmail MCP server is connected, Google's Gmail MCP server owns its mailbox actions. The
+manifest gives each tool its class and `effect: "ask"`, so the plugin's access level still decides, and Google's own
+form elicitation is the confirmation. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` refuse a
+Gmail operation the server covers and name the tool that replaces it, and the catalog hides those operations.
+
+When that server is not connected (`failed`, `needs_auth`, `pending`, `disabled` or `missing`), its tools are not
+registered. The plugin's own `read`, `plan_write`, `plan_send` and `plan_delete` then run the covered Gmail operations
+through the plan and commit flow, and the catalog keeps them. `status` shows a Gmail MCP shortfall on the ready account
+while the fallback works: `fix: "settings"` for a failed server (mark the OAuth client **Use this client for an
+AI-powered agent** in Google Auth Platform and enable `gmailmcp.googleapis.com` with `gmail.googleapis.com`, then sign
+in and reload), `fix: "sign_in"` for `needs_auth` (run `/connect`), and `fix: "none"` for pending, disabled or missing
+(read status and reload). `plan_export` and `plan_admin` always keep the covered reads, because an export to a file and
+an admin audit are acts the server does not offer.
 
 ## The mail actions
 
@@ -58,8 +66,10 @@ is one thread (and, for a reply, the person's text), not a provider operation.
 - `plan_archive_mail` names the thread, its subject and its sender, and plans `gmail.users.threads.modify` with the
   inbox label removed. `archive_mail` runs that plan.
 
-Both commits are denied to agents (`effect: "deny"`): the action route is the client's door, and an agent's Gmail
-changes stay Google's Gmail MCP tools. The register still requires the person's confirmation on every commit grant.
+Both commits are denied to agents (`effect: "deny"`): the action route is the client's door. An agent uses Google's
+Gmail MCP tools while that server is connected, and otherwise replies or archives through the plugin's own plan and
+commit pairs (`plan_send` then `send` with `gmail.reply`, or `plan_write` then `write` with
+`gmail.users.threads.modify`). The register still requires the person's confirmation on every commit grant.
 
 ## Policy
 
