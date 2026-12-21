@@ -42,7 +42,16 @@ All examples use synthetic addresses and ids.
 ## Tasks
 
 `read` `tasks.list_tasks` or `tasks.list_task_lists`; create with `plan_write` and `commit_write` on `tasks.create_task`;
-complete with `tasks.complete_task`; delete with `plan_delete` and `commit_delete` on `tasks.delete_task`.
+complete with `tasks.complete_task`; delete with `plan_delete` and `commit_delete` on `tasks.delete_task`. For a to-do
+snapshot, call `tools.gws.tasks_list`.
+
+## Feeds and typed actions
+
+A feed is `tools.gws.events_list` with a `source`. For the unread mail that needs a reply, `gmail_attention` gives one
+item per thread with its sender and Gmail permalink; reply with `plan_reply_mail` and `reply_mail`, or remove it from the
+inbox with `plan_archive_mail` and `archive_mail`. For a named act, preview it with its typed plan and commit with only
+the planId: `plan_calendar_rsvp` and `calendar_rsvp`, `plan_chat_send` and `chat_send`, `plan_tasks_complete` and
+`tasks_complete`, `plan_drive_share` and `drive_share`, `plan_sheets_append` and `sheets_append`.
 
 ## Safety
 

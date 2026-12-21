@@ -1,9 +1,18 @@
 # Automations
 
-The plugin declares no events sources in this release. Calls are made directly through the register methods, Code Mode
-or RPC, and a successful commit emits the `changed` bus nudge for apps that want to refresh what they show.
+The plugin declares four events sources, one per service a feed makes sense for: Gmail threads, Calendar meetings, Chat
+messages and Drive files, read through `events_list` with a cursor bound to the account and scope. A snapshot source
+covers the latest state instead: the attention inbox, today's agenda, one picture and the task list, read on demand
+through their own methods. A successful commit also emits the `changed` bus nudge for apps that want to refresh what
+they show.
 
 <!-- generated:automations -->
+| Source | Method | Provider floor | Suggested | Signals |
+|---|---|---|---|---|
+| `gws.gmail` | `tools.gws.events_list` | 1 min | 2 min | `bus` |
+| `gws.calendar` | `tools.gws.events_list` | 1 min | 10 min | `bus` |
+| `gws.chat` | `tools.gws.events_list` | 1 min | 5 min | `bus` |
+| `gws.drive` | `tools.gws.events_list` | 1 min | 15 min | `bus` |
 <!-- /generated:automations -->
 
 ## Using tools from an automation

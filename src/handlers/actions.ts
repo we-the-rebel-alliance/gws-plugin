@@ -1,0 +1,130 @@
+import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { Runtime } from "../provider/index.js"
+import {
+  CALENDAR_EVENT_CREATE,
+  CALENDAR_EVENT_DELETE,
+  CALENDAR_EVENT_UPDATE,
+  CALENDAR_RSVP,
+  CHAT_MARK_READ,
+  CHAT_REACT,
+  CHAT_SEND,
+  DOCS_UPDATE,
+  DRIVE_COMMENT,
+  DRIVE_SHARE,
+  DRIVE_TRASH,
+  MAIL_DRAFT,
+  MAIL_FORWARD,
+  MAIL_LABEL,
+  MAIL_SEND,
+  MAIL_TRASH,
+  SHEETS_APPEND,
+  TASKS_COMPLETE,
+  TASKS_CREATE,
+  TASKS_DELETE,
+  TypedRunner,
+  type TypedAction,
+} from "../provider/actions.js"
+import { context } from "./context.js"
+import { throwRefusal } from "./errors.js"
+import { COMMIT_INPUT, PLAN_OUTPUT, actionCommitOutput, typedActionInput, typedActionOutput } from "./schemas.js"
+
+/**
+ * The declared source each typed action changes, so a commit nudges the right declaration. It is the action's own
+ * `appliesTo.sources` entry, not the gwscli service: a Docs or Sheets change is a change to Drive, and the manifest
+ * declares those actions against `gws.drive`.
+ */
+const CAPABILITIES: Readonly<Record<string, string>> = {
+  "gws.mail.reply": "gws.gmail",
+  "gws.mail.archive": "gws.gmail",
+  "gws.mail.send": "gws.gmail",
+  "gws.mail.forward": "gws.gmail",
+  "gws.mail.draft": "gws.gmail",
+  "gws.mail.label": "gws.gmail",
+  "gws.mail.trash": "gws.gmail",
+  "gws.calendar.rsvp": "gws.calendar",
+  "gws.calendar.event-create": "gws.calendar",
+  "gws.calendar.event-update": "gws.calendar",
+  "gws.calendar.event-delete": "gws.calendar",
+  "gws.chat.send": "gws.chat",
+  "gws.chat.react": "gws.chat",
+  "gws.chat.mark-read": "gws.chat",
+  "gws.tasks.create": "gws.tasks",
+  "gws.tasks.complete": "gws.tasks",
+  "gws.tasks.delete": "gws.tasks",
+  "gws.drive.share": "gws.drive",
+  "gws.drive.comment": "gws.drive",
+  "gws.drive.trash": "gws.drive",
+  "gws.docs.update": "gws.drive",
+  "gws.sheets.append": "gws.drive",
+}
+
+/** Nudge every declared source a commit changed. */
+async function emitChanged(call: MethodCall, capabilities: readonly string[]): Promise<void> {
+  for (const capability of capabilities) await call.bus.emit("changed", { capability, account: call.account, reason: "write" })
+}
+
+/** One action's preview handler: the typed action, its method name, and the confirm sentence builder. */
+function previewHandler(runtime: Runtime, action: TypedAction, method: string, commit: string): MethodHandler {
+  const runner = new TypedRunner(runtime)
+  return {
+    description: `Preview ${action.id}: ${action.operation}, with what the person confirms. It writes nothing. The commit takes only the planId.`,
+    input: typedActionInput(action.id),
+    output: PLAN_OUTPUT,
+    async run(input, call) {
+      try {
+        return await runner.preview(action, commit, input, call.account, context(call))
+      } catch (error) {
+        return throwRefusal(error, method)
+      }
+    },
+  }
+}
+
+/** One action's commit handler: run exactly the plan its preview stored. */
+function commitHandler(runtime: Runtime, action: TypedAction, method: string): MethodHandler {
+  const runner = new TypedRunner(runtime)
+  return {
+    description: `Commit a ${action.id} plan: run exactly what its preview showed. Pass only the planId.`,
+    input: COMMIT_INPUT,
+    output: actionCommitOutput(typedActionOutput(action.id)),
+    async run(_input, call) {
+      try {
+        const answer = await runner.commit(call.account, call.plan, method, context(call))
+        await emitChanged(call, [CAPABILITIES[action.id] ?? answer.capability])
+        return { output: answer.output, trust: "untrusted" }
+      } catch (error) {
+        return throwRefusal(error, method)
+      }
+    },
+  }
+}
+
+/** Every typed action's preview and commit handler, by the method the manifest declares. */
+export function typedActionHandlers(runtime: Runtime): Record<string, MethodHandler> {
+  const entry = (action: TypedAction, preview: string, commit: string): Record<string, MethodHandler> => ({
+    [preview]: previewHandler(runtime, action, preview, commit),
+    [commit]: commitHandler(runtime, action, commit),
+  })
+  return {
+    ...entry(MAIL_SEND, "plan_send_mail", "send_mail"),
+    ...entry(MAIL_FORWARD, "plan_forward_mail", "forward_mail"),
+    ...entry(MAIL_DRAFT, "plan_draft_mail", "draft_mail"),
+    ...entry(MAIL_LABEL, "plan_label_mail", "label_mail"),
+    ...entry(MAIL_TRASH, "plan_trash_mail", "trash_mail"),
+    ...entry(CALENDAR_RSVP, "plan_calendar_rsvp", "calendar_rsvp"),
+    ...entry(CALENDAR_EVENT_CREATE, "plan_calendar_event_create", "calendar_event_create"),
+    ...entry(CALENDAR_EVENT_UPDATE, "plan_calendar_event_update", "calendar_event_update"),
+    ...entry(CALENDAR_EVENT_DELETE, "plan_calendar_event_delete", "calendar_event_delete"),
+    ...entry(CHAT_SEND, "plan_chat_send", "chat_send"),
+    ...entry(CHAT_REACT, "plan_chat_react", "chat_react"),
+    ...entry(CHAT_MARK_READ, "plan_chat_mark_read", "chat_mark_read"),
+    ...entry(TASKS_CREATE, "plan_tasks_create", "tasks_create"),
+    ...entry(TASKS_COMPLETE, "plan_tasks_complete", "tasks_complete"),
+    ...entry(TASKS_DELETE, "plan_tasks_delete", "tasks_delete"),
+    ...entry(DRIVE_SHARE, "plan_drive_share", "drive_share"),
+    ...entry(DRIVE_COMMENT, "plan_drive_comment", "drive_comment"),
+    ...entry(DRIVE_TRASH, "plan_drive_trash", "drive_trash"),
+    ...entry(DOCS_UPDATE, "plan_docs_update", "docs_update"),
+    ...entry(SHEETS_APPEND, "plan_sheets_append", "sheets_append"),
+  }
+}

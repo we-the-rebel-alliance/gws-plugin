@@ -10,7 +10,6 @@ import { GwsError, throwIfCancelled } from "./errors.js"
 import { evaluatePolicy, extractRecipients, localPaths, policyError } from "./policy.js"
 import { probeEnv } from "./process/env.js"
 import { runProcess } from "./process/run.js"
-import { serviceName } from "./domain/words.js"
 
 export interface Target {
   readonly account: string
@@ -55,6 +54,8 @@ interface PrivatePlan {
   readonly input: Record<string, unknown>
   readonly overwrite: boolean
   readonly files: readonly PlannedFile[]
+  /** An export's destination, as the preview validated it. */
+  readonly destinationPath?: string
 }
 
 const SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary)$/u
@@ -142,12 +143,41 @@ function parseOutput(stdout: Buffer): unknown {
   }
 }
 
+/** A string cut to `max` UTF-16 units without splitting a character, with an ellipsis when it was cut. */
+function cutTo(value: string, max: number): string {
+  const text = value.replace(/\s+/gu, " ").trim()
+  if (text.length <= max) return text
+  const kept = [...text].reduce((soFar, character) => (soFar.length + character.length > max - 1 ? soFar : soFar + character), "")
+  return `${kept}…`
+}
+
 function serializedSize(value: unknown): number {
   try {
     return Buffer.byteLength(JSON.stringify(value) ?? "null")
   } catch {
     return 0
   }
+}
+
+/**
+ * The registered plan's own ceiling is the contract's `PLAN_MAX_BYTES` (65,536). A preview checks its answer against a
+ * lower bound here, so that the `planId` and `method` the register adds to the stored copy still fit: a plan over the
+ * ceiling is refused as an input the person can act on, never as a crash inside `planStore.record`. 60,000 leaves more
+ * than 5 KB of headroom under 65,536 for the register's own envelope.
+ */
+export const PLAN_BUDGET_BYTES = 60_000
+
+/**
+ * Refuse a preview whose serialized plan is over `PLAN_BUDGET_BYTES`, which keeps the register's stored copy under
+ * `PLAN_MAX_BYTES`. `Buffer.byteLength` counts the bytes of a multi-byte character, so a body of emoji or CJK text is
+ * measured as Google would store it rather than by its character count.
+ */
+export function assertPlanBudget(plan: unknown, method: string): void {
+  const bytes = serializedSize(plan)
+  if (bytes <= PLAN_BUDGET_BYTES) return
+  throw new GwsError("INPUT_INVALID", `${method}'s plan is ${bytes} bytes of JSON, over its ${PLAN_BUDGET_BYTES}-byte budget`, {
+    next: "Shorten the text or the list the plan carries, plan again, and confirm the smaller preview.",
+  })
 }
 
 function hashFile(path: string): Promise<{ bytes: number; sha256: string }> {
@@ -419,19 +449,20 @@ export class Operations {
       const prepared = await this.validatePlanInputs(resolved)
       const preview = previewArgv(resolved.command, resolved.input)
       const recipients = extractRecipients(resolved.operation, resolved.input)
-      const reaches = recipients.known.slice(0, 20).map((email) => ({ id: email }))
+      // The contract bounds a preview's parties and sentences: at most 20 each, an id of at most 320 characters and a
+      // sentence of at most 500.
+      const reaches = recipients.known.slice(0, 20).map((email) => ({ id: cutTo(email, 320) }))
       const changes = [
-        `${category} ${resolved.operation} on ${account}`,
-        ...(prepared.destinationPath === undefined ? [] : [`Write ${prepared.destinationPath}`]),
+        cutTo(`${category} ${resolved.operation} on ${account}`, 500),
+        ...(prepared.destinationPath === undefined ? [] : [cutTo(`Write ${prepared.destinationPath}`, 500)]),
         ...(prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`]),
-        ...(recipients.unknown === undefined ? [] : [`Recipients unknown: ${recipients.unknown}`]),
+        ...(recipients.unknown === undefined ? [] : [cutTo(`Recipients unknown: ${recipients.unknown}`, 500)]),
       ].slice(0, 20)
       const answer = {
         method: `commit_${category}`,
         output: {
           operation: resolved.operation,
           service: resolved.command.service,
-          serviceName: serviceName(resolved.command.service),
           category,
           preview: {
             command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
@@ -453,9 +484,12 @@ export class Operations {
           input: resolved.input,
           overwrite: prepared.overwrite,
           files: prepared.files,
+          // The commit re-validates the destination it planned, so it never writes where the preview did not name.
+          ...(prepared.destinationPath === undefined ? {} : { destinationPath: prepared.destinationPath }),
         } satisfies PrivatePlan,
       }
       this.auditCall("operation.plan", resolved, "success", started, ctx)
+      assertPlanBudget(answer, `plan_${category}`)
       return answer
     } catch (error) {
       if (resolved) this.auditCall("operation.plan", resolved, "error", started, ctx, error)
@@ -485,7 +519,7 @@ export class Operations {
       if (!samePlanFiles(plannedFiles, current.files)) {
         throw new GwsError("UPLOAD_CHANGED", "a local input file changed between the plan and the commit", { next: "Plan the change again and show the new preview." })
       }
-      if (category === "export" && current.destinationPath !== privatePlan["destinationPath"] && privatePlan["destinationPath"] !== undefined) {
+      if (category === "export" && privatePlan["destinationPath"] !== undefined && current.destinationPath !== privatePlan["destinationPath"]) {
         throw new GwsError("PLAN_INVALID", "the stored export destination does not match the plan", { next: "Plan the export again." })
       }
       const argv = buildArgv(resolved.command, resolved.input)

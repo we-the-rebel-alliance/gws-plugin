@@ -13,10 +13,13 @@ src/provider/         host-agnostic runtime:
   operations.ts       resolve, validate flags, policy, plan preview, commit, export/upload checks, schema help
   policy.ts           deny-only selectors, recipient rules, public sharing, file roots
   audit.ts            30-day local metadata spool with per-account purge
+  mail.ts             the two mail actions' previews and commits through plan and commit
+  actions.ts          the typed actions: their operations, previews and commits through plan and commit
+  sources/            the events feeds and snapshots, each one module, all through runtime.read
   auth/               Google OAuth flow, credential metadata, scopes and shortfall helpers
   process/            binary resolver, installer, private child env, HITL parser, capped process runner
-  domain/             config schema, types, scopes derived from the catalogue, redirect validation
-scripts/               bundle, native binary fetch/verification, catalogue generation, pack smoke
+  domain/             config schema, types, scopes derived from the catalogue, redirect validation, mail and calendar facts
+scripts/               bundle, native binary fetch/verification, catalogue generation, capabilities and fixture generation, pack smoke
 ```
 
 ## Provider model
