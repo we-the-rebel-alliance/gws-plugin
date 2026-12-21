@@ -169,8 +169,12 @@ const HANDLERS = {
     items: [{ id: "primary", summary: "Primary", timeZone: "Europe/London", primary: true }],
   }),
   "calendar.list_events": () => {
-    const start = new Date(Date.now() + 3_600_000)
-    const end = new Date(Date.now() + 7_200_000)
+    // Midday in the calendar's zone (Europe/London), so the event is always inside today whatever the hour the suite
+    // runs at: `calendar_today` keeps only events that overlap the London day, and `now + 1h` would be tomorrow late in
+    // the evening.
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date())
+    const start = new Date(`${day}T12:00:00Z`)
+    const end = new Date(`${day}T13:00:00Z`)
     return {
       items: [
         {

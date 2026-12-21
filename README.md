@@ -73,13 +73,13 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 ## Contract
 
 - **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
-  the plugin declares accounts and methods through `plugin-contract` v0.10.0.
+  the plugin declares accounts and methods through `plugin-contract` v0.0.0-beta.
 - **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
 - **Publishes:** GitHub Releases on the `v0.1.0` line, never npm. Each release carries the packed package, the
   `plugin-contract` conformance report, `SHA256SUMS`, the official `gwscli` binary gzip for `darwin-arm64`,
   `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gwscli-<target>.gz`, `native.json` and
   `native-provenance.json`.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.10.0`, OpenCode `>=2.5.1 <2.7.0` through
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta`, OpenCode `>=2.5.1 <2.7.0` through
   `@opencode/plugin` 2.6.4, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.

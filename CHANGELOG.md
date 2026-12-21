@@ -3,6 +3,13 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- **Contract pin:** `@we-the-rebel-alliance/plugin-contract` moves to the prerelease tag `v0.0.0-beta`, which names
+  commit `06404083bb6a9f201e05c95410afefcbee0ca570`. `package.json` and `package-lock.json` carry the same tag, and the
+  plugin version stays `0.1.1`. The pin moves only the dependency; the plugin declares the same accounts, methods,
+  sources and actions. `NOTICE`, `README.md` and `docs/reference/contract.md` name the new tag and commit.
+
 ## 0.1.1 (2026-12-21)
 
 Restores the sources, snapshots and typed actions the official gwscli rewrite removed, on the `gwscli` architecture and
