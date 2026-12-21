@@ -3,12 +3,22 @@ import type { CommitCategory, RequestInput } from "../provider/domain/types.js"
 import type { Runtime } from "../provider/index.js"
 import { context } from "./context.js"
 import { throwRefusal } from "./errors.js"
-import { COMMIT_OUTPUT_EITHER, PLAN_HANDLER_OUTPUT, REQUEST_INPUT } from "./schemas.js"
+import { ACTION_COMMIT_OUTPUT, PLAN_OUTPUT, REQUEST_INPUT } from "./schemas.js"
+
+/**
+ * The declared source each gwscli service changes, so a commit nudges the right declaration: a Docs, Sheets or Slides
+ * change is a change to Drive, and the manifest declares those services against `gws.drive`.
+ */
+const CAPABILITIES: Readonly<Record<string, string>> = {
+  docs: "gws.drive",
+  sheets: "gws.drive",
+  slides: "gws.drive",
+}
 
 /** The source a class's operation changes, so a commit nudges the right declaration. */
-function capabilityOf(operation: string): string {
+export function capabilityOf(operation: string): string {
   const service = operation.split(".")[0] ?? "drive"
-  return `gws.${service}`
+  return CAPABILITIES[service] ?? `gws.${service}`
 }
 
 /** `plan_<category>`: preview one change without contacting Google; the matching commit runs it after confirmation. */
@@ -19,7 +29,7 @@ export function planHandler(runtime: Runtime, category: CommitCategory): MethodH
       `destination; show it to the person, then call commit_${category} with only the planId. gwscli may ask Google's own ` +
       "approval during the commit.",
     input: REQUEST_INPUT,
-    output: PLAN_HANDLER_OUTPUT,
+    output: PLAN_OUTPUT,
     async run(input, call) {
       try {
         return await runtime.plan(call.account, category, requestOf(input), context(call))
@@ -30,24 +40,29 @@ export function planHandler(runtime: Runtime, category: CommitCategory): MethodH
   }
 }
 
-/** `commit_<category>`: run exactly the stored plan; the register has already confirmed it and bounds its input to planId. */
+/**
+ * `commit_<category>`: run exactly the stored plan; the register has already confirmed it and bounds its input to
+ * planId. The answer is the contract's one commit envelope, `{ output, trust }`, whose `output` is the same shape the
+ * preview answered, so `act` checks both against the action's declared schema.
+ */
 export function commitHandler(runtime: Runtime, category: CommitCategory): MethodHandler {
   return {
     description: `Commit one ${category} plan from plan_${category}, exactly as its preview showed. Pass only the planId.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
-    output: COMMIT_OUTPUT_EITHER,
+    output: ACTION_COMMIT_OUTPUT,
     async run(_input, call) {
       try {
         const answer = await runtime.commit(call.account, category, call.plan, context(call))
         await call.bus.emit("changed", { capability: capabilityOf(answer.operation), account: call.account, reason: "write" })
         return {
-          ok: true as const,
-          category: answer.category,
-          operation: answer.operation,
-          service: answer.service,
-          result: answer.result,
+          output: {
+            operation: answer.operation,
+            category: answer.category,
+            service: answer.service,
+            result: answer.result,
+            ...(answer.file === undefined ? {} : { file: answer.file }),
+          },
           trust: "untrusted" as const,
-          ...(answer.file === undefined ? {} : { file: answer.file }),
         }
       } catch (error) {
         return throwRefusal(error, `commit_${category}`)

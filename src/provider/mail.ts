@@ -2,8 +2,8 @@ import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
 import { GwsError } from "./errors.js"
 import { threadFacts, type ThreadFacts } from "./domain/gmail.js"
-import { NO_SUBJECT, addressesOf, replySubject, senderOf, threadUrl } from "./domain/mail.js"
-import { clip, recordOf } from "./domain/text.js"
+import { NO_SUBJECT, REPLY_SUBJECT_MAX, addressesOf, replySubject, senderOf, threadUrl } from "./domain/mail.js"
+import { MAX_CHANGES, MAX_REACHES, REACH_ID_MAX, changeOf, clip, reachesOf, recordOf } from "./domain/text.js"
 import { readData } from "./sources/read.js"
 
 /**
@@ -13,6 +13,11 @@ import { readData } from "./sources/read.js"
  * subject, the body and the thread's permalink. The commit sends that same reply, or removes that same thread from the
  * inbox, and answers the same shape. Every call is a `runtime.read` or a `runtime.plan` plus `runtime.commit`, so the
  * action inherits the plugin's policy, recipient rules, audit, and Google's own human approval.
+ *
+ * A preview also verifies the send through `runtime.plan`, so the service, the operation, every flag and the plugin's
+ * recipient rules are checked before a person is asked to confirm, and the confirm sentence and parties are the plan's
+ * plus the action's own. Both answers stay inside the action's declared output: at most 20 recipients, each at most 320
+ * characters, and a 200-character subject.
  */
 
 /** What a mail reply's preview and commit answer inside `output`. */
@@ -47,16 +52,21 @@ export interface MailPreview<T> {
   readonly cost: string
   readonly trust: "untrusted"
   /** The private thread a commit re-reads; kept in the plan and never shown. */
-  readonly mail: { readonly threadId: string; readonly messageId?: string }
+  readonly mail: { readonly threadId: string; readonly messageId?: string; readonly account: string }
 }
 
 /** The plugin's own plan shape, kept private between the preview and its commit. */
 interface MailPlan {
   readonly threadId: string
   readonly messageId?: string
+  readonly account: string
 }
 
-/** The plan a stored answer carries, checked; a plan from another action or thread is refused. */
+/** The most recipients one answer names, and the most characters each takes: the reply output's own bounds. */
+const MAX_RECIPIENTS = MAX_REACHES
+const RECIPIENT_MAX = REACH_ID_MAX
+
+/** The plan a stored answer carries, checked; a plan from another action, thread or account is refused. */
 export function mailPlanOf(plan: unknown, method: string): MailPlan {
   const stored = recordOf(plan)
   if (stored["method"] !== method) {
@@ -66,16 +76,20 @@ export function mailPlanOf(plan: unknown, method: string): MailPlan {
   }
   const mail = recordOf(stored["mail"])
   const threadId = typeof mail["threadId"] === "string" ? mail["threadId"] : ""
-  if (threadId === "") {
+  const account = typeof mail["account"] === "string" ? mail["account"] : ""
+  if (threadId === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no thread", { next: "Plan the action again, then commit the new planId." })
   }
-  return { threadId, ...(typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {}) }
+  return { threadId, account, ...(typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {}) }
 }
 
-/** The answer a stored plan carries, checked as the shape the preview built. */
-function outputOf<T>(plan: unknown): T {
-  const output = recordOf(recordOf(plan)["output"])
-  if (Object.keys(output).length === 0) {
+/** The answer a stored plan carries, checked as the shape the preview built and this action's own. */
+function outputOf<T>(plan: unknown, method: string): T {
+  const stored = recordOf(plan)
+  const output = recordOf(stored["output"])
+  const mail = recordOf(stored["mail"])
+  const method2 = stored["method"]
+  if (method2 !== method || output["threadId"] !== mail["threadId"] || Object.keys(output).length === 0) {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no answer to repeat", { next: "Plan the action again, then commit the new planId." })
   }
   return output as unknown as T
@@ -97,27 +111,36 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
     async plan(account: string, input: { threadId: string; body: string }, ctx: CallContext): Promise<MailPreview<ReplyOutput>> {
       const thread = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
-      const to = addressesOf(thread.newest.from)
+      const to = addressesOf(thread.newest.from).filter((address) => address.length <= RECIPIENT_MAX).slice(0, MAX_RECIPIENTS)
       if (to.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no sender to reply to`, {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients.",
         })
       }
       const subject = replySubject(thread.newest.subject)
+      const output: ReplyOutput = { threadId: input.threadId, subject, to, body: input.body }
+      // The preview checks the send through a plan, so policy, recipient rules and the flags decide before a person is
+      // asked to confirm; the plan is discarded, and the commit plans again from the answer it stored.
+      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId: messageIdOf(thread, input.threadId), body: input.body, to } }, ctx)
       return {
         method: "reply_mail",
-        output: { threadId: input.threadId, subject, to, body: input.body },
-        reaches: to.slice(0, 20).map((id) => ({ id })),
-        changes: [`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`],
-        cost: "Counts against your Google Cloud project's Gmail quota; gwscli itself has no separate tool charge.",
+        output,
+        reaches: reachesOf(planned.reaches ?? [], to.map((id) => ({ id }))),
+        changes: [changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
+        cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, ...(thread.newest.id === undefined ? {} : { messageId: thread.newest.id }) },
+        mail: { threadId: input.threadId, account, ...(thread.newest.id === undefined ? {} : { messageId: thread.newest.id }) },
       }
     },
     async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ReplyOutput>> {
       const stored = mailPlanOf(plan, "reply_mail")
-      const output = outputOf<ReplyOutput>(plan)
-      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to)) {
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the reply again for this account, then commit the new planId.",
+        })
+      }
+      const output = outputOf<ReplyOutput>(plan, "reply_mail")
+      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." })
       }
       const messageId = stored.messageId
@@ -131,6 +154,11 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   }
 }
 
+/** The message a thread's reply answers: its newest message's id, or the thread id when it carries none. */
+function messageIdOf(thread: ThreadFacts, threadId: string): string {
+  return thread.newest.id ?? threadId
+}
+
 /** `gws.mail.archive`: preview one thread leaving the inbox, then remove exactly it. */
 export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
@@ -138,22 +166,32 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
       const thread = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
       const output: ArchiveOutput = {
         threadId: input.threadId,
-        subject: clip(thread.newest.subject, 200) ?? NO_SUBJECT,
+        subject: clip(thread.newest.subject, REPLY_SUBJECT_MAX) ?? NO_SUBJECT,
         from: senderOf(thread.newest.from) ?? "(unknown sender)",
         url: threadUrl(input.threadId),
       }
+      // The preview checks the change through a plan, so policy and the flags decide before a person is asked to confirm.
+      const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx)
       return {
         method: "archive_mail",
         output,
-        changes: [`Remove the thread "${output.subject}" from the inbox.`],
-        cost: "Counts against your Google Cloud project's Gmail quota; gwscli itself has no separate tool charge.",
+        changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
+        cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId },
+        mail: { threadId: input.threadId, account },
       }
     },
     async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ArchiveOutput>> {
       const stored = mailPlanOf(plan, "archive_mail")
-      const output = outputOf<ArchiveOutput>(plan)
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the archive again for this account, then commit the new planId.",
+        })
+      }
+      const output = outputOf<ArchiveOutput>(plan, "archive_mail")
+      if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
+        throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." })
+      }
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx)
       await runtime.commit(account, "write", planned, ctx)
       return { output, capabilities: ["gws.gmail"] }

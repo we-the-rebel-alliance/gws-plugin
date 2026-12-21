@@ -10,6 +10,7 @@ const CODES: Readonly<Record<string, string>> = {
   GWS_VALIDATION_ERROR: "INPUT_INVALID",
   INPUT_INVALID: "INPUT_INVALID",
   OPERATION_UNKNOWN: "INPUT_INVALID",
+  SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
   UPLOAD_INVALID: "INPUT_INVALID",
   UPLOAD_LIMIT: "INPUT_INVALID",
   DOWNLOAD_EXISTS: "INPUT_INVALID",
@@ -30,6 +31,7 @@ const CODES: Readonly<Record<string, string>> = {
 }
 
 const NEXT: Readonly<Record<string, string>> = {
+  SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
   NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
   SCOPE_MISSING: "Grant the missing Google scope to the account or token, then retry.",
   INPUT_INVALID: "Fix the input as the message says, then call again.",

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { checkOutput } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
@@ -6,6 +7,9 @@ import { installFakeGwscli } from "../support/fake.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
 import { Runtime } from "../../src/provider/index.js"
 import { EVENT_SOURCES, eventsRequest } from "../../src/provider/sources/event-sources.js"
+import { gmailAttention } from "../../src/provider/sources/gmail-attention.js"
+import { calendarToday } from "../../src/provider/sources/calendar.js"
+import { tasksList } from "../../src/provider/sources/tasks.js"
 import { gmailScope } from "../../src/provider/sources/gmail-events.js"
 import { calendarScope } from "../../src/provider/sources/calendar-events.js"
 import { driveScope } from "../../src/provider/sources/drive-events.js"
@@ -126,7 +130,8 @@ describe("snapshot sources", () => {
       expect(attention.data.items[0]?.url).toContain("mail.google.com")
 
       const agenda = await runtime.calendarToday("work", ctx)
-      expect(agenda.events[0]).toMatchObject({ id: "evt-7f3c9a", title: "Quarterly review" })
+      const events = (agenda.data as { items: { id: string; title: string }[] }).items
+      expect(events[0]).toMatchObject({ id: "evt-7f3c9a", title: "Quarterly review" })
 
       const image = await runtime.imagesRead("work", "file-example", ctx)
       expect(image.answer.mime).toBe("image/png")
@@ -134,10 +139,93 @@ describe("snapshot sources", () => {
 
       const tasks = await runtime.tasksList("work", ctx)
       expect(tasks.data).toMatchObject({ editable: true })
-      expect(tasks.data.items[0]).toMatchObject({ id: "task-1", text: "Send the budget" })
+      const items = (tasks.data as { items: { id: string; text: string }[] }).items
+      expect(items[0]).toMatchObject({ id: "task-1", text: "Send the budget" })
     } finally {
       await runtime.close()
     }
+  })
+
+  it("answers the four snapshot outputs the contract's own schema accepts, inside each source's maxBytes", async () => {
+    const runtime = await makeRuntime()
+    try {
+      const attention = await runtime.gmailAttention("work", ctx)
+      const inbox = checkOutput("inbox", attention.data)
+      expect(inbox.ok, inbox.ok ? "" : inbox.problems.join("; ")).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify({ data: attention.data, asOf: attention.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
+
+      const agenda = await runtime.calendarToday("work", ctx)
+      const output = checkOutput("agenda", agenda.data)
+      expect(output.ok, output.ok ? "" : output.problems.join("; ")).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify({ data: agenda.data, asOf: agenda.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
+
+      const tasks = await runtime.tasksList("work", ctx)
+      const list = checkOutput("list", tasks.data)
+      expect(list.ok, list.ok ? "" : list.problems.join("; ")).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify({ data: tasks.data, asOf: tasks.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
+
+      const image = await runtime.imagesRead("work", "file-example", ctx)
+      const drawn = checkOutput("image", { dataUri: `data:${image.answer.mime};base64,${image.answer.base64}`, alt: "A picture from Google Workspace" })
+      expect(drawn.ok, drawn.ok ? "" : drawn.problems.join("; ")).toBe(true)
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it("bounds a snapshot by the output's own maxima, drops a secret, and keeps the whole envelope in maxBytes", async () => {
+    const long = "😀".repeat(800)
+    const runtime = {
+      async read(_account: string, input: { operation: string }) {
+        const data =
+          input.operation === "gmail.search_threads"
+            ? { threads: Array.from({ length: 40 }, (_, index) => ({ id: `thread-${index}`, messages: [{ internalDate: "2026-11-20T08:00:00Z", headers: { from: "Ana <ana@example.test>", subject: `Subject ${index} ${long}` } }] })) }
+            : input.operation === "calendar.list_calendars"
+              ? { calendars: [{ id: "primary", timeZone: "Europe/London" }] }
+              : input.operation === "calendar.list_events"
+                ? {
+                    items: Array.from({ length: 80 }, (_, index) => ({
+                      id: `evt-${index}`,
+                      summary: `Review ${index}`,
+                      location: `Room ${long}`,
+                      start: { dateTime: "2026-11-20T10:00:00Z" },
+                      end: { dateTime: "2026-11-20T11:00:00Z" },
+                    })),
+                  }
+                : input.operation === "tasks.list_tasks"
+                  ? {
+                      items: [
+                        { id: "task-secret", title: "token: abcdefghijklmnopqrstuvwxyz123456", status: "needsAction" },
+                        ...Array.from({ length: 80 }, (_, index) => ({ id: `task-${index}`, title: `Send ${index} ${long}`, notes: long, due: "not-a-date", status: "needsAction" })),
+                        { id: "task-done", title: "Already done", status: "completed" },
+                      ],
+                    }
+                  : {}
+        return { ok: true, account: "work", operation: input.operation, service: input.operation.split(".")[0] ?? "", data, trust: "untrusted" }
+      },
+    } as unknown as Runtime
+    const attention = await gmailAttention(runtime, () => Date.parse("2026-11-20T09:00:00Z"))("work", ctx)
+    const inbox = checkOutput("inbox", attention.data)
+    expect(inbox.ok, inbox.ok ? "" : inbox.problems.join("; ")).toBe(true)
+    expect(attention.data.items.length).toBeLessThanOrEqual(30)
+    expect(Buffer.byteLength(JSON.stringify({ data: attention.data, asOf: attention.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
+
+    const agenda = await calendarToday(runtime, () => Date.parse("2026-11-20T09:00:00Z"))("work", ctx)
+    const drawnAgenda = checkOutput("agenda", agenda.data)
+    expect(drawnAgenda.ok, drawnAgenda.ok ? "" : drawnAgenda.problems.join("; ")).toBe(true)
+    expect(Buffer.byteLength(JSON.stringify({ data: agenda.data, asOf: agenda.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
+    const items = (agenda.data as { items: { title: string; location?: string }[] }).items
+    expect(items.length).toBeLessThanOrEqual(50)
+    expect(items.every((item) => item.title.length <= 120 && (item.location === undefined || item.location.length <= 120))).toBe(true)
+
+    const tasks = await tasksList(runtime, () => Date.parse("2026-11-20T09:00:00Z"))("work", ctx)
+    const drawnList = checkOutput("list", tasks.data)
+    expect(drawnList.ok, drawnList.ok ? "" : drawnList.problems.join("; ")).toBe(true)
+    const taskItems = (tasks.data as { items: { id: string; text: string; due?: string; done?: boolean }[] }).items
+    expect(taskItems.length).toBeLessThanOrEqual(50)
+    expect(taskItems.every((item) => item.text.length <= 200 && item.due === undefined && item.done === undefined)).toBe(true)
+    expect(taskItems.some((item) => item.id === "task-secret")).toBe(false)
+    expect(taskItems.some((item) => item.id === "task-done")).toBe(false)
+    expect(Buffer.byteLength(JSON.stringify({ data: tasks.data, asOf: tasks.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
   })
 
   it("refuses a file that is not a picture", async () => {

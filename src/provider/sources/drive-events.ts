@@ -6,7 +6,6 @@ import {
   type EventsListResult,
   type SourceEvent,
   eventsListResult,
-  fitPage,
   makeEvent,
   oldestFirst,
   screenEvents,
@@ -15,8 +14,8 @@ import {
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
-import { clip, recordOf, recordsOf } from "../domain/text.js"
-import { CURSOR_PLUGIN, DRIVE_SCOPE_KEYS, DRIVE_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
+import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
+import { CURSOR_BUDGET, CURSOR_PLUGIN, DRIVE_SCOPE_KEYS, DRIVE_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
 /**
@@ -29,8 +28,10 @@ import { readData, sourceOwner } from "./read.js"
  *   `'me' in owners`. A call without it lists the files the account changed most recently.
  * - The event id is the Drive file id; its title the file name; its text the file's description, or, for a folder, a
  *   sentence naming it as a folder.
- * - The cursor is the contract's version 2, bound to (gws, drive, account, scope), and names a digest of the query and
- *   the modified time it reached, so a cursor from another account or scope is refused with CURSOR_INVALID.
+ * - The cursor is the contract's version 2, bound to (gws, drive, account, scope). It names a digest of the query, the
+ *   provider page token it is walking and the offset answered inside that page, so Drive's own next page is read
+ *   instead of page one again, a page trimmed by `limit` continues where it stopped, and a cursor from another account
+ *   or scope is refused with CURSOR_INVALID.
  * - A file holding a secret is refused for good (`refused[]`, reason `secret`).
  */
 
@@ -72,10 +73,10 @@ export function driveEvent(file: Record<string, unknown>, account: string): Sour
   if (id === undefined || !Number.isFinite(at)) return undefined
   const actors: { role: string; id: string; name?: string }[] = []
   for (const owner of recordsOf(file["owners"])) {
-    const email = owner["emailAddress"]
-    if (typeof email !== "string" || !email.includes("@")) continue
+    const email = sharedEmail(owner["emailAddress"])
+    if (email === undefined) continue
     const name = typeof owner["displayName"] === "string" ? owner["displayName"] : undefined
-    actors.push({ role: "owner", id: `mailto:${email.toLowerCase()}`, ...(name === undefined ? {} : { name }) })
+    actors.push({ role: "owner", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) })
     if (actors.length >= EVENT_LIMITS.actors) break
   }
   const mimeType = typeof file["mimeType"] === "string" ? file["mimeType"] : undefined
@@ -102,12 +103,16 @@ export function driveEvent(file: Record<string, unknown>, account: string): Sour
   })
 }
 
-/** The state a cursor holds: when it last read, and the query it belongs to. */
+/** The state a cursor holds: when it last read, the query it belongs to, and where its page walk stopped. */
 interface DriveState extends Record<string, unknown> {
   /** When the last listing ran, in epoch milliseconds. */
   readonly a: number
   /** The digest of the query, so one query never continues another's cursor. */
   readonly q: string
+  /** gwscli's page token the cursor is walking, absent once the walk is drained. */
+  readonly t?: string
+  /** How many events of that provider page the cursor answered. */
+  readonly o?: number
 }
 
 function binding(account: string, scope: EventsListRequest["scope"]): { plugin: string; source: string; account: string; scope?: Record<string, string | readonly string[]> } {
@@ -132,9 +137,13 @@ export function driveStateOf(cursor: string, account: string, scope: EventsListR
   const state = decoded.state
   const a = state["a"]
   const q = state["q"]
+  const t = state["t"]
+  const o = state["o"]
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
   if (typeof q !== "string" || q !== queryDigest(query)) throw cursorRefusal(account)
-  return { a, q }
+  if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
+  if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  return { a, q, ...(typeof t === "string" ? { t } : {}), ...(typeof o === "number" ? { o } : {}) }
 }
 
 /**
@@ -152,23 +161,20 @@ export async function driveEvents(
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
   const owner = sourceOwner(account)
-  if (request.cursor !== undefined) driveStateOf(request.cursor, account, request.scope, scope.query)
+  const started = request.cursor === undefined ? undefined : driveStateOf(request.cursor, account, request.scope, scope.query)
   const asOf = new Date(now).toISOString()
   const since = startTime(request, now)
 
+  const pagination = {
+    pageSize: PAGE_SIZE,
+    orderBy: "modifiedTime desc",
+    excludeContentSnippets: true,
+    ...(started?.t === undefined ? {} : { pageToken: started.t }),
+  }
   const answer =
     scope.query === undefined
-      ? await read("drive.list_recent_files", {
-          pageSize: PAGE_SIZE,
-          orderBy: "modifiedTime desc",
-          excludeContentSnippets: true,
-        })
-      : await read("drive.search_files", {
-          query: scope.query,
-          pageSize: PAGE_SIZE,
-          orderBy: "modifiedTime desc",
-          excludeContentSnippets: true,
-        })
+      ? await read("drive.list_recent_files", pagination)
+      : await read("drive.search_files", { ...pagination, query: scope.query })
   const files = recordsOf(answer["files"] ?? answer["items"])
   const collected = files.flatMap((file) => {
     const event = driveEvent(file, account)
@@ -177,13 +183,24 @@ export async function driveEvents(
   const bounded = collected.filter((event) => Date.parse(event.occurred_at) >= since)
 
   const screened = screenEvents(oldestFirst(bounded))
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES)
-  const page = screened.events.slice(0, fit)
-  const trimmed = page.length < screened.events.length
-  const next = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
-  const last = page.at(-1)
-  const state: DriveState = { a: last === undefined ? since : Date.parse(last.occurred_at), q: queryDigest(scope.query) }
-  return eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, encodeBoundCursor(binding(account, request.scope), state), trimmed || next !== undefined, {
+  const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
+  const build = (page: SourceEvent[]) =>
+    eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...(request.scope === undefined ? {} : { scope: request.scope }),
+      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    })
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+
+  const last = step.page.at(-1)
+  const state: DriveState = {
+    a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+    q: queryDigest(scope.query),
+    ...(step.token === undefined ? {} : { t: step.token }),
+    ...(step.offset === 0 ? {} : { o: step.offset }),
+  }
+  return eventsListResult({ source: DRIVE_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),

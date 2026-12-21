@@ -6,7 +6,6 @@ import {
   type EventsListResult,
   type SourceEvent,
   eventsListResult,
-  fitPage,
   makeEvent,
   oldestFirst,
   screenEvents,
@@ -16,8 +15,8 @@ import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { eventInstant, httpsLink, iso, knownZone } from "../domain/calendar.js"
 import { GwsError } from "../errors.js"
-import { clip, recordOf, recordsOf, stringsOf } from "../domain/text.js"
-import { CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
+import { clip, recordOf, recordsOf, sharedEmail, stringsOf } from "../domain/text.js"
+import { CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
 /**
@@ -28,12 +27,14 @@ import { readData, sourceOwner } from "./read.js"
  * - A listing reads one bounded window: from the call's `since` (or the source's first-run window) through seven days
  *   ahead. Google bounds `timeMin` by an event's end and `timeMax` by its start, so a recurring series is expanded only
  *   into the window, never years ahead.
- * - `scope.calendars` names the calendars to read: one or more ids, or `primary`. A call without it reads the account's
- *   primary calendar only.
+ * - `scope.calendars` names the calendars to read: one or more ids, or `primary`. Repeats are dropped, so a scope never
+ *   reads one calendar twice. A call without it reads the account's primary calendar only.
  * - The event id is the calendar id and the Google event id, joined, so two calendars that share an event id never
  *   collide; a cancelled instance is listed with the `cancelled` label and no text or actors, so a consumer retracts it.
- * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope), and names the window's opening
- *   time and the page token it reached; a cursor from another account or scope is refused with CURSOR_INVALID.
+ * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope). It names the window's opening
+ *   time, the calendar it reached, that calendar's own page token and the offset answered inside that page, so a cursor
+ *   from another account or scope is refused with CURSOR_INVALID, a trimmed page continues where it stopped, and one
+ *   calendar's token is never replayed against another.
  * - A meeting holding a secret is refused for good (`refused[]`, reason `secret`). A Calendar page is one `list_events`
  *   answer per calendar, so a calendar that fails the whole call fails the read rather than one event.
  */
@@ -53,12 +54,12 @@ export interface CalendarScope {
   readonly calendars: readonly string[]
 }
 
-/** The calendars a call names, checked. A call without them reads the primary calendar. */
+/** The calendars a call names, checked and deduplicated. A call without them reads the primary calendar. */
 export function calendarScope(request: EventsListRequest): CalendarScope {
   const named = recordOf(request.scope)
   const value = named["calendars"]
   if (value === undefined) return { calendars: ["primary"] }
-  const calendars = stringsOf(value).map((id) => id.trim()).filter((id) => id !== "")
+  const calendars = [...new Set(stringsOf(value).map((id) => id.trim()).filter((id) => id !== ""))]
   if (calendars.length === 0) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
       next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.',
@@ -91,16 +92,20 @@ function eventActors(item: Record<string, unknown>): { role: string; id: string;
   const actors: { role: string; id: string; name?: string }[] = []
   const organiser = item["organizer"]
   if (typeof organiser === "object" && organiser !== null) {
-    const email = (organiser as Record<string, unknown>)["email"]
-    if (typeof email === "string" && email.includes("@")) {
-      actors.push({ role: "organizer", id: `mailto:${email.toLowerCase()}`, ...(typeof (organiser as Record<string, unknown>)["displayName"] === "string" ? { name: (organiser as Record<string, unknown>)["displayName"] as string } : {}) })
+    const email = sharedEmail((organiser as Record<string, unknown>)["email"])
+    if (email !== undefined) {
+      actors.push({
+        role: "organizer",
+        id: `mailto:${email}`,
+        ...(typeof (organiser as Record<string, unknown>)["displayName"] === "string" ? { name: (organiser as Record<string, unknown>)["displayName"] as string } : {}),
+      })
     }
   }
   for (const attendee of recordsOf(item["attendees"])) {
-    const email = attendee["email"]
-    if (typeof email !== "string" || !email.includes("@")) continue
+    const email = sharedEmail(attendee["email"])
+    if (email === undefined) continue
     const name = typeof attendee["displayName"] === "string" ? attendee["displayName"] : undefined
-    actors.push({ role: attendee["self"] === true ? "self" : "attendee", id: `mailto:${email.toLowerCase()}`, ...(name === undefined ? {} : { name }) })
+    actors.push({ role: attendee["self"] === true ? "self" : "attendee", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) })
     if (actors.length >= EVENT_LIMITS.actors) break
   }
   return actors
@@ -129,14 +134,18 @@ export function calendarEvent(item: Record<string, unknown>, calendar: string, a
   })
 }
 
-/** The state a cursor holds: when the window opened, and the page token it reached. */
+/** The state a cursor holds: when the window opened, and where in the calendars its page stopped. */
 interface CalendarState extends Record<string, unknown> {
   /** The digest of the calendar scope the window was opened for. */
   readonly c: string
   /** When the window opened, in epoch milliseconds. */
   readonly w: number
-  /** gwscli's next page token, absent once the window is drained. */
+  /** The calendar the walk reached, by its index in the deduplicated scope. */
+  readonly i: number
+  /** That calendar's own page token, absent once its walk is drained. */
   readonly t?: string
+  /** How many events of that calendar's page the cursor answered. */
+  readonly o?: number
 }
 
 function binding(account: string, scope: EventsListRequest["scope"]): { plugin: string; source: string; account: string; scope?: Record<string, string | readonly string[]> } {
@@ -161,11 +170,15 @@ export function calendarStateOf(cursor: string, account: string, scope: EventsLi
   const state = decoded.state
   const c = state["c"]
   const w = state["w"]
+  const i = state["i"]
   const t = state["t"]
+  const o = state["o"]
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account)
   if (typeof w !== "number" || !Number.isSafeInteger(w) || w < 0) throw cursorRefusal(account)
+  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account)
   if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
-  return { c, w, ...(typeof t === "string" ? { t } : {}) }
+  if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  return { c, w, i, ...(typeof t === "string" ? { t } : {}), ...(typeof o === "number" ? { o } : {}) }
 }
 
 /** The primary calendar's time zone, from its `list_calendars` answer; UTC when it names none. */
@@ -201,37 +214,56 @@ export async function calendarEvents(
   const timeMin = iso(windowStart)
   const timeMax = iso(windowStart + AHEAD_DAYS * 24 * 60 * 60 * 1000)
 
-  const collected: SourceEvent[] = []
-  let next: string | undefined
-  for (const calendar of scope.calendars) {
-    const answer = await read("calendar.list_events", {
-      calendarId: calendar,
-      startTime: timeMin,
-      endTime: timeMax,
-      pageSize: PAGE_SIZE,
-      orderBy: "startTime",
-      eventType: ["default", "outOfOffice", "focusTime"],
-      ...(started?.t === undefined ? {} : { pageToken: started.t }),
+  const startIndex = Math.min(started?.i ?? 0, scope.calendars.length)
+  const calendar = scope.calendars[startIndex]
+  if (calendar === undefined) {
+    // The walk is drained: the last calendar was delivered whole.
+    const state: CalendarState = { c: scopeDigest(scope.calendars), w: windowStart, i: scope.calendars.length }
+    return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, [], encodeBoundCursor(binding(account, request.scope), state), false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...(request.scope === undefined ? {} : { scope: request.scope }),
     })
-    for (const item of recordsOf(answer["items"] ?? answer["events"])) {
-      const event = calendarEvent(item, calendar, account, zone)
-      if (event !== undefined) collected.push(event)
-    }
-    const token = answer["nextPageToken"]
-    if (typeof token === "string" && token !== "" && next === undefined) next = token
   }
+  const answer = await read("calendar.list_events", {
+    calendarId: calendar,
+    startTime: timeMin,
+    endTime: timeMax,
+    pageSize: PAGE_SIZE,
+    orderBy: "startTime",
+    eventType: ["default", "outOfOffice", "focusTime"],
+    ...(started?.t === undefined ? {} : { pageToken: started.t }),
+  })
+  const collected: SourceEvent[] = []
+  for (const item of recordsOf(answer["items"] ?? answer["events"])) {
+    const event = calendarEvent(item, calendar, account, zone)
+    if (event !== undefined) collected.push(event)
+  }
+  const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
 
   const screened = screenEvents(oldestFirst(collected))
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES)
-  const page = screened.events.slice(0, fit)
-  const trimmed = page.length < screened.events.length
-  const more = trimmed || next !== undefined
-  const state: CalendarState = {
-    c: scopeDigest(scope.calendars),
-    w: windowStart,
-    ...(next === undefined ? {} : { t: next }),
-  }
-  return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, encodeBoundCursor(binding(account, request.scope), state), more, {
+  const build = (page: SourceEvent[]) =>
+    eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...(request.scope === undefined ? {} : { scope: request.scope }),
+      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    })
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+
+  // A trimmed page keeps its calendar and its offset; a drained page moves the walk to the next calendar.
+  const state: CalendarState =
+    step.offset === 0 && step.token === undefined
+      ? { c: scopeDigest(scope.calendars), w: windowStart, i: Math.min(startIndex + 1, scope.calendars.length) }
+      : {
+          c: scopeDigest(scope.calendars),
+          w: windowStart,
+          i: startIndex,
+          ...(step.token === undefined ? {} : { t: step.token }),
+          ...(step.offset === 0 ? {} : { o: step.offset }),
+        }
+  const more = step.more || state.i > startIndex
+  return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),

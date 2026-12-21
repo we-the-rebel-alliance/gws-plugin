@@ -28,21 +28,51 @@ import { context } from "./context.js"
 import { throwRefusal } from "./errors.js"
 import { COMMIT_INPUT, PLAN_OUTPUT, actionCommitOutput, typedActionInput, typedActionOutput } from "./schemas.js"
 
+/**
+ * The declared source each typed action changes, so a commit nudges the right declaration. It is the action's own
+ * `appliesTo.sources` entry, not the gwscli service: a Docs or Sheets change is a change to Drive, and the manifest
+ * declares those actions against `gws.drive`.
+ */
+const CAPABILITIES: Readonly<Record<string, string>> = {
+  "gws.mail.reply": "gws.gmail",
+  "gws.mail.archive": "gws.gmail",
+  "gws.mail.send": "gws.gmail",
+  "gws.mail.forward": "gws.gmail",
+  "gws.mail.draft": "gws.gmail",
+  "gws.mail.label": "gws.gmail",
+  "gws.mail.trash": "gws.gmail",
+  "gws.calendar.rsvp": "gws.calendar",
+  "gws.calendar.event-create": "gws.calendar",
+  "gws.calendar.event-update": "gws.calendar",
+  "gws.calendar.event-delete": "gws.calendar",
+  "gws.chat.send": "gws.chat",
+  "gws.chat.react": "gws.chat",
+  "gws.chat.mark-read": "gws.chat",
+  "gws.tasks.create": "gws.tasks",
+  "gws.tasks.complete": "gws.tasks",
+  "gws.tasks.delete": "gws.tasks",
+  "gws.drive.share": "gws.drive",
+  "gws.drive.comment": "gws.drive",
+  "gws.drive.trash": "gws.drive",
+  "gws.docs.update": "gws.drive",
+  "gws.sheets.append": "gws.drive",
+}
+
 /** Nudge every declared source a commit changed. */
 async function emitChanged(call: MethodCall, capabilities: readonly string[]): Promise<void> {
   for (const capability of capabilities) await call.bus.emit("changed", { capability, account: call.account, reason: "write" })
 }
 
 /** One action's preview handler: the typed action, its method name, and the confirm sentence builder. */
-function previewHandler(runtime: Runtime, action: TypedAction, method: string): MethodHandler {
+function previewHandler(runtime: Runtime, action: TypedAction, method: string, commit: string): MethodHandler {
   const runner = new TypedRunner(runtime)
   return {
     description: `Preview ${action.id}: ${action.operation}, with what the person confirms. It writes nothing. The commit takes only the planId.`,
     input: typedActionInput(action.id),
     output: PLAN_OUTPUT,
-    async run(input, _call) {
+    async run(input, call) {
       try {
-        return await runner.preview(action, method, input)
+        return await runner.preview(action, commit, input, call.account, context(call))
       } catch (error) {
         return throwRefusal(error, method)
       }
@@ -60,7 +90,7 @@ function commitHandler(runtime: Runtime, action: TypedAction, method: string): M
     async run(_input, call) {
       try {
         const answer = await runner.commit(call.account, call.plan, method, context(call))
-        await emitChanged(call, [answer.capability])
+        await emitChanged(call, [CAPABILITIES[action.id] ?? answer.capability])
         return { output: answer.output, trust: "untrusted" }
       } catch (error) {
         return throwRefusal(error, method)
@@ -72,7 +102,7 @@ function commitHandler(runtime: Runtime, action: TypedAction, method: string): M
 /** Every typed action's preview and commit handler, by the method the manifest declares. */
 export function typedActionHandlers(runtime: Runtime): Record<string, MethodHandler> {
   const entry = (action: TypedAction, preview: string, commit: string): Record<string, MethodHandler> => ({
-    [preview]: previewHandler(runtime, action, preview),
+    [preview]: previewHandler(runtime, action, preview, commit),
     [commit]: commitHandler(runtime, action, commit),
   })
   return {

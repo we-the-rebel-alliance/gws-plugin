@@ -6,7 +6,6 @@ import {
   type EventsListResult,
   type SourceEvent,
   eventsListResult,
-  fitPage,
   makeEvent,
   oldestFirst,
   screenEvents,
@@ -15,8 +14,8 @@ import {
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
-import { clip, recordOf, recordsOf } from "../domain/text.js"
-import { CHAT_SCOPE_KEYS, CHAT_SOURCE, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
+import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
+import { CHAT_SCOPE_KEYS, CHAT_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
 /**
@@ -29,8 +28,10 @@ import { readData, sourceOwner } from "./read.js"
  *   consumer follows one conversation without the message ids it has not read.
  * - `since` bounds the listing on the messages' own send time; a message older than it is left out here, because Chat
  *   answers a window rather than a search.
- * - The cursor is the contract's version 2, bound to (gws, chat, account), and names the conversation page it reached
- *   and the time of the last message it delivered; a cursor from another account is refused with CURSOR_INVALID.
+ * - The cursor is the contract's version 2, bound to (gws, chat, account). It names the conversation page it reached,
+ *   the conversation inside that page, that conversation's own message page token and the offset answered inside it,
+ *   so a trimmed page continues where it stopped and a conversation's token is never replayed against another; a
+ *   cursor from another account is refused with CURSOR_INVALID.
  * - A message holding a secret is refused for good (`refused[]`, reason `secret`). A conversation the account cannot
  *   read fails the whole call: Chat answers one conversation per read, and a partial feed would hide a real gap.
  */
@@ -45,7 +46,7 @@ const MESSAGE_PAGE = 50
 /** The most bytes of one message's text an event carries. */
 const TEXT_MAX = 2_000
 
-/** A Chat message id, as a conversation's messages answer it. */
+/** A Chat message's send time in epoch milliseconds. */
 function messageTime(message: Record<string, unknown>): number | undefined {
   for (const key of ["createTime", "sendTime", "time"]) {
     const value = message[key]
@@ -62,12 +63,10 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
   const at = messageTime(message)
   if (id === "" || at === undefined) return undefined
   const sender = recordOf(message["sender"])
-  const email = typeof sender["email"] === "string" ? sender["email"] : typeof message["senderEmail"] === "string" ? (message["senderEmail"] as string) : undefined
+  const email = sharedEmail(sender["email"]) ?? sharedEmail(message["senderEmail"])
   const name = typeof sender["displayName"] === "string" ? sender["displayName"] : undefined
   const actors =
-    email === undefined || !email.includes("@")
-      ? []
-      : [{ role: "from", id: `mailto:${email.toLowerCase()}`, ...(name === undefined ? {} : { name }) }]
+    email === undefined ? [] : [{ role: "from", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) }]
   const text = typeof message["text"] === "string" ? message["text"] : typeof message["formattedText"] === "string" ? (message["formattedText"] as string) : ""
   return makeEvent({
     source: CHAT_SOURCE,
@@ -84,12 +83,18 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
   })
 }
 
-/** The state a cursor holds: when it last read, and the conversation page it reached. */
+/** The state a cursor holds: when it last read, and where its conversation walk stopped. */
 interface ChatState extends Record<string, unknown> {
   /** When the last listing ran, in epoch milliseconds. */
   readonly a: number
   /** gwscli's next conversation page token, absent once every conversation is read. */
   readonly t?: string
+  /** The conversation inside the fetched conversation page the walk reached. */
+  readonly i?: number
+  /** That conversation's own message page token, absent once its walk is drained. */
+  readonly m?: string
+  /** How many events of that message page the cursor answered. */
+  readonly o?: number
 }
 
 function binding(account: string): { plugin: string; source: string; account: string } {
@@ -109,14 +114,30 @@ export function chatStateOf(cursor: string, account: string): ChatState {
   const state = decoded.state
   const a = state["a"]
   const t = state["t"]
+  const i = state["i"]
+  const m = state["m"]
+  const o = state["o"]
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
   if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
-  return { a, ...(typeof t === "string" ? { t } : {}) }
+  if (i !== undefined && (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0)) throw cursorRefusal(account)
+  if (m !== undefined && typeof m !== "string") throw cursorRefusal(account)
+  if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  return {
+    a,
+    ...(typeof t === "string" ? { t } : {}),
+    ...(typeof i === "number" ? { i } : {}),
+    ...(typeof m === "string" ? { m } : {}),
+    ...(typeof o === "number" ? { o } : {}),
+  }
 }
 
 /** The digest of a conversation id, so a page token never carries a provider id on its own. */
 export function conversationDigest(conversation: string): string {
   return createHash("sha256").update(conversation).digest("hex").slice(0, 16)
+}
+
+function iso(instant: number): string {
+  return new Date(instant).toISOString()
 }
 
 /**
@@ -144,38 +165,64 @@ export async function chatEvents(
   const spaces = recordsOf(conversations["spaces"] ?? conversations["conversations"])
   const nextConversations = typeof conversations["nextPageToken"] === "string" && conversations["nextPageToken"] !== "" ? conversations["nextPageToken"] : undefined
 
+  const conversationIndex = Math.min(started?.i ?? 0, spaces.length)
+  const space = spaces[conversationIndex]
+  const conversation = space === undefined ? "" : typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : ""
+
   const collected: SourceEvent[] = []
-  for (const space of spaces) {
-    const id = typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : ""
-    if (id === "") continue
+  let messageToken: string | undefined
+  if (conversation !== "") {
     const answer = await read("chat.list_messages", {
-      conversationId: id,
+      conversationId: conversation,
       pageSize: MESSAGE_PAGE,
       startTime: iso(since),
+      ...(started?.m === undefined ? {} : { pageToken: started.m }),
     })
     for (const message of recordsOf(answer["messages"])) {
-      const event = chatEvent(message, id, account)
+      const event = chatEvent(message, conversation, account)
       if (event !== undefined) collected.push(event)
     }
+    const token = answer["nextPageToken"]
+    messageToken = typeof token === "string" && token !== "" ? token : undefined
   }
 
   const screened = screenEvents(oldestFirst(collected))
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES)
-  const page = screened.events.slice(0, fit)
-  const trimmed = page.length < screened.events.length
-  const more = trimmed || nextConversations !== undefined
-  const last = page.at(-1)
-  const state: ChatState = {
-    a: last === undefined ? since : Date.parse(last.occurred_at),
-    ...(nextConversations === undefined ? {} : { t: nextConversations }),
-  }
-  return eventsListResult({ source: CHAT_SOURCE, account, owner }, page, encodeBoundCursor(binding(account), state), more, {
+  const build = (page: SourceEvent[]) =>
+    eventsListResult({ source: CHAT_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    })
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.m === undefined ? {} : { token: started?.m }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
+
+  const last = step.page.at(-1)
+  // A trimmed page keeps its conversation and its offset; a drained page moves the walk on, and a drained last
+  // conversation moves it to the next conversation page.
+  const drained = step.offset === 0 && step.token === undefined
+  const nextIndex = conversationIndex + 1
+  const state: ChatState = drained
+    ? nextIndex < spaces.length
+      ? {
+          a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+          // The same conversation page is read again, so its own token is kept while the walk moves inside it.
+          ...(started?.t === undefined ? {} : { t: started.t }),
+          i: nextIndex,
+        }
+      : {
+          a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+          ...(nextConversations === undefined ? {} : { t: nextConversations }),
+        }
+    : {
+        a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+        ...(started?.t === undefined ? {} : { t: started.t }),
+        i: conversationIndex,
+        ...(step.token === undefined ? {} : { m: step.token }),
+        ...(step.offset === 0 ? {} : { o: step.offset }),
+      }
+  const more = step.more || (drained && nextIndex < spaces.length) || nextConversations !== undefined
+  return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
   })
-}
-
-function iso(instant: number): string {
-  return new Date(instant).toISOString()
 }

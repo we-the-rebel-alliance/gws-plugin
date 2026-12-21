@@ -2,6 +2,7 @@ import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { NO_SUBJECT, senderOf, threadUrl } from "../domain/mail.js"
 import { clip, recordOf, recordsOf } from "../domain/text.js"
+import { fitPrefix, secretKindsOf, snapshotEnvelope } from "./budget.js"
 import { each } from "./each.js"
 import { readData } from "./read.js"
 
@@ -14,7 +15,9 @@ import { readData } from "./read.js"
  * - Each listed thread is read with a metadata format, so no body leaves Google at all. The From header names the
  *   sender, the Subject the title, and the thread id the item, so a client opens the thread in Gmail and calls an
  *   action with the same id.
- * - A thread deleted between the list and the read is skipped; any other failure is the read's failure.
+ * - A thread holding a secret is dropped, so a feed never carries one. The snapshot is bounded by the `inbox` output's
+ *   own maxima (30 items, a 120-character title, a 60-character sender) and by the source's `maxBytes` envelope; a
+ *   thread deleted between the list and the read is skipped, and any other failure is the read's failure.
  */
 
 /** The search the feed reads: unread inbox mail that asks the person, without the automated categories. */
@@ -80,11 +83,12 @@ export function attentionItemOf(value: unknown): AttentionItem | undefined {
   const headers = recordOf(newest.message["headers"])
   const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? (headers["subject"] as string) : undefined
   const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? (headers["from"] as string) : undefined
+  const sender = senderOf(from, FROM_MAX)
   return {
     id,
     url: threadUrl(id),
     title: clip(subject, TITLE_MAX) ?? NO_SUBJECT,
-    ...(senderOf(from, FROM_MAX) === undefined ? {} : { from: senderOf(from, FROM_MAX)! }),
+    ...(sender === undefined ? {} : { from: sender }),
     at: new Date(newest.at).toISOString(),
   }
 }
@@ -111,10 +115,16 @@ export function gmailAttention(runtime: Pick<Runtime, "read">, now = Date.now) {
     })
     const seen = new Set<string>()
     const kept = items.filter((item): item is AttentionItem => {
-      if (item === undefined || seen.has(item.id)) return false
+      if (item === undefined || seen.has(item.id) || secretKindsOf(item.title, item.from).length > 0) return false
       seen.add(item.id)
       return true
     })
-    return { at: new Date(now()).toISOString(), data: { unread: null, items: kept.slice(0, MAX_ITEMS) } }
+    const at = new Date(now()).toISOString()
+    const capped = kept.slice(0, MAX_ITEMS)
+    const fit = fitPrefix(capped, (list) => snapshotEnvelope({ unread: null, items: list }, at), ATTENTION_MAX_BYTES)
+    return { at, data: { unread: null, items: capped.slice(0, fit) } }
   }
 }
+
+/** The source's own envelope ceiling: the `gws.gmail.attention` declaration's `maxBytes`. */
+export const ATTENTION_MAX_BYTES = 65_536

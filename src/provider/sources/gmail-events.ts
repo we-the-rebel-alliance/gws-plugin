@@ -7,7 +7,6 @@ import {
   type FailedEvent,
   type SourceEvent,
   eventsListResult,
-  fitPage,
   makeEvent,
   oldestFirst,
   screenEvents,
@@ -18,9 +17,9 @@ import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { threadFacts, type ThreadFacts } from "../domain/gmail.js"
 import { threadUrl } from "../domain/mail.js"
-import { clip, recordOf, recordsOf } from "../domain/text.js"
+import { sharedEmail, clip, recordOf, recordsOf } from "../domain/text.js"
 import { each } from "./each.js"
-import { CURSOR_PLUGIN, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE } from "./page.js"
+import { CURSOR_BUDGET, CURSOR_PLUGIN, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
 /**
@@ -34,13 +33,12 @@ import { readData, sourceOwner } from "./read.js"
  *   (the default: a feed is read from what arrived) or `oldest`. A page is always oldest first, so a newest read is
  *   reversed into that order before it is answered.
  * - The cursor is the contract's version 2, bound to (gws, gmail, account, scope), and names a digest of the Gmail
- *   search and the page token it reached, so a cursor from another account, another scope or another search is refused
- *   with CURSOR_INVALID rather than silently continued.
+ *   search, the provider page it read and how far into that page it answered, so a cursor from another account,
+ *   another scope or another search is refused with CURSOR_INVALID rather than silently continued, and a page trimmed
+ *   by `limit` continues where it stopped instead of answering its first threads again.
  * - A thread holding a secret is refused for good (`refused[]`, reason `secret`, by the contract's screening); a thread
  *   Gmail failed to answer this time (a rate limit or an outage) is `failed[]`, and the page answers the cursor it was
  *   called with, so the next call reads it again.
- * - `more` is true when Gmail answered a next page token; the page carries the cursor instead of the provider token, so
- *   a consumer never holds one.
  */
 
 /** The search a read without `scope.query` lists: the whole mailbox, without drafts, Promotions or Social. */
@@ -125,8 +123,7 @@ export function gmailEvent(thread: ThreadFacts, account: string): SourceEvent {
     ["from", newest.from],
     ["to", newest.to],
   ] as const) {
-    if (value === undefined) continue
-    const address = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.exec(value)?.[0]?.toLowerCase()
+    const address = sharedEmail(value)
     if (address === undefined) continue
     actors.push({ role, id: `mailto:${address}` })
   }
@@ -145,12 +142,14 @@ export function gmailEvent(thread: ThreadFacts, account: string): SourceEvent {
   })
 }
 
-/** The state a cursor holds: the search it belongs to, the page token it reached, and the last event's time. */
+/** The state a cursor holds: the search it belongs to, the page token it reached and its offset inside that page. */
 interface GmailState extends Record<string, unknown> {
   /** The digest of the search the token belongs to. */
   readonly q: string
-  /** gwscli's next page token for the search, absent once the search is drained. */
+  /** gwscli's page token the cursor is walking, absent once the search is drained. */
   readonly t?: string
+  /** How many events of that provider page the cursor answered. */
+  readonly o?: number
   /** The last event's time, so a resumed page's window never moves under it. */
   readonly a: number
 }
@@ -178,11 +177,13 @@ export function gmailStateOf(cursor: string, account: string, scope: EventsListR
   const state = decoded.state
   const q = state["q"]
   const t = state["t"]
+  const o = state["o"]
   const a = state["a"]
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal(account)
   if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
+  if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
-  return { q, ...(typeof t === "string" ? { t } : {}), a }
+  return { q, ...(typeof t === "string" ? { t } : {}), ...(typeof o === "number" ? { o } : {}), a }
 }
 
 /** A thread read Google failed this time, as the contract's retryable code; undefined for a failure that is not retryable. */
@@ -217,7 +218,7 @@ export async function gmailEvents(
     ...(started?.t === undefined ? {} : { pageToken: started.t }),
   })
   const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"])
-  const next = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : undefined
+  const morePage = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : undefined
 
   const failed: FailedEvent[] = []
   const fetched = await each(entries, FETCHES, async (entry): Promise<SourceEvent | undefined> => {
@@ -248,20 +249,30 @@ export async function gmailEvents(
   const refusedIds = new Set(screened.refused.map((entry) => entry.external_id))
   const keptIds = new Set(screened.events.map((event) => event.external_id))
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id))
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES)
-  const page = screened.events.slice(0, fit)
-  const trimmed = page.length < screened.events.length
-  const more = trimmed || next !== undefined
 
-  const last = page.at(-1)
+  const build = (page: SourceEvent[]) =>
+    eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...(request.scope === undefined ? {} : { scope: request.scope }),
+      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+      ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
+    })
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const trimmed = step.offset > 0
+
+  const last = step.page.at(-1)
   const state: GmailState = {
     q: searchDigest(scope.query),
-    ...(next === undefined ? {} : { t: next }),
+    ...(step.token === undefined ? {} : { t: step.token }),
+    ...(step.offset === 0 ? {} : { o: step.offset }),
     a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
   }
-  // A failed thread holds the cursor back: the page answers the cursor it was called with, so the next call reads it again.
-  const cursor = pageFailed.length > 0 && request.cursor !== undefined ? request.cursor : encodeBoundCursor(binding(account, request.scope), state)
-  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, cursor, more, {
+  // A failed thread holds the cursor back, unless this page was trimmed: then the cursor must advance past what it
+  // answered, and the failed thread is read again when the walk returns to its provider page.
+  const holdBack = pageFailed.length > 0 && request.cursor !== undefined && !trimmed
+  const cursor = holdBack ? request.cursor : encodeBoundCursor(binding(account, request.scope), state)
+  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),

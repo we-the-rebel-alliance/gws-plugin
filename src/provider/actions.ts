@@ -1,23 +1,25 @@
 import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
+import type { CommitCategory } from "./domain/types.js"
 import { GwsError } from "./errors.js"
-import { recordOf } from "./domain/text.js"
+import { MAX_CHANGES, changeOf, reachesOf, recordOf } from "./domain/text.js"
 
 /**
  * The typed actions besides mail, as one small plan-then-commit module: each action previews the exact gwscli
  * operation it will run, with the person's own words in the preview, and its commit plans and commits through the
  * runtime, so every typed action inherits the plugin's policy, recipient rules, audit, and Google's own human approval.
  *
- * A preview never contacts Google: it checks the input and answers what the person confirms. The commit reads the
- * operation from the plan the preview stored, never from the commit's own input, so a plan cannot be widened after a
- * person confirmed it.
+ * A preview goes through `runtime.plan`, so it enforces everything a plan does: the service is enabled and visible, the
+ * operation resolves, every flag is a gwscli flag, and the plugin's policy and recipient rules decide before a person
+ * is asked to confirm. Nothing is written: only a commit runs. The commit re-plans the operation from the plan the
+ * preview stored, never from the commit's own input, so a plan cannot be widened after a person confirmed it.
  */
 
 /** One typed action: its operation, the class it runs as, and the preview and commit methods it belongs to. */
 export interface TypedAction {
   readonly id: string
   readonly operation: string
-  readonly category: "write" | "send" | "share" | "delete" | "local"
+  readonly category: CommitCategory
   /** The words a person reads on the confirm, built from the input. */
   describe(input: Readonly<Record<string, unknown>>): string
   /** The flags the preview passes through, checked as gwscli flags by the runtime. */
@@ -26,19 +28,27 @@ export interface TypedAction {
   reaches?(input: Readonly<Record<string, unknown>>): { id: string }[]
 }
 
-/** One action's preview answer. */
+/** What one typed action's preview and commit answer inside `output`. */
+export interface TypedOutput {
+  readonly account: string
+  readonly action: string
+  readonly operation: string
+  readonly category: CommitCategory
+}
+
+/** One action's preview answer: the contract's plan fields, and the private action its commit re-plans. */
 export interface TypedPreview {
   readonly method: string
-  readonly output: Record<string, unknown>
+  readonly output: TypedOutput
   readonly reaches?: { id: string }[]
   readonly changes: string[]
   readonly cost: string
   readonly trust: "untrusted"
-  readonly action: { readonly id: string; readonly operation: string; readonly category: string; readonly flags: Record<string, unknown> }
+  readonly action: { readonly id: string; readonly operation: string; readonly category: CommitCategory; readonly account: string; readonly flags: Record<string, unknown> }
 }
 
 /** A stored plan's private data, checked. */
-export function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; flags: Record<string, unknown> } {
+export function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; account: string; flags: Record<string, unknown> } {
   const stored = recordOf(plan)
   if (stored["method"] !== method) {
     throw new GwsError("PLAN_INVALID", `the stored plan is not the preview ${method} answered`, {
@@ -49,11 +59,12 @@ export function typedPlanOf(plan: unknown, method: string): { id: string; operat
   const id = typeof action["id"] === "string" ? action["id"] : ""
   const operation = typeof action["operation"] === "string" ? action["operation"] : ""
   const category = typeof action["category"] === "string" ? action["category"] : ""
+  const account = typeof action["account"] === "string" ? action["account"] : ""
   const flags = recordOf(action["flags"])
-  if (id === "" || operation === "" || category === "") {
+  if (id === "" || operation === "" || category === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no action to run", { next: "Plan the action again, then commit the new planId." })
   }
-  return { id, operation, category, flags }
+  return { id, operation, category, account, flags }
 }
 
 /** `gws.calendar.rsvp`: answer an invitation, which notifies the organiser. */
@@ -90,7 +101,8 @@ export const CALENDAR_EVENT_CREATE: TypedAction = {
     ...(input["addGoogleMeetUrl"] === undefined ? {} : { addGoogleMeetUrl: input["addGoogleMeetUrl"] }),
     ...(input["allDay"] === undefined ? {} : { allDay: input["allDay"] }),
   }),
-  reaches: (input) => recipientsOf(input["attendeeEmails"] ?? input["attendees"]),
+  // Both attendee flags can be supplied, and gwscli invites both: the preview names everyone either one reaches.
+  reaches: (input) => [...recipientsOf(input["attendeeEmails"]), ...recipientsOf(input["attendees"])],
 }
 
 /** `gws.calendar.event-update`: change an event, which notifies its guests. */
@@ -324,27 +336,43 @@ export const SHEETS_APPEND: TypedAction = {
   flags: (input) => ({ spreadsheetId: input["spreadsheetId"], range: input["range"], values: input["values"] }),
 }
 
-/** One typed action's preview, and its commit through the runtime's plan and commit. */
+/**
+ * One typed action's preview, and its commit through the runtime's plan and commit. The preview runs `runtime.plan`,
+ * so the service, the operation, every flag and the plugin's policy and recipient rules are checked before a person is
+ * asked to confirm, and the confirm sentence and parties are the plan's plus the action's own.
+ */
 export class TypedRunner {
   constructor(private readonly runtime: Pick<Runtime, "plan" | "commit">) {}
 
-  async preview(action: TypedAction, method: string, input: Readonly<Record<string, unknown>>): Promise<TypedPreview> {
+  async preview(action: TypedAction, method: string, input: Readonly<Record<string, unknown>>, account: string, ctx: CallContext): Promise<TypedPreview> {
     const flags = action.flags(input)
-    const changes = [action.describe(input)]
-    const reaches = action.reaches?.(input)
+    const planned = await this.runtime.plan(account, action.category, { operation: action.operation, input: flags }, ctx)
+    const changes = [changeOf(action.describe(input)), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES)
+    const reaches = reachesOf(planned.reaches ?? [], action.reaches?.(input) ?? [])
     return {
       method,
-      output: { action: action.id, operation: action.operation, category: action.category },
-      ...(reaches === undefined || reaches.length === 0 ? {} : { reaches: reaches.slice(0, 20) }),
+      output: { account, action: action.id, operation: action.operation, category: action.category },
+      ...(reaches.length === 0 ? {} : { reaches }),
       changes,
-      cost: "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+      cost: planned.cost,
       trust: "untrusted",
-      action: { id: action.id, operation: action.operation, category: action.category, flags },
+      action: { id: action.id, operation: action.operation, category: action.category, account, flags },
     }
   }
 
   async commit(account: string, plan: unknown, method: string, ctx: CallContext): Promise<{ output: Record<string, unknown>; capability: string }> {
     const stored = typedPlanOf(plan, method)
+    if (stored.account !== account) {
+      throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+        next: "Plan the action again for this account, then commit the new planId.",
+      })
+    }
+    const output = recordOf(recordOf(plan)["output"])
+    if (output["account"] !== account || output["action"] !== stored.id) {
+      throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
+        next: "Plan the action again, then commit the new planId.",
+      })
+    }
     const category = stored.category
     if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
       throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
@@ -354,7 +382,7 @@ export class TypedRunner {
     const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx)
     const answer = await this.runtime.commit(account, category, planned, ctx)
     return {
-      output: { action: stored.id, operation: stored.operation, category, result: answer.result },
+      output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
       capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`,
     }
   }

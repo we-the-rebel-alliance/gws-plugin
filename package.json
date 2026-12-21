@@ -1691,6 +1691,13 @@
               "description": "The plan's or the commit's class.",
               "title": "Category"
             },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The gwscli service the operation belongs to.",
+              "title": "Service"
+            },
             "preview": {
               "type": "object",
               "description": "The redacted command, its destination and the recipients it reaches.",
@@ -1770,6 +1777,13 @@
               ],
               "description": "The plan's or the commit's class.",
               "title": "Category"
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The gwscli service the operation belongs to.",
+              "title": "Service"
             },
             "preview": {
               "type": "object",
@@ -1851,6 +1865,13 @@
               "description": "The plan's or the commit's class.",
               "title": "Category"
             },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The gwscli service the operation belongs to.",
+              "title": "Service"
+            },
             "preview": {
               "type": "object",
               "description": "The redacted command, its destination and the recipients it reaches.",
@@ -1930,6 +1951,13 @@
               ],
               "description": "The plan's or the commit's class.",
               "title": "Category"
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The gwscli service the operation belongs to.",
+              "title": "Service"
             },
             "preview": {
               "type": "object",
@@ -2011,6 +2039,13 @@
               "description": "The plan's or the commit's class.",
               "title": "Category"
             },
+            "service": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The gwscli service the operation belongs to.",
+              "title": "Service"
+            },
             "preview": {
               "type": "object",
               "description": "The redacted command, its destination and the recipients it reaches.",
@@ -2046,25 +2081,17 @@
         "output": {
           "type": "object",
           "properties": {
-            "ok": {
-              "const": true
-            },
             "account": {
               "type": "string",
               "minLength": 1
             },
             "revoked": {
               "const": true
-            },
-            "trust": {
-              "const": "untrusted"
             }
           },
           "required": [
-            "ok",
             "account",
-            "revoked",
-            "trust"
+            "revoked"
           ],
           "additionalProperties": false
         }
@@ -2111,12 +2138,14 @@
             "threadId": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "title": "Thread Id"
             },
             "subject": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 200
+              "maxLength": 200,
+              "title": "Subject"
             },
             "to": {
               "type": "array",
@@ -2126,12 +2155,14 @@
                 "type": "string",
                 "minLength": 3,
                 "maxLength": 320
-              }
+              },
+              "title": "To"
             },
             "body": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 20000
+              "maxLength": 20000,
+              "title": "Body"
             }
           },
           "required": [
@@ -2177,22 +2208,26 @@
             "threadId": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "title": "Thread Id"
             },
             "subject": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 200
+              "maxLength": 200,
+              "title": "Subject"
             },
             "from": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 120
+              "maxLength": 120,
+              "title": "From"
             },
             "url": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 2048
+              "maxLength": 2048,
+              "title": "Url"
             }
           },
           "required": [
@@ -2283,6 +2318,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.mail.send",
               "title": "Action"
@@ -2290,7 +2331,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2306,15 +2347,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2391,6 +2432,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.mail.forward",
               "title": "Action"
@@ -2398,7 +2445,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2414,15 +2461,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2502,6 +2549,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.mail.draft",
               "title": "Action"
@@ -2509,7 +2562,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2525,15 +2578,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2581,6 +2634,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.mail.label",
               "title": "Action"
@@ -2588,7 +2647,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2604,15 +2663,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2648,6 +2707,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.mail.trash",
               "title": "Action"
@@ -2655,7 +2720,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2671,15 +2736,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2740,6 +2805,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.calendar.rsvp",
               "title": "Action"
@@ -2747,7 +2818,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2763,15 +2834,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -2883,6 +2954,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.calendar.event-create",
               "title": "Action"
@@ -2890,7 +2967,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -2906,15 +2983,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3021,6 +3098,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.calendar.event-update",
               "title": "Action"
@@ -3028,7 +3111,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3044,15 +3127,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3095,6 +3178,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.calendar.event-delete",
               "title": "Action"
@@ -3102,7 +3191,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3118,15 +3207,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3177,6 +3266,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.chat.send",
               "title": "Action"
@@ -3184,7 +3279,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3200,15 +3295,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3252,6 +3347,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.chat.react",
               "title": "Action"
@@ -3259,7 +3360,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3275,15 +3376,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3331,6 +3432,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.chat.mark-read",
               "title": "Action"
@@ -3338,7 +3445,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3354,15 +3461,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3423,6 +3530,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.tasks.create",
               "title": "Action"
@@ -3430,7 +3543,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3446,15 +3559,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3490,6 +3603,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.tasks.complete",
               "title": "Action"
@@ -3497,7 +3616,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3513,15 +3632,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3562,6 +3681,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.tasks.delete",
               "title": "Action"
@@ -3569,7 +3694,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3585,15 +3710,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3670,6 +3795,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.drive.share",
               "title": "Action"
@@ -3677,7 +3808,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3693,15 +3824,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3753,6 +3884,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.drive.comment",
               "title": "Action"
@@ -3760,7 +3897,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3776,15 +3913,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3820,6 +3957,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.drive.trash",
               "title": "Action"
@@ -3827,7 +3970,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3843,15 +3986,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3889,7 +4032,10 @@
               "title": "Requests"
             },
             "writeControl": {
-              "description": "The write control gwscli passes for a conditional update.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The write control gwscli passes for a conditional update, as its JSON text.",
               "title": "Write Control"
             }
           },
@@ -3901,6 +4047,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.docs.update",
               "title": "Action"
@@ -3908,7 +4060,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -3924,15 +4076,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }
@@ -3988,6 +4140,12 @@
         "output": {
           "type": "object",
           "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
             "action": {
               "const": "gws.sheets.append",
               "title": "Action"
@@ -3995,7 +4153,7 @@
             "operation": {
               "type": "string",
               "minLength": 1,
-              "description": "The gwscli operation the commit ran.",
+              "description": "The gwscli operation the preview will run or the commit ran.",
               "title": "Operation"
             },
             "category": {
@@ -4011,15 +4169,15 @@
               "title": "Category"
             },
             "result": {
-              "description": "gwscli's answer to the commit.",
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
             }
           },
           "required": [
+            "account",
             "action",
             "operation",
-            "category",
-            "result"
+            "category"
           ],
           "additionalProperties": false
         }

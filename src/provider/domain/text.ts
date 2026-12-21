@@ -18,6 +18,42 @@ export function clip(value: unknown, max: number): string | undefined {
   return `${kept}…`
 }
 
+/** The most sentences a preview shows, and the most characters each takes: the contract's own bounds. */
+export const MAX_CHANGES = 20
+export const CHANGE_MAX = 500
+/** The most parties a preview names, and the most characters each id takes. */
+export const MAX_REACHES = 20
+export const REACH_ID_MAX = 320
+
+/** One preview sentence inside the contract's bound, or undefined when it is blank. */
+export function changeOf(value: string): string | undefined {
+  return clip(value, CHANGE_MAX)
+}
+
+/** The reaches inside the contract's bounds: at most 20 ids, each at most 320 characters, without repeats. */
+export function reachesOf(...groups: readonly { id: string }[][]): { id: string }[] {
+  const seen = new Set<string>()
+  const kept: { id: string }[] = []
+  for (const party of groups.flat()) {
+    const id = clip(party.id, REACH_ID_MAX)
+    if (id === undefined || seen.has(id)) continue
+    seen.add(id)
+    kept.push({ id })
+    if (kept.length >= MAX_REACHES) break
+  }
+  return kept
+}
+
+/**
+ * The one email address in a header or flag, lower case, when it has no whitespace inside it: an `actor.id` is
+ * `mailto:<address>` and the contract requires a scheme-qualified id with no spaces after the colon.
+ */
+export function sharedEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const address = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.exec(value)?.[0]?.toLowerCase()
+  return address === undefined || /\s/u.test(address) ? undefined : address
+}
+
 /** A record, or an empty one: the shape every gwscli answer is read through. */
 export function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}

@@ -163,11 +163,12 @@ export const SCHEMA_OUTPUT: JsonSchema = {
   additionalProperties: false,
 }
 
-export const PROBE_INPUT: JsonSchema = {
+/** `probe`'s input: the source whose descriptor it reads, when the caller names one. */
+export const PROBE_INPUT: JsonSchema = withTitles({
   type: "object",
   properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today, image, chat, drive or tasks." } },
   additionalProperties: false,
-}
+})
 
 /** The events_list input: the contract's own schema, so a page, a cursor and a scope read as the contract defines them. */
 export const EVENTS_INPUT: JsonSchema = withTitles({
@@ -184,34 +185,6 @@ export const EVENTS_INPUT: JsonSchema = withTitles({
 
 /** The events_list answer: the contract's page, whose own schema the register checks. */
 export const PAGE_OUTPUT: JsonSchema = { type: "object", additionalProperties: true }
-
-const COMMIT_RESULT: JsonSchema = {
-  type: "object",
-  properties: {
-    ok: { const: true },
-    category: { type: "string", enum: [...COMMIT_CATEGORIES] },
-    operation: { type: "string", minLength: 1 },
-    service: { type: "string", minLength: 1 },
-    result: { description: "Parsed gwscli output for the committed command." },
-    trust: { const: "untrusted" },
-    file: {
-      type: "object",
-      properties: {
-        path: { type: "string", minLength: 1 },
-        bytes: { type: "integer", minimum: 0 },
-        sha256: { type: "string", minLength: 64, maxLength: 64 },
-      },
-      required: ["path", "bytes", "sha256"],
-      additionalProperties: false,
-    },
-  },
-  required: ["ok", "category", "operation", "service", "result", "trust"],
-  additionalProperties: false,
-}
-
-export const COMMIT_OUTPUT = COMMIT_RESULT
-
-export const PLAN_HANDLER_OUTPUT: JsonSchema = { type: "object", additionalProperties: true }
 
 /** A plan handler's answer, which the register replaces with the contract's plan shape and the minted planId. */
 export const PLAN_OUTPUT: JsonSchema = { type: "object", additionalProperties: true }
@@ -237,17 +210,19 @@ export const REVOKE_PLAN_OUTPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+/** The revoke action's `output`: the account whose local sign-in state was revoked. */
 export const REVOKE_OUTPUT: JsonSchema = {
   type: "object",
   properties: {
-    ok: { const: true },
     account: { type: "string", minLength: 1 },
     revoked: { const: true },
-    trust: { const: "untrusted" },
   },
-  required: ["ok", "account", "revoked", "trust"],
+  required: ["account", "revoked"],
   additionalProperties: false,
 }
+
+/** The revoke commit's answer: the account and the contract's untrusted mark. */
+export const REVOKE_COMMIT_OUTPUT: JsonSchema = actionCommitOutput(REVOKE_OUTPUT)
 
 export const ACCOUNTS_LIST_OUTPUT: JsonSchema = {
   type: "object",
@@ -275,16 +250,29 @@ export const ACCOUNTS_LIST_OUTPUT: JsonSchema = {
 
 export const EMPTY_INPUT: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
 
-/** A snapshot source's input: the source's fixed name, and the one parameter that source reads. */
-export const SNAPSHOT_INPUT: JsonSchema = withTitles({
-  type: "object",
-  properties: {
-    source: { type: "string", description: "The snapshot source: gmail-attention, calendar-today, image or tasks." },
-    fileId: { type: "string", minLength: 1, maxLength: 200, description: "Image only: the Drive file id of the picture to read." },
-  },
-  required: ["source"],
-  additionalProperties: false,
-})
+/**
+ * One snapshot source's input: an optional `source`, which must be the handler's own, and, for the picture snapshot only,
+ * the Drive file id it reads. A snapshot that reads no file has no `fileId` field at all.
+ */
+export function snapshotInput(options: { source: string; fileId: boolean }): JsonSchema {
+  return withTitles({
+    type: "object",
+    properties: {
+      source: { const: options.source, description: `The snapshot source this method reads, "${options.source}". Leave it out to read the same source.` },
+      ...(options.fileId ? { fileId: { type: "string", minLength: 1, maxLength: 200, description: "The Drive file id of the picture to read." } } : {}),
+    },
+    additionalProperties: false,
+  })
+}
+
+/** The inbox snapshot's input. */
+export const ATTENTION_INPUT: JsonSchema = snapshotInput({ source: "gmail-attention", fileId: false })
+/** The agenda snapshot's input. */
+export const CALENDAR_TODAY_INPUT: JsonSchema = snapshotInput({ source: "calendar-today", fileId: false })
+/** The picture snapshot's input: the only snapshot that takes a file id. */
+export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: true })
+/** The list snapshot's input. */
+export const TASKS_INPUT: JsonSchema = snapshotInput({ source: "tasks", fileId: false })
 
 /** The snapshot answer: `data` in the source's declared output, when it was read, and the untrusted mark. */
 export const SNAPSHOT_OUTPUT: JsonSchema = {
@@ -302,12 +290,16 @@ export const SNAPSHOT_OUTPUT: JsonSchema = {
 /** The action route's input for one generic plan: the operation and its flags, with a title on every property. */
 export const ACTION_INPUT: JsonSchema = REQUEST_INPUT
 
-/** The `output` behind every generic action, for both its preview and its commit. */
+/**
+ * The `output` behind every generic action, for both its preview and its commit: the operation and its class, the
+ * service, the redacted command a preview names, and, on a commit only, gwscli's answer and the file an export wrote.
+ */
 export const ACTION_OUTPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
     operation: { type: "string", minLength: 1, maxLength: 200, description: "The gwscli operation the plan runs or the commit ran." },
     category: { type: "string", enum: [...COMMIT_CATEGORIES], description: "The plan's or the commit's class." },
+    service: { type: "string", minLength: 1, maxLength: 64, description: "The gwscli service the operation belongs to." },
     preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
     result: { description: "gwscli's answer to the commit, with bodies redacted." },
     file: { type: "object", description: "The local file an export wrote, named by its path, size and SHA-256." },
@@ -329,9 +321,6 @@ export function actionCommitOutput(output: JsonSchema): JsonSchema {
 /** The generic action's commit answer. */
 export const ACTION_COMMIT_OUTPUT: JsonSchema = actionCommitOutput(ACTION_OUTPUT)
 
-/** A class commit answers the agent's shape on a tool call and the action route's wrapper over RPC. */
-export const COMMIT_OUTPUT_EITHER: JsonSchema = { oneOf: [COMMIT_OUTPUT, ACTION_COMMIT_OUTPUT] }
-
 /** `gws.mail.reply`'s input: one thread and the person's text. */
 export const MAIL_REPLY_INPUT: JsonSchema = withTitles({
   type: "object",
@@ -343,7 +332,8 @@ export const MAIL_REPLY_INPUT: JsonSchema = withTitles({
   additionalProperties: false,
 })
 
-export const MAIL_REPLY_OUTPUT: JsonSchema = {
+/** `gws.mail.reply`'s output: the thread, its subject, the recipients (at most 20, each at most 320 characters) and the text. */
+export const MAIL_REPLY_OUTPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128 },
@@ -353,7 +343,7 @@ export const MAIL_REPLY_OUTPUT: JsonSchema = {
   },
   required: ["threadId", "subject", "to", "body"],
   additionalProperties: false,
-}
+})
 
 /** `gws.mail.archive`'s input: one thread. */
 export const MAIL_ARCHIVE_INPUT: JsonSchema = withTitles({
@@ -365,7 +355,8 @@ export const MAIL_ARCHIVE_INPUT: JsonSchema = withTitles({
   additionalProperties: false,
 })
 
-export const MAIL_ARCHIVE_OUTPUT: JsonSchema = {
+/** `gws.mail.archive`'s output: the thread, its subject and sender, and its Gmail permalink. */
+export const MAIL_ARCHIVE_OUTPUT: JsonSchema = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128 },
@@ -375,7 +366,7 @@ export const MAIL_ARCHIVE_OUTPUT: JsonSchema = {
   },
   required: ["threadId", "subject", "from", "url"],
   additionalProperties: false,
-}
+})
 
 /** A typed action's commit input: only the planId its preview answered. */
 export const COMMIT_INPUT: JsonSchema = {
@@ -388,7 +379,6 @@ export const COMMIT_INPUT: JsonSchema = {
 const text = (description: string, maxLength = 2_000): JsonSchema => ({ type: "string", minLength: 1, maxLength, description })
 const id = (description: string, maxLength = 200): JsonSchema => ({ type: "string", minLength: 1, maxLength, description })
 const many = (description: string): JsonSchema => ({ type: "array", items: { type: "string", minLength: 1, maxLength: 320 }, maxItems: 50, description })
-const flag = (description: string): JsonSchema => ({ description })
 
 /**
  * The input schema of one typed action: the fields it reads, each with a title, and nothing else. An action's input is
@@ -590,7 +580,7 @@ export function typedActionInput(action: string): JsonSchema {
       properties: {
         documentId: id("The Google Doc to change."),
         requests: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
-        writeControl: flag("The write control gwscli passes for a conditional update."),
+        writeControl: text("The write control gwscli passes for a conditional update, as its JSON text.", 2_000),
       },
       required: ["documentId"],
       additionalProperties: false,
@@ -611,17 +601,22 @@ export function typedActionInput(action: string): JsonSchema {
   return withTitles(schema)
 }
 
-/** The answer of one typed action's commit: the action, its operation and class, and gwscli's own result. */
+/**
+ * The `output` behind one typed action, for both its preview and its commit: the account, the action, its operation and
+ * class, and, on a commit only, gwscli's own result. `act` checks a preview's output and a commit's output against this
+ * one schema, so `result` is optional and its absence is what marks a preview.
+ */
 export function typedActionOutput(action: string): JsonSchema {
   return withTitles({
     type: "object",
     properties: {
+      account: { type: "string", minLength: 1, description: "The account alias the action runs as." },
       action: { const: action },
-      operation: { type: "string", minLength: 1, description: "The gwscli operation the commit ran." },
+      operation: { type: "string", minLength: 1, description: "The gwscli operation the preview will run or the commit ran." },
       category: { type: "string", enum: [...COMMIT_CATEGORIES], description: "The operation's class." },
-      result: { description: "gwscli's answer to the commit." },
+      result: { description: "gwscli's answer to the commit; absent from a preview, which writes nothing." },
     },
-    required: ["action", "operation", "category", "result"],
+    required: ["account", "action", "operation", "category"],
     additionalProperties: false,
   })
 }

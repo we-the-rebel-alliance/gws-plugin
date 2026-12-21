@@ -7403,8 +7403,8 @@ function parseTraceparent(value) {
   return { traceparent: value, traceId, spanId, flags: Number.parseInt(flags, 16) };
 }
 function formatTraceparent(traceId, spanId, flags) {
-  const flag2 = (flags & 255).toString(16).padStart(2, "0");
-  const value = `00-${traceId}-${spanId}-${flag2}`;
+  const flag = (flags & 255).toString(16).padStart(2, "0");
+  const value = `00-${traceId}-${spanId}-${flag}`;
   if (!isTraceparent(value)) throw new TypeError("telemetry: traceId, spanId or flags are not valid");
   return value;
 }
@@ -20435,7 +20435,6 @@ var EVENT_LIMITS = {
   signalRecipientRole: 32
 };
 var PAGE = { default: 100, min: 1, max: 500 };
-var MAX_PAGE_BYTES = 65536;
 var FIRST_RUN_HOURS = 24;
 var TRUST = "untrusted";
 var ACTOR_KINDS = ["person", "agent", "bot", "service"];
@@ -20964,17 +20963,6 @@ function makeEvent(draft, options = {}) {
 }
 function oldestFirst(events2) {
   return events2.map((event, index) => ({ event, index, time: Date.parse(event.occurred_at) })).sort((a, b) => a.time - b.time || a.index - b.index).map(({ event }) => event);
-}
-function fitPage(events2, limit, maxBytes = MAX_PAGE_BYTES) {
-  let bytes = 2048;
-  let count = 0;
-  for (const event of events2) {
-    if (count >= limit) break;
-    bytes += Buffer.byteLength(JSON.stringify(event)) + 1;
-    if (count > 0 && bytes > maxBytes) break;
-    count++;
-  }
-  return count;
 }
 function screenEvents(events2, options = {}) {
   const detect = options.secrets ?? secretKinds;
@@ -32161,11 +32149,11 @@ var SCHEMA_OUTPUT = {
   required: ["ok", "account", "operation", "service", "category", "flags", "scopes", "help", "outputSchema", "trust"],
   additionalProperties: false
 };
-var PROBE_INPUT = {
+var PROBE_INPUT = withTitles({
   type: "object",
   properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today, image, chat, drive or tasks." } },
   additionalProperties: false
-};
+});
 var EVENTS_INPUT = withTitles({
   type: "object",
   properties: {
@@ -32178,31 +32166,6 @@ var EVENTS_INPUT = withTitles({
   additionalProperties: false
 });
 var PAGE_OUTPUT = { type: "object", additionalProperties: true };
-var COMMIT_RESULT = {
-  type: "object",
-  properties: {
-    ok: { const: true },
-    category: { type: "string", enum: [...COMMIT_CATEGORIES2] },
-    operation: { type: "string", minLength: 1 },
-    service: { type: "string", minLength: 1 },
-    result: { description: "Parsed gwscli output for the committed command." },
-    trust: { const: "untrusted" },
-    file: {
-      type: "object",
-      properties: {
-        path: { type: "string", minLength: 1 },
-        bytes: { type: "integer", minimum: 0 },
-        sha256: { type: "string", minLength: 64, maxLength: 64 }
-      },
-      required: ["path", "bytes", "sha256"],
-      additionalProperties: false
-    }
-  },
-  required: ["ok", "category", "operation", "service", "result", "trust"],
-  additionalProperties: false
-};
-var COMMIT_OUTPUT = COMMIT_RESULT;
-var PLAN_HANDLER_OUTPUT = { type: "object", additionalProperties: true };
 var PLAN_OUTPUT2 = { type: "object", additionalProperties: true };
 var REVOKE_PLAN_OUTPUT = {
   type: "object",
@@ -32227,14 +32190,13 @@ var REVOKE_PLAN_OUTPUT = {
 var REVOKE_OUTPUT = {
   type: "object",
   properties: {
-    ok: { const: true },
     account: { type: "string", minLength: 1 },
-    revoked: { const: true },
-    trust: { const: "untrusted" }
+    revoked: { const: true }
   },
-  required: ["ok", "account", "revoked", "trust"],
+  required: ["account", "revoked"],
   additionalProperties: false
 };
+var REVOKE_COMMIT_OUTPUT = actionCommitOutput(REVOKE_OUTPUT);
 var ACCOUNTS_LIST_OUTPUT = {
   type: "object",
   properties: {
@@ -32259,15 +32221,20 @@ var ACCOUNTS_LIST_OUTPUT = {
   additionalProperties: false
 };
 var EMPTY_INPUT = { type: "object", properties: {}, additionalProperties: false };
-var SNAPSHOT_INPUT = withTitles({
-  type: "object",
-  properties: {
-    source: { type: "string", description: "The snapshot source: gmail-attention, calendar-today, image or tasks." },
-    fileId: { type: "string", minLength: 1, maxLength: 200, description: "Image only: the Drive file id of the picture to read." }
-  },
-  required: ["source"],
-  additionalProperties: false
-});
+function snapshotInput(options) {
+  return withTitles({
+    type: "object",
+    properties: {
+      source: { const: options.source, description: `The snapshot source this method reads, "${options.source}". Leave it out to read the same source.` },
+      ...options.fileId ? { fileId: { type: "string", minLength: 1, maxLength: 200, description: "The Drive file id of the picture to read." } } : {}
+    },
+    additionalProperties: false
+  });
+}
+var ATTENTION_INPUT = snapshotInput({ source: "gmail-attention", fileId: false });
+var CALENDAR_TODAY_INPUT = snapshotInput({ source: "calendar-today", fileId: false });
+var IMAGE_INPUT = snapshotInput({ source: "image", fileId: true });
+var TASKS_INPUT = snapshotInput({ source: "tasks", fileId: false });
 var SNAPSHOT_OUTPUT = {
   type: "object",
   properties: {
@@ -32284,6 +32251,7 @@ var ACTION_OUTPUT = withTitles({
   properties: {
     operation: { type: "string", minLength: 1, maxLength: 200, description: "The gwscli operation the plan runs or the commit ran." },
     category: { type: "string", enum: [...COMMIT_CATEGORIES2], description: "The plan's or the commit's class." },
+    service: { type: "string", minLength: 1, maxLength: 64, description: "The gwscli service the operation belongs to." },
     preview: { type: "object", description: "The redacted command, its destination and the recipients it reaches." },
     result: { description: "gwscli's answer to the commit, with bodies redacted." },
     file: { type: "object", description: "The local file an export wrote, named by its path, size and SHA-256." }
@@ -32300,7 +32268,6 @@ function actionCommitOutput(output) {
   };
 }
 var ACTION_COMMIT_OUTPUT = actionCommitOutput(ACTION_OUTPUT);
-var COMMIT_OUTPUT_EITHER = { oneOf: [COMMIT_OUTPUT, ACTION_COMMIT_OUTPUT] };
 var MAIL_REPLY_INPUT = withTitles({
   type: "object",
   properties: {
@@ -32310,7 +32277,7 @@ var MAIL_REPLY_INPUT = withTitles({
   required: ["threadId", "body"],
   additionalProperties: false
 });
-var MAIL_REPLY_OUTPUT = {
+var MAIL_REPLY_OUTPUT = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128 },
@@ -32320,7 +32287,7 @@ var MAIL_REPLY_OUTPUT = {
   },
   required: ["threadId", "subject", "to", "body"],
   additionalProperties: false
-};
+});
 var MAIL_ARCHIVE_INPUT = withTitles({
   type: "object",
   properties: {
@@ -32329,7 +32296,7 @@ var MAIL_ARCHIVE_INPUT = withTitles({
   required: ["threadId"],
   additionalProperties: false
 });
-var MAIL_ARCHIVE_OUTPUT = {
+var MAIL_ARCHIVE_OUTPUT = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128 },
@@ -32339,7 +32306,7 @@ var MAIL_ARCHIVE_OUTPUT = {
   },
   required: ["threadId", "subject", "from", "url"],
   additionalProperties: false
-};
+});
 var COMMIT_INPUT2 = {
   type: "object",
   properties: { planId: { type: "string", minLength: 1 } },
@@ -32349,7 +32316,6 @@ var COMMIT_INPUT2 = {
 var text4 = (description, maxLength = 2e3) => ({ type: "string", minLength: 1, maxLength, description });
 var id = (description, maxLength = 200) => ({ type: "string", minLength: 1, maxLength, description });
 var many = (description) => ({ type: "array", items: { type: "string", minLength: 1, maxLength: 320 }, maxItems: 50, description });
-var flag = (description) => ({ description });
 function typedActionInput(action2) {
   const schemas = {
     "gws.mail.send": {
@@ -32546,7 +32512,7 @@ function typedActionInput(action2) {
       properties: {
         documentId: id("The Google Doc to change."),
         requests: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
-        writeControl: flag("The write control gwscli passes for a conditional update.")
+        writeControl: text4("The write control gwscli passes for a conditional update, as its JSON text.", 2e3)
       },
       required: ["documentId"],
       additionalProperties: false
@@ -32570,12 +32536,13 @@ function typedActionOutput(action2) {
   return withTitles({
     type: "object",
     properties: {
+      account: { type: "string", minLength: 1, description: "The account alias the action runs as." },
       action: { const: action2 },
-      operation: { type: "string", minLength: 1, description: "The gwscli operation the commit ran." },
+      operation: { type: "string", minLength: 1, description: "The gwscli operation the preview will run or the commit ran." },
       category: { type: "string", enum: [...COMMIT_CATEGORIES2], description: "The operation's class." },
-      result: { description: "gwscli's answer to the commit." }
+      result: { description: "gwscli's answer to the commit; absent from a preview, which writes nothing." }
     },
-    required: ["action", "operation", "category", "result"],
+    required: ["account", "action", "operation", "category"],
     additionalProperties: false
   });
 }
@@ -32613,6 +32580,30 @@ function clip(value, max) {
   }
   return `${kept}\u2026`;
 }
+var MAX_CHANGES = 20;
+var CHANGE_MAX = 500;
+var MAX_REACHES = 20;
+var REACH_ID_MAX = 320;
+function changeOf(value) {
+  return clip(value, CHANGE_MAX);
+}
+function reachesOf(...groups) {
+  const seen = /* @__PURE__ */ new Set();
+  const kept = [];
+  for (const party of groups.flat()) {
+    const id2 = clip(party.id, REACH_ID_MAX);
+    if (id2 === void 0 || seen.has(id2)) continue;
+    seen.add(id2);
+    kept.push({ id: id2 });
+    if (kept.length >= MAX_REACHES) break;
+  }
+  return kept;
+}
+function sharedEmail(value) {
+  if (typeof value !== "string") return void 0;
+  const address = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.exec(value)?.[0]?.toLowerCase();
+  return address === void 0 || /\s/u.test(address) ? void 0 : address;
+}
 function recordOf(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 }
@@ -32637,11 +32628,12 @@ function typedPlanOf(plan, method) {
   const id2 = typeof action2["id"] === "string" ? action2["id"] : "";
   const operation = typeof action2["operation"] === "string" ? action2["operation"] : "";
   const category = typeof action2["category"] === "string" ? action2["category"] : "";
+  const account = typeof action2["account"] === "string" ? action2["account"] : "";
   const flags = recordOf(action2["flags"]);
-  if (id2 === "" || operation === "" || category === "") {
+  if (id2 === "" || operation === "" || category === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no action to run", { next: "Plan the action again, then commit the new planId." });
   }
-  return { id: id2, operation, category, flags };
+  return { id: id2, operation, category, account, flags };
 }
 var CALENDAR_RSVP = {
   id: "gws.calendar.rsvp",
@@ -32674,7 +32666,8 @@ var CALENDAR_EVENT_CREATE = {
     ...input["addGoogleMeetUrl"] === void 0 ? {} : { addGoogleMeetUrl: input["addGoogleMeetUrl"] },
     ...input["allDay"] === void 0 ? {} : { allDay: input["allDay"] }
   }),
-  reaches: (input) => recipientsOf(input["attendeeEmails"] ?? input["attendees"])
+  // Both attendee flags can be supplied, and gwscli invites both: the preview names everyone either one reaches.
+  reaches: (input) => [...recipientsOf(input["attendeeEmails"]), ...recipientsOf(input["attendees"])]
 };
 var CALENDAR_EVENT_UPDATE = {
   id: "gws.calendar.event-update",
@@ -32876,22 +32869,34 @@ var TypedRunner = class {
     this.runtime = runtime;
   }
   runtime;
-  async preview(action2, method, input) {
+  async preview(action2, method, input, account, ctx) {
     const flags = action2.flags(input);
-    const changes = [action2.describe(input)];
-    const reaches = action2.reaches?.(input);
+    const planned = await this.runtime.plan(account, action2.category, { operation: action2.operation, input: flags }, ctx);
+    const changes = [changeOf(action2.describe(input)), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES);
+    const reaches = reachesOf(planned.reaches ?? [], action2.reaches?.(input) ?? []);
     return {
       method,
-      output: { action: action2.id, operation: action2.operation, category: action2.category },
-      ...reaches === void 0 || reaches.length === 0 ? {} : { reaches: reaches.slice(0, 20) },
+      output: { account, action: action2.id, operation: action2.operation, category: action2.category },
+      ...reaches.length === 0 ? {} : { reaches },
       changes,
-      cost: "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+      cost: planned.cost,
       trust: "untrusted",
-      action: { id: action2.id, operation: action2.operation, category: action2.category, flags }
+      action: { id: action2.id, operation: action2.operation, category: action2.category, account, flags }
     };
   }
   async commit(account, plan, method, ctx) {
     const stored = typedPlanOf(plan, method);
+    if (stored.account !== account) {
+      throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+        next: "Plan the action again for this account, then commit the new planId."
+      });
+    }
+    const output = recordOf(recordOf(plan)["output"]);
+    if (output["account"] !== account || output["action"] !== stored.id) {
+      throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
+        next: "Plan the action again, then commit the new planId."
+      });
+    }
     const category = stored.category;
     if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
       throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
@@ -32901,7 +32906,7 @@ var TypedRunner = class {
     const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx);
     const answer = await this.runtime.commit(account, category, planned, ctx);
     return {
-      output: { action: stored.id, operation: stored.operation, category, result: answer.result },
+      output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
       capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`
     };
   }
@@ -32937,6 +32942,7 @@ var CODES = {
   GWS_VALIDATION_ERROR: "INPUT_INVALID",
   INPUT_INVALID: "INPUT_INVALID",
   OPERATION_UNKNOWN: "INPUT_INVALID",
+  SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
   UPLOAD_INVALID: "INPUT_INVALID",
   UPLOAD_LIMIT: "INPUT_INVALID",
   DOWNLOAD_EXISTS: "INPUT_INVALID",
@@ -32956,6 +32962,7 @@ var CODES = {
   OPTIONS_INVALID: "OPTIONS_INVALID"
 };
 var NEXT = {
+  SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
   NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
   SCOPE_MISSING: "Grant the missing Google scope to the account or token, then retry.",
   INPUT_INVALID: "Fix the input as the message says, then call again.",
@@ -32985,18 +32992,42 @@ function throwRefusal(error3, action2, next) {
 }
 
 // src/handlers/actions.ts
+var CAPABILITIES = {
+  "gws.mail.reply": "gws.gmail",
+  "gws.mail.archive": "gws.gmail",
+  "gws.mail.send": "gws.gmail",
+  "gws.mail.forward": "gws.gmail",
+  "gws.mail.draft": "gws.gmail",
+  "gws.mail.label": "gws.gmail",
+  "gws.mail.trash": "gws.gmail",
+  "gws.calendar.rsvp": "gws.calendar",
+  "gws.calendar.event-create": "gws.calendar",
+  "gws.calendar.event-update": "gws.calendar",
+  "gws.calendar.event-delete": "gws.calendar",
+  "gws.chat.send": "gws.chat",
+  "gws.chat.react": "gws.chat",
+  "gws.chat.mark-read": "gws.chat",
+  "gws.tasks.create": "gws.tasks",
+  "gws.tasks.complete": "gws.tasks",
+  "gws.tasks.delete": "gws.tasks",
+  "gws.drive.share": "gws.drive",
+  "gws.drive.comment": "gws.drive",
+  "gws.drive.trash": "gws.drive",
+  "gws.docs.update": "gws.drive",
+  "gws.sheets.append": "gws.drive"
+};
 async function emitChanged(call, capabilities) {
   for (const capability of capabilities) await call.bus.emit("changed", { capability, account: call.account, reason: "write" });
 }
-function previewHandler(runtime, action2, method) {
+function previewHandler(runtime, action2, method, commit2) {
   const runner = new TypedRunner(runtime);
   return {
     description: `Preview ${action2.id}: ${action2.operation}, with what the person confirms. It writes nothing. The commit takes only the planId.`,
     input: typedActionInput(action2.id),
     output: PLAN_OUTPUT2,
-    async run(input, _call) {
+    async run(input, call) {
       try {
-        return await runner.preview(action2, method, input);
+        return await runner.preview(action2, commit2, input, call.account, context(call));
       } catch (error3) {
         return throwRefusal(error3, method);
       }
@@ -33012,7 +33043,7 @@ function commitHandler(runtime, action2, method) {
     async run(_input, call) {
       try {
         const answer = await runner.commit(call.account, call.plan, method, context(call));
-        await emitChanged(call, [answer.capability]);
+        await emitChanged(call, [CAPABILITIES[action2.id] ?? answer.capability]);
         return { output: answer.output, trust: "untrusted" };
       } catch (error3) {
         return throwRefusal(error3, method);
@@ -33022,7 +33053,7 @@ function commitHandler(runtime, action2, method) {
 }
 function typedActionHandlers(runtime) {
   const entry = (action2, preview, commit2) => ({
-    [preview]: previewHandler(runtime, action2, preview),
+    [preview]: previewHandler(runtime, action2, preview, commit2),
     [commit2]: commitHandler(runtime, action2, commit2)
   });
   return {
@@ -33100,15 +33131,20 @@ function catalogHandler(runtime) {
 }
 
 // src/handlers/commit.ts
+var CAPABILITIES2 = {
+  docs: "gws.drive",
+  sheets: "gws.drive",
+  slides: "gws.drive"
+};
 function capabilityOf(operation) {
   const service2 = operation.split(".")[0] ?? "drive";
-  return `gws.${service2}`;
+  return CAPABILITIES2[service2] ?? `gws.${service2}`;
 }
 function planHandler(runtime, category) {
   return {
     description: `Preview one ${category} operation without making it. The preview names the exact gwscli command, recipients and destination; show it to the person, then call commit_${category} with only the planId. gwscli may ask Google's own approval during the commit.`,
     input: REQUEST_INPUT,
-    output: PLAN_HANDLER_OUTPUT,
+    output: PLAN_OUTPUT2,
     async run(input, call) {
       try {
         return await runtime.plan(call.account, category, requestOf(input), context(call));
@@ -33122,19 +33158,20 @@ function commitHandler2(runtime, category) {
   return {
     description: `Commit one ${category} plan from plan_${category}, exactly as its preview showed. Pass only the planId.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
-    output: COMMIT_OUTPUT_EITHER,
+    output: ACTION_COMMIT_OUTPUT,
     async run(_input, call) {
       try {
         const answer = await runtime.commit(call.account, category, call.plan, context(call));
         await call.bus.emit("changed", { capability: capabilityOf(answer.operation), account: call.account, reason: "write" });
         return {
-          ok: true,
-          category: answer.category,
-          operation: answer.operation,
-          service: answer.service,
-          result: answer.result,
-          trust: "untrusted",
-          ...answer.file === void 0 ? {} : { file: answer.file }
+          output: {
+            operation: answer.operation,
+            category: answer.category,
+            service: answer.service,
+            result: answer.result,
+            ...answer.file === void 0 ? {} : { file: answer.file }
+          },
+          trust: "untrusted"
         };
       } catch (error3) {
         return throwRefusal(error3, `commit_${category}`);
@@ -33156,8 +33193,9 @@ import { createHash as createHash7 } from "node:crypto";
 // src/provider/domain/calendar.ts
 var AGENDA_MAX_EVENTS = 50;
 var ID_MAX = 128;
-var TITLE_MAX = 200;
-var LOCATION_MAX = 200;
+var TITLE_MAX = 120;
+var LOCATION_MAX = 120;
+var CALENDAR_MAX = 60;
 var URL_MAX = 2048;
 var UNTITLED = "(No title)";
 function knownZone(zone) {
@@ -33270,6 +33308,7 @@ function dayEvents(items, zone, now, calendar) {
     const location = clip(item2["location"], LOCATION_MAX);
     const url2 = httpsLink(item2["htmlLink"]);
     const joinUrl = joinLink(item2);
+    const calendarName = clip(calendar, CALENDAR_MAX);
     events2.push({
       order: start.instant,
       id: id2,
@@ -33280,16 +33319,60 @@ function dayEvents(items, zone, now, calendar) {
       ...location ? { location } : {},
       ...url2 ? { url: url2 } : {},
       ...joinUrl ? { joinUrl } : {},
-      ...calendar === void 0 ? {} : { calendar }
+      ...calendarName === void 0 ? {} : { calendar: calendarName }
     });
   }
   return events2.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).slice(0, AGENDA_MAX_EVENTS).map(({ order: _order, ...event }) => event);
+}
+
+// src/provider/sources/budget.ts
+function bytesOf(value) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "null");
+  } catch {
+    return 0;
+  }
+}
+function fitPrefix(items, build2, maxBytes) {
+  let count = items.length;
+  while (count > 0 && bytesOf(build2(items.slice(0, count))) > maxBytes) count--;
+  return count;
+}
+function snapshotEnvelope(data, asOf) {
+  return { data, asOf, trust: "untrusted" };
+}
+function secretKindsOf(...values) {
+  const text5 = values.filter((value) => typeof value === "string" && value !== "").join("\n");
+  return text5 === "" ? [] : secretKinds(text5);
 }
 
 // src/provider/sources/page.ts
 var PLUGIN_PACKAGE = "@we-the-rebel-alliance/gws-plugin";
 var CURSOR_PLUGIN = "gws";
 var PAGE_MAX_BYTES = 262144;
+var CURSOR_BUDGET = "x".repeat(EVENT_LIMITS.cursor);
+function pageStep(options) {
+  const start = Math.min(Math.max(options.offset, 0), options.events.length);
+  const remaining = options.events.slice(start);
+  const allowed = Math.min(remaining.length, Math.max(options.limit, 0));
+  const count = fitPrefix(remaining.slice(0, allowed), options.build, options.maxBytes);
+  const page = remaining.slice(0, count);
+  const trimmed = page.length < remaining.length;
+  if (trimmed) {
+    return {
+      page,
+      offset: start + page.length,
+      more: true,
+      ...options.token === void 0 ? {} : { token: options.token }
+    };
+  }
+  return {
+    page,
+    offset: 0,
+    more: options.next !== void 0,
+    ...options.next === void 0 ? {} : { token: options.next }
+  };
+}
 var GMAIL_SOURCE = "gmail";
 var GMAIL_SCOPE_KEYS = ["query", "order"];
 var CALENDAR_SOURCE = "calendar";
@@ -33318,7 +33401,7 @@ function calendarScope(request) {
   const named = recordOf(request.scope);
   const value = named["calendars"];
   if (value === void 0) return { calendars: ["primary"] };
-  const calendars = stringsOf(value).map((id2) => id2.trim()).filter((id2) => id2 !== "");
+  const calendars = [...new Set(stringsOf(value).map((id2) => id2.trim()).filter((id2) => id2 !== ""))];
   if (calendars.length === 0) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
       next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.'
@@ -33347,16 +33430,20 @@ function eventActors(item2) {
   const actors = [];
   const organiser = item2["organizer"];
   if (typeof organiser === "object" && organiser !== null) {
-    const email4 = organiser["email"];
-    if (typeof email4 === "string" && email4.includes("@")) {
-      actors.push({ role: "organizer", id: `mailto:${email4.toLowerCase()}`, ...typeof organiser["displayName"] === "string" ? { name: organiser["displayName"] } : {} });
+    const email4 = sharedEmail(organiser["email"]);
+    if (email4 !== void 0) {
+      actors.push({
+        role: "organizer",
+        id: `mailto:${email4}`,
+        ...typeof organiser["displayName"] === "string" ? { name: organiser["displayName"] } : {}
+      });
     }
   }
   for (const attendee of recordsOf(item2["attendees"])) {
-    const email4 = attendee["email"];
-    if (typeof email4 !== "string" || !email4.includes("@")) continue;
+    const email4 = sharedEmail(attendee["email"]);
+    if (email4 === void 0) continue;
     const name2 = typeof attendee["displayName"] === "string" ? attendee["displayName"] : void 0;
-    actors.push({ role: attendee["self"] === true ? "self" : "attendee", id: `mailto:${email4.toLowerCase()}`, ...name2 === void 0 ? {} : { name: name2 } });
+    actors.push({ role: attendee["self"] === true ? "self" : "attendee", id: `mailto:${email4}`, ...name2 === void 0 ? {} : { name: name2 } });
     if (actors.length >= EVENT_LIMITS.actors) break;
   }
   return actors;
@@ -33399,11 +33486,15 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   const state = decoded.state;
   const c = state["c"];
   const w = state["w"];
+  const i = state["i"];
   const t = state["t"];
+  const o = state["o"];
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account);
   if (typeof w !== "number" || !Number.isSafeInteger(w) || w < 0) throw cursorRefusal(account);
+  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account);
   if (t !== void 0 && typeof t !== "string") throw cursorRefusal(account);
-  return { c, w, ...typeof t === "string" ? { t } : {} };
+  if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account);
+  return { c, w, i, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {} };
 }
 function zoneOf(calendars) {
   for (const calendar of recordsOf(calendars)) {
@@ -33423,36 +33514,48 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const windowStart = started?.w ?? startTime(request, now);
   const timeMin = iso(windowStart);
   const timeMax = iso(windowStart + AHEAD_DAYS * 24 * 60 * 60 * 1e3);
-  const collected = [];
-  let next;
-  for (const calendar of scope3.calendars) {
-    const answer = await read("calendar.list_events", {
-      calendarId: calendar,
-      startTime: timeMin,
-      endTime: timeMax,
-      pageSize: PAGE_SIZE,
-      orderBy: "startTime",
-      eventType: ["default", "outOfOffice", "focusTime"],
-      ...started?.t === void 0 ? {} : { pageToken: started.t }
+  const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
+  const calendar = scope3.calendars[startIndex];
+  if (calendar === void 0) {
+    const state2 = { c: scopeDigest(scope3.calendars), w: windowStart, i: scope3.calendars.length };
+    return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, [], encodeBoundCursor(binding(account, request.scope), state2), false, {
+      plugin: PLUGIN_PACKAGE,
+      asOf,
+      ...request.scope === void 0 ? {} : { scope: request.scope }
     });
-    for (const item2 of recordsOf(answer["items"] ?? answer["events"])) {
-      const event = calendarEvent(item2, calendar, account, zone);
-      if (event !== void 0) collected.push(event);
-    }
-    const token = answer["nextPageToken"];
-    if (typeof token === "string" && token !== "" && next === void 0) next = token;
   }
+  const answer = await read("calendar.list_events", {
+    calendarId: calendar,
+    startTime: timeMin,
+    endTime: timeMax,
+    pageSize: PAGE_SIZE,
+    orderBy: "startTime",
+    eventType: ["default", "outOfOffice", "focusTime"],
+    ...started?.t === void 0 ? {} : { pageToken: started.t }
+  });
+  const collected = [];
+  for (const item2 of recordsOf(answer["items"] ?? answer["events"])) {
+    const event = calendarEvent(item2, calendar, account, zone);
+    if (event !== void 0) collected.push(event);
+  }
+  const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
   const screened = screenEvents(oldestFirst(collected));
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES);
-  const page = screened.events.slice(0, fit);
-  const trimmed = page.length < screened.events.length;
-  const more = trimmed || next !== void 0;
-  const state = {
+  const build2 = (page) => eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+    plugin: PLUGIN_PACKAGE,
+    asOf,
+    ...request.scope === void 0 ? {} : { scope: request.scope },
+    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+  });
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const state = step.offset === 0 && step.token === void 0 ? { c: scopeDigest(scope3.calendars), w: windowStart, i: Math.min(startIndex + 1, scope3.calendars.length) } : {
     c: scopeDigest(scope3.calendars),
     w: windowStart,
-    ...next === void 0 ? {} : { t: next }
+    i: startIndex,
+    ...step.token === void 0 ? {} : { t: step.token },
+    ...step.offset === 0 ? {} : { o: step.offset }
   };
-  return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, encodeBoundCursor(binding(account, request.scope), state), more, {
+  const more = step.more || state.i > startIndex;
+  return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
@@ -33479,9 +33582,9 @@ function chatEvent(message2, conversation, account) {
   const at = messageTime(message2);
   if (id2 === "" || at === void 0) return void 0;
   const sender = recordOf(message2["sender"]);
-  const email4 = typeof sender["email"] === "string" ? sender["email"] : typeof message2["senderEmail"] === "string" ? message2["senderEmail"] : void 0;
+  const email4 = sharedEmail(sender["email"]) ?? sharedEmail(message2["senderEmail"]);
   const name2 = typeof sender["displayName"] === "string" ? sender["displayName"] : void 0;
-  const actors = email4 === void 0 || !email4.includes("@") ? [] : [{ role: "from", id: `mailto:${email4.toLowerCase()}`, ...name2 === void 0 ? {} : { name: name2 } }];
+  const actors = email4 === void 0 ? [] : [{ role: "from", id: `mailto:${email4}`, ...name2 === void 0 ? {} : { name: name2 } }];
   const text5 = typeof message2["text"] === "string" ? message2["text"] : typeof message2["formattedText"] === "string" ? message2["formattedText"] : "";
   return makeEvent({
     source: CHAT_SOURCE,
@@ -33511,9 +33614,24 @@ function chatStateOf(cursor, account) {
   const state = decoded.state;
   const a = state["a"];
   const t = state["t"];
+  const i = state["i"];
+  const m = state["m"];
+  const o = state["o"];
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal2(account);
   if (t !== void 0 && typeof t !== "string") throw cursorRefusal2(account);
-  return { a, ...typeof t === "string" ? { t } : {} };
+  if (i !== void 0 && (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0)) throw cursorRefusal2(account);
+  if (m !== void 0 && typeof m !== "string") throw cursorRefusal2(account);
+  if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal2(account);
+  return {
+    a,
+    ...typeof t === "string" ? { t } : {},
+    ...typeof i === "number" ? { i } : {},
+    ...typeof m === "string" ? { m } : {},
+    ...typeof o === "number" ? { o } : {}
+  };
+}
+function iso2(instant) {
+  return new Date(instant).toISOString();
 }
 async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
@@ -33527,38 +33645,56 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   });
   const spaces = recordsOf(conversations["spaces"] ?? conversations["conversations"]);
   const nextConversations = typeof conversations["nextPageToken"] === "string" && conversations["nextPageToken"] !== "" ? conversations["nextPageToken"] : void 0;
+  const conversationIndex = Math.min(started?.i ?? 0, spaces.length);
+  const space = spaces[conversationIndex];
+  const conversation = space === void 0 ? "" : typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : "";
   const collected = [];
-  for (const space of spaces) {
-    const id2 = typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : "";
-    if (id2 === "") continue;
+  let messageToken;
+  if (conversation !== "") {
     const answer = await read("chat.list_messages", {
-      conversationId: id2,
+      conversationId: conversation,
       pageSize: MESSAGE_PAGE,
-      startTime: iso2(since)
+      startTime: iso2(since),
+      ...started?.m === void 0 ? {} : { pageToken: started.m }
     });
     for (const message2 of recordsOf(answer["messages"])) {
-      const event = chatEvent(message2, id2, account);
+      const event = chatEvent(message2, conversation, account);
       if (event !== void 0) collected.push(event);
     }
+    const token = answer["nextPageToken"];
+    messageToken = typeof token === "string" && token !== "" ? token : void 0;
   }
   const screened = screenEvents(oldestFirst(collected));
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES);
-  const page = screened.events.slice(0, fit);
-  const trimmed = page.length < screened.events.length;
-  const more = trimmed || nextConversations !== void 0;
-  const last = page.at(-1);
-  const state = {
-    a: last === void 0 ? since : Date.parse(last.occurred_at),
-    ...nextConversations === void 0 ? {} : { t: nextConversations }
-  };
-  return eventsListResult({ source: CHAT_SOURCE, account, owner }, page, encodeBoundCursor(binding2(account), state), more, {
+  const build2 = (page) => eventsListResult({ source: CHAT_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...screened.refused.length === 0 ? {} : { refused: screened.refused }
   });
-}
-function iso2(instant) {
-  return new Date(instant).toISOString();
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.m === void 0 ? {} : { token: started?.m }, ...messageToken === void 0 ? {} : { next: messageToken }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const last = step.page.at(-1);
+  const drained = step.offset === 0 && step.token === void 0;
+  const nextIndex = conversationIndex + 1;
+  const state = drained ? nextIndex < spaces.length ? {
+    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+    // The same conversation page is read again, so its own token is kept while the walk moves inside it.
+    ...started?.t === void 0 ? {} : { t: started.t },
+    i: nextIndex
+  } : {
+    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+    ...nextConversations === void 0 ? {} : { t: nextConversations }
+  } : {
+    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+    ...started?.t === void 0 ? {} : { t: started.t },
+    i: conversationIndex,
+    ...step.token === void 0 ? {} : { m: step.token },
+    ...step.offset === 0 ? {} : { o: step.offset }
+  };
+  const more = step.more || drained && nextIndex < spaces.length || nextConversations !== void 0;
+  return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeBoundCursor(binding2(account), state), more, {
+    plugin: PLUGIN_PACKAGE,
+    asOf,
+    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+  });
 }
 
 // src/provider/sources/drive-events.ts
@@ -33586,10 +33722,10 @@ function driveEvent(file2, account) {
   if (id2 === void 0 || !Number.isFinite(at)) return void 0;
   const actors = [];
   for (const owner of recordsOf(file2["owners"])) {
-    const email4 = owner["emailAddress"];
-    if (typeof email4 !== "string" || !email4.includes("@")) continue;
+    const email4 = sharedEmail(owner["emailAddress"]);
+    if (email4 === void 0) continue;
     const name3 = typeof owner["displayName"] === "string" ? owner["displayName"] : void 0;
-    actors.push({ role: "owner", id: `mailto:${email4.toLowerCase()}`, ...name3 === void 0 ? {} : { name: name3 } });
+    actors.push({ role: "owner", id: `mailto:${email4}`, ...name3 === void 0 ? {} : { name: name3 } });
     if (actors.length >= EVENT_LIMITS.actors) break;
   }
   const mimeType = typeof file2["mimeType"] === "string" ? file2["mimeType"] : void 0;
@@ -33632,27 +33768,28 @@ function driveStateOf(cursor, account, scope3, query) {
   const state = decoded.state;
   const a = state["a"];
   const q = state["q"];
+  const t = state["t"];
+  const o = state["o"];
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal3(account);
   if (typeof q !== "string" || q !== queryDigest(query)) throw cursorRefusal3(account);
-  return { a, q };
+  if (t !== void 0 && typeof t !== "string") throw cursorRefusal3(account);
+  if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal3(account);
+  return { a, q, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {} };
 }
 async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = driveScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = sourceOwner(account);
-  if (request.cursor !== void 0) driveStateOf(request.cursor, account, request.scope, scope3.query);
+  const started = request.cursor === void 0 ? void 0 : driveStateOf(request.cursor, account, request.scope, scope3.query);
   const asOf = new Date(now).toISOString();
   const since = startTime(request, now);
-  const answer = scope3.query === void 0 ? await read("drive.list_recent_files", {
+  const pagination = {
     pageSize: PAGE_SIZE2,
     orderBy: "modifiedTime desc",
-    excludeContentSnippets: true
-  }) : await read("drive.search_files", {
-    query: scope3.query,
-    pageSize: PAGE_SIZE2,
-    orderBy: "modifiedTime desc",
-    excludeContentSnippets: true
-  });
+    excludeContentSnippets: true,
+    ...started?.t === void 0 ? {} : { pageToken: started.t }
+  };
+  const answer = scope3.query === void 0 ? await read("drive.list_recent_files", pagination) : await read("drive.search_files", { ...pagination, query: scope3.query });
   const files = recordsOf(answer["files"] ?? answer["items"]);
   const collected = files.flatMap((file2) => {
     const event = driveEvent(file2, account);
@@ -33660,13 +33797,22 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   });
   const bounded = collected.filter((event) => Date.parse(event.occurred_at) >= since);
   const screened = screenEvents(oldestFirst(bounded));
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES);
-  const page = screened.events.slice(0, fit);
-  const trimmed = page.length < screened.events.length;
-  const next = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
-  const last = page.at(-1);
-  const state = { a: last === void 0 ? since : Date.parse(last.occurred_at), q: queryDigest(scope3.query) };
-  return eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, encodeBoundCursor(binding3(account, request.scope), state), trimmed || next !== void 0, {
+  const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
+  const build2 = (page) => eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+    plugin: PLUGIN_PACKAGE,
+    asOf,
+    ...request.scope === void 0 ? {} : { scope: request.scope },
+    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+  });
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const last = step.page.at(-1);
+  const state = {
+    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+    q: queryDigest(scope3.query),
+    ...step.token === void 0 ? {} : { t: step.token },
+    ...step.offset === 0 ? {} : { o: step.offset }
+  };
+  return eventsListResult({ source: DRIVE_SOURCE, account, owner }, step.page, encodeBoundCursor(binding3(account, request.scope), state), step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
@@ -33839,8 +33985,7 @@ function gmailEvent(thread2, account) {
     ["from", newest.from],
     ["to", newest.to]
   ]) {
-    if (value === void 0) continue;
-    const address = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.exec(value)?.[0]?.toLowerCase();
+    const address = sharedEmail(value);
     if (address === void 0) continue;
     actors.push({ role, id: `mailto:${address}` });
   }
@@ -33875,11 +34020,13 @@ function gmailStateOf(cursor, account, scope3, query) {
   const state = decoded.state;
   const q = state["q"];
   const t = state["t"];
+  const o = state["o"];
   const a = state["a"];
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal4(account);
   if (t !== void 0 && typeof t !== "string") throw cursorRefusal4(account);
+  if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal4(account);
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal4(account);
-  return { q, ...typeof t === "string" ? { t } : {}, a };
+  return { q, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {}, a };
 }
 function retryable(error3) {
   const code = GwsError.from(error3)?.code;
@@ -33899,7 +34046,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     ...started?.t === void 0 ? {} : { pageToken: started.t }
   });
   const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]);
-  const next = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : void 0;
+  const morePage = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : void 0;
   const failed = [];
   const fetched = await each(entries, FETCHES, async (entry) => {
     const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
@@ -33925,18 +34072,25 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const refusedIds = new Set(screened.refused.map((entry) => entry.external_id));
   const keptIds = new Set(screened.events.map((event) => event.external_id));
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id));
-  const fit = fitPage(screened.events, request.limit, PAGE_MAX_BYTES);
-  const page = screened.events.slice(0, fit);
-  const trimmed = page.length < screened.events.length;
-  const more = trimmed || next !== void 0;
-  const last = page.at(-1);
+  const build2 = (page) => eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+    plugin: PLUGIN_PACKAGE,
+    asOf,
+    ...request.scope === void 0 ? {} : { scope: request.scope },
+    ...screened.refused.length === 0 ? {} : { refused: screened.refused },
+    ...pageFailed.length === 0 ? {} : { failed: pageFailed }
+  });
+  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const trimmed = step.offset > 0;
+  const last = step.page.at(-1);
   const state = {
     q: searchDigest(scope3.query),
-    ...next === void 0 ? {} : { t: next },
+    ...step.token === void 0 ? {} : { t: step.token },
+    ...step.offset === 0 ? {} : { o: step.offset },
     a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at)
   };
-  const cursor = pageFailed.length > 0 && request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), state);
-  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, cursor, more, {
+  const holdBack = pageFailed.length > 0 && request.cursor !== void 0 && !trimmed;
+  const cursor = holdBack ? request.cursor : encodeBoundCursor(binding4(account, request.scope), state);
+  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
@@ -33992,6 +34146,8 @@ function eventsListHandler(runtime) {
 }
 
 // src/provider/mail.ts
+var MAX_RECIPIENTS = MAX_REACHES;
+var RECIPIENT_MAX = REACH_ID_MAX;
 function mailPlanOf(plan, method) {
   const stored = recordOf(plan);
   if (stored["method"] !== method) {
@@ -34001,14 +34157,18 @@ function mailPlanOf(plan, method) {
   }
   const mail = recordOf(stored["mail"]);
   const threadId = typeof mail["threadId"] === "string" ? mail["threadId"] : "";
-  if (threadId === "") {
+  const account = typeof mail["account"] === "string" ? mail["account"] : "";
+  if (threadId === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no thread", { next: "Plan the action again, then commit the new planId." });
   }
-  return { threadId, ...typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {} };
+  return { threadId, account, ...typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {} };
 }
-function outputOf(plan) {
-  const output = recordOf(recordOf(plan)["output"]);
-  if (Object.keys(output).length === 0) {
+function outputOf(plan, method) {
+  const stored = recordOf(plan);
+  const output = recordOf(stored["output"]);
+  const mail = recordOf(stored["mail"]);
+  const method2 = stored["method"];
+  if (method2 !== method || output["threadId"] !== mail["threadId"] || Object.keys(output).length === 0) {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no answer to repeat", { next: "Plan the action again, then commit the new planId." });
   }
   return output;
@@ -34026,27 +34186,34 @@ function replyMail(runtime) {
   return {
     async plan(account, input, ctx) {
       const thread2 = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId);
-      const to = addressesOf(thread2.newest.from);
+      const to = addressesOf(thread2.newest.from).filter((address) => address.length <= RECIPIENT_MAX).slice(0, MAX_RECIPIENTS);
       if (to.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no sender to reply to`, {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients."
         });
       }
       const subject = replySubject(thread2.newest.subject);
+      const output = { threadId: input.threadId, subject, to, body: input.body };
+      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId: messageIdOf(thread2, input.threadId), body: input.body, to } }, ctx);
       return {
         method: "reply_mail",
-        output: { threadId: input.threadId, subject, to, body: input.body },
-        reaches: to.slice(0, 20).map((id2) => ({ id: id2 })),
-        changes: [`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`],
-        cost: "Counts against your Google Cloud project's Gmail quota; gwscli itself has no separate tool charge.",
+        output,
+        reaches: reachesOf(planned.reaches ?? [], to.map((id2) => ({ id: id2 }))),
+        changes: [changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
+        cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, ...thread2.newest.id === void 0 ? {} : { messageId: thread2.newest.id } }
+        mail: { threadId: input.threadId, account, ...thread2.newest.id === void 0 ? {} : { messageId: thread2.newest.id } }
       };
     },
     async commit(account, plan, ctx) {
       const stored = mailPlanOf(plan, "reply_mail");
-      const output = outputOf(plan);
-      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to)) {
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the reply again for this account, then commit the new planId."
+        });
+      }
+      const output = outputOf(plan, "reply_mail");
+      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." });
       }
       const messageId = stored.messageId;
@@ -34059,28 +34226,40 @@ function replyMail(runtime) {
     }
   };
 }
+function messageIdOf(thread2, threadId) {
+  return thread2.newest.id ?? threadId;
+}
 function archiveMail(runtime) {
   return {
     async plan(account, input, ctx) {
       const thread2 = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId);
       const output = {
         threadId: input.threadId,
-        subject: clip(thread2.newest.subject, 200) ?? NO_SUBJECT,
+        subject: clip(thread2.newest.subject, REPLY_SUBJECT_MAX) ?? NO_SUBJECT,
         from: senderOf(thread2.newest.from) ?? "(unknown sender)",
         url: threadUrl(input.threadId)
       };
+      const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx);
       return {
         method: "archive_mail",
         output,
-        changes: [`Remove the thread "${output.subject}" from the inbox.`],
-        cost: "Counts against your Google Cloud project's Gmail quota; gwscli itself has no separate tool charge.",
+        changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
+        cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId }
+        mail: { threadId: input.threadId, account }
       };
     },
     async commit(account, plan, ctx) {
       const stored = mailPlanOf(plan, "archive_mail");
-      const output = outputOf(plan);
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the archive again for this account, then commit the new planId."
+        });
+      }
+      const output = outputOf(plan, "archive_mail");
+      if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
+        throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." });
+      }
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx);
       await runtime.commit(account, "write", planned, ctx);
       return { output, capabilities: ["gws.gmail"] };
@@ -34157,7 +34336,180 @@ function archiveMailHandler(runtime) {
   };
 }
 
+// src/provider/sources/images.ts
+var IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"];
+var IMAGE_MAX_BYTES = 700 * 1024;
+function imageMime(value) {
+  if (typeof value !== "string") return void 0;
+  const mime = value.trim().toLowerCase();
+  return IMAGE_MIMES.includes(mime) ? mime : void 0;
+}
+function sniffMime(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (bytes.length >= 12 && bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80) {
+    return "image/webp";
+  }
+  return void 0;
+}
+function bytesOf2(value) {
+  const record4 = recordOf(value);
+  const candidate = typeof value === "string" ? value : typeof record4["fileContent"] === "string" ? record4["fileContent"] : typeof record4["content"] === "string" ? record4["content"] : void 0;
+  if (candidate === void 0 || candidate === "") return void 0;
+  const base644 = candidate.startsWith("data:") ? candidate.slice(candidate.indexOf(",") + 1) : candidate;
+  try {
+    const bytes = Buffer.from(base644, "base64");
+    return bytes.length === 0 ? void 0 : new Uint8Array(bytes);
+  } catch {
+    return void 0;
+  }
+}
+function imageSnapshot(answer, at) {
+  return { data: { dataUri: `data:${answer.mime};base64,${answer.base64}`, alt: "A picture from Google Workspace" }, asOf: at, trust: "untrusted" };
+}
+function imagesRead(runtime, now = Date.now) {
+  return async (fileId, ctx, account) => {
+    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
+    const metadata = await read("drive.get_file_metadata", { fileId });
+    const name2 = typeof metadata["name"] === "string" ? metadata["name"] : fileId;
+    const declared = imageMime(metadata["mimeType"]);
+    if (declared === void 0) {
+      throw new GwsError("INPUT_INVALID", `the Drive file ${name2} is not a PNG, JPEG or WebP picture`, {
+        next: "Pass the id of a picture Drive stores, or export it to a file with plan_export and commit_export."
+      });
+    }
+    const size = typeof metadata["size"] === "string" && /^\d{1,15}$/u.test(metadata["size"]) ? Number(metadata["size"]) : void 0;
+    if (size !== void 0 && size > IMAGE_MAX_BYTES) {
+      throw new GwsError("TOO_LARGE", `the picture ${name2} is larger than ${IMAGE_MAX_BYTES} bytes`, {
+        next: "Use a smaller picture, or ask the person to resize it."
+      });
+    }
+    const downloaded = await read("drive.download_file_content", { fileId });
+    const bytes = bytesOf2(downloaded["fileContent"] ?? downloaded["content"] ?? downloaded);
+    if (bytes === void 0) {
+      throw new GwsError("GWS_UNAVAILABLE", `gwscli answered no bytes for the Drive picture ${name2}`, {
+        next: "Retry once; if it fails again, tell the person the picture could not be read."
+      });
+    }
+    if (bytes.length > IMAGE_MAX_BYTES) {
+      throw new GwsError("TOO_LARGE", `the picture ${name2} is ${bytes.length} bytes, over ${IMAGE_MAX_BYTES}`, {
+        next: "Use a smaller picture, or ask the person to resize it."
+      });
+    }
+    const sniffed = sniffMime(bytes);
+    if (sniffed === void 0) {
+      throw new GwsError("INPUT_INVALID", `the Drive file ${name2} holds no PNG, JPEG or WebP picture`, {
+        next: "Pass the id of a picture Drive stores, or export it to a file with plan_export and commit_export."
+      });
+    }
+    return {
+      answer: { mime: sniffed, base64: Buffer.from(bytes).toString("base64") },
+      at: new Date(now()).toISOString()
+    };
+  };
+}
+
+// src/handlers/snapshots.ts
+var SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "tasks"];
+function contextOf(call) {
+  return {
+    sessionId: call.sessionID,
+    agentId: call.agent,
+    signal: call.signal,
+    progress: (update) => void call.progress(update),
+    ...call.door === "rpc" ? { caller: "rpc" } : {},
+    traceparent: call.traceparent,
+    ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
+  };
+}
+function sourceOf(input, own3) {
+  const named = input["source"];
+  if (named === void 0) return own3;
+  if (typeof named !== "string" || named.trim() === "") {
+    throw new GwsError("SOURCE_UNKNOWN", `${own3} reads the source "${own3}" and the call named none`, {
+      next: `Call ${own3} with source "${own3}", or leave source out.`
+    });
+  }
+  if (named !== own3) {
+    throw new GwsError("SOURCE_UNKNOWN", `'${named}' is not the source this method reads`, {
+      next: `Call the method the manifest declares for "${named}", or leave source out to read "${own3}".`
+    });
+  }
+  return own3;
+}
+function gmailAttentionHandler(runtime) {
+  return {
+    description: "Read the unread inbox threads that need the person's reply, one item per thread, with its sender, thread id and Gmail permalink and never its body, as an inbox snapshot. Untrusted Workspace content.",
+    input: ATTENTION_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "gmail-attention");
+        const answer = await runtime.gmailAttention(call.account, contextOf(call));
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "gmail_attention");
+      }
+    }
+  };
+}
+function calendarTodayHandler(runtime) {
+  return {
+    description: "Read today's events on the account's calendars, in the calendar's own time zone, as an agenda. Untrusted content.",
+    input: CALENDAR_TODAY_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "calendar-today");
+        const answer = await runtime.calendarToday(call.account, contextOf(call));
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "calendar_today");
+      }
+    }
+  };
+}
+function imagesReadHandler(runtime) {
+  return {
+    description: "Read one picture from a Drive file, as a PNG, JPEG or WebP data URI. Untrusted content.",
+    input: IMAGE_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "image");
+        const fileId = input["fileId"];
+        if (typeof fileId !== "string" || fileId === "") {
+          throw new GwsError("INPUT_INVALID", "images_read needs the Drive file id of the picture", {
+            next: "Pass the picture's Drive file id as fileId."
+          });
+        }
+        const answer = await runtime.imagesRead(call.account, fileId, contextOf(call));
+        return imageSnapshot(answer.answer, answer.at);
+      } catch (error3) {
+        return throwRefusal(error3, "images_read");
+      }
+    }
+  };
+}
+function tasksListHandler(runtime) {
+  return {
+    description: "Read the account's open tasks, as a to-do list a person can tick off. Untrusted content.",
+    input: TASKS_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "tasks");
+        const answer = await runtime.tasksList(call.account, contextOf(call));
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "tasks_list");
+      }
+    }
+  };
+}
+
 // src/handlers/probe.ts
+var PROBE_SOURCES = [...EVENT_SOURCES, ...SNAPSHOT_SOURCES];
 function probeHandler(runtime) {
   return {
     description: "Read the signed-in Google account's email identity for an account, without reading any Workspace content.",
@@ -34165,7 +34517,15 @@ function probeHandler(runtime) {
     output: PROBE_OUTPUT,
     async run(input, call) {
       try {
-        const source2 = input["source"];
+        const named = input["source"];
+        if (named !== void 0) {
+          if (typeof named !== "string" || !PROBE_SOURCES.includes(named)) {
+            const known = PROBE_SOURCES.map((id2) => `"${id2}"`).join(", ");
+            throw new GwsError("SOURCE_UNKNOWN", `'${String(named)}' is not a source this plugin declares`, {
+              next: `Pass one of ${known}, or leave source out.`
+            });
+          }
+        }
         const answer = await runtime.probe(call.account, {
           sessionId: call.sessionID,
           agentId: call.agent,
@@ -34174,7 +34534,7 @@ function probeHandler(runtime) {
         });
         return {
           ...answer,
-          ...typeof source2 === "string" ? { source: source2 } : {}
+          ...typeof named === "string" ? { source: named } : {}
         };
       } catch (error3) {
         return throwRefusal(error3, "probe");
@@ -34220,15 +34580,15 @@ function revokeHandler(revokeAccount) {
   return {
     description: "Revoke the Google Workspace sign-in state for one account alias after preview confirmation, and purge its local audit metadata.",
     input: COMMIT_INPUT,
-    output: REVOKE_OUTPUT,
+    output: REVOKE_COMMIT_OUTPUT,
     async run(_input, call) {
       const plan = typeof call.plan === "object" && call.plan !== null && !Array.isArray(call.plan) ? call.plan : {};
       const output = typeof plan["output"] === "object" && plan["output"] !== null && !Array.isArray(plan["output"]) ? plan["output"] : {};
-      if (plan["method"] !== "commit_revoke" || output["account"] !== call.account) {
+      if (plan["method"] !== "commit_revoke" || output["account"] !== call.account || output["revoked"] !== true) {
         throw new RegisterError(refusal("PLAN_INVALID", "The stored plan is not the preview plan_revoke answered", "Plan the revoke again, then commit the new planId."));
       }
       await revokeAccount?.(call.account, call.signal);
-      return { ok: true, account: call.account, revoked: true, trust: TRUST };
+      return { output: { account: call.account, revoked: true }, trust: TRUST };
     }
   };
 }
@@ -34256,359 +34616,6 @@ function schemaHandler(runtime) {
         };
       } catch (error3) {
         return throwRefusal(error3, "schema");
-      }
-    }
-  };
-}
-
-// src/provider/sources/calendar.ts
-var MAX_CALENDARS = 5;
-function zoneOf2(calendars) {
-  for (const calendar of recordsOf(calendars)) {
-    const zone = calendar["timeZone"];
-    if (knownZone(zone)) return zone;
-  }
-  return "UTC";
-}
-function calendarsOf(value) {
-  const named = recordsOf(value).flatMap((calendar) => {
-    const id2 = calendar["id"];
-    return typeof id2 === "string" && id2 !== "" ? [id2] : [];
-  });
-  const unique2 = [.../* @__PURE__ */ new Set(["primary", ...named])];
-  return unique2.slice(0, MAX_CALENDARS);
-}
-function calendarToday(runtime, now = Date.now) {
-  return async (account, ctx) => {
-    const instant = now();
-    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-    const calendars = await read("calendar.list_calendars", { pageSize: 50 });
-    const zone = zoneOf2(calendars["calendars"] ?? calendars["items"] ?? calendars);
-    const bounds = todayBounds(instant, zone);
-    const events2 = [];
-    for (const calendar of calendarsOf(calendars["calendars"] ?? calendars["items"] ?? calendars)) {
-      const answer = await read("calendar.list_events", {
-        calendarId: calendar,
-        startTime: iso(bounds.start),
-        endTime: iso(bounds.end),
-        pageSize: 100,
-        orderBy: "startTime",
-        timeZone: zone
-      });
-      events2.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar));
-    }
-    const sorted = [...events2].sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id));
-    return { at: iso(instant), events: sorted.slice(0, 50), rangeEnd: iso(bounds.end) };
-  };
-}
-
-// src/provider/sources/gmail-attention.ts
-var GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates";
-var MAX_ITEMS = 30;
-var FETCHES2 = 4;
-var TITLE_MAX2 = 120;
-var FROM_MAX = 60;
-function timeOf3(value) {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
-  if (typeof value === "string" && value !== "") {
-    if (/^\d{1,16}$/u.test(value)) {
-      const number5 = Number(value);
-      return Number.isSafeInteger(number5) && number5 > 0 ? number5 : void 0;
-    }
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : void 0;
-  }
-  return void 0;
-}
-function attentionItemOf(value) {
-  const thread2 = recordOf(value);
-  const id2 = typeof thread2["id"] === "string" ? thread2["id"].trim() : typeof thread2["threadId"] === "string" ? thread2["threadId"].trim() : "";
-  const messages2 = recordsOf(thread2["messages"]);
-  const single = messages2.length === 0 ? [thread2] : messages2;
-  const newest = [...single].map((message2) => ({ message: message2, at: timeOf3(message2["internalDate"]) ?? timeOf3(message2["receivedAt"]) ?? timeOf3(message2["date"]) })).filter((entry) => entry.at !== void 0).sort((left, right) => right.at - left.at)[0];
-  if (id2 === "" || id2.length > 128 || newest === void 0) return void 0;
-  const headers = recordOf(newest.message["headers"]);
-  const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? headers["subject"] : void 0;
-  const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? headers["from"] : void 0;
-  return {
-    id: id2,
-    url: threadUrl(id2),
-    title: clip(subject, TITLE_MAX2) ?? NO_SUBJECT,
-    ...senderOf(from, FROM_MAX) === void 0 ? {} : { from: senderOf(from, FROM_MAX) },
-    at: new Date(newest.at).toISOString()
-  };
-}
-function gmailAttention(runtime, now = Date.now) {
-  return async (account, ctx) => {
-    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-    const listed = await read("gmail.search_threads", { query: GMAIL_ATTENTION_QUERY, pageSize: MAX_ITEMS });
-    const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]).slice(0, MAX_ITEMS);
-    const threads = /* @__PURE__ */ new Set();
-    const items = await each(entries, FETCHES2, async (entry) => {
-      const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
-      if (id2 === "" || threads.has(id2)) return void 0;
-      threads.add(id2);
-      const listed2 = attentionItemOf(entry);
-      if (listed2 !== void 0) return listed2;
-      const answer = await read("gmail.get_thread", { threadId: id2, messageFormat: "metadata" });
-      return attentionItemOf(answer);
-    });
-    const seen = /* @__PURE__ */ new Set();
-    const kept = items.filter((item2) => {
-      if (item2 === void 0 || seen.has(item2.id)) return false;
-      seen.add(item2.id);
-      return true;
-    });
-    return { at: new Date(now()).toISOString(), data: { unread: null, items: kept.slice(0, MAX_ITEMS) } };
-  };
-}
-
-// src/provider/sources/images.ts
-var IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-var IMAGE_MAX_BYTES = 700 * 1024;
-function imageMime(value) {
-  if (typeof value !== "string") return void 0;
-  const mime = value.trim().toLowerCase();
-  return IMAGE_MIMES.includes(mime) ? mime : void 0;
-}
-function sniffMime(bytes) {
-  if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return "image/png";
-  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
-  if (bytes.length >= 6 && bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70) return "image/gif";
-  if (bytes.length >= 12 && bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80) {
-    return "image/webp";
-  }
-  return void 0;
-}
-function bytesOf(value) {
-  const record4 = recordOf(value);
-  const candidate = typeof value === "string" ? value : typeof record4["fileContent"] === "string" ? record4["fileContent"] : typeof record4["content"] === "string" ? record4["content"] : void 0;
-  if (candidate === void 0 || candidate === "") return void 0;
-  const base644 = candidate.startsWith("data:") ? candidate.slice(candidate.indexOf(",") + 1) : candidate;
-  try {
-    const bytes = Buffer.from(base644, "base64");
-    return bytes.length === 0 ? void 0 : new Uint8Array(bytes);
-  } catch {
-    return void 0;
-  }
-}
-function imagesRead(runtime, now = Date.now) {
-  return async (fileId, ctx, account) => {
-    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-    const metadata = await read("drive.get_file_metadata", { fileId });
-    const name2 = typeof metadata["name"] === "string" ? metadata["name"] : fileId;
-    const declared = imageMime(metadata["mimeType"]);
-    if (declared === void 0) {
-      throw new GwsError("INPUT_INVALID", `the Drive file ${name2} is not a PNG, JPEG, GIF or WebP picture`, {
-        next: "Pass the id of a picture Drive stores, or export it to a file with plan_export and commit_export."
-      });
-    }
-    const size = typeof metadata["size"] === "string" && /^\d{1,15}$/u.test(metadata["size"]) ? Number(metadata["size"]) : void 0;
-    if (size !== void 0 && size > IMAGE_MAX_BYTES) {
-      throw new GwsError("TOO_LARGE", `the picture ${name2} is larger than ${IMAGE_MAX_BYTES} bytes`, {
-        next: "Use a smaller picture, or ask the person to resize it."
-      });
-    }
-    const downloaded = await read("drive.download_file_content", { fileId });
-    const bytes = bytesOf(downloaded["fileContent"] ?? downloaded["content"] ?? downloaded);
-    if (bytes === void 0) {
-      throw new GwsError("GWS_UNAVAILABLE", `gwscli answered no bytes for the Drive picture ${name2}`, {
-        next: "Retry once; if it fails again, tell the person the picture could not be read."
-      });
-    }
-    if (bytes.length > IMAGE_MAX_BYTES) {
-      throw new GwsError("TOO_LARGE", `the picture ${name2} is ${bytes.length} bytes, over ${IMAGE_MAX_BYTES}`, {
-        next: "Use a smaller picture, or ask the person to resize it."
-      });
-    }
-    const sniffed = sniffMime(bytes);
-    if (sniffed === void 0) {
-      throw new GwsError("INPUT_INVALID", `the Drive file ${name2} holds no PNG, JPEG, GIF or WebP picture`, {
-        next: "Pass the id of a picture Drive stores, or export it to a file with plan_export and commit_export."
-      });
-    }
-    return {
-      answer: { mime: sniffed, base64: Buffer.from(bytes).toString("base64") },
-      at: new Date(now()).toISOString()
-    };
-  };
-}
-
-// src/provider/sources/tasks.ts
-var MAX_LISTS = 5;
-var MAX_ITEMS2 = 100;
-var TITLE_MAX3 = 300;
-var NOTE_MAX = 500;
-function dueOf(value) {
-  if (typeof value !== "string" || value === "") return void 0;
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) return value;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : void 0;
-}
-function taskItemOf(value) {
-  const task = recordOf(value);
-  const id2 = typeof task["id"] === "string" ? task["id"].trim() : "";
-  const text5 = clip(task["title"], TITLE_MAX3) ?? clip(task["notes"], TITLE_MAX3);
-  if (id2 === "" || id2.length > 200 || text5 === void 0) return void 0;
-  const done = task["status"] === "completed" || task["completed"] === true || typeof task["completed"] === "string";
-  const note2 = clip(task["notes"], NOTE_MAX);
-  const due = dueOf(task["due"]);
-  return {
-    id: id2,
-    text: text5,
-    ...done ? { done: true } : {},
-    ...note2 === void 0 ? {} : { note: note2 },
-    ...due === void 0 ? {} : { due }
-  };
-}
-function listsOf(value) {
-  const named = recordsOf(value).flatMap((list2) => {
-    const id2 = list2["id"];
-    return typeof id2 === "string" && id2 !== "" ? [id2] : [];
-  });
-  return [.../* @__PURE__ */ new Set(["@default", ...named])].slice(0, MAX_LISTS);
-}
-function tasksList(runtime, now = Date.now) {
-  return async (account, ctx) => {
-    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-    const lists = await read("tasks.list_task_lists", { pageSize: 50 });
-    const items = [];
-    const tasks = await read("tasks.list_tasks", { pageSize: 100 });
-    for (const task of recordsOf(tasks["items"] ?? tasks["tasks"])) {
-      const item2 = taskItemOf(task);
-      if (item2 !== void 0) items.push(item2);
-    }
-    void listsOf(lists["items"] ?? lists["taskLists"] ?? lists["lists"]);
-    const seen = /* @__PURE__ */ new Set();
-    const kept = items.filter((item2) => {
-      if (seen.has(item2.id)) return false;
-      seen.add(item2.id);
-      return true;
-    });
-    return { at: new Date(now()).toISOString(), data: { items: kept.slice(0, MAX_ITEMS2), editable: true } };
-  };
-}
-
-// src/handlers/snapshots.ts
-function gmailAttentionHandler(runtime) {
-  const attention = gmailAttention(runtime);
-  return {
-    description: "Read the unread inbox threads that need the person's reply, one item per thread, with its sender, thread id and Gmail permalink and never its body, as an inbox snapshot. Untrusted Workspace content.",
-    input: SNAPSHOT_INPUT,
-    output: SNAPSHOT_OUTPUT,
-    async run(_input, call) {
-      try {
-        const answer = await attention(call.account, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
-          signal: call.signal,
-          progress: (update) => void call.progress(update),
-          ...call.door === "rpc" ? { caller: "rpc" } : {},
-          traceparent: call.traceparent,
-          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
-        });
-        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
-      } catch (error3) {
-        return throwRefusal(error3, "gmail_attention");
-      }
-    }
-  };
-}
-function calendarTodayHandler(runtime) {
-  const today = calendarToday(runtime);
-  return {
-    description: "Read today's events on the account's calendars, in the calendar's own time zone, as an agenda. Untrusted content.",
-    input: SNAPSHOT_INPUT,
-    output: SNAPSHOT_OUTPUT,
-    async run(_input, call) {
-      try {
-        const answer = await today(call.account, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
-          signal: call.signal,
-          progress: (update) => void call.progress(update),
-          ...call.door === "rpc" ? { caller: "rpc" } : {},
-          traceparent: call.traceparent,
-          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
-        });
-        return {
-          data: {
-            items: answer.events.map((event) => ({
-              id: event.id,
-              title: event.title,
-              start: event.start,
-              ...event.end === void 0 ? {} : { end: event.end },
-              ...event.allDay ? { allDay: true } : {},
-              ...event.location === void 0 ? {} : { location: event.location },
-              ...event.calendar === void 0 ? {} : { calendar: event.calendar },
-              ...event.url === void 0 ? {} : { url: event.url },
-              ...event.joinUrl === void 0 ? {} : { joinUrl: event.joinUrl }
-            })),
-            rangeEnd: answer.rangeEnd
-          },
-          asOf: answer.at,
-          trust: "untrusted"
-        };
-      } catch (error3) {
-        return throwRefusal(error3, "calendar_today");
-      }
-    }
-  };
-}
-function imagesReadHandler(runtime) {
-  const image3 = imagesRead(runtime);
-  return {
-    description: "Read one picture from a Drive file, as a PNG, JPEG, GIF or WebP data URI. Untrusted content.",
-    input: SNAPSHOT_INPUT,
-    output: SNAPSHOT_OUTPUT,
-    async run(input, call) {
-      try {
-        const fileId = input["fileId"];
-        if (typeof fileId !== "string" || fileId === "") {
-          throw new GwsError("INPUT_INVALID", "images_read needs the Drive file id of the picture", {
-            next: "Pass the picture's Drive file id as fileId."
-          });
-        }
-        const answer = await image3(fileId, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
-          signal: call.signal,
-          progress: (update) => void call.progress(update),
-          ...call.door === "rpc" ? { caller: "rpc" } : {},
-          traceparent: call.traceparent,
-          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
-        }, call.account);
-        return {
-          data: { dataUri: `data:${answer.answer.mime};base64,${answer.answer.base64}`, alt: "A picture from Google Workspace" },
-          asOf: answer.at,
-          trust: "untrusted"
-        };
-      } catch (error3) {
-        return throwRefusal(error3, "images_read");
-      }
-    }
-  };
-}
-function tasksListHandler(runtime) {
-  const tasks = tasksList(runtime);
-  return {
-    description: "Read the account's open tasks, as a to-do list a person can tick off. Untrusted content.",
-    input: SNAPSHOT_INPUT,
-    output: SNAPSHOT_OUTPUT,
-    async run(_input, call) {
-      try {
-        const answer = await tasks(call.account, {
-          sessionId: call.sessionID,
-          agentId: call.agent,
-          signal: call.signal,
-          progress: (update) => void call.progress(update),
-          ...call.door === "rpc" ? { caller: "rpc" } : {},
-          traceparent: call.traceparent,
-          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
-        });
-        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
-      } catch (error3) {
-        return throwRefusal(error3, "tasks_list");
       }
     }
   };
@@ -35874,14 +35881,14 @@ function buildArgv(command, input) {
   const argv = [command.service, command.tool];
   for (const [name2, value] of Object.entries(input)) {
     if (value === void 0) continue;
-    const flag2 = `--${name2}`;
+    const flag = `--${name2}`;
     if (typeof value === "boolean") {
-      if (value) argv.push(flag2);
-      else argv.push(`${flag2}=false`);
+      if (value) argv.push(flag);
+      else argv.push(`${flag}=false`);
     } else if (Array.isArray(value)) {
-      for (const item2 of value) argv.push(`${flag2}=${String(item2)}`);
+      for (const item2 of value) argv.push(`${flag}=${String(item2)}`);
     } else {
-      argv.push(`${flag2}=${String(value)}`);
+      argv.push(`${flag}=${String(value)}`);
     }
   }
   return argv;
@@ -35890,19 +35897,19 @@ function previewArgv(command, input) {
   const args = [`gwscli`, command.service, command.tool];
   for (const [name2, value] of Object.entries(input)) {
     if (value === void 0) continue;
-    const flag2 = `--${name2}`;
+    const flag = `--${name2}`;
     if (SENSITIVE_FLAG.test(name2)) {
-      args.push(`${flag2}=${INLINE_FLAG_REDACTED}`);
+      args.push(`${flag}=${INLINE_FLAG_REDACTED}`);
       continue;
     }
     if (typeof value === "boolean") {
-      if (value) args.push(flag2);
+      if (value) args.push(flag);
       continue;
     }
     if (Array.isArray(value)) {
-      for (const item2 of value) args.push(`${flag2}=${String(item2)}`);
+      for (const item2 of value) args.push(`${flag}=${String(item2)}`);
     } else {
-      args.push(`${flag2}=${String(value)}`);
+      args.push(`${flag}=${String(value)}`);
     }
   }
   return args;
@@ -35915,6 +35922,12 @@ function parseOutput(stdout) {
   } catch {
     return text5;
   }
+}
+function cutTo(value, max) {
+  const text5 = value.replace(/\s+/gu, " ").trim();
+  if (text5.length <= max) return text5;
+  const kept = [...text5].reduce((soFar, character) => soFar.length + character.length > max - 1 ? soFar : soFar + character, "");
+  return `${kept}\u2026`;
 }
 function serializedSize(value) {
   try {
@@ -36184,19 +36197,18 @@ var Operations = class {
       const prepared = await this.validatePlanInputs(resolved);
       const preview = previewArgv(resolved.command, resolved.input);
       const recipients = extractRecipients(resolved.operation, resolved.input);
-      const reaches = recipients.known.slice(0, 20).map((email4) => ({ id: email4 }));
+      const reaches = recipients.known.slice(0, 20).map((email4) => ({ id: cutTo(email4, 320) }));
       const changes = [
-        `${category} ${resolved.operation} on ${account}`,
-        ...prepared.destinationPath === void 0 ? [] : [`Write ${prepared.destinationPath}`],
+        cutTo(`${category} ${resolved.operation} on ${account}`, 500),
+        ...prepared.destinationPath === void 0 ? [] : [cutTo(`Write ${prepared.destinationPath}`, 500)],
         ...prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`],
-        ...recipients.unknown === void 0 ? [] : [`Recipients unknown: ${recipients.unknown}`]
+        ...recipients.unknown === void 0 ? [] : [cutTo(`Recipients unknown: ${recipients.unknown}`, 500)]
       ].slice(0, 20);
       const answer = {
         method: `commit_${category}`,
         output: {
           operation: resolved.operation,
           service: resolved.command.service,
-          serviceName: serviceName2(resolved.command.service),
           category,
           preview: {
             command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
@@ -36217,7 +36229,9 @@ var Operations = class {
           category,
           input: resolved.input,
           overwrite: prepared.overwrite,
-          files: prepared.files
+          files: prepared.files,
+          // The commit re-validates the destination it planned, so it never writes where the preview did not name.
+          ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath }
         }
       };
       this.auditCall("operation.plan", resolved, "success", started, ctx);
@@ -36249,7 +36263,7 @@ var Operations = class {
       if (!samePlanFiles(plannedFiles, current.files)) {
         throw new GwsError("UPLOAD_CHANGED", "a local input file changed between the plan and the commit", { next: "Plan the change again and show the new preview." });
       }
-      if (category === "export" && current.destinationPath !== privatePlan["destinationPath"] && privatePlan["destinationPath"] !== void 0) {
+      if (category === "export" && privatePlan["destinationPath"] !== void 0 && current.destinationPath !== privatePlan["destinationPath"]) {
         throw new GwsError("PLAN_INVALID", "the stored export destination does not match the plan", { next: "Plan the export again." });
       }
       const argv = buildArgv(resolved.command, resolved.input);
@@ -36791,6 +36805,185 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
   }
   return removed;
 }
+
+// src/provider/sources/calendar.ts
+var MAX_CALENDARS = 5;
+function zoneOf2(calendars) {
+  for (const calendar of recordsOf(calendars)) {
+    const zone = calendar["timeZone"];
+    if (knownZone(zone)) return zone;
+  }
+  return "UTC";
+}
+function calendarsOf(value) {
+  const named = recordsOf(value).flatMap((calendar) => {
+    const id2 = calendar["id"];
+    return typeof id2 === "string" && id2 !== "" ? [id2] : [];
+  });
+  const unique2 = [.../* @__PURE__ */ new Set(["primary", ...named])];
+  return unique2.slice(0, MAX_CALENDARS);
+}
+function itemOf(event) {
+  return {
+    id: event.id,
+    title: event.title,
+    start: event.start,
+    ...event.end === void 0 ? {} : { end: event.end },
+    ...event.allDay ? { allDay: true } : {},
+    ...event.location === void 0 ? {} : { location: event.location },
+    ...event.calendar === void 0 ? {} : { calendar: event.calendar },
+    ...event.url === void 0 ? {} : { url: event.url },
+    ...event.joinUrl === void 0 ? {} : { joinUrl: event.joinUrl }
+  };
+}
+function calendarToday(runtime, now = Date.now) {
+  return async (account, ctx) => {
+    const instant = now();
+    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
+    const calendars = await read("calendar.list_calendars", { pageSize: 50 });
+    const zone = zoneOf2(calendars["calendars"] ?? calendars["items"] ?? calendars);
+    const bounds = todayBounds(instant, zone);
+    const events2 = [];
+    for (const calendar of calendarsOf(calendars["calendars"] ?? calendars["items"] ?? calendars)) {
+      const answer = await read("calendar.list_events", {
+        calendarId: calendar,
+        startTime: iso(bounds.start),
+        endTime: iso(bounds.end),
+        pageSize: 100,
+        orderBy: "startTime",
+        timeZone: zone
+      });
+      events2.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar));
+    }
+    const sorted = [...events2].filter((event) => secretKindsOf(event.title, event.location).length === 0).sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id));
+    const at = iso(instant);
+    const rangeEnd = iso(bounds.end);
+    const kept = sorted.slice(0, AGENDA_MAX_EVENTS).map(itemOf);
+    const fit = fitPrefix(kept, (items) => snapshotEnvelope({ items, rangeEnd }, at), AGENDA_MAX_BYTES);
+    return { at, data: { items: kept.slice(0, fit), rangeEnd } };
+  };
+}
+var AGENDA_MAX_BYTES = 65536;
+
+// src/provider/sources/gmail-attention.ts
+var GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates";
+var MAX_ITEMS = 30;
+var FETCHES2 = 4;
+var TITLE_MAX2 = 120;
+var FROM_MAX = 60;
+function timeOf3(value) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value === "string" && value !== "") {
+    if (/^\d{1,16}$/u.test(value)) {
+      const number5 = Number(value);
+      return Number.isSafeInteger(number5) && number5 > 0 ? number5 : void 0;
+    }
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : void 0;
+  }
+  return void 0;
+}
+function attentionItemOf(value) {
+  const thread2 = recordOf(value);
+  const id2 = typeof thread2["id"] === "string" ? thread2["id"].trim() : typeof thread2["threadId"] === "string" ? thread2["threadId"].trim() : "";
+  const messages2 = recordsOf(thread2["messages"]);
+  const single = messages2.length === 0 ? [thread2] : messages2;
+  const newest = [...single].map((message2) => ({ message: message2, at: timeOf3(message2["internalDate"]) ?? timeOf3(message2["receivedAt"]) ?? timeOf3(message2["date"]) })).filter((entry) => entry.at !== void 0).sort((left, right) => right.at - left.at)[0];
+  if (id2 === "" || id2.length > 128 || newest === void 0) return void 0;
+  const headers = recordOf(newest.message["headers"]);
+  const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? headers["subject"] : void 0;
+  const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? headers["from"] : void 0;
+  const sender = senderOf(from, FROM_MAX);
+  return {
+    id: id2,
+    url: threadUrl(id2),
+    title: clip(subject, TITLE_MAX2) ?? NO_SUBJECT,
+    ...sender === void 0 ? {} : { from: sender },
+    at: new Date(newest.at).toISOString()
+  };
+}
+function gmailAttention(runtime, now = Date.now) {
+  return async (account, ctx) => {
+    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
+    const listed = await read("gmail.search_threads", { query: GMAIL_ATTENTION_QUERY, pageSize: MAX_ITEMS });
+    const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]).slice(0, MAX_ITEMS);
+    const threads = /* @__PURE__ */ new Set();
+    const items = await each(entries, FETCHES2, async (entry) => {
+      const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
+      if (id2 === "" || threads.has(id2)) return void 0;
+      threads.add(id2);
+      const listed2 = attentionItemOf(entry);
+      if (listed2 !== void 0) return listed2;
+      const answer = await read("gmail.get_thread", { threadId: id2, messageFormat: "metadata" });
+      return attentionItemOf(answer);
+    });
+    const seen = /* @__PURE__ */ new Set();
+    const kept = items.filter((item2) => {
+      if (item2 === void 0 || seen.has(item2.id) || secretKindsOf(item2.title, item2.from).length > 0) return false;
+      seen.add(item2.id);
+      return true;
+    });
+    const at = new Date(now()).toISOString();
+    const capped = kept.slice(0, MAX_ITEMS);
+    const fit = fitPrefix(capped, (list2) => snapshotEnvelope({ unread: null, items: list2 }, at), ATTENTION_MAX_BYTES);
+    return { at, data: { unread: null, items: capped.slice(0, fit) } };
+  };
+}
+var ATTENTION_MAX_BYTES = 65536;
+
+// src/provider/sources/tasks.ts
+var MAX_ITEMS2 = 50;
+var TEXT_MAX4 = 200;
+var NOTE_MAX = 200;
+var ID_MAX2 = 128;
+function dueOf(value) {
+  if (typeof value !== "string" || value === "") return void 0;
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
+    const parsed2 = Date.parse(`${value}T00:00:00Z`);
+    return Number.isFinite(parsed2) ? value : void 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : void 0;
+}
+function taskItemOf(value) {
+  const task = recordOf(value);
+  const done = task["status"] === "completed" || task["completed"] === true || typeof task["completed"] === "string" || task["deleted"] === true;
+  if (done) return void 0;
+  const id2 = typeof task["id"] === "string" ? task["id"].trim() : "";
+  const text5 = clip(task["title"], TEXT_MAX4) ?? clip(task["notes"], TEXT_MAX4);
+  if (id2 === "" || id2.length > ID_MAX2 || text5 === void 0) return void 0;
+  const note2 = clip(task["notes"], NOTE_MAX);
+  const due = dueOf(task["due"]);
+  return {
+    id: id2,
+    text: text5,
+    ...note2 === void 0 ? {} : { note: note2 },
+    ...due === void 0 ? {} : { due }
+  };
+}
+function tasksList(runtime, now = Date.now) {
+  return async (account, ctx) => {
+    const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
+    await read("tasks.list_task_lists", { pageSize: 50 });
+    const tasks = await read("tasks.list_tasks", { pageSize: MAX_ITEMS2 });
+    const items = [];
+    for (const task of recordsOf(tasks["items"] ?? tasks["tasks"])) {
+      const item2 = taskItemOf(task);
+      if (item2 !== void 0) items.push(item2);
+    }
+    const seen = /* @__PURE__ */ new Set();
+    const kept = items.filter((item2) => {
+      if (seen.has(item2.id) || secretKindsOf(item2.text, item2.note).length > 0) return false;
+      seen.add(item2.id);
+      return true;
+    });
+    const at = new Date(now()).toISOString();
+    const capped = kept.slice(0, MAX_ITEMS2);
+    const fit = fitPrefix(capped, (list2) => snapshotEnvelope({ items: list2, editable: true }, at), TASKS_MAX_BYTES);
+    return { at, data: { items: capped.slice(0, fit), editable: true } };
+  };
+}
+var TASKS_MAX_BYTES = 65536;
 
 // src/provider/index.ts
 var PROBE_TIMEOUT_MS = 1e4;

@@ -5,11 +5,13 @@ import { clip } from "./text.js"
  * agenda. Nothing here reads Google or the clock: the host passes both.
  */
 
-/** At most this many events in one agenda answer. */
+/** At most this many events in one agenda answer: the `agenda` output's own maximum. */
 export const AGENDA_MAX_EVENTS = 50
+/** The agenda output's field maxima, so an event the schema accepts is what an agenda carries. */
 const ID_MAX = 128
-const TITLE_MAX = 200
-const LOCATION_MAX = 200
+const TITLE_MAX = 120
+const LOCATION_MAX = 120
+const CALENDAR_MAX = 60
 const URL_MAX = 2048
 /** What a calendar shows for an event without a title. */
 export const UNTITLED = "(No title)"
@@ -180,6 +182,7 @@ export function dayEvents(items: unknown, zone: string, now: number, calendar?: 
     const location = clip(item["location"], LOCATION_MAX)
     const url = httpsLink(item["htmlLink"])
     const joinUrl = joinLink(item)
+    const calendarName = clip(calendar, CALENDAR_MAX)
     events.push({
       order: start.instant,
       id,
@@ -190,7 +193,7 @@ export function dayEvents(items: unknown, zone: string, now: number, calendar?: 
       ...(location ? { location } : {}),
       ...(url ? { url } : {}),
       ...(joinUrl ? { joinUrl } : {}),
-      ...(calendar === undefined ? {} : { calendar }),
+      ...(calendarName === undefined ? {} : { calendar: calendarName }),
     })
   }
   return events
