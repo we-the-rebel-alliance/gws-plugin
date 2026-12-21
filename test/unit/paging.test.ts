@@ -95,6 +95,34 @@ describe("drive events paging", () => {
 })
 
 describe("calendar events paging", () => {
+  it("answers more: false at once when a sole or final calendar drains", async () => {
+    // One calendar, one event, no provider next page: the walk is done, so `more` is false, not a promise of an empty
+    // page. The Chat feed answers the same way; a calendar feed must not differ.
+    const { runtime } = stubRuntime((operation) => {
+      if (operation === "calendar.list_calendars") return { calendars: [{ id: "primary", timeZone: "Europe/London" }] }
+      const event = { id: "evt-one", summary: "Review", start: { dateTime: SOON }, end: { dateTime: new Date(Date.parse(SOON) + 3_600_000).toISOString() } }
+      return { items: [event] }
+    })
+    const page = await calendarEvents(runtime, account, { source: "calendar", limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
+    expect(page.events.map((event) => event.external_id)).toEqual(["primary:evt-one"])
+    expect(page.more).toBe(false)
+  })
+
+  it("answers more: false when the last of several calendars drains", async () => {
+    // Two calendars, each one drained page of one event: the second answer is the walk's last, so `more` is false.
+    const { runtime } = stubRuntime((operation, input) => {
+      if (operation === "calendar.list_calendars") return { calendars: [{ id: "primary", timeZone: "Europe/London" }] }
+      const event = { id: `evt-${input["calendarId"]}`, summary: "Review", start: { dateTime: SOON }, end: { dateTime: new Date(Date.parse(SOON) + 3_600_000).toISOString() } }
+      return { items: [event] }
+    })
+    const scope = { calendars: ["primary", "team@example.test"] }
+    const first = await calendarEvents(runtime, account, { source: "calendar", limit: 10, scope }, ctx, NOW)
+    expect(first.more).toBe(true)
+    const second = await calendarEvents(runtime, account, { source: "calendar", cursor: first.cursor, limit: 10, scope }, ctx, NOW)
+    expect(second.events.map((event) => event.external_id)).toEqual(["team@example.test:evt-team@example.test"])
+    expect(second.more).toBe(false)
+  })
+
   it("deduplicates scope.calendars and never reuses one calendar's page token for another", async () => {
     const { runtime, calls } = stubRuntime((operation, input) => {
       if (operation === "calendar.list_calendars") return { calendars: [{ id: "primary", timeZone: "Europe/London" }] }

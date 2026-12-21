@@ -9,7 +9,6 @@ import {
   eventsListResult,
   makeEvent,
   oldestFirst,
-  screenEvents,
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
@@ -19,6 +18,7 @@ import { threadFacts, type ThreadFacts } from "../domain/gmail.js"
 import { threadUrl } from "../domain/mail.js"
 import { sharedEmail, clip, recordOf, recordsOf } from "../domain/text.js"
 import { each } from "./each.js"
+import { type EventItem, refusedFor, sortedItems } from "./event-item.js"
 import { CURSOR_BUDGET, CURSOR_PLUGIN, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
@@ -114,8 +114,8 @@ function eventLabels(labels: readonly string[]): string[] {
   return [...new Set(kept)].slice(0, EVENT_LIMITS.labels)
 }
 
-/** One thread as the contract's event. */
-export function gmailEvent(thread: ThreadFacts, account: string): SourceEvent {
+/** One thread as the contract's event, or the refusal its raw text earns; undefined for a thread with no event. */
+export function gmailEvent(thread: ThreadFacts, account: string): EventItem {
   const newest = thread.newest
   const threadId = newest.threadId ?? thread.id
   const actors: { role: string; id: string }[] = []
@@ -127,19 +127,25 @@ export function gmailEvent(thread: ThreadFacts, account: string): SourceEvent {
     if (address === undefined) continue
     actors.push({ role, id: `mailto:${address}` })
   }
-  return makeEvent({
-    source: GMAIL_SOURCE,
-    account,
-    external_id: thread.id,
-    kind: "message",
-    occurred_at: newest.time,
-    thread: `gmail-thread:${encodeURIComponent(threadId)}`,
-    actors,
-    title: thread.newest.subject ?? "",
-    text: clip(newest.snippet, SNIPPET_MAX) ?? "",
-    url: threadUrl(threadId),
-    labels: eventLabels(newest.labels),
-  })
+  // `messageFacts` screened the raw subject, sender, recipient and snippet before cutting any, so a message holding a
+  // secret carries none of them; the thread is refused by kind instead of listed with a truncated secret.
+  const refused = thread.secretKinds === undefined ? undefined : refusedFor(thread.id, thread.secretKinds)
+  if (refused !== undefined) return refused
+  return {
+    event: makeEvent({
+      source: GMAIL_SOURCE,
+      account,
+      external_id: thread.id,
+      kind: "message",
+      occurred_at: newest.time,
+      thread: `gmail-thread:${encodeURIComponent(threadId)}`,
+      actors,
+      title: newest.subject ?? "",
+      text: clip(newest.snippet, SNIPPET_MAX) ?? "",
+      url: threadUrl(threadId),
+      labels: eventLabels(newest.labels),
+    }),
+  }
 }
 
 /** The state a cursor holds: the search it belongs to, the page token it reached and its offset inside that page. */
@@ -221,7 +227,7 @@ export async function gmailEvents(
   const morePage = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : undefined
 
   const failed: FailedEvent[] = []
-  const fetched = await each(entries, FETCHES, async (entry): Promise<SourceEvent | undefined> => {
+  const fetched = await each(entries, FETCHES, async (entry): Promise<EventItem> => {
     const id = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : ""
     try {
       let thread = threadFacts(entry)
@@ -237,17 +243,18 @@ export async function gmailEvents(
       return undefined
     }
   })
-  const events = fetched.filter((event): event is SourceEvent => event !== undefined)
+  const { events: fromProvider, refused: fromScreening } = sortedItems(fetched)
 
   // A page is always oldest first; a `newest` read reverses the provider's newest-first order into that.
-  const ordered = oldestFirst(scope.order === "newest" ? events : [...events].reverse())
+  const ordered = oldestFirst(scope.order === "newest" ? fromProvider : [...fromProvider].reverse())
   // Gmail's search takes no lower bound here, so a `since` is applied to the events' own time.
   const since = startTime(request, now)
   const bounded = request.since === undefined ? ordered : ordered.filter((event) => Date.parse(event.occurred_at) >= since)
 
-  const screened = screenEvents(bounded)
-  const refusedIds = new Set(screened.refused.map((entry) => entry.external_id))
-  const keptIds = new Set(screened.events.map((event) => event.external_id))
+  // Every raw field a provider item cut was screened before the cut, so the events need no second screen.
+  const refused = fromScreening
+  const refusedIds = new Set(refused.map((entry) => entry.external_id))
+  const keptIds = new Set(bounded.map((event) => event.external_id))
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id))
 
   const build = (page: SourceEvent[]) =>
@@ -255,10 +262,10 @@ export async function gmailEvents(
       plugin: PLUGIN_PACKAGE,
       asOf,
       ...(request.scope === undefined ? {} : { scope: request.scope }),
-      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+      ...(refused.length === 0 ? {} : { refused }),
       ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
     })
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const step = pageStep({ events: bounded, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
   const trimmed = step.offset > 0
 
   const last = step.page.at(-1)
@@ -276,7 +283,7 @@ export async function gmailEvents(
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),
-    ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    ...(refused.length === 0 ? {} : { refused }),
     ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
   })
 }

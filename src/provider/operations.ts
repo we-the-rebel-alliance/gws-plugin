@@ -159,6 +159,27 @@ function serializedSize(value: unknown): number {
   }
 }
 
+/**
+ * The registered plan's own ceiling is the contract's `PLAN_MAX_BYTES` (65,536). A preview checks its answer against a
+ * lower bound here, so that the `planId` and `method` the register adds to the stored copy still fit: a plan over the
+ * ceiling is refused as an input the person can act on, never as a crash inside `planStore.record`. 60,000 leaves more
+ * than 5 KB of headroom under 65,536 for the register's own envelope.
+ */
+export const PLAN_BUDGET_BYTES = 60_000
+
+/**
+ * Refuse a preview whose serialized plan is over `PLAN_BUDGET_BYTES`, which keeps the register's stored copy under
+ * `PLAN_MAX_BYTES`. `Buffer.byteLength` counts the bytes of a multi-byte character, so a body of emoji or CJK text is
+ * measured as Google would store it rather than by its character count.
+ */
+export function assertPlanBudget(plan: unknown, method: string): void {
+  const bytes = serializedSize(plan)
+  if (bytes <= PLAN_BUDGET_BYTES) return
+  throw new GwsError("INPUT_INVALID", `${method}'s plan is ${bytes} bytes of JSON, over its ${PLAN_BUDGET_BYTES}-byte budget`, {
+    next: "Shorten the text or the list the plan carries, plan again, and confirm the smaller preview.",
+  })
+}
+
 function hashFile(path: string): Promise<{ bytes: number; sha256: string }> {
   return readFile(path).then((bytes) => ({ bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }))
 }
@@ -468,6 +489,7 @@ export class Operations {
         } satisfies PrivatePlan,
       }
       this.auditCall("operation.plan", resolved, "success", started, ctx)
+      assertPlanBudget(answer, `plan_${category}`)
       return answer
     } catch (error) {
       if (resolved) this.auditCall("operation.plan", resolved, "error", started, ctx, error)

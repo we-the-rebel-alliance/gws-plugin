@@ -1,8 +1,8 @@
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { NO_SUBJECT, senderOf, threadUrl } from "../domain/mail.js"
-import { clip, recordOf, recordsOf } from "../domain/text.js"
-import { fitPrefix, secretKindsOf, snapshotEnvelope } from "./budget.js"
+import { clip, recordOf, recordsOf, secretKindsOf } from "../domain/text.js"
+import { fitPrefix, snapshotEnvelope } from "./budget.js"
 import { each } from "./each.js"
 import { readData } from "./read.js"
 
@@ -83,6 +83,8 @@ export function attentionItemOf(value: unknown): AttentionItem | undefined {
   const headers = recordOf(newest.message["headers"])
   const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? (headers["subject"] as string) : undefined
   const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? (headers["from"] as string) : undefined
+  // The raw subject and sender are screened before either is cut, so no cut prefix of a secret reaches the item.
+  if (secretKindsOf(subject, from).length > 0) return undefined
   const sender = senderOf(from, FROM_MAX)
   return {
     id,
@@ -115,7 +117,7 @@ export function gmailAttention(runtime: Pick<Runtime, "read">, now = Date.now) {
     })
     const seen = new Set<string>()
     const kept = items.filter((item): item is AttentionItem => {
-      if (item === undefined || seen.has(item.id) || secretKindsOf(item.title, item.from).length > 0) return false
+      if (item === undefined || seen.has(item.id)) return false
       seen.add(item.id)
       return true
     })

@@ -1,4 +1,5 @@
-import { clip } from "./text.js"
+import { clip, secretKindsOf } from "./text.js"
+import { instantOfDateTime } from "./instant.js"
 
 /**
  * Calendar facts as pure logic: the bounds of a day in a calendar's own time zone, and Google's events turned into an
@@ -144,10 +145,10 @@ function joinLink(event: Record<string, unknown>): string | undefined {
 function timeOf(value: unknown, zone: string): { instant: number; allDay: boolean } | undefined {
   if (!isRecord(value)) return undefined
   if (typeof value["dateTime"] === "string") {
-    // A local time without an offset is not an instant.
-    if (!/(?:Z|[+-]\d{2}:\d{2})$/u.test(value["dateTime"])) return undefined
-    const instant = Date.parse(value["dateTime"])
-    return Number.isFinite(instant) ? { instant, allDay: false } : undefined
+    // A local time without a zone is not an instant, and a value that only looks like one is refused rather than
+    // rolled forward: `2026-02-30T10:00:00Z` and `2026-11-20T10:00Z` are not times this agenda carries.
+    const instant = instantOfDateTime(value["dateTime"])
+    return instant === undefined ? undefined : { instant, allDay: false }
   }
   const day = typeof value["date"] === "string" ? parseDate(value["date"]) : undefined
   return day ? { instant: startOf(day, zone), allDay: true } : undefined
@@ -168,6 +169,9 @@ function declined(event: Record<string, unknown>): boolean {
  * Google's `items` turned into one day's events: inside the day's bounds in `zone`, not cancelled, not declined and
  * not a working-location marker. Earliest first, at most 50. An item missing an id or a usable start and end is left
  * out; a missing title reads as "(No title)".
+ *
+ * An event's raw title, location or calendar name holding a secret leaves the event out entirely, before any field is
+ * cut: `clip` ends a cut value with `…`, which would make a truncated secret read as a placeholder and leak its prefix.
  */
 export function dayEvents(items: unknown, zone: string, now: number, calendar?: string): AgendaEvent[] {
   const { start: dayStart, end: dayEnd } = todayBounds(now, zone)
@@ -179,6 +183,7 @@ export function dayEvents(items: unknown, zone: string, now: number, calendar?: 
     const end = timeOf(item["end"], zone)
     if (!id || !start || !end || start.allDay !== end.allDay || end.instant <= start.instant) continue
     if (start.instant >= dayEnd || end.instant <= dayStart) continue
+    if (secretKindsOf(item["summary"], item["location"], calendar).length > 0) continue
     const location = clip(item["location"], LOCATION_MAX)
     const url = httpsLink(item["htmlLink"])
     const joinUrl = joinLink(item)

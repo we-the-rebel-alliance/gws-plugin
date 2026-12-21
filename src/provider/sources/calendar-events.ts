@@ -8,7 +8,6 @@ import {
   eventsListResult,
   makeEvent,
   oldestFirst,
-  screenEvents,
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
@@ -16,6 +15,7 @@ import type { Runtime } from "../index.js"
 import { eventInstant, httpsLink, iso, knownZone } from "../domain/calendar.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail, stringsOf } from "../domain/text.js"
+import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
@@ -111,27 +111,34 @@ function eventActors(item: Record<string, unknown>): { role: string; id: string;
   return actors
 }
 
-/** One Google event on one calendar as the contract's event. */
-export function calendarEvent(item: Record<string, unknown>, calendar: string, account: string, zone: string): SourceEvent | undefined {
+/** One Google event on one calendar as the contract's event, or the refusal its raw text earns. */
+export function calendarEvent(item: Record<string, unknown>, calendar: string, account: string, zone: string): EventItem {
   const id = typeof item["id"] === "string" && item["id"] !== "" ? item["id"] : undefined
   const at = eventInstant(item["start"], zone)
   if (id === undefined || at === undefined) return undefined
+  const externalId = `${calendar}:${id}`
+  // The title, description, location and calendar name are cut for the event schema, and a cut value ends with `…`:
+  // the raw text is screened first, so no truncated secret reaches an event.
+  const refused = secretRefusal(externalId, item["summary"], item["description"], item["location"], calendar)
+  if (refused !== undefined) return refused
   const cancelled = item["status"] === "cancelled"
   const summary = clip(item["summary"], EVENT_LIMITS.title) ?? ""
   const description = cancelled ? undefined : clip(item["description"], TEXT_MAX)
-  return makeEvent({
-    source: CALENDAR_SOURCE,
-    account,
-    external_id: `${calendar}:${id}`,
-    kind: "meeting",
-    occurred_at: at,
-    thread: null,
-    actors: cancelled ? [] : eventActors(item),
-    title: cancelled ? `${summary === "" ? "(cancelled event)" : summary}` : summary,
-    text: description ?? "",
-    url: httpsLink(item["htmlLink"]),
-    labels: eventLabels(item),
-  })
+  return {
+    event: makeEvent({
+      source: CALENDAR_SOURCE,
+      account,
+      external_id: externalId,
+      kind: "meeting",
+      occurred_at: at,
+      thread: null,
+      actors: cancelled ? [] : eventActors(item),
+      title: cancelled ? `${summary === "" ? "(cancelled event)" : summary}` : summary,
+      text: description ?? "",
+      url: httpsLink(item["htmlLink"]),
+      labels: eventLabels(item),
+    }),
+  }
 }
 
 /** The state a cursor holds: when the window opened, and where in the calendars its page stopped. */
@@ -234,22 +241,23 @@ export async function calendarEvents(
     eventType: ["default", "outOfOffice", "focusTime"],
     ...(started?.t === undefined ? {} : { pageToken: started.t }),
   })
-  const collected: SourceEvent[] = []
+  const collected: EventItem[] = []
   for (const item of recordsOf(answer["items"] ?? answer["events"])) {
     const event = calendarEvent(item, calendar, account, zone)
     if (event !== undefined) collected.push(event)
   }
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
 
-  const screened = screenEvents(oldestFirst(collected))
+  // The raw text of every item was screened before it was cut, so the events need no second screen.
+  const { events, refused } = sortedItems(collected)
   const build = (page: SourceEvent[]) =>
     eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
       plugin: PLUGIN_PACKAGE,
       asOf,
       ...(request.scope === undefined ? {} : { scope: request.scope }),
-      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+      ...(refused.length === 0 ? {} : { refused }),
     })
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
 
   // A trimmed page keeps its calendar and its offset; a drained page moves the walk to the next calendar.
   const state: CalendarState =
@@ -262,11 +270,13 @@ export async function calendarEvents(
           ...(step.token === undefined ? {} : { t: step.token }),
           ...(step.offset === 0 ? {} : { o: step.offset }),
         }
-  const more = step.more || state.i > startIndex
+  // The walk has more only while a calendar it has not reached is left: a drained sole (or final) calendar answers
+  // `more: false` right away, as the Chat feed does, instead of promising a page the next call answers empty.
+  const more = step.more || state.i < scope.calendars.length
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),
-    ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    ...(refused.length === 0 ? {} : { refused }),
   })
 }

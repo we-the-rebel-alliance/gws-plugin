@@ -4,6 +4,7 @@ import { GwsError } from "./errors.js"
 import { threadFacts, type ThreadFacts } from "./domain/gmail.js"
 import { NO_SUBJECT, REPLY_SUBJECT_MAX, addressesOf, replySubject, senderOf, threadUrl } from "./domain/mail.js"
 import { MAX_CHANGES, MAX_REACHES, REACH_ID_MAX, changeOf, clip, reachesOf, recordOf } from "./domain/text.js"
+import { assertPlanBudget } from "./operations.js"
 import { readData } from "./sources/read.js"
 
 /**
@@ -117,20 +118,32 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients.",
         })
       }
+      // A reply answers one message, and the commit sends it by that message's id. A thread whose newest message
+      // carries none cannot be committed, so the preview refuses now rather than minting a plan no commit can run.
+      const messageId = thread.newest.id
+      if (messageId === undefined) {
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
+          next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids.",
+        })
+      }
       const subject = replySubject(thread.newest.subject)
       const output: ReplyOutput = { threadId: input.threadId, subject, to, body: input.body }
       // The preview checks the send through a plan, so policy, recipient rules and the flags decide before a person is
       // asked to confirm; the plan is discarded, and the commit plans again from the answer it stored.
-      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId: messageIdOf(thread, input.threadId), body: input.body, to } }, ctx)
-      return {
+      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: input.body, to } }, ctx)
+      const answer: MailPreview<ReplyOutput> = {
         method: "reply_mail",
         output,
         reaches: reachesOf(planned.reaches ?? [], to.map((id) => ({ id }))),
         changes: [changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account, ...(thread.newest.id === undefined ? {} : { messageId: thread.newest.id }) },
+        mail: { threadId: input.threadId, account, messageId },
       }
+      // The body travels inside the plan, so a large multi-byte reply is refused here rather than crashing the
+      // register's plan store after a person has already been shown a confirm.
+      assertPlanBudget(answer, "plan_reply_mail")
+      return answer
     },
     async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ReplyOutput>> {
       const stored = mailPlanOf(plan, "reply_mail")
@@ -154,11 +167,6 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   }
 }
 
-/** The message a thread's reply answers: its newest message's id, or the thread id when it carries none. */
-function messageIdOf(thread: ThreadFacts, threadId: string): string {
-  return thread.newest.id ?? threadId
-}
-
 /** `gws.mail.archive`: preview one thread leaving the inbox, then remove exactly it. */
 export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
@@ -172,7 +180,7 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
       }
       // The preview checks the change through a plan, so policy and the flags decide before a person is asked to confirm.
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx)
-      return {
+      const answer: MailPreview<ArchiveOutput> = {
         method: "archive_mail",
         output,
         changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
@@ -180,6 +188,8 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
         trust: "untrusted",
         mail: { threadId: input.threadId, account },
       }
+      assertPlanBudget(answer, "plan_archive_mail")
+      return answer
     },
     async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ArchiveOutput>> {
       const stored = mailPlanOf(plan, "archive_mail")

@@ -8,13 +8,13 @@ import {
   eventsListResult,
   makeEvent,
   oldestFirst,
-  screenEvents,
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
+import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CURSOR_BUDGET, CURSOR_PLUGIN, DRIVE_SCOPE_KEYS, DRIVE_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
@@ -64,8 +64,8 @@ export function driveScope(request: EventsListRequest): DriveScope {
   return { query: query.trim() }
 }
 
-/** One Drive file as the contract's event. */
-export function driveEvent(file: Record<string, unknown>, account: string): SourceEvent | undefined {
+/** One Drive file as the contract's event, or the refusal its raw text earns. */
+export function driveEvent(file: Record<string, unknown>, account: string): EventItem {
   const id = typeof file["id"] === "string" && file["id"] !== "" ? file["id"] : undefined
   const modified = typeof file["modifiedTime"] === "string" ? Date.parse(file["modifiedTime"]) : Number.NaN
   const created = typeof file["createdTime"] === "string" ? Date.parse(file["createdTime"]) : Number.NaN
@@ -79,28 +79,34 @@ export function driveEvent(file: Record<string, unknown>, account: string): Sour
     actors.push({ role: "owner", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) })
     if (actors.length >= EVENT_LIMITS.actors) break
   }
+  // The name and description are cut for the event schema, and a cut value ends with `…`: the raw text is screened
+  // first, so no truncated secret reaches an event.
+  const refused = secretRefusal(id, file["name"], file["description"])
+  if (refused !== undefined) return refused
   const mimeType = typeof file["mimeType"] === "string" ? file["mimeType"] : undefined
   const folder = mimeType === FOLDER
   const name = clip(file["name"], EVENT_LIMITS.title) ?? "(untitled file)"
   const description = clip(file["description"], TEXT_MAX)
   const url = typeof file["webViewLink"] === "string" && file["webViewLink"].startsWith("https://") ? (file["webViewLink"] as string) : null
-  return makeEvent({
-    source: DRIVE_SOURCE,
-    account,
-    external_id: id,
-    kind: "file",
-    occurred_at: at,
-    thread: null,
-    actors,
-    title: name,
-    text: description ?? (folder ? `A folder named ${name}.` : ""),
-    url,
-    labels: [
-      ...(folder ? ["folder"] : []),
-      ...(mimeType !== undefined && !folder ? [mimeType.replace(/^application\/vnd\.google-apps\./u, "google-").replace(/[^a-zA-Z0-9-]/gu, "-").toLowerCase()] : []),
-      ...(file["trashed"] === true ? ["trashed"] : []),
-    ],
-  })
+  return {
+    event: makeEvent({
+      source: DRIVE_SOURCE,
+      account,
+      external_id: id,
+      kind: "file",
+      occurred_at: at,
+      thread: null,
+      actors,
+      title: name,
+      text: description ?? (folder ? `A folder named ${name}.` : ""),
+      url,
+      labels: [
+        ...(folder ? ["folder"] : []),
+        ...(mimeType !== undefined && !folder ? [mimeType.replace(/^application\/vnd\.google-apps\./u, "google-").replace(/[^a-zA-Z0-9-]/gu, "-").toLowerCase()] : []),
+        ...(file["trashed"] === true ? ["trashed"] : []),
+      ],
+    }),
+  }
 }
 
 /** The state a cursor holds: when it last read, the query it belongs to, and where its page walk stopped. */
@@ -180,18 +186,21 @@ export async function driveEvents(
     const event = driveEvent(file, account)
     return event === undefined ? [] : [event]
   })
-  const bounded = collected.filter((event) => Date.parse(event.occurred_at) >= since)
+  // A `since` bounds the events by their own time; a refusal carries no time and is always named, so a consumer retracts
+  // it whatever window the call asked for.
+  const bounded = collected.filter((item) => item.refused !== undefined || (item.event !== undefined && Date.parse(item.event.occurred_at) >= since))
 
-  const screened = screenEvents(oldestFirst(bounded))
+  // The raw text of every file was screened before it was cut, so the events need no second screen.
+  const { events, refused } = sortedItems(bounded)
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
   const build = (page: SourceEvent[]) =>
     eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
       plugin: PLUGIN_PACKAGE,
       asOf,
       ...(request.scope === undefined ? {} : { scope: request.scope }),
-      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+      ...(refused.length === 0 ? {} : { refused }),
     })
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
 
   const last = step.page.at(-1)
   const state: DriveState = {
@@ -204,6 +213,6 @@ export async function driveEvents(
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),
-    ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    ...(refused.length === 0 ? {} : { refused }),
   })
 }

@@ -4,6 +4,8 @@
  * goes through here.
  */
 
+import { secretKinds } from "@we-the-rebel-alliance/plugin-contract/events"
+
 /** A text field cut to `max` UTF-16 units (JavaScript's length, which a JSON Schema counts) without splitting a character, or undefined when it is not text or is blank. */
 export function clip(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined
@@ -16,6 +18,19 @@ export function clip(value: unknown, max: number): string | undefined {
     kept += char
   }
   return `${kept}…`
+}
+
+/**
+ * The secret kinds a value's text carries, by the contract's own screening; empty when it carries none. A value that is
+ * not a string is skipped, so a provider's `unknown` field can be passed straight in.
+ *
+ * Screen the RAW text, never a field `clip` has cut: a secret that straddles a clip boundary becomes something shaped
+ * like a placeholder (`token: abcdefghijklmnop…`), which the screening reads as documentation and lets through with the
+ * secret's prefix.
+ */
+export function secretKindsOf(...values: readonly unknown[]): string[] {
+  const text = values.filter((value): value is string => typeof value === "string" && value !== "").join("\n")
+  return text === "" ? [] : secretKinds(text)
 }
 
 /** The most sentences a preview shows, and the most characters each takes: the contract's own bounds. */

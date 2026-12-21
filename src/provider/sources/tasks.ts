@@ -1,7 +1,8 @@
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
-import { clip, recordOf, recordsOf } from "../domain/text.js"
-import { type SnapshotData, fitPrefix, secretKindsOf, snapshotEnvelope } from "./budget.js"
+import { instantOfDateTime, isCalendarDay } from "../domain/instant.js"
+import { clip, recordOf, recordsOf, secretKindsOf } from "../domain/text.js"
+import { type SnapshotData, fitPrefix, snapshotEnvelope } from "./budget.js"
 import { readData } from "./read.js"
 
 /**
@@ -38,15 +39,15 @@ export interface TaskAnswer {
   readonly data: SnapshotData
 }
 
-/** A task's due date, as the list output carries one: an ISO date, or an ISO date-time with an offset. */
+/**
+ * A task's due date, as the list output carries one: a real Gregorian day, or a strict zoned ISO date-time. A value that
+ * only looks like one, such as `2026-02-30` or an offset-less `2026-11-20T10:00`, is left out rather than rolled forward.
+ */
 function dueOf(value: unknown): string | undefined {
   if (typeof value !== "string" || value === "") return undefined
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    const parsed = Date.parse(`${value}T00:00:00Z`)
-    return Number.isFinite(parsed) ? value : undefined
-  }
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined
+  if (isCalendarDay(value)) return value
+  const instant = instantOfDateTime(value)
+  return instant === undefined ? undefined : new Date(instant).toISOString()
 }
 
 /** One task as an item; undefined without an id or a title, or when it is already complete. */
@@ -55,8 +56,10 @@ export function taskItemOf(value: unknown): TaskItem | undefined {
   const done = task["status"] === "completed" || task["completed"] === true || typeof task["completed"] === "string" || task["deleted"] === true
   if (done) return undefined
   const id = typeof task["id"] === "string" ? task["id"].trim() : ""
+  // The raw title, notes and id are screened before any is cut, so no cut prefix of a secret reaches the item.
+  if (id === "" || id.length > ID_MAX || secretKindsOf(id, typeof task["title"] === "string" ? task["title"] : undefined, typeof task["notes"] === "string" ? task["notes"] : undefined).length > 0) return undefined
   const text = clip(task["title"], TEXT_MAX) ?? clip(task["notes"], TEXT_MAX)
-  if (id === "" || id.length > ID_MAX || text === undefined) return undefined
+  if (text === undefined) return undefined
   const note = clip(task["notes"], NOTE_MAX)
   const due = dueOf(task["due"])
   return {
@@ -84,7 +87,7 @@ export function tasksList(runtime: Pick<Runtime, "read">, now = Date.now) {
     }
     const seen = new Set<string>()
     const kept = items.filter((item) => {
-      if (seen.has(item.id) || secretKindsOf(item.text, item.note).length > 0) return false
+      if (seen.has(item.id)) return false
       seen.add(item.id)
       return true
     })

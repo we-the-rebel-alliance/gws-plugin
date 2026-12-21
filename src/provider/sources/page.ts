@@ -1,5 +1,6 @@
 import { EVENT_LIMITS } from "@we-the-rebel-alliance/plugin-contract/events"
-import { fitPrefix } from "./budget.js"
+import { GwsError } from "../errors.js"
+import { bytesOf, fitPrefix } from "./budget.js"
 
 /** The package name every page names, and the cursor binding's plugin segment. */
 export const PLUGIN_PACKAGE = "@we-the-rebel-alliance/gws-plugin"
@@ -31,6 +32,10 @@ export interface PageStep<T> {
  * One provider page walked by offset. A page trimmed by `limit` or by the byte budget keeps the token that fetched it
  * and advances the offset, so the next call continues this page instead of looping on its first item; a page delivered
  * whole moves the cursor to the provider's next token.
+ *
+ * A provider page whose very first event does not fit the envelope answers no item and no cursor: `more` is false, so a
+ * caller is never handed a cursor it would only re-read at `count === 0` forever, and the envelope is the source's own
+ * `build([])`, which its declaration's `maxBytes` bounds.
  */
 export function pageStep<T>(options: {
   /** This provider page's events, oldest first, already screened. */
@@ -50,6 +55,18 @@ export function pageStep<T>(options: {
   const remaining = options.events.slice(start)
   const allowed = Math.min(remaining.length, Math.max(options.limit, 0))
   const count = fitPrefix(remaining.slice(0, allowed), options.build, options.maxBytes)
+  if (count === 0 && remaining.length > 0) {
+    // The envelope alone is over the source's ceiling, whether from its scope, its refusals or an enormous single event:
+    // answering its first item would be over the limit, and answering an empty continuation would loop. Refuse instead.
+    if (bytesOf(options.build([])) > options.maxBytes) {
+      throw new GwsError("TOO_LARGE", `the page's own envelope is over its ${options.maxBytes}-byte limit`, {
+        next: "Narrow the scope, ask for fewer fields, or read fewer events in one page.",
+      })
+    }
+    // One event is over the budget and the envelope fits: no item can be answered, and a cursor that re-read this page
+    // at `count === 0` would loop. Answer the empty page and say there is no more.
+    return { page: [], offset: 0, more: false }
+  }
   const page = remaining.slice(0, count)
   const trimmed = page.length < remaining.length
   if (trimmed) {

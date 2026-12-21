@@ -4025,7 +4025,8 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 16000
               },
               "maxItems": 100,
               "description": "The batch update requests, each as its JSON text.",

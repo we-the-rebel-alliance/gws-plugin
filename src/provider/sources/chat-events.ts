@@ -8,13 +8,13 @@ import {
   eventsListResult,
   makeEvent,
   oldestFirst,
-  screenEvents,
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
+import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CHAT_SCOPE_KEYS, CHAT_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
 import { readData, sourceOwner } from "./read.js"
 
@@ -57,8 +57,8 @@ function messageTime(message: Record<string, unknown>): number | undefined {
   return undefined
 }
 
-/** One Chat message as the contract's event. */
-export function chatEvent(message: Record<string, unknown>, conversation: string, account: string): SourceEvent | undefined {
+/** One Chat message as the contract's event, or the refusal its raw text earns. */
+export function chatEvent(message: Record<string, unknown>, conversation: string, account: string): EventItem {
   const id = typeof message["id"] === "string" && message["id"] !== "" ? message["id"] : typeof message["name"] === "string" ? message["name"] : ""
   const at = messageTime(message)
   if (id === "" || at === undefined) return undefined
@@ -68,19 +68,26 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
   const actors =
     email === undefined ? [] : [{ role: "from", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) }]
   const text = typeof message["text"] === "string" ? message["text"] : typeof message["formattedText"] === "string" ? (message["formattedText"] as string) : ""
-  return makeEvent({
-    source: CHAT_SOURCE,
-    account,
-    external_id: id,
-    kind: "message",
-    occurred_at: at,
-    thread: `chat-space:${conversation.length > EVENT_LIMITS.thread ? conversation.slice(0, EVENT_LIMITS.thread) : conversation}`,
-    actors,
-    title: typeof message["title"] === "string" ? message["title"] : "",
-    text: clip(text, TEXT_MAX) ?? "",
-    url: null,
-    labels: typeof message["thread"] === "object" && message["thread"] !== null && (message["thread"] as Record<string, unknown>)["name"] !== undefined ? ["thread"] : [],
-  })
+  const title = typeof message["title"] === "string" ? message["title"] : ""
+  // The message's text is cut for the event schema, and a cut value ends with `…`: the raw text is screened first, so no
+  // truncated secret reaches an event.
+  const refused = secretRefusal(id, title, text)
+  if (refused !== undefined) return refused
+  return {
+    event: makeEvent({
+      source: CHAT_SOURCE,
+      account,
+      external_id: id,
+      kind: "message",
+      occurred_at: at,
+      thread: `chat-space:${conversation.length > EVENT_LIMITS.thread ? conversation.slice(0, EVENT_LIMITS.thread) : conversation}`,
+      actors,
+      title,
+      text: clip(text, TEXT_MAX) ?? "",
+      url: null,
+      labels: typeof message["thread"] === "object" && message["thread"] !== null && (message["thread"] as Record<string, unknown>)["name"] !== undefined ? ["thread"] : [],
+    }),
+  }
 }
 
 /** The state a cursor holds: when it last read, and where its conversation walk stopped. */
@@ -169,7 +176,7 @@ export async function chatEvents(
   const space = spaces[conversationIndex]
   const conversation = space === undefined ? "" : typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : ""
 
-  const collected: SourceEvent[] = []
+  const collected: EventItem[] = []
   let messageToken: string | undefined
   if (conversation !== "") {
     const answer = await read("chat.list_messages", {
@@ -186,14 +193,15 @@ export async function chatEvents(
     messageToken = typeof token === "string" && token !== "" ? token : undefined
   }
 
-  const screened = screenEvents(oldestFirst(collected))
+  // The raw text of every message was screened before it was cut, so the events need no second screen.
+  const { events, refused } = sortedItems(collected)
   const build = (page: SourceEvent[]) =>
     eventsListResult({ source: CHAT_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
       plugin: PLUGIN_PACKAGE,
       asOf,
-      ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+      ...(refused.length === 0 ? {} : { refused }),
     })
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...(started?.m === undefined ? {} : { token: started?.m }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
+  const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.m === undefined ? {} : { token: started?.m }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
 
   const last = step.page.at(-1)
   // A trimmed page keeps its conversation and its offset; a drained page moves the walk on, and a drained last
@@ -223,6 +231,6 @@ export async function chatEvents(
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
-    ...(screened.refused.length === 0 ? {} : { refused: screened.refused }),
+    ...(refused.length === 0 ? {} : { refused }),
   })
 }

@@ -2,7 +2,7 @@ import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { type AgendaEvent, AGENDA_MAX_EVENTS, dayEvents, iso, knownZone, todayBounds } from "../domain/calendar.js"
 import { recordOf, recordsOf } from "../domain/text.js"
-import { type SnapshotData, fitPrefix, secretKindsOf, snapshotEnvelope } from "./budget.js"
+import { type SnapshotData, fitPrefix, snapshotEnvelope } from "./budget.js"
 import { readData } from "./read.js"
 
 /**
@@ -83,7 +83,6 @@ export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
       events.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar))
     }
     const sorted = [...events]
-      .filter((event) => secretKindsOf(event.title, event.location).length === 0)
       .sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id))
     const at = iso(instant)
     const rangeEnd = iso(bounds.end)

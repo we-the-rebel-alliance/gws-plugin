@@ -3,6 +3,7 @@ import type { Runtime } from "./index.js"
 import type { CommitCategory } from "./domain/types.js"
 import { GwsError } from "./errors.js"
 import { MAX_CHANGES, changeOf, reachesOf, recordOf } from "./domain/text.js"
+import { assertPlanBudget } from "./operations.js"
 
 /**
  * The typed actions besides mail, as one small plan-then-commit module: each action previews the exact gwscli
@@ -349,7 +350,7 @@ export class TypedRunner {
     const planned = await this.runtime.plan(account, action.category, { operation: action.operation, input: flags }, ctx)
     const changes = [changeOf(action.describe(input)), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES)
     const reaches = reachesOf(planned.reaches ?? [], action.reaches?.(input) ?? [])
-    return {
+    const answer: TypedPreview = {
       method,
       output: { account, action: action.id, operation: action.operation, category: action.category },
       ...(reaches.length === 0 ? {} : { reaches }),
@@ -358,6 +359,10 @@ export class TypedRunner {
       trust: "untrusted",
       action: { id: action.id, operation: action.operation, category: action.category, account, flags },
     }
+    // The action's own flags travel inside the plan, so a large multi-byte input is refused here rather than crashing
+    // the register's plan store after a person has already been shown a confirm.
+    assertPlanBudget(answer, method)
+    return answer
   }
 
   async commit(account: string, plan: unknown, method: string, ctx: CallContext): Promise<{ output: Record<string, unknown>; capability: string }> {

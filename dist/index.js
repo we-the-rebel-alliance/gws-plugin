@@ -20964,28 +20964,6 @@ function makeEvent(draft, options = {}) {
 function oldestFirst(events2) {
   return events2.map((event, index) => ({ event, index, time: Date.parse(event.occurred_at) })).sort((a, b) => a.time - b.time || a.index - b.index).map(({ event }) => event);
 }
-function screenEvents(events2, options = {}) {
-  const detect = options.secrets ?? secretKinds;
-  const kept = [];
-  const refused = [];
-  for (const event of events2) {
-    if (options.ownedBy && !options.ownedBy(event)) {
-      refused.push({ external_id: event.external_id, reason: "owner" });
-      continue;
-    }
-    const kinds = detect([event.title, event.text].filter(Boolean).join("\n"));
-    if (kinds.length > 0) {
-      refused.push({ external_id: event.external_id, reason: "secret", detail: cut(`holds a secret (${kinds.join(", ")})`, EVENT_LIMITS.detail) });
-      continue;
-    }
-    if (options.instruction?.(event)) {
-      refused.push({ external_id: event.external_id, reason: "instruction" });
-      continue;
-    }
-    kept.push(event);
-  }
-  return { events: kept, refused };
-}
 var PROBE_SCHEMA = {
   type: "object",
   properties: {
@@ -32511,7 +32489,7 @@ function typedActionInput(action2) {
       type: "object",
       properties: {
         documentId: id("The Google Doc to change."),
-        requests: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
+        requests: { type: "array", items: { type: "string", minLength: 1, maxLength: 16e3 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
         writeControl: text4("The write control gwscli passes for a conditional update, as its JSON text.", 2e3)
       },
       required: ["documentId"],
@@ -32580,6 +32558,10 @@ function clip(value, max) {
   }
   return `${kept}\u2026`;
 }
+function secretKindsOf(...values) {
+  const text5 = values.filter((value) => typeof value === "string" && value !== "").join("\n");
+  return text5 === "" ? [] : secretKinds(text5);
+}
 var MAX_CHANGES = 20;
 var CHANGE_MAX = 500;
 var MAX_REACHES = 20;
@@ -32614,6 +32596,965 @@ function stringsOf(value) {
   if (typeof value === "string") return value === "" ? [] : [value];
   if (Array.isArray(value)) return value.filter((item2) => typeof item2 === "string" && item2 !== "");
   return [];
+}
+
+// src/provider/operations.ts
+import { createHash as createHash7 } from "node:crypto";
+import { chmod, lstat, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3, resolve as resolve4 } from "node:path";
+
+// src/provider/policy.ts
+import { isAbsolute as isAbsolute2, relative as relativePath, resolve as resolve3 } from "node:path";
+var LOCAL_READ_FLAGS = /* @__PURE__ */ new Set(["filePath", "attachments", "addedAttachments"]);
+var LOCAL_WRITE_FLAGS = /* @__PURE__ */ new Set(["destinationPath"]);
+var RECIPIENT_FLAGS = /* @__PURE__ */ new Set(["to", "cc", "bcc", "attendeeEmails", "addedAttendeeEmails", "attendees"]);
+function stringsOf2(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.filter((item2) => typeof item2 === "string");
+  return [];
+}
+function extractRecipients(operation, input) {
+  const known = [];
+  let publicShare = false;
+  let unknown3;
+  for (const [key, value] of Object.entries(input)) {
+    if (RECIPIENT_FLAGS.has(key)) {
+      for (const item2 of stringsOf2(value)) {
+        for (const match of item2.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu)) known.push(match[0].toLowerCase());
+      }
+    }
+  }
+  if (operation === "drive.share_file") {
+    if (typeof input["emailAddress"] === "string" && input["emailAddress"] !== "") {
+      const value = input["emailAddress"].trim().toLowerCase();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value)) known.push(value);
+      else unknown3 = "the emailAddress flag is not an email address";
+    }
+    if (typeof input["permissionId"] === "string" && input["permissionId"].replaceAll('"', "") === "anyoneWithLink") publicShare = true;
+    if (typeof input["chatSpaceId"] === "string" && input["chatSpaceId"] !== "") unknown3 = "sharing with a Chat space does not name an email recipient";
+  }
+  if (operation === "drive.request_access") unknown3 = "request_access notifies the file owner, whom the request does not name";
+  if (operation === "calendar.respond_to_event") unknown3 = "responding to an event notifies the organiser, whom the input does not name";
+  if (operation === "chat.send_message" || operation === "chat.add_reaction") unknown3 = "Chat recipients are a conversation or message id, not an email address";
+  if ((operation === "gmail.send_message" || operation === "gmail.reply" || operation === "gmail.forward") && known.length === 0) {
+    if (typeof input["draftId"] === "string" || typeof input["messageId"] === "string") unknown3 = "the draft or original message names recipients the input does not carry";
+  }
+  if (operation === "drive.add_comment_reply") unknown3 = "the comment's audience is not named in the input";
+  return { known: [...new Set(known)], public: publicShare, ...unknown3 === void 0 ? {} : { unknown: unknown3 } };
+}
+function localPaths(input) {
+  const read = [];
+  const write4 = [];
+  for (const [key, value] of Object.entries(input)) {
+    if (LOCAL_READ_FLAGS.has(key)) read.push(...stringsOf2(value));
+    if (LOCAL_WRITE_FLAGS.has(key)) write4.push(...stringsOf2(value));
+  }
+  return { read, write: write4 };
+}
+function under(root, candidate) {
+  const rel = relativePath(resolve3(root), resolve3(candidate));
+  return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
+}
+function domainOf(email4) {
+  const at = email4.lastIndexOf("@");
+  return at === -1 ? "" : email4.slice(at + 1).toLowerCase();
+}
+function references(rule) {
+  return rule.allowedRecipientDomains !== void 0 || rule.allowedRecipients !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients !== void 0 || rule.allowPublicSharing !== void 0 || rule.allowedReadRoots !== void 0 || rule.allowedWriteRoots !== void 0;
+}
+function selected(rule, call) {
+  if (rule.accounts !== void 0 && !rule.accounts.includes(call.account)) return false;
+  if (rule.operations !== void 0 && !rule.operations.includes(call.operation)) return false;
+  if (rule.services !== void 0 && !rule.services.includes(call.service)) return false;
+  if (rule.categories !== void 0 && !rule.categories.includes(call.category)) return false;
+  return true;
+}
+function recipientRule(rule) {
+  return rule.allowedRecipientDomains !== void 0 || rule.allowedRecipients !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients !== void 0 || rule.allowPublicSharing !== void 0;
+}
+function evaluatePolicy(config3, call) {
+  const violations = [];
+  let code;
+  let next;
+  const recipients = extractRecipients(call.operation, call.input);
+  const paths = localPaths(call.input);
+  for (const rule of config3.policy.rules) {
+    if (!selected(rule, call)) continue;
+    if (!references(rule)) {
+      violations.push(`rule ${rule.id} denies this operation`);
+      continue;
+    }
+    const constrained = recipientRule(rule);
+    if (constrained && (call.category === "send" || call.category === "share")) {
+      if (rule.allowPublicSharing === false && recipients.public) {
+        violations.push(`rule ${rule.id} forbids public link sharing`);
+      }
+      const hasRecipientConstraint = rule.allowedRecipients !== void 0 || rule.allowedRecipientDomains !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients === false;
+      if (hasRecipientConstraint) {
+        if (recipients.unknown !== void 0 && recipients.known.length === 0 && !recipients.public) {
+          violations.push(`recipients are unknown: ${recipients.unknown}`);
+          code ??= "RECIPIENTS_UNKNOWN";
+          next ??= "Name the recipients in the request flags (to, cc, bcc, attendeeEmails or emailAddress), or tell the user the policy rule refuses this operation.";
+        } else {
+          if (rule.allowedRecipients !== void 0) {
+            const allowed = new Set(rule.allowedRecipients.map((item2) => item2.toLowerCase()));
+            const bad = recipients.known.filter((email4) => !allowed.has(email4));
+            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to ${[...allowed].join(", ")}`);
+          }
+          if (rule.allowedRecipientDomains !== void 0) {
+            const allowed = new Set(rule.allowedRecipientDomains.map((item2) => item2.toLowerCase()));
+            const bad = recipients.known.filter((email4) => !allowed.has(domainOf(email4)));
+            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to domains ${[...allowed].join(", ")}`);
+          }
+          if (rule.deniedRecipientDomains !== void 0) {
+            const denied = new Set(rule.deniedRecipientDomains.map((item2) => item2.toLowerCase()));
+            if (recipients.known.some((email4) => denied.has(domainOf(email4)))) violations.push(`rule ${rule.id} denies recipients in ${[...denied].join(", ")}`);
+          }
+          if (rule.allowExternalRecipients === false) {
+            const domains2 = call.profile.domains;
+            if (recipients.public) {
+              violations.push(`rule ${rule.id} forbids public link sharing under the external-recipient restriction`);
+            } else if (domains2 === void 0 || domains2.length === 0) {
+              violations.push(`rule ${rule.id} forbids external recipients and account '${call.account}' names no domains`);
+              code ??= "ACCOUNT_DOMAIN_UNKNOWN";
+              next ??= `Ask the user to set accounts.${call.account}.domains to the account's email domains, then retry.`;
+            } else {
+              const own3 = new Set(domains2.map((item2) => item2.toLowerCase()));
+              const external = recipients.known.filter((email4) => !own3.has(domainOf(email4)));
+              if (external.length > 0) violations.push(`rule ${rule.id} forbids external recipients (${external.length})`);
+            }
+          }
+        }
+      }
+    }
+    const readRoots = rule.allowedReadRoots;
+    if (readRoots !== void 0 && paths.read.some((path) => !readRoots.some((root) => under(root, path)))) {
+      violations.push(`rule ${rule.id} limits read paths`);
+    }
+    const writeRoots = rule.allowedWriteRoots;
+    if (writeRoots !== void 0 && paths.write.some((path) => !writeRoots.some((root) => under(root, path)))) {
+      violations.push(`rule ${rule.id} limits write paths`);
+    }
+  }
+  if (paths.read.length > 0 && config3.execution.allowedReadRoots.length === 0) {
+    violations.push("no read roots are configured for local files");
+    code ??= "POLICY_DENIED";
+    next ??= "Set execution.allowedReadRoots to the directories whose files may be attached or uploaded, then retry.";
+  } else if (paths.read.some((path) => !config3.execution.allowedReadRoots.some((root) => isAbsolute2(path) && under(root, path)))) {
+    violations.push("a local input file is outside execution.allowedReadRoots");
+    code ??= "POLICY_DENIED";
+    next ??= "Use an absolute file path inside execution.allowedReadRoots, or ask the user to allow its directory.";
+  }
+  if (paths.write.length > 0 && config3.execution.allowedWriteRoots.length === 0) {
+    violations.push("no write roots are configured for local downloads");
+    code ??= "POLICY_DENIED";
+    next ??= "Set execution.allowedWriteRoots to the directories downloads may write, then retry.";
+  } else if (paths.write.some((path) => !config3.execution.allowedWriteRoots.some((root) => isAbsolute2(path) && under(root, path)))) {
+    violations.push("a download destination is outside execution.allowedWriteRoots");
+    code ??= "POLICY_DENIED";
+    next ??= "Use an absolute destination path inside execution.allowedWriteRoots, or ask the user to allow its directory.";
+  }
+  return violations.length === 0 ? { effect: "allow", violations: [] } : { effect: "deny", violations, ...code === void 0 ? {} : { code }, ...next === void 0 ? {} : { next } };
+}
+function policyError(outcome) {
+  const detail2 = outcome.violations.join("; ");
+  return new GwsError(outcome.code ?? "POLICY_DENIED", detail2, {
+    ...outcome.next === void 0 ? {} : { next: outcome.next }
+  });
+}
+
+// src/provider/process/env.ts
+import { chmodSync, mkdirSync as mkdirSync2 } from "node:fs";
+import { join as join2 } from "node:path";
+var FORBIDDEN_ENV = [
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GCLOUD_PROJECT",
+  "CLOUDSDK_CONFIG",
+  "GWSCLI_OAUTH_TOKEN",
+  "GWSCLI_TELEMETRY_ENABLED",
+  "GWS_OAUTH_ACCESS_TOKEN"
+];
+function privateHome(workDir) {
+  const home = join2(workDir, "home");
+  for (const dir of [home, join2(home, ".config"), join2(home, ".cache"), join2(home, ".local", "share")]) {
+    mkdirSync2(dir, { recursive: true, mode: 448 });
+    chmodSync(dir, 448);
+  }
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join2(home, ".config"),
+    LOCALAPPDATA: join2(home, ".local", "share"),
+    XDG_CONFIG_HOME: join2(home, ".config"),
+    XDG_CACHE_HOME: join2(home, ".cache"),
+    XDG_DATA_HOME: join2(home, ".local", "share"),
+    TMPDIR: workDir,
+    TMP: workDir,
+    TEMP: workDir,
+    NO_COLOR: "1"
+  };
+}
+function buildChildEnv(workDir, accessToken, extra = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries({ ...process.env, ...extra })) {
+    if (value !== void 0) env[key] = value;
+  }
+  for (const key of FORBIDDEN_ENV) delete env[key];
+  Object.assign(env, privateHome(workDir));
+  env["GWSCLI_OAUTH_TOKEN"] = accessToken;
+  env["GWSCLI_TELEMETRY_ENABLED"] = "0";
+  return env;
+}
+function probeEnv(workDir, extra = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries({ ...process.env, ...extra })) {
+    if (value !== void 0) env[key] = value;
+  }
+  for (const key of FORBIDDEN_ENV) delete env[key];
+  Object.assign(env, privateHome(workDir));
+  env["GWSCLI_TELEMETRY_ENABLED"] = "0";
+  return env;
+}
+
+// src/provider/process/run.ts
+import { spawn } from "node:child_process";
+
+// src/provider/process/hitl.ts
+var CHOICE_LABELS = {
+  ALLOW_ONCE: "Allow once",
+  DENY_ONCE: "Don't allow",
+  ALLOW_TOOL_ALWAYS: "Always allow this tool",
+  ALLOW_AUDIENCE_ALWAYS: "Always allow this audience",
+  ALLOW_RESOURCE_ALWAYS: "Always allow this resource",
+  ALLOW_OWNER_ALWAYS: "Always allow this owner"
+};
+function labelOf(value) {
+  if (CHOICE_LABELS[value]) return CHOICE_LABELS[value];
+  return value.toLowerCase().split("_").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+var ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
+function stripAnsi(text5) {
+  return text5.replace(ANSI, "");
+}
+function clean2(text5) {
+  let out = "";
+  for (const character of text5.replace(/\r\n?/g, "\n")) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 32 && code !== 10 && code !== 9 || code === 127) continue;
+    out += character;
+  }
+  return out.trim().slice(0, 1500);
+}
+function parseApprovalPrompt(buffer) {
+  const optionsMatch = /\(Options:\s*([^)\n]*)\)\s*:?\s*(?:\n|$)/u.exec(buffer);
+  if (optionsMatch === null) return void 0;
+  const optionText = optionsMatch[1] ?? "";
+  const values = [];
+  for (const match of optionText.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/gu)) {
+    const value = match[1];
+    if (!values.includes(value)) values.push(value);
+  }
+  if (values.length === 0) {
+    for (const match of buffer.matchAll(/\(([A-Z][A-Z0-9_]{2,})\)/gu)) {
+      const value = match[1];
+      if (!values.includes(value)) values.push(value);
+    }
+  }
+  if (values.length === 0) {
+    const lower = buffer.toLowerCase();
+    if (lower.includes("allow once")) values.push("ALLOW_ONCE");
+    if (lower.includes("always allow this tool")) values.push("ALLOW_TOOL_ALWAYS");
+    if (lower.includes("always allow this audience")) values.push("ALLOW_AUDIENCE_ALWAYS");
+    if (lower.includes("always allow this resource")) values.push("ALLOW_RESOURCE_ALWAYS");
+    if (lower.includes("always allow this owner")) values.push("ALLOW_OWNER_ALWAYS");
+    if (lower.includes("don't allow") || lower.includes("do not allow")) values.push("DENY_ONCE");
+  }
+  if (values.length === 0) values.push("ALLOW_ONCE", "DENY_ONCE");
+  const ordered = [...values].sort((left, right) => {
+    const rank2 = (value) => value === "ALLOW_ONCE" ? 0 : value === "DENY_ONCE" ? 2 : 1;
+    return rank2(left) - rank2(right);
+  });
+  const beforeOptions = buffer.slice(0, optionsMatch.index).replace(/\n\s*approval_choice\s*$/u, "");
+  return {
+    text: clean2(beforeOptions),
+    choices: ordered.map((value) => ({ value, label: labelOf(value) }))
+  };
+}
+
+// src/provider/process/run.ts
+var PROMPT_SETTLE_MS = 25;
+function runProcess(options) {
+  if (options.signal?.aborted) return Promise.reject(cancelledError());
+  return new Promise((resolvePromise, rejectPromise) => {
+    const started = Date.now();
+    const child = spawn(options.binary, options.argv, {
+      cwd: options.cwd,
+      env: options.env,
+      shell: false,
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    child.stdin?.on("error", () => void 0);
+    let stdout = Buffer.alloc(0);
+    let stderr = Buffer.alloc(0);
+    let promptBuffer = "";
+    let outputCapped = false;
+    let timedOut = false;
+    let cancelled = false;
+    let settled = false;
+    let approvalDenied = false;
+    let pendingApproval = false;
+    let promptTimer;
+    let approvalController;
+    const kill = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+      }
+    };
+    const clearPromptTimer = () => {
+      if (promptTimer !== void 0) {
+        clearTimeout(promptTimer);
+        promptTimer = void 0;
+      }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, options.timeoutMs);
+    const onAbort = () => {
+      cancelled = true;
+      kill();
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const sendChoice = (choice) => {
+      if (settled || child.stdin === null || child.stdin.destroyed) return;
+      try {
+        child.stdin.write(`${choice}
+`);
+      } catch {
+      }
+    };
+    const checkPrompt = () => {
+      promptTimer = void 0;
+      if (settled || pendingApproval) return;
+      const parsed = parseApprovalPrompt(stripAnsi(promptBuffer));
+      if (parsed === void 0) return;
+      pendingApproval = true;
+      promptBuffer = "";
+      const controller = new AbortController();
+      approvalController = controller;
+      const request = {
+        operation: options.operation,
+        ...options.account === void 0 ? {} : { account: options.account },
+        prompt: parsed.text,
+        choices: parsed.choices
+      };
+      const handler = options.approval;
+      const decision = handler === void 0 ? Promise.resolve("DENY_ONCE") : Promise.resolve().then(() => handler(request, { signal: controller.signal })).catch(() => "DENY_ONCE");
+      void decision.then((raw) => {
+        if (settled) return;
+        const choice = parsed.choices.some((entry) => entry.value === raw) ? raw : "DENY_ONCE";
+        if (choice.startsWith("DENY")) approvalDenied = true;
+        sendChoice(choice);
+        pendingApproval = false;
+        approvalController = void 0;
+        if (promptBuffer.trim() !== "") schedulePromptCheck();
+      });
+    };
+    const schedulePromptCheck = () => {
+      clearPromptTimer();
+      promptTimer = setTimeout(checkPrompt, PROMPT_SETTLE_MS);
+    };
+    const settle3 = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearPromptTimer();
+      approvalController?.abort();
+      options.signal?.removeEventListener("abort", onAbort);
+      if (cancelled) rejectPromise(cancelledError());
+      else resolvePromise({ ...result, ...approvalDenied ? { approvalDenied: true } : {} });
+    };
+    child.stdout?.on("data", (chunk) => {
+      if (outputCapped) return;
+      stdout = Buffer.concat([stdout, chunk]);
+      if (stdout.length > options.maxStdoutBytes) {
+        stdout = stdout.subarray(0, options.maxStdoutBytes);
+        outputCapped = true;
+        kill();
+      }
+    });
+    child.stderr?.on("data", (chunk) => {
+      if (outputCapped) return;
+      stderr = Buffer.concat([stderr, chunk]);
+      if (stderr.length > options.maxStderrBytes) {
+        stderr = stderr.subarray(0, options.maxStderrBytes);
+        outputCapped = true;
+        kill();
+        return;
+      }
+      promptBuffer = (promptBuffer + chunk.toString("utf8")).slice(-65536);
+      if (!pendingApproval) schedulePromptCheck();
+    });
+    child.on("error", (error3) => {
+      settle3({
+        exitCode: null,
+        signal: null,
+        stdout,
+        stderr: Buffer.from(String(error3)),
+        durationMs: Date.now() - started,
+        timedOut,
+        outputCapped
+      });
+    });
+    child.on("close", (code, signal) => {
+      settle3({
+        exitCode: code,
+        signal,
+        stdout,
+        stderr,
+        durationMs: Date.now() - started,
+        timedOut,
+        outputCapped
+      });
+    });
+  });
+}
+
+// src/provider/operations.ts
+var SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary)$/u;
+var INLINE_FLAG_REDACTED = "[redacted]";
+function isRecord3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function normalizeFlagValue(name2, spec, value) {
+  if (spec.type === "bool") {
+    if (typeof value !== "boolean") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a boolean`, { next: "Fix input; schema lists each flag's type." });
+    return value;
+  }
+  if (spec.type === "string" || spec.type === "duration" || spec.type === "bytesHex") {
+    if (typeof value !== "string") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a string`, { next: "Fix input; schema lists each flag's type." });
+    return value;
+  }
+  if (spec.type === "int" || spec.type === "int32" || spec.type === "int64" || spec.type === "uint" || spec.type === "uint32" || spec.type === "uint64") {
+    if (typeof value !== "number" || !Number.isInteger(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects an integer`, { next: "Fix input; schema lists each flag's type." });
+    return value;
+  }
+  if (spec.type === "float" || spec.type === "float32" || spec.type === "float64") {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a number`, { next: "Fix input; schema lists each flag's type." });
+    return value;
+  }
+  if (spec.type === "stringArray" || spec.type === "stringSlice" || spec.type === "strings") {
+    if (typeof value === "string") return [value];
+    if (!Array.isArray(value) || value.some((item2) => typeof item2 !== "string")) {
+      throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a list of strings`, { next: "Fix input; schema lists each flag's type." });
+    }
+    return [...value];
+  }
+  throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' has an unsupported type in the packaged catalogue`, { next: "Report this to the plugin's maintainers." });
+}
+function buildArgv(command, input) {
+  const argv = [command.service, command.tool];
+  for (const [name2, value] of Object.entries(input)) {
+    if (value === void 0) continue;
+    const flag = `--${name2}`;
+    if (typeof value === "boolean") {
+      if (value) argv.push(flag);
+      else argv.push(`${flag}=false`);
+    } else if (Array.isArray(value)) {
+      for (const item2 of value) argv.push(`${flag}=${String(item2)}`);
+    } else {
+      argv.push(`${flag}=${String(value)}`);
+    }
+  }
+  return argv;
+}
+function previewArgv(command, input) {
+  const args = [`gwscli`, command.service, command.tool];
+  for (const [name2, value] of Object.entries(input)) {
+    if (value === void 0) continue;
+    const flag = `--${name2}`;
+    if (SENSITIVE_FLAG.test(name2)) {
+      args.push(`${flag}=${INLINE_FLAG_REDACTED}`);
+      continue;
+    }
+    if (typeof value === "boolean") {
+      if (value) args.push(flag);
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item2 of value) args.push(`${flag}=${String(item2)}`);
+    } else {
+      args.push(`${flag}=${String(value)}`);
+    }
+  }
+  return args;
+}
+function parseOutput(stdout) {
+  const text5 = stdout.toString("utf8").trim();
+  if (text5 === "") return null;
+  try {
+    return JSON.parse(text5);
+  } catch {
+    return text5;
+  }
+}
+function cutTo(value, max) {
+  const text5 = value.replace(/\s+/gu, " ").trim();
+  if (text5.length <= max) return text5;
+  const kept = [...text5].reduce((soFar, character) => soFar.length + character.length > max - 1 ? soFar : soFar + character, "");
+  return `${kept}\u2026`;
+}
+function serializedSize(value) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "null");
+  } catch {
+    return 0;
+  }
+}
+var PLAN_BUDGET_BYTES = 6e4;
+function assertPlanBudget(plan, method) {
+  const bytes = serializedSize(plan);
+  if (bytes <= PLAN_BUDGET_BYTES) return;
+  throw new GwsError("INPUT_INVALID", `${method}'s plan is ${bytes} bytes of JSON, over its ${PLAN_BUDGET_BYTES}-byte budget`, {
+    next: "Shorten the text or the list the plan carries, plan again, and confirm the smaller preview."
+  });
+}
+function hashFile(path) {
+  return readFile(path).then((bytes) => ({ bytes: bytes.length, sha256: createHash7("sha256").update(bytes).digest("hex") }));
+}
+function samePlanFiles(files, current) {
+  if (files.length !== current.length) return false;
+  return files.every((file2, index) => file2.path === current[index]?.path && file2.sha256 === current[index]?.sha256 && file2.bytes === current[index]?.bytes);
+}
+var Operations = class {
+  constructor(runtime) {
+    this.runtime = runtime;
+  }
+  runtime;
+  visible(service2) {
+    if (!this.runtime.isVisible(service2)) {
+      throw new GwsError("POLICY_DENIED", `service '${service2}' is not in the model-facing services list`, {
+        next: "Tell the user; they can add the service to the plugin's services option."
+      });
+    }
+  }
+  /** Resolve and validate one operation request for an account without running anything. */
+  resolve(account, input) {
+    this.runtime.assertActive();
+    const profile = this.runtime.config.accounts[account];
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
+    const command = commandOf(input.operation);
+    if (!command) {
+      throw new GwsError("OPERATION_UNKNOWN", `'${input.operation}' is not in the pinned gwscli catalogue`, {
+        next: "Call catalog to find a gwscli service command id."
+      });
+    }
+    if (!profile.enabledServices.includes(command.service)) {
+      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, {
+        next: `Use an account that enables ${command.service}, or ask the user to add it to accounts.${account}.enabledServices.`
+      });
+    }
+    this.visible(command.service);
+    const rawInput = input.input ?? {};
+    if (!isRecord3(rawInput)) throw new GwsError("GWS_VALIDATION_ERROR", "input must be an object of gwscli flags", { next: "Pass input as an object; schema lists each flag." });
+    const normalized = {};
+    for (const [name2, value] of Object.entries(rawInput)) {
+      if (value === void 0) continue;
+      const spec = command.flags[name2];
+      if (!spec) {
+        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' is not accepted by gwscli ${command.service} ${command.tool}`, {
+          next: "Call schema for this operation to see its flags, then retry."
+        });
+      }
+      normalized[name2] = normalizeFlagValue(name2, spec, value);
+    }
+    for (const [name2, spec] of Object.entries(command.flags)) {
+      if (spec.required === true && normalized[name2] === void 0) {
+        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' is required by gwscli ${command.service} ${command.tool}`, {
+          next: "Call schema for this operation and pass the required flag in input."
+        });
+      }
+    }
+    const category = effectiveCategory(command, normalized);
+    if (input.overwrite !== void 0 && category !== "export") {
+      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite is only valid for a persistent export", { next: "Remove overwrite from this request." });
+    }
+    if (input.overwrite !== void 0 && typeof input.overwrite !== "boolean") {
+      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite must be true or false", { next: "Pass overwrite as a boolean." });
+    }
+    if (category === "export") {
+      const destination = normalized["destinationPath"];
+      if (typeof destination !== "string" || destination.trim() === "") {
+        throw new GwsError("GWS_VALIDATION_ERROR", "an export needs input.destinationPath", {
+          next: "Pass an absolute destinationPath inside execution.allowedWriteRoots and plan again."
+        });
+      }
+    }
+    const decision = evaluatePolicy(this.runtime.config, {
+      account,
+      profile,
+      service: command.service,
+      category,
+      operation: command.id,
+      input: normalized
+    });
+    if (decision.effect === "deny") throw policyError(decision);
+    return {
+      account,
+      profile,
+      command,
+      operation: command.id,
+      input: normalized,
+      category,
+      overwrite: input.overwrite === true
+    };
+  }
+  inspect(account, input, mode) {
+    const resolved = this.resolve(account, input);
+    if (mode === "read" && resolved.category !== "read") {
+      throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
+        next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`
+      });
+    }
+    return { account, operation: resolved.operation, service: resolved.command.service, category: resolved.category };
+  }
+  async runResolved(resolved, ctx, argv) {
+    const started = Date.now();
+    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx);
+    return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode };
+  }
+  auditCall(event, resolved, outcome, started, ctx, error3) {
+    this.runtime.audit.emit({
+      event,
+      outcome,
+      account: resolved.account,
+      category: resolved.category,
+      operation: resolved.operation,
+      durationMs: Date.now() - started,
+      ...ctx.caller === "rpc" ? { caller: "rpc" } : {},
+      ...error3 === void 0 ? {} : { errorCode: error3 instanceof GwsError ? error3.code : "UNKNOWN_ERROR" },
+      ...ctx.traceparent === void 0 ? {} : { traceparent: ctx.traceparent },
+      ...ctx.tracestate === void 0 ? {} : { tracestate: ctx.tracestate }
+    });
+  }
+  async read(account, input, ctx) {
+    const started = Date.now();
+    let resolved;
+    try {
+      resolved = this.resolve(account, input);
+      if (resolved.category !== "read") {
+        throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
+          next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`
+        });
+      }
+      const argv = buildArgv(resolved.command, resolved.input);
+      throwIfCancelled(ctx.signal);
+      const { stdout } = await this.runResolved(resolved, ctx, argv);
+      const data = parseOutput(stdout);
+      if (serializedSize(data) > this.runtime.config.execution.maxInlineBytes) {
+        throw new GwsError("TOO_LARGE", `the result is larger than execution.maxInlineBytes (${this.runtime.config.execution.maxInlineBytes} bytes)`, {
+          next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export."
+        });
+      }
+      this.auditCall("operation.read", resolved, "success", started, ctx);
+      return { ok: true, account, operation: resolved.operation, service: resolved.command.service, data, trust: "untrusted" };
+    } catch (error3) {
+      if (resolved) this.auditCall("operation.read", resolved, "error", started, ctx, error3);
+      throw error3;
+    }
+  }
+  async schema(account, operation, ctx) {
+    this.runtime.assertActive(ctx.signal);
+    const profile = this.runtime.config.accounts[account];
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
+    const command = commandOf(operation);
+    if (!command) throw new GwsError("OPERATION_UNKNOWN", `'${operation}' is not in the pinned gwscli catalogue`, { next: "Call catalog to find a command id." });
+    if (!profile.enabledServices.includes(command.service)) {
+      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, { next: `Use an account that enables ${command.service}, or add it to accounts.${account}.enabledServices.` });
+    }
+    this.visible(command.service);
+    await this.runtime.binaryFor(ctx, true);
+    const scratch = await mkdtempIn(this.runtime.workDir);
+    try {
+      const env = probeEnv(scratch, this.runtime.options.env ?? {});
+      const base = {
+        binary: this.runtime.requireBinary(),
+        cwd: scratch,
+        env,
+        timeoutMs: 2e4,
+        maxStdoutBytes: 128 * 1024,
+        maxStderrBytes: 64 * 1024,
+        ...ctx.signal === void 0 ? {} : { signal: ctx.signal },
+        operation: command.id,
+        account
+      };
+      const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] });
+      let help = helpResult.stdout.toString("utf8");
+      if (helpResult.exitCode !== 0) {
+        const err = helpResult.stderr.toString("utf8").trim();
+        throw new GwsError("GWS_UNAVAILABLE", err === "" ? "gwscli help failed" : `gwscli help failed: ${err.slice(0, 200)}`, { next: "Check that the pinned gwscli binary runs, then retry." });
+      }
+      if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}\u2026`;
+      const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] });
+      let outputSchema = null;
+      const schemaText = schemaResult.stdout.toString("utf8").trim();
+      if (schemaResult.exitCode === 0 && schemaText !== "") {
+        try {
+          outputSchema = JSON.parse(schemaText);
+        } catch {
+          outputSchema = schemaText.slice(0, 64 * 1024);
+        }
+      }
+      return {
+        ok: true,
+        account,
+        operation: command.id,
+        service: command.service,
+        category: effectiveCategory(command, {}),
+        flags: command.flags,
+        scopes: command.scopes,
+        help,
+        outputSchema,
+        trust: "untrusted"
+      };
+    } finally {
+      await rmDir(scratch);
+    }
+  }
+  async validatePlanInputs(resolved) {
+    const paths = localPaths(resolved.input);
+    const files = [];
+    for (const path of paths.read) {
+      if (!isAbsolute3(path)) throw new GwsError("UPLOAD_INVALID", `local file path must be absolute: ${path}`, { next: "Use an absolute path inside execution.allowedReadRoots." });
+      let info;
+      try {
+        info = await lstat(path);
+      } catch {
+        throw new GwsError("UPLOAD_INVALID", `local file does not exist: ${path}`, { next: "Use the absolute path of an existing regular file." });
+      }
+      if (!info.isFile()) throw new GwsError("UPLOAD_INVALID", `local file is not a regular file: ${path}`, { next: "Use the absolute path of an existing regular file." });
+      if (info.size > this.runtime.config.execution.maxUploadBytes) {
+        throw new GwsError("UPLOAD_LIMIT", `local file is larger than execution.maxUploadBytes (${this.runtime.config.execution.maxUploadBytes} bytes): ${path}`, {
+          next: "Use a smaller file, or ask the user to raise execution.maxUploadBytes."
+        });
+      }
+      const hashed = await hashFile(path);
+      files.push({ path, ...hashed });
+    }
+    if (resolved.category !== "export") return { files, overwrite: resolved.overwrite };
+    const destination = resolved.input["destinationPath"];
+    if (typeof destination !== "string" || !isAbsolute3(destination)) {
+      throw new GwsError("DOWNLOAD_INVALID", "destinationPath must be an absolute path", { next: "Pass an absolute destination path inside execution.allowedWriteRoots." });
+    }
+    const absolute = resolve4(destination);
+    let parentInfo;
+    try {
+      parentInfo = await stat(dirname2(absolute));
+    } catch {
+      throw new GwsError("DOWNLOAD_INVALID", `destination directory does not exist: ${dirname2(absolute)}`, { next: "Create the directory, or choose an existing directory inside execution.allowedWriteRoots." });
+    }
+    if (!parentInfo.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination parent is not a directory: ${dirname2(absolute)}`, { next: "Choose an existing directory for destinationPath." });
+    let exists = false;
+    try {
+      const target = await lstat(absolute);
+      if (target.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination is a directory: ${absolute}`, { next: "Choose a file path, not a directory." });
+      exists = true;
+    } catch (error3) {
+      if (error3 instanceof GwsError) throw error3;
+    }
+    if (exists && !resolved.overwrite) {
+      throw new GwsError("DOWNLOAD_EXISTS", `destination exists: ${absolute}`, { next: "Choose another path, or plan again with overwrite: true after the person agrees." });
+    }
+    return { files, destinationPath: absolute, overwrite: resolved.overwrite };
+  }
+  async plan(account, category, input, ctx) {
+    const started = Date.now();
+    let resolved;
+    try {
+      resolved = this.resolve(account, input);
+      if (resolved.category !== category) {
+        throw new GwsError("CATEGORY_MISMATCH", `plan_${category} plans only ${category} operations, and ${resolved.operation} is ${resolved.category}`, {
+          next: resolved.category === "read" ? "Use read for a read operation." : `Use plan_${resolved.category} for this operation.`
+        });
+      }
+      const prepared = await this.validatePlanInputs(resolved);
+      const preview = previewArgv(resolved.command, resolved.input);
+      const recipients = extractRecipients(resolved.operation, resolved.input);
+      const reaches = recipients.known.slice(0, 20).map((email4) => ({ id: cutTo(email4, 320) }));
+      const changes = [
+        cutTo(`${category} ${resolved.operation} on ${account}`, 500),
+        ...prepared.destinationPath === void 0 ? [] : [cutTo(`Write ${prepared.destinationPath}`, 500)],
+        ...prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`],
+        ...recipients.unknown === void 0 ? [] : [cutTo(`Recipients unknown: ${recipients.unknown}`, 500)]
+      ].slice(0, 20);
+      const answer = {
+        method: `commit_${category}`,
+        output: {
+          operation: resolved.operation,
+          service: resolved.command.service,
+          category,
+          preview: {
+            command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
+            args: preview,
+            ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath },
+            ...recipients.known.length === 0 ? {} : { reaches: reaches.map((entry) => entry.id) },
+            ...recipients.unknown === void 0 ? {} : { recipientsUnknown: recipients.unknown }
+          }
+        },
+        ...reaches.length === 0 ? {} : { reaches },
+        changes,
+        cost: "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+        trust: "untrusted",
+        private: {
+          account,
+          operation: resolved.operation,
+          service: resolved.command.service,
+          category,
+          input: resolved.input,
+          overwrite: prepared.overwrite,
+          files: prepared.files,
+          // The commit re-validates the destination it planned, so it never writes where the preview did not name.
+          ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath }
+        }
+      };
+      this.auditCall("operation.plan", resolved, "success", started, ctx);
+      assertPlanBudget(answer, `plan_${category}`);
+      return answer;
+    } catch (error3) {
+      if (resolved) this.auditCall("operation.plan", resolved, "error", started, ctx, error3);
+      throw error3;
+    }
+  }
+  async commit(account, category, planAnswer2, ctx) {
+    const started = Date.now();
+    let resolved;
+    try {
+      const plan = isRecord3(planAnswer2) ? planAnswer2 : {};
+      const privatePlan = plan["private"];
+      if (!isRecord3(privatePlan)) throw new GwsError("PLAN_INVALID", "the stored plan carries no private provider data", { next: "Plan the change again, then commit the new planId." });
+      const operation = typeof privatePlan["operation"] === "string" ? privatePlan["operation"] : "";
+      const input = isRecord3(privatePlan["input"]) ? privatePlan["input"] : {};
+      const overwrite = privatePlan["overwrite"] === true;
+      const plannedFiles = Array.isArray(privatePlan["files"]) ? privatePlan["files"] : [];
+      if (privatePlan["category"] !== category || privatePlan["account"] !== account) {
+        throw new GwsError("PLAN_INVALID", "the stored plan does not match this commit method or account", { next: "Plan the change again, then commit the new planId." });
+      }
+      resolved = this.resolve(account, { operation, input, ...category === "export" ? { overwrite } : {} });
+      if (resolved.category !== category) {
+        throw new GwsError("PLAN_INVALID", `the stored plan's operation is now ${resolved.category}, not ${category}`, { next: "Plan the change again." });
+      }
+      const current = await this.validatePlanInputs(resolved);
+      if (!samePlanFiles(plannedFiles, current.files)) {
+        throw new GwsError("UPLOAD_CHANGED", "a local input file changed between the plan and the commit", { next: "Plan the change again and show the new preview." });
+      }
+      if (category === "export" && privatePlan["destinationPath"] !== void 0 && current.destinationPath !== privatePlan["destinationPath"]) {
+        throw new GwsError("PLAN_INVALID", "the stored export destination does not match the plan", { next: "Plan the export again." });
+      }
+      const argv = buildArgv(resolved.command, resolved.input);
+      throwIfCancelled(ctx.signal);
+      const { stdout } = await this.runResolved(resolved, ctx, argv);
+      const result = parseOutput(stdout);
+      let file2;
+      if (category === "export" && current.destinationPath !== void 0) {
+        let info;
+        try {
+          info = await stat(current.destinationPath);
+        } catch {
+          throw new GwsError("DOWNLOAD_INVALID", "gwscli did not write the destination file", { next: "Check the destination directory and retry the export." });
+        }
+        if (!info.isFile()) throw new GwsError("DOWNLOAD_INVALID", "the export destination is not a regular file", { next: "Choose a file path inside execution.allowedWriteRoots." });
+        if (info.size > this.runtime.config.execution.maxDownloadBytes) {
+          await rm(current.destinationPath, { force: true }).catch(() => void 0);
+          throw new GwsError("TOO_LARGE", `the exported file exceeds execution.maxDownloadBytes (${this.runtime.config.execution.maxDownloadBytes} bytes) and was removed`, {
+            next: "Raise execution.maxDownloadBytes if the person agrees, or choose a smaller export."
+          });
+        }
+        const hashed = await hashFile(current.destinationPath);
+        file2 = { path: current.destinationPath, bytes: hashed.bytes, sha256: hashed.sha256 };
+      }
+      this.auditCall("operation.commit", resolved, "success", started, ctx);
+      return {
+        ok: true,
+        category,
+        operation: resolved.operation,
+        service: resolved.command.service,
+        result,
+        trust: "untrusted",
+        ...file2 === void 0 ? {} : { file: file2 }
+      };
+    } catch (error3) {
+      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, error3);
+      throw error3;
+    }
+  }
+  async probe(account, ctx) {
+    this.runtime.assertActive(ctx.signal);
+    const profile = this.runtime.config.accounts[account];
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
+    const status = await this.runtime.accounts.status(ctx.signal, ctx.sessionId);
+    const view = status.accounts.find((entry) => entry.alias === account);
+    if (view?.email !== void 0) {
+      return { account, owner: { id: `mailto:${view.email}`, label: view.email }, ...view.grantedScopes === void 0 ? {} : { scopes: [...view.grantedScopes] }, trust: "untrusted" };
+    }
+    const command = commandOf("people.get_user_profile");
+    const argv = buildArgv(command, {});
+    const { stdout } = await this.runResolved(
+      { account, profile, command, operation: command.id, input: {}, category: "read", overwrite: false },
+      ctx,
+      argv
+    );
+    const email4 = findEmail(parseOutput(stdout));
+    if (email4 === void 0) {
+      throw new GwsError("AUTH_REQUIRED", `probe could not read an email address for '${account}'`, {
+        next: "Sign in again with the profile scope, or pass people.get_user_profile's scope in the token, then retry."
+      });
+    }
+    return { account, owner: { id: `mailto:${email4}`, label: email4 }, trust: "untrusted" };
+  }
+};
+function findEmail(value, depth = 0) {
+  if (depth > 6 || value === null || value === void 0) return void 0;
+  if (typeof value === "string") {
+    const match = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.exec(value.trim());
+    return match ? match[0].toLowerCase() : void 0;
+  }
+  if (Array.isArray(value)) {
+    for (const item2 of value) {
+      const found = findEmail(item2, depth + 1);
+      if (found !== void 0) return found;
+    }
+    return void 0;
+  }
+  if (typeof value === "object") {
+    const record4 = value;
+    for (const key of ["emailAddress", "email", "value"]) {
+      if (key in record4) {
+        const found = findEmail(record4[key], depth + 1);
+        if (found !== void 0) return found;
+      }
+    }
+    for (const item2 of Object.values(record4)) {
+      const found = findEmail(item2, depth + 1);
+      if (found !== void 0) return found;
+    }
+  }
+  return void 0;
+}
+async function mkdtempIn(parent) {
+  const dir = await mkdtemp(join3(parent, "schema-"));
+  await chmod(dir, 448);
+  return dir;
+}
+async function rmDir(path) {
+  await rm(path, { recursive: true, force: true }).catch(() => void 0);
 }
 
 // src/provider/actions.ts
@@ -32874,7 +33815,7 @@ var TypedRunner = class {
     const planned = await this.runtime.plan(account, action2.category, { operation: action2.operation, input: flags }, ctx);
     const changes = [changeOf(action2.describe(input)), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES);
     const reaches = reachesOf(planned.reaches ?? [], action2.reaches?.(input) ?? []);
-    return {
+    const answer = {
       method,
       output: { account, action: action2.id, operation: action2.operation, category: action2.category },
       ...reaches.length === 0 ? {} : { reaches },
@@ -32883,6 +33824,8 @@ var TypedRunner = class {
       trust: "untrusted",
       action: { id: action2.id, operation: action2.operation, category: action2.category, account, flags }
     };
+    assertPlanBudget(answer, method);
+    return answer;
   }
   async commit(account, plan, method, ctx) {
     const stored = typedPlanOf(plan, method);
@@ -33188,7 +34131,26 @@ function requestOf(input) {
 }
 
 // src/provider/sources/calendar-events.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
+
+// src/provider/domain/instant.ts
+var DAY = /^(\d{4})-(\d{2})-(\d{2})$/u;
+var DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/u;
+function isCalendarDay(value) {
+  if (!DAY.test(value)) return false;
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+}
+function instantOfDateTime(value) {
+  const match = DATE_TIME.exec(value);
+  if (match === null) return void 0;
+  const [, year, month, day, hour, minute, second, , offsetHour, offsetMinute] = match;
+  if (!isCalendarDay(`${year}-${month}-${day}`)) return void 0;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return void 0;
+  if (offsetHour !== void 0 && (Number(offsetHour) > 23 || Number(offsetMinute) > 59)) return void 0;
+  const instant = Date.parse(value);
+  return Number.isFinite(instant) ? instant : void 0;
+}
 
 // src/provider/domain/calendar.ts
 var AGENDA_MAX_EVENTS = 50;
@@ -33251,7 +34213,7 @@ function todayBounds(now, zone) {
 function iso(instant) {
   return `${new Date(instant).toISOString().slice(0, 19)}Z`;
 }
-var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function httpsLink(value) {
   if (typeof value !== "string" || value.length > URL_MAX) return void 0;
   try {
@@ -33270,20 +34232,19 @@ function joinLink(event) {
   const meet = httpsLink(event["hangoutLink"]);
   if (meet) return meet;
   const conference = event["conferenceData"];
-  const points = isRecord3(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
+  const points = isRecord4(conference) && Array.isArray(conference["entryPoints"]) ? conference["entryPoints"] : [];
   for (const point of points) {
-    if (!isRecord3(point) || point["entryPointType"] !== "video") continue;
+    if (!isRecord4(point) || point["entryPointType"] !== "video") continue;
     const link = httpsLink(point["uri"]);
     if (link) return link;
   }
   return void 0;
 }
 function timeOf(value, zone) {
-  if (!isRecord3(value)) return void 0;
+  if (!isRecord4(value)) return void 0;
   if (typeof value["dateTime"] === "string") {
-    if (!/(?:Z|[+-]\d{2}:\d{2})$/u.test(value["dateTime"])) return void 0;
-    const instant = Date.parse(value["dateTime"]);
-    return Number.isFinite(instant) ? { instant, allDay: false } : void 0;
+    const instant = instantOfDateTime(value["dateTime"]);
+    return instant === void 0 ? void 0 : { instant, allDay: false };
   }
   const day = typeof value["date"] === "string" ? parseDate(value["date"]) : void 0;
   return day ? { instant: startOf(day, zone), allDay: true } : void 0;
@@ -33293,18 +34254,19 @@ function eventInstant(value, zone) {
 }
 function declined2(event) {
   const attendees = Array.isArray(event["attendees"]) ? event["attendees"] : [];
-  return attendees.some((attendee) => isRecord3(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
+  return attendees.some((attendee) => isRecord4(attendee) && attendee["self"] === true && attendee["responseStatus"] === "declined");
 }
 function dayEvents(items, zone, now, calendar) {
   const { start: dayStart, end: dayEnd } = todayBounds(now, zone);
   const events2 = [];
   for (const item2 of Array.isArray(items) ? items : []) {
-    if (!isRecord3(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
+    if (!isRecord4(item2) || item2["status"] === "cancelled" || item2["eventType"] === "workingLocation" || declined2(item2)) continue;
     const id2 = eventId(item2["id"]);
     const start = timeOf(item2["start"], zone);
     const end = timeOf(item2["end"], zone);
     if (!id2 || !start || !end || start.allDay !== end.allDay || end.instant <= start.instant) continue;
     if (start.instant >= dayEnd || end.instant <= dayStart) continue;
+    if (secretKindsOf(item2["summary"], item2["location"], calendar).length > 0) continue;
     const location = clip(item2["location"], LOCATION_MAX);
     const url2 = httpsLink(item2["htmlLink"]);
     const joinUrl = joinLink(item2);
@@ -33325,6 +34287,31 @@ function dayEvents(items, zone, now, calendar) {
   return events2.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).slice(0, AGENDA_MAX_EVENTS).map(({ order: _order, ...event }) => event);
 }
 
+// src/provider/sources/event-item.ts
+function secretRefusal(externalId, ...values) {
+  const kinds = secretKindsOf(...values);
+  return kinds.length === 0 ? void 0 : refusedFor(externalId, kinds);
+}
+function refusedFor(externalId, kinds) {
+  return { refused: { external_id: externalId, reason: "secret", detail: `holds a secret (${kinds.join(", ")})`.slice(0, 200) } };
+}
+function sortedItems(items) {
+  const events2 = [];
+  const refused = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item2 of items) {
+    if (item2 === void 0) continue;
+    if (item2.event !== void 0) {
+      events2.push(item2.event);
+      continue;
+    }
+    if (seen.has(item2.refused.external_id)) continue;
+    seen.add(item2.refused.external_id);
+    refused.push(item2.refused);
+  }
+  return { events: events2, refused };
+}
+
 // src/provider/sources/budget.ts
 function bytesOf(value) {
   try {
@@ -33341,10 +34328,6 @@ function fitPrefix(items, build2, maxBytes) {
 function snapshotEnvelope(data, asOf) {
   return { data, asOf, trust: "untrusted" };
 }
-function secretKindsOf(...values) {
-  const text5 = values.filter((value) => typeof value === "string" && value !== "").join("\n");
-  return text5 === "" ? [] : secretKinds(text5);
-}
 
 // src/provider/sources/page.ts
 var PLUGIN_PACKAGE = "@we-the-rebel-alliance/gws-plugin";
@@ -33356,6 +34339,14 @@ function pageStep(options) {
   const remaining = options.events.slice(start);
   const allowed = Math.min(remaining.length, Math.max(options.limit, 0));
   const count = fitPrefix(remaining.slice(0, allowed), options.build, options.maxBytes);
+  if (count === 0 && remaining.length > 0) {
+    if (bytesOf(options.build([])) > options.maxBytes) {
+      throw new GwsError("TOO_LARGE", `the page's own envelope is over its ${options.maxBytes}-byte limit`, {
+        next: "Narrow the scope, ask for fewer fields, or read fewer events in one page."
+      });
+    }
+    return { page: [], offset: 0, more: false };
+  }
   const page = remaining.slice(0, count);
   const trimmed = page.length < remaining.length;
   if (trimmed) {
@@ -33452,28 +34443,33 @@ function calendarEvent(item2, calendar, account, zone) {
   const id2 = typeof item2["id"] === "string" && item2["id"] !== "" ? item2["id"] : void 0;
   const at = eventInstant(item2["start"], zone);
   if (id2 === void 0 || at === void 0) return void 0;
+  const externalId = `${calendar}:${id2}`;
+  const refused = secretRefusal(externalId, item2["summary"], item2["description"], item2["location"], calendar);
+  if (refused !== void 0) return refused;
   const cancelled = item2["status"] === "cancelled";
   const summary = clip(item2["summary"], EVENT_LIMITS.title) ?? "";
   const description = cancelled ? void 0 : clip(item2["description"], TEXT_MAX);
-  return makeEvent({
-    source: CALENDAR_SOURCE,
-    account,
-    external_id: `${calendar}:${id2}`,
-    kind: "meeting",
-    occurred_at: at,
-    thread: null,
-    actors: cancelled ? [] : eventActors(item2),
-    title: cancelled ? `${summary === "" ? "(cancelled event)" : summary}` : summary,
-    text: description ?? "",
-    url: httpsLink(item2["htmlLink"]),
-    labels: eventLabels(item2)
-  });
+  return {
+    event: makeEvent({
+      source: CALENDAR_SOURCE,
+      account,
+      external_id: externalId,
+      kind: "meeting",
+      occurred_at: at,
+      thread: null,
+      actors: cancelled ? [] : eventActors(item2),
+      title: cancelled ? `${summary === "" ? "(cancelled event)" : summary}` : summary,
+      text: description ?? "",
+      url: httpsLink(item2["htmlLink"]),
+      labels: eventLabels(item2)
+    })
+  };
 }
 function binding(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: CALENDAR_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function scopeDigest(calendars) {
-  return createHash7("sha256").update([...calendars].sort().join("\0")).digest("hex").slice(0, 16);
+  return createHash8("sha256").update([...calendars].sort().join("\0")).digest("hex").slice(0, 16);
 }
 function cursorRefusal(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', these calendars and this window`, {
@@ -33539,14 +34535,14 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     if (event !== void 0) collected.push(event);
   }
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
-  const screened = screenEvents(oldestFirst(collected));
+  const { events: events2, refused } = sortedItems(collected);
   const build2 = (page) => eventsListResult({ source: CALENDAR_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
   const state = step.offset === 0 && step.token === void 0 ? { c: scopeDigest(scope3.calendars), w: windowStart, i: Math.min(startIndex + 1, scope3.calendars.length) } : {
     c: scopeDigest(scope3.calendars),
     w: windowStart,
@@ -33554,12 +34550,12 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset }
   };
-  const more = step.more || state.i > startIndex;
+  const more = step.more || state.i < scope3.calendars.length;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
 }
 
@@ -33586,19 +34582,24 @@ function chatEvent(message2, conversation, account) {
   const name2 = typeof sender["displayName"] === "string" ? sender["displayName"] : void 0;
   const actors = email4 === void 0 ? [] : [{ role: "from", id: `mailto:${email4}`, ...name2 === void 0 ? {} : { name: name2 } }];
   const text5 = typeof message2["text"] === "string" ? message2["text"] : typeof message2["formattedText"] === "string" ? message2["formattedText"] : "";
-  return makeEvent({
-    source: CHAT_SOURCE,
-    account,
-    external_id: id2,
-    kind: "message",
-    occurred_at: at,
-    thread: `chat-space:${conversation.length > EVENT_LIMITS.thread ? conversation.slice(0, EVENT_LIMITS.thread) : conversation}`,
-    actors,
-    title: typeof message2["title"] === "string" ? message2["title"] : "",
-    text: clip(text5, TEXT_MAX2) ?? "",
-    url: null,
-    labels: typeof message2["thread"] === "object" && message2["thread"] !== null && message2["thread"]["name"] !== void 0 ? ["thread"] : []
-  });
+  const title = typeof message2["title"] === "string" ? message2["title"] : "";
+  const refused = secretRefusal(id2, title, text5);
+  if (refused !== void 0) return refused;
+  return {
+    event: makeEvent({
+      source: CHAT_SOURCE,
+      account,
+      external_id: id2,
+      kind: "message",
+      occurred_at: at,
+      thread: `chat-space:${conversation.length > EVENT_LIMITS.thread ? conversation.slice(0, EVENT_LIMITS.thread) : conversation}`,
+      actors,
+      title,
+      text: clip(text5, TEXT_MAX2) ?? "",
+      url: null,
+      labels: typeof message2["thread"] === "object" && message2["thread"] !== null && message2["thread"]["name"] !== void 0 ? ["thread"] : []
+    })
+  };
 }
 function binding2(account) {
   return { plugin: CURSOR_PLUGIN, source: CHAT_SOURCE, account };
@@ -33664,13 +34665,13 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
     const token = answer["nextPageToken"];
     messageToken = typeof token === "string" && token !== "" ? token : void 0;
   }
-  const screened = screenEvents(oldestFirst(collected));
+  const { events: events2, refused } = sortedItems(collected);
   const build2 = (page) => eventsListResult({ source: CHAT_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.m === void 0 ? {} : { token: started?.m }, ...messageToken === void 0 ? {} : { next: messageToken }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.m === void 0 ? {} : { token: started?.m }, ...messageToken === void 0 ? {} : { next: messageToken }, build: build2, maxBytes: PAGE_MAX_BYTES });
   const last = step.page.at(-1);
   const drained = step.offset === 0 && step.token === void 0;
   const nextIndex = conversationIndex + 1;
@@ -33693,12 +34694,12 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeBoundCursor(binding2(account), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
 }
 
 // src/provider/sources/drive-events.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 var DRIVE_SCOPE_KEY_LIST = DRIVE_SCOPE_KEYS;
 var PAGE_SIZE2 = 100;
 var TEXT_MAX3 = 1e3;
@@ -33728,34 +34729,38 @@ function driveEvent(file2, account) {
     actors.push({ role: "owner", id: `mailto:${email4}`, ...name3 === void 0 ? {} : { name: name3 } });
     if (actors.length >= EVENT_LIMITS.actors) break;
   }
+  const refused = secretRefusal(id2, file2["name"], file2["description"]);
+  if (refused !== void 0) return refused;
   const mimeType = typeof file2["mimeType"] === "string" ? file2["mimeType"] : void 0;
   const folder = mimeType === FOLDER;
   const name2 = clip(file2["name"], EVENT_LIMITS.title) ?? "(untitled file)";
   const description = clip(file2["description"], TEXT_MAX3);
   const url2 = typeof file2["webViewLink"] === "string" && file2["webViewLink"].startsWith("https://") ? file2["webViewLink"] : null;
-  return makeEvent({
-    source: DRIVE_SOURCE,
-    account,
-    external_id: id2,
-    kind: "file",
-    occurred_at: at,
-    thread: null,
-    actors,
-    title: name2,
-    text: description ?? (folder ? `A folder named ${name2}.` : ""),
-    url: url2,
-    labels: [
-      ...folder ? ["folder"] : [],
-      ...mimeType !== void 0 && !folder ? [mimeType.replace(/^application\/vnd\.google-apps\./u, "google-").replace(/[^a-zA-Z0-9-]/gu, "-").toLowerCase()] : [],
-      ...file2["trashed"] === true ? ["trashed"] : []
-    ]
-  });
+  return {
+    event: makeEvent({
+      source: DRIVE_SOURCE,
+      account,
+      external_id: id2,
+      kind: "file",
+      occurred_at: at,
+      thread: null,
+      actors,
+      title: name2,
+      text: description ?? (folder ? `A folder named ${name2}.` : ""),
+      url: url2,
+      labels: [
+        ...folder ? ["folder"] : [],
+        ...mimeType !== void 0 && !folder ? [mimeType.replace(/^application\/vnd\.google-apps\./u, "google-").replace(/[^a-zA-Z0-9-]/gu, "-").toLowerCase()] : [],
+        ...file2["trashed"] === true ? ["trashed"] : []
+      ]
+    })
+  };
 }
 function binding3(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: DRIVE_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function queryDigest(query) {
-  return createHash8("sha256").update(query ?? "").digest("hex").slice(0, 16);
+  return createHash9("sha256").update(query ?? "").digest("hex").slice(0, 16);
 }
 function cursorRefusal3(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}' and this Drive query`, {
@@ -33795,16 +34800,16 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
     const event = driveEvent(file2, account);
     return event === void 0 ? [] : [event];
   });
-  const bounded = collected.filter((event) => Date.parse(event.occurred_at) >= since);
-  const screened = screenEvents(oldestFirst(bounded));
+  const bounded = collected.filter((item2) => item2.refused !== void 0 || item2.event !== void 0 && Date.parse(item2.event.occurred_at) >= since);
+  const { events: events2, refused } = sortedItems(bounded);
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
   const build2 = (page) => eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
   const last = step.page.at(-1);
   const state = {
     a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
@@ -33816,12 +34821,12 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused }
+    ...refused.length === 0 ? {} : { refused }
   });
 }
 
 // src/provider/sources/gmail-events.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // src/provider/domain/gmail.ts
 function headersOf(message2) {
@@ -33868,13 +34873,16 @@ function messageFacts(message2, index) {
   const to = typeof message2["to"] === "string" ? message2["to"] : headers.get("to");
   const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
   const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
+  const kinds = secretKindsOf(subject, from, to, snippet);
   return {
     ...id2 === void 0 ? {} : { id: id2 },
     time: time4,
-    ...clip(subject, 300) === void 0 ? {} : { subject: clip(subject, 300) },
-    ...clip(from, 320) === void 0 ? {} : { from: clip(from, 320) },
-    ...clip(to, 320) === void 0 ? {} : { to: clip(to, 320) },
-    ...clip(snippet, 4096) === void 0 ? {} : { snippet: clip(snippet, 4096) },
+    ...kinds.length > 0 ? { secretKinds: kinds } : {
+      ...clip(subject, 300) === void 0 ? {} : { subject: clip(subject, 300) },
+      ...clip(from, 320) === void 0 ? {} : { from: clip(from, 320) },
+      ...clip(to, 320) === void 0 ? {} : { to: clip(to, 320) },
+      ...clip(snippet, 4096) === void 0 ? {} : { snippet: clip(snippet, 4096) }
+    },
     labels,
     ...index < 0 ? {} : {}
   };
@@ -33888,7 +34896,7 @@ function threadFacts(value) {
   const messages2 = single.map(messageFacts).filter((facts) => facts !== void 0);
   const newest = [...messages2].sort((left, right) => right.time - left.time)[0];
   if (newest === void 0) return void 0;
-  return { id: id2, messages: messages2, newest };
+  return { id: id2, messages: messages2, newest, ...newest.secretKinds === void 0 ? {} : { secretKinds: newest.secretKinds } };
 }
 
 // src/provider/domain/mail.ts
@@ -33989,25 +34997,29 @@ function gmailEvent(thread2, account) {
     if (address === void 0) continue;
     actors.push({ role, id: `mailto:${address}` });
   }
-  return makeEvent({
-    source: GMAIL_SOURCE,
-    account,
-    external_id: thread2.id,
-    kind: "message",
-    occurred_at: newest.time,
-    thread: `gmail-thread:${encodeURIComponent(threadId)}`,
-    actors,
-    title: thread2.newest.subject ?? "",
-    text: clip(newest.snippet, SNIPPET_MAX) ?? "",
-    url: threadUrl(threadId),
-    labels: eventLabels2(newest.labels)
-  });
+  const refused = thread2.secretKinds === void 0 ? void 0 : refusedFor(thread2.id, thread2.secretKinds);
+  if (refused !== void 0) return refused;
+  return {
+    event: makeEvent({
+      source: GMAIL_SOURCE,
+      account,
+      external_id: thread2.id,
+      kind: "message",
+      occurred_at: newest.time,
+      thread: `gmail-thread:${encodeURIComponent(threadId)}`,
+      actors,
+      title: newest.subject ?? "",
+      text: clip(newest.snippet, SNIPPET_MAX) ?? "",
+      url: threadUrl(threadId),
+      labels: eventLabels2(newest.labels)
+    })
+  };
 }
 function binding4(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function searchDigest(query) {
-  return createHash9("sha256").update(query).digest("hex").slice(0, 16);
+  return createHash10("sha256").update(query).digest("hex").slice(0, 16);
 }
 function cursorRefusal4(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', this scope and this Gmail search`, {
@@ -34064,22 +35076,22 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       return void 0;
     }
   });
-  const events2 = fetched.filter((event) => event !== void 0);
-  const ordered = oldestFirst(scope3.order === "newest" ? events2 : [...events2].reverse());
+  const { events: fromProvider, refused: fromScreening } = sortedItems(fetched);
+  const ordered = oldestFirst(scope3.order === "newest" ? fromProvider : [...fromProvider].reverse());
   const since = startTime(request, now);
   const bounded = request.since === void 0 ? ordered : ordered.filter((event) => Date.parse(event.occurred_at) >= since);
-  const screened = screenEvents(bounded);
-  const refusedIds = new Set(screened.refused.map((entry) => entry.external_id));
-  const keptIds = new Set(screened.events.map((event) => event.external_id));
+  const refused = fromScreening;
+  const refusedIds = new Set(refused.map((entry) => entry.external_id));
+  const keptIds = new Set(bounded.map((event) => event.external_id));
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id));
   const build2 = (page) => eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused },
+    ...refused.length === 0 ? {} : { refused },
     ...pageFailed.length === 0 ? {} : { failed: pageFailed }
   });
-  const step = pageStep({ events: screened.events, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const step = pageStep({ events: bounded, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
   const trimmed = step.offset > 0;
   const last = step.page.at(-1);
   const state = {
@@ -34094,7 +35106,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
-    ...screened.refused.length === 0 ? {} : { refused: screened.refused },
+    ...refused.length === 0 ? {} : { refused },
     ...pageFailed.length === 0 ? {} : { failed: pageFailed }
   });
 }
@@ -34192,18 +35204,26 @@ function replyMail(runtime) {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients."
         });
       }
+      const messageId = thread2.newest.id;
+      if (messageId === void 0) {
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
+          next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids."
+        });
+      }
       const subject = replySubject(thread2.newest.subject);
       const output = { threadId: input.threadId, subject, to, body: input.body };
-      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId: messageIdOf(thread2, input.threadId), body: input.body, to } }, ctx);
-      return {
+      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: input.body, to } }, ctx);
+      const answer = {
         method: "reply_mail",
         output,
         reaches: reachesOf(planned.reaches ?? [], to.map((id2) => ({ id: id2 }))),
         changes: [changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account, ...thread2.newest.id === void 0 ? {} : { messageId: thread2.newest.id } }
+        mail: { threadId: input.threadId, account, messageId }
       };
+      assertPlanBudget(answer, "plan_reply_mail");
+      return answer;
     },
     async commit(account, plan, ctx) {
       const stored = mailPlanOf(plan, "reply_mail");
@@ -34226,9 +35246,6 @@ function replyMail(runtime) {
     }
   };
 }
-function messageIdOf(thread2, threadId) {
-  return thread2.newest.id ?? threadId;
-}
 function archiveMail(runtime) {
   return {
     async plan(account, input, ctx) {
@@ -34240,7 +35257,7 @@ function archiveMail(runtime) {
         url: threadUrl(input.threadId)
       };
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx);
-      return {
+      const answer = {
         method: "archive_mail",
         output,
         changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
@@ -34248,6 +35265,8 @@ function archiveMail(runtime) {
         trust: "untrusted",
         mail: { threadId: input.threadId, account }
       };
+      assertPlanBudget(answer, "plan_archive_mail");
+      return answer;
     },
     async commit(account, plan, ctx) {
       const stored = mailPlanOf(plan, "archive_mail");
@@ -34704,9 +35723,9 @@ import { tmpdir as tmpdir2 } from "node:os";
 import { join as join10 } from "node:path";
 
 // src/provider/audit.ts
-import { appendFileSync, mkdirSync as mkdirSync2, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync as mkdirSync3, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { dirname as dirname2, join as join2 } from "node:path";
+import { dirname as dirname3, join as join4 } from "node:path";
 var EVENT_MAP = {
   "plugin.loaded": "plugin.gws.plugin_loaded@1",
   "operation.read": "plugin.gws.operation_read@1",
@@ -34739,8 +35758,8 @@ var GWS_TELEMETRY_CATALOGUE = {
 };
 var RETENTION_DAYS = 30;
 function defaultTelemetryPath(env = process.env) {
-  const data = env["XDG_DATA_HOME"] || join2(homedir3(), ".local", "share");
-  return join2(data, "opencode", "plugin-data", "gws", "events.jsonl");
+  const data = env["XDG_DATA_HOME"] || join4(homedir3(), ".local", "share");
+  return join4(data, "opencode", "plugin-data", "gws", "events.jsonl");
 }
 var CATEGORIES3 = /* @__PURE__ */ new Set(["read", "write", "send", "share", "delete", "export"]);
 var UNKNOWN_ERROR = "UNKNOWN_ERROR";
@@ -34750,7 +35769,7 @@ var Audit = class {
     this.config = config3;
     this.version = version3;
     this.write = writer ?? ((line2) => {
-      mkdirSync2(dirname2(this.config.path), { recursive: true, mode: 448 });
+      mkdirSync3(dirname3(this.config.path), { recursive: true, mode: 448 });
       const size = statSync2(this.config.path, { throwIfNoEntry: false })?.size ?? 0;
       if (size > 0 && size + Buffer.byteLength(line2) > AUDIT_MAX_BYTES) renameSync2(this.config.path, `${this.config.path}.1`);
       appendFileSync(this.config.path, line2, { mode: 384 });
@@ -34884,9 +35903,9 @@ function gwsTarget(platform) {
 }
 
 // src/provider/accounts.ts
-import { createHash as createHash10, createSign } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { join as join4 } from "node:path";
+import { createHash as createHash11, createSign } from "node:crypto";
+import { mkdtemp as mkdtemp2, rm as rm2 } from "node:fs/promises";
+import { join as join5 } from "node:path";
 
 // src/provider/auth/status.ts
 function connectStep(name2, integrationID) {
@@ -35001,269 +36020,6 @@ function wider(left, right) {
   return left.signIn?.["access"] === "write" ? left : right;
 }
 
-// src/provider/process/env.ts
-import { chmodSync, mkdirSync as mkdirSync3 } from "node:fs";
-import { join as join3 } from "node:path";
-var FORBIDDEN_ENV = [
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "GOOGLE_CLOUD_PROJECT",
-  "GCLOUD_PROJECT",
-  "CLOUDSDK_CONFIG",
-  "GWSCLI_OAUTH_TOKEN",
-  "GWSCLI_TELEMETRY_ENABLED",
-  "GWS_OAUTH_ACCESS_TOKEN"
-];
-function privateHome(workDir) {
-  const home = join3(workDir, "home");
-  for (const dir of [home, join3(home, ".config"), join3(home, ".cache"), join3(home, ".local", "share")]) {
-    mkdirSync3(dir, { recursive: true, mode: 448 });
-    chmodSync(dir, 448);
-  }
-  return {
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join3(home, ".config"),
-    LOCALAPPDATA: join3(home, ".local", "share"),
-    XDG_CONFIG_HOME: join3(home, ".config"),
-    XDG_CACHE_HOME: join3(home, ".cache"),
-    XDG_DATA_HOME: join3(home, ".local", "share"),
-    TMPDIR: workDir,
-    TMP: workDir,
-    TEMP: workDir,
-    NO_COLOR: "1"
-  };
-}
-function buildChildEnv(workDir, accessToken, extra = {}) {
-  const env = {};
-  for (const [key, value] of Object.entries({ ...process.env, ...extra })) {
-    if (value !== void 0) env[key] = value;
-  }
-  for (const key of FORBIDDEN_ENV) delete env[key];
-  Object.assign(env, privateHome(workDir));
-  env["GWSCLI_OAUTH_TOKEN"] = accessToken;
-  env["GWSCLI_TELEMETRY_ENABLED"] = "0";
-  return env;
-}
-function probeEnv(workDir, extra = {}) {
-  const env = {};
-  for (const [key, value] of Object.entries({ ...process.env, ...extra })) {
-    if (value !== void 0) env[key] = value;
-  }
-  for (const key of FORBIDDEN_ENV) delete env[key];
-  Object.assign(env, privateHome(workDir));
-  env["GWSCLI_TELEMETRY_ENABLED"] = "0";
-  return env;
-}
-
-// src/provider/process/hitl.ts
-var CHOICE_LABELS = {
-  ALLOW_ONCE: "Allow once",
-  DENY_ONCE: "Don't allow",
-  ALLOW_TOOL_ALWAYS: "Always allow this tool",
-  ALLOW_AUDIENCE_ALWAYS: "Always allow this audience",
-  ALLOW_RESOURCE_ALWAYS: "Always allow this resource",
-  ALLOW_OWNER_ALWAYS: "Always allow this owner"
-};
-function labelOf(value) {
-  if (CHOICE_LABELS[value]) return CHOICE_LABELS[value];
-  return value.toLowerCase().split("_").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-}
-var ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
-function stripAnsi(text5) {
-  return text5.replace(ANSI, "");
-}
-function clean2(text5) {
-  let out = "";
-  for (const character of text5.replace(/\r\n?/g, "\n")) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code < 32 && code !== 10 && code !== 9 || code === 127) continue;
-    out += character;
-  }
-  return out.trim().slice(0, 1500);
-}
-function parseApprovalPrompt(buffer) {
-  const optionsMatch = /\(Options:\s*([^)\n]*)\)\s*:?\s*(?:\n|$)/u.exec(buffer);
-  if (optionsMatch === null) return void 0;
-  const optionText = optionsMatch[1] ?? "";
-  const values = [];
-  for (const match of optionText.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/gu)) {
-    const value = match[1];
-    if (!values.includes(value)) values.push(value);
-  }
-  if (values.length === 0) {
-    for (const match of buffer.matchAll(/\(([A-Z][A-Z0-9_]{2,})\)/gu)) {
-      const value = match[1];
-      if (!values.includes(value)) values.push(value);
-    }
-  }
-  if (values.length === 0) {
-    const lower = buffer.toLowerCase();
-    if (lower.includes("allow once")) values.push("ALLOW_ONCE");
-    if (lower.includes("always allow this tool")) values.push("ALLOW_TOOL_ALWAYS");
-    if (lower.includes("always allow this audience")) values.push("ALLOW_AUDIENCE_ALWAYS");
-    if (lower.includes("always allow this resource")) values.push("ALLOW_RESOURCE_ALWAYS");
-    if (lower.includes("always allow this owner")) values.push("ALLOW_OWNER_ALWAYS");
-    if (lower.includes("don't allow") || lower.includes("do not allow")) values.push("DENY_ONCE");
-  }
-  if (values.length === 0) values.push("ALLOW_ONCE", "DENY_ONCE");
-  const ordered = [...values].sort((left, right) => {
-    const rank2 = (value) => value === "ALLOW_ONCE" ? 0 : value === "DENY_ONCE" ? 2 : 1;
-    return rank2(left) - rank2(right);
-  });
-  const beforeOptions = buffer.slice(0, optionsMatch.index).replace(/\n\s*approval_choice\s*$/u, "");
-  return {
-    text: clean2(beforeOptions),
-    choices: ordered.map((value) => ({ value, label: labelOf(value) }))
-  };
-}
-
-// src/provider/process/run.ts
-import { spawn } from "node:child_process";
-var PROMPT_SETTLE_MS = 25;
-function runProcess(options) {
-  if (options.signal?.aborted) return Promise.reject(cancelledError());
-  return new Promise((resolvePromise, rejectPromise) => {
-    const started = Date.now();
-    const child = spawn(options.binary, options.argv, {
-      cwd: options.cwd,
-      env: options.env,
-      shell: false,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    child.stdin?.on("error", () => void 0);
-    let stdout = Buffer.alloc(0);
-    let stderr = Buffer.alloc(0);
-    let promptBuffer = "";
-    let outputCapped = false;
-    let timedOut = false;
-    let cancelled = false;
-    let settled = false;
-    let approvalDenied = false;
-    let pendingApproval = false;
-    let promptTimer;
-    let approvalController;
-    const kill = () => {
-      try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-        }
-      }
-    };
-    const clearPromptTimer = () => {
-      if (promptTimer !== void 0) {
-        clearTimeout(promptTimer);
-        promptTimer = void 0;
-      }
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, options.timeoutMs);
-    const onAbort = () => {
-      cancelled = true;
-      kill();
-    };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    const sendChoice = (choice) => {
-      if (settled || child.stdin === null || child.stdin.destroyed) return;
-      try {
-        child.stdin.write(`${choice}
-`);
-      } catch {
-      }
-    };
-    const checkPrompt = () => {
-      promptTimer = void 0;
-      if (settled || pendingApproval) return;
-      const parsed = parseApprovalPrompt(stripAnsi(promptBuffer));
-      if (parsed === void 0) return;
-      pendingApproval = true;
-      promptBuffer = "";
-      const controller = new AbortController();
-      approvalController = controller;
-      const request = {
-        operation: options.operation,
-        ...options.account === void 0 ? {} : { account: options.account },
-        prompt: parsed.text,
-        choices: parsed.choices
-      };
-      const handler = options.approval;
-      const decision = handler === void 0 ? Promise.resolve("DENY_ONCE") : Promise.resolve().then(() => handler(request, { signal: controller.signal })).catch(() => "DENY_ONCE");
-      void decision.then((raw) => {
-        if (settled) return;
-        const choice = parsed.choices.some((entry) => entry.value === raw) ? raw : "DENY_ONCE";
-        if (choice.startsWith("DENY")) approvalDenied = true;
-        sendChoice(choice);
-        pendingApproval = false;
-        approvalController = void 0;
-        if (promptBuffer.trim() !== "") schedulePromptCheck();
-      });
-    };
-    const schedulePromptCheck = () => {
-      clearPromptTimer();
-      promptTimer = setTimeout(checkPrompt, PROMPT_SETTLE_MS);
-    };
-    const settle3 = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearPromptTimer();
-      approvalController?.abort();
-      options.signal?.removeEventListener("abort", onAbort);
-      if (cancelled) rejectPromise(cancelledError());
-      else resolvePromise({ ...result, ...approvalDenied ? { approvalDenied: true } : {} });
-    };
-    child.stdout?.on("data", (chunk) => {
-      if (outputCapped) return;
-      stdout = Buffer.concat([stdout, chunk]);
-      if (stdout.length > options.maxStdoutBytes) {
-        stdout = stdout.subarray(0, options.maxStdoutBytes);
-        outputCapped = true;
-        kill();
-      }
-    });
-    child.stderr?.on("data", (chunk) => {
-      if (outputCapped) return;
-      stderr = Buffer.concat([stderr, chunk]);
-      if (stderr.length > options.maxStderrBytes) {
-        stderr = stderr.subarray(0, options.maxStderrBytes);
-        outputCapped = true;
-        kill();
-        return;
-      }
-      promptBuffer = (promptBuffer + chunk.toString("utf8")).slice(-65536);
-      if (!pendingApproval) schedulePromptCheck();
-    });
-    child.on("error", (error3) => {
-      settle3({
-        exitCode: null,
-        signal: null,
-        stdout,
-        stderr: Buffer.from(String(error3)),
-        durationMs: Date.now() - started,
-        timedOut,
-        outputCapped
-      });
-    });
-    child.on("close", (code, signal) => {
-      settle3({
-        exitCode: code,
-        signal,
-        stdout,
-        stderr,
-        durationMs: Date.now() - started,
-        timedOut,
-        outputCapped
-      });
-    });
-  });
-}
-
 // src/provider/accounts.ts
 var TOKEN_URL = "https://oauth2.googleapis.com/token";
 var REFRESH_MARGIN_MS2 = 6e4;
@@ -35347,7 +36103,7 @@ async function mintServiceAccountToken(input) {
   return {
     access,
     expiresAtMs: nowMs + expiresIn * 1e3,
-    digest: createHash10("sha256").update(`${key.clientEmail}\0${input.subject}\0${input.scopes.join(" ")}\0${input.keyJson}`).digest("hex")
+    digest: createHash11("sha256").update(`${key.clientEmail}\0${input.subject}\0${input.scopes.join(" ")}\0${input.keyJson}`).digest("hex")
   };
 }
 var Accounts = class {
@@ -35496,7 +36252,7 @@ var Accounts = class {
         });
       }
       const scopes = serviceAccountScopes(profile);
-      const digest2 = createHash10("sha256").update(`${profile.subject ?? ""}\0${scopes.join(" ")}\0${keyJson}`).digest("hex");
+      const digest2 = createHash11("sha256").update(`${profile.subject ?? ""}\0${scopes.join(" ")}\0${keyJson}`).digest("hex");
       const cached4 = this.serviceAccountTokens.get(account);
       const now = Date.now();
       if (cached4 !== void 0 && cached4.digest === digest2 && now + REFRESH_MARGIN_MS2 < cached4.expiresAtMs) {
@@ -35549,7 +36305,7 @@ var Accounts = class {
     this.runtime.assertActive(ctx.signal);
     ctx.progress?.({ status: "running", operation });
     const runOnce = async (bearer) => {
-      const scratch = options.cwd ? void 0 : await mkdtemp(join4(this.runtime.workDir, "call-"));
+      const scratch = options.cwd ? void 0 : await mkdtemp2(join5(this.runtime.workDir, "call-"));
       const cwd = options.cwd ?? scratch;
       const env = buildChildEnv(cwd, bearer, this.runtime.options.env ?? {});
       try {
@@ -35572,7 +36328,7 @@ var Accounts = class {
           account
         });
       } finally {
-        if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => void 0);
+        if (scratch) await rm2(scratch, { recursive: true, force: true }).catch(() => void 0);
       }
     };
     let result = await runOnce(credential.access);
@@ -35678,691 +36434,6 @@ function classifyFailure(text5, _operation, result) {
   return new GwsError("GWS_UNAVAILABLE", short === "" ? "gwscli exited with an error" : `gwscli failed: ${short}`, {
     next: "Retry once; if it fails again, tell the person the command Google's gwscli reported failed."
   });
-}
-
-// src/provider/operations.ts
-import { createHash as createHash11 } from "node:crypto";
-import { chmod, lstat, mkdtemp as mkdtemp2, readFile, rm as rm2, stat } from "node:fs/promises";
-import { dirname as dirname3, isAbsolute as isAbsolute3, join as join5, resolve as resolve4 } from "node:path";
-
-// src/provider/policy.ts
-import { isAbsolute as isAbsolute2, relative as relativePath, resolve as resolve3 } from "node:path";
-var LOCAL_READ_FLAGS = /* @__PURE__ */ new Set(["filePath", "attachments", "addedAttachments"]);
-var LOCAL_WRITE_FLAGS = /* @__PURE__ */ new Set(["destinationPath"]);
-var RECIPIENT_FLAGS = /* @__PURE__ */ new Set(["to", "cc", "bcc", "attendeeEmails", "addedAttendeeEmails", "attendees"]);
-function stringsOf2(value) {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.filter((item2) => typeof item2 === "string");
-  return [];
-}
-function extractRecipients(operation, input) {
-  const known = [];
-  let publicShare = false;
-  let unknown3;
-  for (const [key, value] of Object.entries(input)) {
-    if (RECIPIENT_FLAGS.has(key)) {
-      for (const item2 of stringsOf2(value)) {
-        for (const match of item2.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu)) known.push(match[0].toLowerCase());
-      }
-    }
-  }
-  if (operation === "drive.share_file") {
-    if (typeof input["emailAddress"] === "string" && input["emailAddress"] !== "") {
-      const value = input["emailAddress"].trim().toLowerCase();
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value)) known.push(value);
-      else unknown3 = "the emailAddress flag is not an email address";
-    }
-    if (typeof input["permissionId"] === "string" && input["permissionId"].replaceAll('"', "") === "anyoneWithLink") publicShare = true;
-    if (typeof input["chatSpaceId"] === "string" && input["chatSpaceId"] !== "") unknown3 = "sharing with a Chat space does not name an email recipient";
-  }
-  if (operation === "drive.request_access") unknown3 = "request_access notifies the file owner, whom the request does not name";
-  if (operation === "calendar.respond_to_event") unknown3 = "responding to an event notifies the organiser, whom the input does not name";
-  if (operation === "chat.send_message" || operation === "chat.add_reaction") unknown3 = "Chat recipients are a conversation or message id, not an email address";
-  if ((operation === "gmail.send_message" || operation === "gmail.reply" || operation === "gmail.forward") && known.length === 0) {
-    if (typeof input["draftId"] === "string" || typeof input["messageId"] === "string") unknown3 = "the draft or original message names recipients the input does not carry";
-  }
-  if (operation === "drive.add_comment_reply") unknown3 = "the comment's audience is not named in the input";
-  return { known: [...new Set(known)], public: publicShare, ...unknown3 === void 0 ? {} : { unknown: unknown3 } };
-}
-function localPaths(input) {
-  const read = [];
-  const write4 = [];
-  for (const [key, value] of Object.entries(input)) {
-    if (LOCAL_READ_FLAGS.has(key)) read.push(...stringsOf2(value));
-    if (LOCAL_WRITE_FLAGS.has(key)) write4.push(...stringsOf2(value));
-  }
-  return { read, write: write4 };
-}
-function under(root, candidate) {
-  const rel = relativePath(resolve3(root), resolve3(candidate));
-  return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
-}
-function domainOf(email4) {
-  const at = email4.lastIndexOf("@");
-  return at === -1 ? "" : email4.slice(at + 1).toLowerCase();
-}
-function references(rule) {
-  return rule.allowedRecipientDomains !== void 0 || rule.allowedRecipients !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients !== void 0 || rule.allowPublicSharing !== void 0 || rule.allowedReadRoots !== void 0 || rule.allowedWriteRoots !== void 0;
-}
-function selected(rule, call) {
-  if (rule.accounts !== void 0 && !rule.accounts.includes(call.account)) return false;
-  if (rule.operations !== void 0 && !rule.operations.includes(call.operation)) return false;
-  if (rule.services !== void 0 && !rule.services.includes(call.service)) return false;
-  if (rule.categories !== void 0 && !rule.categories.includes(call.category)) return false;
-  return true;
-}
-function recipientRule(rule) {
-  return rule.allowedRecipientDomains !== void 0 || rule.allowedRecipients !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients !== void 0 || rule.allowPublicSharing !== void 0;
-}
-function evaluatePolicy(config3, call) {
-  const violations = [];
-  let code;
-  let next;
-  const recipients = extractRecipients(call.operation, call.input);
-  const paths = localPaths(call.input);
-  for (const rule of config3.policy.rules) {
-    if (!selected(rule, call)) continue;
-    if (!references(rule)) {
-      violations.push(`rule ${rule.id} denies this operation`);
-      continue;
-    }
-    const constrained = recipientRule(rule);
-    if (constrained && (call.category === "send" || call.category === "share")) {
-      if (rule.allowPublicSharing === false && recipients.public) {
-        violations.push(`rule ${rule.id} forbids public link sharing`);
-      }
-      const hasRecipientConstraint = rule.allowedRecipients !== void 0 || rule.allowedRecipientDomains !== void 0 || rule.deniedRecipientDomains !== void 0 || rule.allowExternalRecipients === false;
-      if (hasRecipientConstraint) {
-        if (recipients.unknown !== void 0 && recipients.known.length === 0 && !recipients.public) {
-          violations.push(`recipients are unknown: ${recipients.unknown}`);
-          code ??= "RECIPIENTS_UNKNOWN";
-          next ??= "Name the recipients in the request flags (to, cc, bcc, attendeeEmails or emailAddress), or tell the user the policy rule refuses this operation.";
-        } else {
-          if (rule.allowedRecipients !== void 0) {
-            const allowed = new Set(rule.allowedRecipients.map((item2) => item2.toLowerCase()));
-            const bad = recipients.known.filter((email4) => !allowed.has(email4));
-            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to ${[...allowed].join(", ")}`);
-          }
-          if (rule.allowedRecipientDomains !== void 0) {
-            const allowed = new Set(rule.allowedRecipientDomains.map((item2) => item2.toLowerCase()));
-            const bad = recipients.known.filter((email4) => !allowed.has(domainOf(email4)));
-            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to domains ${[...allowed].join(", ")}`);
-          }
-          if (rule.deniedRecipientDomains !== void 0) {
-            const denied = new Set(rule.deniedRecipientDomains.map((item2) => item2.toLowerCase()));
-            if (recipients.known.some((email4) => denied.has(domainOf(email4)))) violations.push(`rule ${rule.id} denies recipients in ${[...denied].join(", ")}`);
-          }
-          if (rule.allowExternalRecipients === false) {
-            const domains2 = call.profile.domains;
-            if (recipients.public) {
-              violations.push(`rule ${rule.id} forbids public link sharing under the external-recipient restriction`);
-            } else if (domains2 === void 0 || domains2.length === 0) {
-              violations.push(`rule ${rule.id} forbids external recipients and account '${call.account}' names no domains`);
-              code ??= "ACCOUNT_DOMAIN_UNKNOWN";
-              next ??= `Ask the user to set accounts.${call.account}.domains to the account's email domains, then retry.`;
-            } else {
-              const own3 = new Set(domains2.map((item2) => item2.toLowerCase()));
-              const external = recipients.known.filter((email4) => !own3.has(domainOf(email4)));
-              if (external.length > 0) violations.push(`rule ${rule.id} forbids external recipients (${external.length})`);
-            }
-          }
-        }
-      }
-    }
-    const readRoots = rule.allowedReadRoots;
-    if (readRoots !== void 0 && paths.read.some((path) => !readRoots.some((root) => under(root, path)))) {
-      violations.push(`rule ${rule.id} limits read paths`);
-    }
-    const writeRoots = rule.allowedWriteRoots;
-    if (writeRoots !== void 0 && paths.write.some((path) => !writeRoots.some((root) => under(root, path)))) {
-      violations.push(`rule ${rule.id} limits write paths`);
-    }
-  }
-  if (paths.read.length > 0 && config3.execution.allowedReadRoots.length === 0) {
-    violations.push("no read roots are configured for local files");
-    code ??= "POLICY_DENIED";
-    next ??= "Set execution.allowedReadRoots to the directories whose files may be attached or uploaded, then retry.";
-  } else if (paths.read.some((path) => !config3.execution.allowedReadRoots.some((root) => isAbsolute2(path) && under(root, path)))) {
-    violations.push("a local input file is outside execution.allowedReadRoots");
-    code ??= "POLICY_DENIED";
-    next ??= "Use an absolute file path inside execution.allowedReadRoots, or ask the user to allow its directory.";
-  }
-  if (paths.write.length > 0 && config3.execution.allowedWriteRoots.length === 0) {
-    violations.push("no write roots are configured for local downloads");
-    code ??= "POLICY_DENIED";
-    next ??= "Set execution.allowedWriteRoots to the directories downloads may write, then retry.";
-  } else if (paths.write.some((path) => !config3.execution.allowedWriteRoots.some((root) => isAbsolute2(path) && under(root, path)))) {
-    violations.push("a download destination is outside execution.allowedWriteRoots");
-    code ??= "POLICY_DENIED";
-    next ??= "Use an absolute destination path inside execution.allowedWriteRoots, or ask the user to allow its directory.";
-  }
-  return violations.length === 0 ? { effect: "allow", violations: [] } : { effect: "deny", violations, ...code === void 0 ? {} : { code }, ...next === void 0 ? {} : { next } };
-}
-function policyError(outcome) {
-  const detail2 = outcome.violations.join("; ");
-  return new GwsError(outcome.code ?? "POLICY_DENIED", detail2, {
-    ...outcome.next === void 0 ? {} : { next: outcome.next }
-  });
-}
-
-// src/provider/operations.ts
-var SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary)$/u;
-var INLINE_FLAG_REDACTED = "[redacted]";
-function isRecord4(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function normalizeFlagValue(name2, spec, value) {
-  if (spec.type === "bool") {
-    if (typeof value !== "boolean") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a boolean`, { next: "Fix input; schema lists each flag's type." });
-    return value;
-  }
-  if (spec.type === "string" || spec.type === "duration" || spec.type === "bytesHex") {
-    if (typeof value !== "string") throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a string`, { next: "Fix input; schema lists each flag's type." });
-    return value;
-  }
-  if (spec.type === "int" || spec.type === "int32" || spec.type === "int64" || spec.type === "uint" || spec.type === "uint32" || spec.type === "uint64") {
-    if (typeof value !== "number" || !Number.isInteger(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects an integer`, { next: "Fix input; schema lists each flag's type." });
-    return value;
-  }
-  if (spec.type === "float" || spec.type === "float32" || spec.type === "float64") {
-    if (typeof value !== "number" || !Number.isFinite(value)) throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a number`, { next: "Fix input; schema lists each flag's type." });
-    return value;
-  }
-  if (spec.type === "stringArray" || spec.type === "stringSlice" || spec.type === "strings") {
-    if (typeof value === "string") return [value];
-    if (!Array.isArray(value) || value.some((item2) => typeof item2 !== "string")) {
-      throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' expects a list of strings`, { next: "Fix input; schema lists each flag's type." });
-    }
-    return [...value];
-  }
-  throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' has an unsupported type in the packaged catalogue`, { next: "Report this to the plugin's maintainers." });
-}
-function buildArgv(command, input) {
-  const argv = [command.service, command.tool];
-  for (const [name2, value] of Object.entries(input)) {
-    if (value === void 0) continue;
-    const flag = `--${name2}`;
-    if (typeof value === "boolean") {
-      if (value) argv.push(flag);
-      else argv.push(`${flag}=false`);
-    } else if (Array.isArray(value)) {
-      for (const item2 of value) argv.push(`${flag}=${String(item2)}`);
-    } else {
-      argv.push(`${flag}=${String(value)}`);
-    }
-  }
-  return argv;
-}
-function previewArgv(command, input) {
-  const args = [`gwscli`, command.service, command.tool];
-  for (const [name2, value] of Object.entries(input)) {
-    if (value === void 0) continue;
-    const flag = `--${name2}`;
-    if (SENSITIVE_FLAG.test(name2)) {
-      args.push(`${flag}=${INLINE_FLAG_REDACTED}`);
-      continue;
-    }
-    if (typeof value === "boolean") {
-      if (value) args.push(flag);
-      continue;
-    }
-    if (Array.isArray(value)) {
-      for (const item2 of value) args.push(`${flag}=${String(item2)}`);
-    } else {
-      args.push(`${flag}=${String(value)}`);
-    }
-  }
-  return args;
-}
-function parseOutput(stdout) {
-  const text5 = stdout.toString("utf8").trim();
-  if (text5 === "") return null;
-  try {
-    return JSON.parse(text5);
-  } catch {
-    return text5;
-  }
-}
-function cutTo(value, max) {
-  const text5 = value.replace(/\s+/gu, " ").trim();
-  if (text5.length <= max) return text5;
-  const kept = [...text5].reduce((soFar, character) => soFar.length + character.length > max - 1 ? soFar : soFar + character, "");
-  return `${kept}\u2026`;
-}
-function serializedSize(value) {
-  try {
-    return Buffer.byteLength(JSON.stringify(value) ?? "null");
-  } catch {
-    return 0;
-  }
-}
-function hashFile(path) {
-  return readFile(path).then((bytes) => ({ bytes: bytes.length, sha256: createHash11("sha256").update(bytes).digest("hex") }));
-}
-function samePlanFiles(files, current) {
-  if (files.length !== current.length) return false;
-  return files.every((file2, index) => file2.path === current[index]?.path && file2.sha256 === current[index]?.sha256 && file2.bytes === current[index]?.bytes);
-}
-var Operations = class {
-  constructor(runtime) {
-    this.runtime = runtime;
-  }
-  runtime;
-  visible(service2) {
-    if (!this.runtime.isVisible(service2)) {
-      throw new GwsError("POLICY_DENIED", `service '${service2}' is not in the model-facing services list`, {
-        next: "Tell the user; they can add the service to the plugin's services option."
-      });
-    }
-  }
-  /** Resolve and validate one operation request for an account without running anything. */
-  resolve(account, input) {
-    this.runtime.assertActive();
-    const profile = this.runtime.config.accounts[account];
-    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
-    const command = commandOf(input.operation);
-    if (!command) {
-      throw new GwsError("OPERATION_UNKNOWN", `'${input.operation}' is not in the pinned gwscli catalogue`, {
-        next: "Call catalog to find a gwscli service command id."
-      });
-    }
-    if (!profile.enabledServices.includes(command.service)) {
-      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, {
-        next: `Use an account that enables ${command.service}, or ask the user to add it to accounts.${account}.enabledServices.`
-      });
-    }
-    this.visible(command.service);
-    const rawInput = input.input ?? {};
-    if (!isRecord4(rawInput)) throw new GwsError("GWS_VALIDATION_ERROR", "input must be an object of gwscli flags", { next: "Pass input as an object; schema lists each flag." });
-    const normalized = {};
-    for (const [name2, value] of Object.entries(rawInput)) {
-      if (value === void 0) continue;
-      const spec = command.flags[name2];
-      if (!spec) {
-        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' is not accepted by gwscli ${command.service} ${command.tool}`, {
-          next: "Call schema for this operation to see its flags, then retry."
-        });
-      }
-      normalized[name2] = normalizeFlagValue(name2, spec, value);
-    }
-    for (const [name2, spec] of Object.entries(command.flags)) {
-      if (spec.required === true && normalized[name2] === void 0) {
-        throw new GwsError("GWS_VALIDATION_ERROR", `flag '${name2}' is required by gwscli ${command.service} ${command.tool}`, {
-          next: "Call schema for this operation and pass the required flag in input."
-        });
-      }
-    }
-    const category = effectiveCategory(command, normalized);
-    if (input.overwrite !== void 0 && category !== "export") {
-      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite is only valid for a persistent export", { next: "Remove overwrite from this request." });
-    }
-    if (input.overwrite !== void 0 && typeof input.overwrite !== "boolean") {
-      throw new GwsError("GWS_VALIDATION_ERROR", "overwrite must be true or false", { next: "Pass overwrite as a boolean." });
-    }
-    if (category === "export") {
-      const destination = normalized["destinationPath"];
-      if (typeof destination !== "string" || destination.trim() === "") {
-        throw new GwsError("GWS_VALIDATION_ERROR", "an export needs input.destinationPath", {
-          next: "Pass an absolute destinationPath inside execution.allowedWriteRoots and plan again."
-        });
-      }
-    }
-    const decision = evaluatePolicy(this.runtime.config, {
-      account,
-      profile,
-      service: command.service,
-      category,
-      operation: command.id,
-      input: normalized
-    });
-    if (decision.effect === "deny") throw policyError(decision);
-    return {
-      account,
-      profile,
-      command,
-      operation: command.id,
-      input: normalized,
-      category,
-      overwrite: input.overwrite === true
-    };
-  }
-  inspect(account, input, mode) {
-    const resolved = this.resolve(account, input);
-    if (mode === "read" && resolved.category !== "read") {
-      throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
-        next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`
-      });
-    }
-    return { account, operation: resolved.operation, service: resolved.command.service, category: resolved.category };
-  }
-  async runResolved(resolved, ctx, argv) {
-    const started = Date.now();
-    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx);
-    return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode };
-  }
-  auditCall(event, resolved, outcome, started, ctx, error3) {
-    this.runtime.audit.emit({
-      event,
-      outcome,
-      account: resolved.account,
-      category: resolved.category,
-      operation: resolved.operation,
-      durationMs: Date.now() - started,
-      ...ctx.caller === "rpc" ? { caller: "rpc" } : {},
-      ...error3 === void 0 ? {} : { errorCode: error3 instanceof GwsError ? error3.code : "UNKNOWN_ERROR" },
-      ...ctx.traceparent === void 0 ? {} : { traceparent: ctx.traceparent },
-      ...ctx.tracestate === void 0 ? {} : { tracestate: ctx.tracestate }
-    });
-  }
-  async read(account, input, ctx) {
-    const started = Date.now();
-    let resolved;
-    try {
-      resolved = this.resolve(account, input);
-      if (resolved.category !== "read") {
-        throw new GwsError("CATEGORY_MISMATCH", `'${resolved.operation}' is ${resolved.category}, not read`, {
-          next: resolved.category === "export" ? "Use plan_export, then commit_export." : `Use plan_${resolved.category}, then commit_${resolved.category}.`
-        });
-      }
-      const argv = buildArgv(resolved.command, resolved.input);
-      throwIfCancelled(ctx.signal);
-      const { stdout } = await this.runResolved(resolved, ctx, argv);
-      const data = parseOutput(stdout);
-      if (serializedSize(data) > this.runtime.config.execution.maxInlineBytes) {
-        throw new GwsError("TOO_LARGE", `the result is larger than execution.maxInlineBytes (${this.runtime.config.execution.maxInlineBytes} bytes)`, {
-          next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export."
-        });
-      }
-      this.auditCall("operation.read", resolved, "success", started, ctx);
-      return { ok: true, account, operation: resolved.operation, service: resolved.command.service, data, trust: "untrusted" };
-    } catch (error3) {
-      if (resolved) this.auditCall("operation.read", resolved, "error", started, ctx, error3);
-      throw error3;
-    }
-  }
-  async schema(account, operation, ctx) {
-    this.runtime.assertActive(ctx.signal);
-    const profile = this.runtime.config.accounts[account];
-    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
-    const command = commandOf(operation);
-    if (!command) throw new GwsError("OPERATION_UNKNOWN", `'${operation}' is not in the pinned gwscli catalogue`, { next: "Call catalog to find a command id." });
-    if (!profile.enabledServices.includes(command.service)) {
-      throw new GwsError("POLICY_DENIED", `service '${command.service}' is not enabled for '${account}'`, { next: `Use an account that enables ${command.service}, or add it to accounts.${account}.enabledServices.` });
-    }
-    this.visible(command.service);
-    await this.runtime.binaryFor(ctx, true);
-    const scratch = await mkdtempIn(this.runtime.workDir);
-    try {
-      const env = probeEnv(scratch, this.runtime.options.env ?? {});
-      const base = {
-        binary: this.runtime.requireBinary(),
-        cwd: scratch,
-        env,
-        timeoutMs: 2e4,
-        maxStdoutBytes: 128 * 1024,
-        maxStderrBytes: 64 * 1024,
-        ...ctx.signal === void 0 ? {} : { signal: ctx.signal },
-        operation: command.id,
-        account
-      };
-      const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] });
-      let help = helpResult.stdout.toString("utf8");
-      if (helpResult.exitCode !== 0) {
-        const err = helpResult.stderr.toString("utf8").trim();
-        throw new GwsError("GWS_UNAVAILABLE", err === "" ? "gwscli help failed" : `gwscli help failed: ${err.slice(0, 200)}`, { next: "Check that the pinned gwscli binary runs, then retry." });
-      }
-      if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}\u2026`;
-      const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] });
-      let outputSchema = null;
-      const schemaText = schemaResult.stdout.toString("utf8").trim();
-      if (schemaResult.exitCode === 0 && schemaText !== "") {
-        try {
-          outputSchema = JSON.parse(schemaText);
-        } catch {
-          outputSchema = schemaText.slice(0, 64 * 1024);
-        }
-      }
-      return {
-        ok: true,
-        account,
-        operation: command.id,
-        service: command.service,
-        category: effectiveCategory(command, {}),
-        flags: command.flags,
-        scopes: command.scopes,
-        help,
-        outputSchema,
-        trust: "untrusted"
-      };
-    } finally {
-      await rmDir(scratch);
-    }
-  }
-  async validatePlanInputs(resolved) {
-    const paths = localPaths(resolved.input);
-    const files = [];
-    for (const path of paths.read) {
-      if (!isAbsolute3(path)) throw new GwsError("UPLOAD_INVALID", `local file path must be absolute: ${path}`, { next: "Use an absolute path inside execution.allowedReadRoots." });
-      let info;
-      try {
-        info = await lstat(path);
-      } catch {
-        throw new GwsError("UPLOAD_INVALID", `local file does not exist: ${path}`, { next: "Use the absolute path of an existing regular file." });
-      }
-      if (!info.isFile()) throw new GwsError("UPLOAD_INVALID", `local file is not a regular file: ${path}`, { next: "Use the absolute path of an existing regular file." });
-      if (info.size > this.runtime.config.execution.maxUploadBytes) {
-        throw new GwsError("UPLOAD_LIMIT", `local file is larger than execution.maxUploadBytes (${this.runtime.config.execution.maxUploadBytes} bytes): ${path}`, {
-          next: "Use a smaller file, or ask the user to raise execution.maxUploadBytes."
-        });
-      }
-      const hashed = await hashFile(path);
-      files.push({ path, ...hashed });
-    }
-    if (resolved.category !== "export") return { files, overwrite: resolved.overwrite };
-    const destination = resolved.input["destinationPath"];
-    if (typeof destination !== "string" || !isAbsolute3(destination)) {
-      throw new GwsError("DOWNLOAD_INVALID", "destinationPath must be an absolute path", { next: "Pass an absolute destination path inside execution.allowedWriteRoots." });
-    }
-    const absolute = resolve4(destination);
-    let parentInfo;
-    try {
-      parentInfo = await stat(dirname3(absolute));
-    } catch {
-      throw new GwsError("DOWNLOAD_INVALID", `destination directory does not exist: ${dirname3(absolute)}`, { next: "Create the directory, or choose an existing directory inside execution.allowedWriteRoots." });
-    }
-    if (!parentInfo.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination parent is not a directory: ${dirname3(absolute)}`, { next: "Choose an existing directory for destinationPath." });
-    let exists = false;
-    try {
-      const target = await lstat(absolute);
-      if (target.isDirectory()) throw new GwsError("DOWNLOAD_INVALID", `destination is a directory: ${absolute}`, { next: "Choose a file path, not a directory." });
-      exists = true;
-    } catch (error3) {
-      if (error3 instanceof GwsError) throw error3;
-    }
-    if (exists && !resolved.overwrite) {
-      throw new GwsError("DOWNLOAD_EXISTS", `destination exists: ${absolute}`, { next: "Choose another path, or plan again with overwrite: true after the person agrees." });
-    }
-    return { files, destinationPath: absolute, overwrite: resolved.overwrite };
-  }
-  async plan(account, category, input, ctx) {
-    const started = Date.now();
-    let resolved;
-    try {
-      resolved = this.resolve(account, input);
-      if (resolved.category !== category) {
-        throw new GwsError("CATEGORY_MISMATCH", `plan_${category} plans only ${category} operations, and ${resolved.operation} is ${resolved.category}`, {
-          next: resolved.category === "read" ? "Use read for a read operation." : `Use plan_${resolved.category} for this operation.`
-        });
-      }
-      const prepared = await this.validatePlanInputs(resolved);
-      const preview = previewArgv(resolved.command, resolved.input);
-      const recipients = extractRecipients(resolved.operation, resolved.input);
-      const reaches = recipients.known.slice(0, 20).map((email4) => ({ id: cutTo(email4, 320) }));
-      const changes = [
-        cutTo(`${category} ${resolved.operation} on ${account}`, 500),
-        ...prepared.destinationPath === void 0 ? [] : [cutTo(`Write ${prepared.destinationPath}`, 500)],
-        ...prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`],
-        ...recipients.unknown === void 0 ? [] : [cutTo(`Recipients unknown: ${recipients.unknown}`, 500)]
-      ].slice(0, 20);
-      const answer = {
-        method: `commit_${category}`,
-        output: {
-          operation: resolved.operation,
-          service: resolved.command.service,
-          category,
-          preview: {
-            command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
-            args: preview,
-            ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath },
-            ...recipients.known.length === 0 ? {} : { reaches: reaches.map((entry) => entry.id) },
-            ...recipients.unknown === void 0 ? {} : { recipientsUnknown: recipients.unknown }
-          }
-        },
-        ...reaches.length === 0 ? {} : { reaches },
-        changes,
-        cost: "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
-        trust: "untrusted",
-        private: {
-          account,
-          operation: resolved.operation,
-          service: resolved.command.service,
-          category,
-          input: resolved.input,
-          overwrite: prepared.overwrite,
-          files: prepared.files,
-          // The commit re-validates the destination it planned, so it never writes where the preview did not name.
-          ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath }
-        }
-      };
-      this.auditCall("operation.plan", resolved, "success", started, ctx);
-      return answer;
-    } catch (error3) {
-      if (resolved) this.auditCall("operation.plan", resolved, "error", started, ctx, error3);
-      throw error3;
-    }
-  }
-  async commit(account, category, planAnswer2, ctx) {
-    const started = Date.now();
-    let resolved;
-    try {
-      const plan = isRecord4(planAnswer2) ? planAnswer2 : {};
-      const privatePlan = plan["private"];
-      if (!isRecord4(privatePlan)) throw new GwsError("PLAN_INVALID", "the stored plan carries no private provider data", { next: "Plan the change again, then commit the new planId." });
-      const operation = typeof privatePlan["operation"] === "string" ? privatePlan["operation"] : "";
-      const input = isRecord4(privatePlan["input"]) ? privatePlan["input"] : {};
-      const overwrite = privatePlan["overwrite"] === true;
-      const plannedFiles = Array.isArray(privatePlan["files"]) ? privatePlan["files"] : [];
-      if (privatePlan["category"] !== category || privatePlan["account"] !== account) {
-        throw new GwsError("PLAN_INVALID", "the stored plan does not match this commit method or account", { next: "Plan the change again, then commit the new planId." });
-      }
-      resolved = this.resolve(account, { operation, input, ...category === "export" ? { overwrite } : {} });
-      if (resolved.category !== category) {
-        throw new GwsError("PLAN_INVALID", `the stored plan's operation is now ${resolved.category}, not ${category}`, { next: "Plan the change again." });
-      }
-      const current = await this.validatePlanInputs(resolved);
-      if (!samePlanFiles(plannedFiles, current.files)) {
-        throw new GwsError("UPLOAD_CHANGED", "a local input file changed between the plan and the commit", { next: "Plan the change again and show the new preview." });
-      }
-      if (category === "export" && privatePlan["destinationPath"] !== void 0 && current.destinationPath !== privatePlan["destinationPath"]) {
-        throw new GwsError("PLAN_INVALID", "the stored export destination does not match the plan", { next: "Plan the export again." });
-      }
-      const argv = buildArgv(resolved.command, resolved.input);
-      throwIfCancelled(ctx.signal);
-      const { stdout } = await this.runResolved(resolved, ctx, argv);
-      const result = parseOutput(stdout);
-      let file2;
-      if (category === "export" && current.destinationPath !== void 0) {
-        let info;
-        try {
-          info = await stat(current.destinationPath);
-        } catch {
-          throw new GwsError("DOWNLOAD_INVALID", "gwscli did not write the destination file", { next: "Check the destination directory and retry the export." });
-        }
-        if (!info.isFile()) throw new GwsError("DOWNLOAD_INVALID", "the export destination is not a regular file", { next: "Choose a file path inside execution.allowedWriteRoots." });
-        if (info.size > this.runtime.config.execution.maxDownloadBytes) {
-          await rm2(current.destinationPath, { force: true }).catch(() => void 0);
-          throw new GwsError("TOO_LARGE", `the exported file exceeds execution.maxDownloadBytes (${this.runtime.config.execution.maxDownloadBytes} bytes) and was removed`, {
-            next: "Raise execution.maxDownloadBytes if the person agrees, or choose a smaller export."
-          });
-        }
-        const hashed = await hashFile(current.destinationPath);
-        file2 = { path: current.destinationPath, bytes: hashed.bytes, sha256: hashed.sha256 };
-      }
-      this.auditCall("operation.commit", resolved, "success", started, ctx);
-      return {
-        ok: true,
-        category,
-        operation: resolved.operation,
-        service: resolved.command.service,
-        result,
-        trust: "untrusted",
-        ...file2 === void 0 ? {} : { file: file2 }
-      };
-    } catch (error3) {
-      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, error3);
-      throw error3;
-    }
-  }
-  async probe(account, ctx) {
-    this.runtime.assertActive(ctx.signal);
-    const profile = this.runtime.config.accounts[account];
-    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
-    const status = await this.runtime.accounts.status(ctx.signal, ctx.sessionId);
-    const view = status.accounts.find((entry) => entry.alias === account);
-    if (view?.email !== void 0) {
-      return { account, owner: { id: `mailto:${view.email}`, label: view.email }, ...view.grantedScopes === void 0 ? {} : { scopes: [...view.grantedScopes] }, trust: "untrusted" };
-    }
-    const command = commandOf("people.get_user_profile");
-    const argv = buildArgv(command, {});
-    const { stdout } = await this.runResolved(
-      { account, profile, command, operation: command.id, input: {}, category: "read", overwrite: false },
-      ctx,
-      argv
-    );
-    const email4 = findEmail(parseOutput(stdout));
-    if (email4 === void 0) {
-      throw new GwsError("AUTH_REQUIRED", `probe could not read an email address for '${account}'`, {
-        next: "Sign in again with the profile scope, or pass people.get_user_profile's scope in the token, then retry."
-      });
-    }
-    return { account, owner: { id: `mailto:${email4}`, label: email4 }, trust: "untrusted" };
-  }
-};
-function findEmail(value, depth = 0) {
-  if (depth > 6 || value === null || value === void 0) return void 0;
-  if (typeof value === "string") {
-    const match = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.exec(value.trim());
-    return match ? match[0].toLowerCase() : void 0;
-  }
-  if (Array.isArray(value)) {
-    for (const item2 of value) {
-      const found = findEmail(item2, depth + 1);
-      if (found !== void 0) return found;
-    }
-    return void 0;
-  }
-  if (typeof value === "object") {
-    const record4 = value;
-    for (const key of ["emailAddress", "email", "value"]) {
-      if (key in record4) {
-        const found = findEmail(record4[key], depth + 1);
-        if (found !== void 0) return found;
-      }
-    }
-    for (const item2 of Object.values(record4)) {
-      const found = findEmail(item2, depth + 1);
-      if (found !== void 0) return found;
-    }
-  }
-  return void 0;
-}
-async function mkdtempIn(parent) {
-  const dir = await mkdtemp2(join5(parent, "schema-"));
-  await chmod(dir, 448);
-  return dir;
-}
-async function rmDir(path) {
-  await rm2(path, { recursive: true, force: true }).catch(() => void 0);
 }
 
 // src/provider/process/binary.ts
@@ -36855,7 +36926,7 @@ function calendarToday(runtime, now = Date.now) {
       });
       events2.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar));
     }
-    const sorted = [...events2].filter((event) => secretKindsOf(event.title, event.location).length === 0).sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id));
+    const sorted = [...events2].sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id));
     const at = iso(instant);
     const rangeEnd = iso(bounds.end);
     const kept = sorted.slice(0, AGENDA_MAX_EVENTS).map(itemOf);
@@ -36893,6 +36964,7 @@ function attentionItemOf(value) {
   const headers = recordOf(newest.message["headers"]);
   const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? headers["subject"] : void 0;
   const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? headers["from"] : void 0;
+  if (secretKindsOf(subject, from).length > 0) return void 0;
   const sender = senderOf(from, FROM_MAX);
   return {
     id: id2,
@@ -36919,7 +36991,7 @@ function gmailAttention(runtime, now = Date.now) {
     });
     const seen = /* @__PURE__ */ new Set();
     const kept = items.filter((item2) => {
-      if (item2 === void 0 || seen.has(item2.id) || secretKindsOf(item2.title, item2.from).length > 0) return false;
+      if (item2 === void 0 || seen.has(item2.id)) return false;
       seen.add(item2.id);
       return true;
     });
@@ -36938,20 +37010,18 @@ var NOTE_MAX = 200;
 var ID_MAX2 = 128;
 function dueOf(value) {
   if (typeof value !== "string" || value === "") return void 0;
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    const parsed2 = Date.parse(`${value}T00:00:00Z`);
-    return Number.isFinite(parsed2) ? value : void 0;
-  }
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : void 0;
+  if (isCalendarDay(value)) return value;
+  const instant = instantOfDateTime(value);
+  return instant === void 0 ? void 0 : new Date(instant).toISOString();
 }
 function taskItemOf(value) {
   const task = recordOf(value);
   const done = task["status"] === "completed" || task["completed"] === true || typeof task["completed"] === "string" || task["deleted"] === true;
   if (done) return void 0;
   const id2 = typeof task["id"] === "string" ? task["id"].trim() : "";
+  if (id2 === "" || id2.length > ID_MAX2 || secretKindsOf(id2, typeof task["title"] === "string" ? task["title"] : void 0, typeof task["notes"] === "string" ? task["notes"] : void 0).length > 0) return void 0;
   const text5 = clip(task["title"], TEXT_MAX4) ?? clip(task["notes"], TEXT_MAX4);
-  if (id2 === "" || id2.length > ID_MAX2 || text5 === void 0) return void 0;
+  if (text5 === void 0) return void 0;
   const note2 = clip(task["notes"], NOTE_MAX);
   const due = dueOf(task["due"]);
   return {
@@ -36973,7 +37043,7 @@ function tasksList(runtime, now = Date.now) {
     }
     const seen = /* @__PURE__ */ new Set();
     const kept = items.filter((item2) => {
-      if (seen.has(item2.id) || secretKindsOf(item2.text, item2.note).length > 0) return false;
+      if (seen.has(item2.id)) return false;
       seen.add(item2.id);
       return true;
     });

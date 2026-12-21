@@ -579,7 +579,7 @@ export function typedActionInput(action: string): JsonSchema {
       type: "object",
       properties: {
         documentId: id("The Google Doc to change."),
-        requests: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
+        requests: { type: "array", items: { type: "string", minLength: 1, maxLength: 16_000 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
         writeControl: text("The write control gwscli passes for a conditional update, as its JSON text.", 2_000),
       },
       required: ["documentId"],

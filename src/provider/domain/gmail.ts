@@ -1,4 +1,4 @@
-import { clip, recordOf, recordsOf, stringsOf } from "./text.js"
+import { clip, recordOf, recordsOf, secretKindsOf, stringsOf } from "./text.js"
 
 /**
  * Gmail thread and message facts as events_list and the attention snapshot read them, as pure logic.
@@ -54,6 +54,11 @@ export interface MessageFacts {
   readonly to?: string
   readonly snippet?: string
   readonly labels: string[]
+  /**
+   * The kinds of secret the message's RAW text held, when it held one. Its text fields are then all empty, so no cut
+   * prefix of the secret is carried anywhere: the feed refuses the thread by these kinds instead.
+   */
+  readonly secretKinds?: string[]
 }
 
 /** One message's facts, or undefined when it carries no readable time. */
@@ -67,13 +72,20 @@ export function messageFacts(message: Record<string, unknown>, index: number): M
   const to = typeof message["to"] === "string" ? message["to"] : headers.get("to")
   const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
   const labels = stringsOf(message["labels"] ?? message["labelIds"])
+  // Every text field is cut for the event schema, and a cut value ends with `…`: the raw text is screened first, so no
+  // truncated secret is carried. A message holding one keeps its id, time and labels and nothing else.
+  const kinds = secretKindsOf(subject, from, to, snippet)
   return {
     ...(id === undefined ? {} : { id }),
     time,
-    ...(clip(subject, 300) === undefined ? {} : { subject: clip(subject, 300)! }),
-    ...(clip(from, 320) === undefined ? {} : { from: clip(from, 320)! }),
-    ...(clip(to, 320) === undefined ? {} : { to: clip(to, 320)! }),
-    ...(clip(snippet, 4096) === undefined ? {} : { snippet: clip(snippet, 4096)! }),
+    ...(kinds.length > 0
+      ? { secretKinds: kinds }
+      : {
+          ...(clip(subject, 300) === undefined ? {} : { subject: clip(subject, 300)! }),
+          ...(clip(from, 320) === undefined ? {} : { from: clip(from, 320)! }),
+          ...(clip(to, 320) === undefined ? {} : { to: clip(to, 320)! }),
+          ...(clip(snippet, 4096) === undefined ? {} : { snippet: clip(snippet, 4096)! }),
+        }),
     labels,
     ...(index < 0 ? {} : {}),
   }
@@ -85,6 +97,8 @@ export interface ThreadFacts {
   readonly threadId?: string
   readonly messages: readonly MessageFacts[]
   readonly newest: MessageFacts
+  /** The kinds of secret the newest message's raw text held, when it held one. */
+  readonly secretKinds?: string[]
 }
 
 /**
@@ -100,7 +114,7 @@ export function threadFacts(value: unknown): ThreadFacts | undefined {
   const messages = single.map(messageFacts).filter((facts): facts is MessageFacts => facts !== undefined)
   const newest = [...messages].sort((left, right) => right.time - left.time)[0]
   if (newest === undefined) return undefined
-  return { id, messages, newest }
+  return { id, messages, newest, ...(newest.secretKinds === undefined ? {} : { secretKinds: newest.secretKinds }) }
 }
 
 /** A thread's display subject, its newest message's, or undefined. */

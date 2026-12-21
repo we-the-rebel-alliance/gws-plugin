@@ -1,7 +1,5 @@
-import { secretKinds } from "@we-the-rebel-alliance/plugin-contract/events"
-
 /**
- * The answer budget: every snapshot declares a `maxBytes` ceiling on the whole serialized answer, not on its item list
+ * The answer budget: every snapshot declares a `maxBytes` ceiling on the whole serialised answer, not on its item list
  * alone, so a snapshot fits by trimming its tail rather than by counting an item list. These helpers measure an answer,
  * keep it inside the ceiling, and keep a secret out of one.
  */
@@ -31,10 +29,4 @@ export function fitPrefix<T>(items: readonly T[], build: (items: T[]) => unknown
 /** The snapshot answer a handler gives, as the source's declared output and the contract's envelope. */
 export function snapshotEnvelope(data: SnapshotData, asOf: string): { data: SnapshotData; asOf: string; trust: "untrusted" } {
   return { data, asOf, trust: "untrusted" }
-}
-
-/** The secret kinds a value's text carries, by the contract's own screening; empty when it carries none. */
-export function secretKindsOf(...values: readonly (string | undefined)[]): string[] {
-  const text = values.filter((value): value is string => typeof value === "string" && value !== "").join("\n")
-  return text === "" ? [] : secretKinds(text)
 }
