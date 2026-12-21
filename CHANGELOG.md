@@ -3,7 +3,7 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.1 (2026-12-21)
 
 Restores the sources, snapshots and typed actions the official gwscli rewrite removed, on the `gwscli` architecture and
 under Google's 2027 rules. Every read still goes through `runtime.read`, every change through `runtime.plan` and
@@ -34,6 +34,8 @@ under Google's 2027 rules. Every read still goes through `runtime.read`, every c
   action without a Google account. The synthetic `gwscli` answers reads and writes across all nine services, and the
   unit tests cover each source's cursor binding, secret refusal, page walk and empty page, every snapshot's declared
   output and `maxBytes`, and every action's preview, exact-planId commit, policy refusal and `act` door.
+- **British spelling.** The plan-budget comment in `src/provider/operations.ts` says `serialised`, which matches the
+  spelling the rest of the repository uses.
 
 ## 0.1.0 (2026-12-20)
 

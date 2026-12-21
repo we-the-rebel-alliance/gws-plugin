@@ -551,7 +551,7 @@
     ],
     "status": {
       "name": "gws",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "host": {
         "version": "2.6.4",
         "range": ">=2.5.1 <2.7.0",
