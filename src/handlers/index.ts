@@ -4,13 +4,16 @@ import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_CATEGORIES, type CommitCategory } from "../provider/domain/types.js"
 import type { Runtime } from "../provider/index.js"
 import { accountsListHandler } from "./accounts-list.js"
+import { typedActionHandlers } from "./actions.js"
 import { catalogHandler } from "./catalog.js"
-import { commitHandler } from "./commit.js"
-import { planHandler } from "./plan.js"
+import { commitHandler, planHandler } from "./commit.js"
+import { eventsListHandler } from "./events-list.js"
+import { archiveMailHandler, planArchiveMailHandler, planReplyMailHandler, replyMailHandler } from "./mail.js"
 import { probeHandler } from "./probe.js"
 import { readHandler } from "./read.js"
 import { planRevokeHandler, revokeHandler } from "./revoke.js"
 import { schemaHandler } from "./schema.js"
+import { calendarTodayHandler, gmailAttentionHandler, imagesReadHandler, tasksListHandler } from "./snapshots.js"
 import { statusHandler } from "./status.js"
 import type { StatusState } from "./state.js"
 
@@ -41,9 +44,19 @@ export function createHandlers(input: {
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
     probe: probeHandler(runtime),
+    events_list: eventsListHandler(runtime),
+    gmail_attention: gmailAttentionHandler(runtime),
+    calendar_today: calendarTodayHandler(runtime),
+    images_read: imagesReadHandler(runtime),
+    tasks_list: tasksListHandler(runtime),
     ...Object.fromEntries(CATEGORIES.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
-    plan_revoke: planRevokeHandler(),
     ...Object.fromEntries(CATEGORIES.map((category) => [`commit_${category}`, commitHandler(runtime, category)])),
+    plan_reply_mail: planReplyMailHandler(runtime),
+    reply_mail: replyMailHandler(runtime),
+    plan_archive_mail: planArchiveMailHandler(runtime),
+    archive_mail: archiveMailHandler(runtime),
+    ...typedActionHandlers(runtime),
+    plan_revoke: planRevokeHandler(),
     commit_revoke: revokeHandler(revokeAccount),
   } as HandlerTable
 }

@@ -13,6 +13,11 @@ import { probeEnv } from "./process/env.js"
 import { ownedDir, pluginPaths, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
 import { createWorkDir, removeStaleWorkDirs } from "./process/workdir.js"
+import { eventsRequest } from "./sources/event-sources.js"
+import { calendarToday } from "./sources/calendar.js"
+import { gmailAttention } from "./sources/gmail-attention.js"
+import { imagesRead } from "./sources/images.js"
+import { tasksList } from "./sources/tasks.js"
 
 /** How long the binary version probe may take. */
 const PROBE_TIMEOUT_MS = 10_000
@@ -206,6 +211,34 @@ export class Runtime {
         ...control,
       }),
     )
+  }
+
+  /** Read one events source as the contract's page, through the runtime's one read path. */
+  async eventsList(account: string, input: Record<string, unknown>, ctx: CallContext) {
+    return this.invocation(ctx, (control) => {
+      const { source, request } = eventsRequest(input)
+      return source.run(this, account, request, { ...ctx, ...control })
+    })
+  }
+
+  /** Read the attention inbox snapshot. */
+  async gmailAttention(account: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => gmailAttention(this)(account, { ...ctx, ...control }))
+  }
+
+  /** Read today's agenda snapshot. */
+  async calendarToday(account: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => calendarToday(this)(account, { ...ctx, ...control }))
+  }
+
+  /** Read one picture snapshot. */
+  async imagesRead(account: string, fileId: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => imagesRead(this)(fileId, { ...ctx, ...control }, account))
+  }
+
+  /** Read the task list snapshot. */
+  async tasksList(account: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => tasksList(this)(account, { ...ctx, ...control }))
   }
 
   /** Forget in-memory tokens and delete audit metadata for one alias after revocation. */

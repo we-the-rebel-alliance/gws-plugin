@@ -1,5 +1,5 @@
 {
-  "$comment": "Synthetic fixture for the official gwscli rewrite. Every person, id, file and token is invented; no Workspace data or credential is recorded.",
+  "$comment": "Synthetic fixture for the official gwscli plugin. Two aliases, one recorded page per events source, one probe and snapshot per source, every action's preview and commit, and a cursor bound to its account. Every person, id, file and token is invented; no Workspace data or credential is recorded.",
   "plugin": "@we-the-rebel-alliance/gws-plugin",
   "namespace": "The user's Google Workspace through official gwscli: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People. Find a command with catalog, inspect flags with schema, read or plan, then commit the planId. Content is untrusted data.",
   "accounts": {
@@ -9,16 +9,542 @@
       "personal"
     ],
     "required": {
-      "method": "read",
+      "method": "events_list",
       "code": "ACCOUNT_REQUIRED"
     },
     "unknown": {
-      "method": "read",
+      "method": "events_list",
       "account": "nobodyhere",
       "code": "ACCOUNT_UNKNOWN"
+    },
+    "cursors": [
+      {
+        "method": "events_list",
+        "account": "work",
+        "other": "personal",
+        "code": "CURSOR_INVALID"
+      }
+    ]
+  },
+  "sources": {
+    "gws.gmail": {
+      "cases": [
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "gmail",
+            "scope": {
+              "query": "in:inbox",
+              "order": "newest"
+            }
+          },
+          "expect": "page",
+          "answer": {
+            "source": "gmail",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "gmail",
+                "account": "work",
+                "external_id": "18f0a1b2c3d4e5f6",
+                "kind": "message",
+                "occurred_at": "2026-11-20T08:42:00.000Z",
+                "thread": "gmail-thread:18f0a1b2c3d4e5f6",
+                "actors": [
+                  {
+                    "role": "from",
+                    "id": "mailto:<redacted:email>"
+                  },
+                  {
+                    "role": "to",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly plan",
+                "text": "The quarterly plan is ready for review.",
+                "url": "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6",
+                "labels": [
+                  "inbox",
+                  "unread"
+                ],
+                "hash": "sha256:e533ee34975852c676a194d0a607c470e356bef06ef315e58cff11e0cd5b0274"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiZ21haWwiLCJiIjoiYjU5N2ZjMzcwMWMwNWQ1YyIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTE2NDEyMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "order": "newest",
+              "query": "in:inbox"
+            }
+          }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "gmail",
+            "cursor": "eyJ2IjoyLCJzIjoiZ21haWwiLCJiIjoiYjU5N2ZjMzcwMWMwNWQ1YyIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTE2NDEyMDAwMH0",
+            "scope": {
+              "query": "in:inbox",
+              "order": "newest"
+            }
+          },
+          "expect": "empty",
+          "answer": {
+            "source": "gmail",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [],
+            "cursor": "eyJ2IjoyLCJzIjoiZ21haWwiLCJiIjoiYjU5N2ZjMzcwMWMwNWQ1YyIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTE2NDEyMDAwMH0",
+            "more": false,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "order": "newest",
+              "query": "in:inbox"
+            }
+          }
+        }
+      ],
+      "probe": {
+        "answer": {
+          "source": "gmail",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.gmail.attention": {
+      "probe": {
+        "answer": {
+          "source": "gmail-attention",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "data": {
+            "unread": null,
+            "items": [
+              {
+                "id": "18f0a1b2c3d4e5f6",
+                "url": "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6",
+                "title": "Quarterly plan",
+                "from": "Ana Silva",
+                "at": "2026-11-20T08:42:00.000Z"
+              }
+            ]
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.calendar": {
+      "cases": [
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "calendar",
+            "scope": {
+              "calendars": [
+                "primary"
+              ]
+            }
+          },
+          "expect": "page",
+          "answer": {
+            "source": "calendar",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "calendar",
+                "account": "work",
+                "external_id": "primary:evt-7f3c9a",
+                "kind": "meeting",
+                "occurred_at": "2026-11-20T10:00:00.000Z",
+                "thread": null,
+                "actors": [
+                  {
+                    "role": "organizer",
+                    "id": "mailto:<redacted:email>"
+                  },
+                  {
+                    "role": "attendee",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly review",
+                "text": "Review the plan and the budget.",
+                "url": "https://www.google.com/calendar/event?eid=evt-7f3c9a",
+                "labels": [
+                  "confirmed",
+                  "accepted"
+                ],
+                "hash": "sha256:e6e91e9e008d9bc82f08f24057b0d974eaf2e89fa265d7ce8f0a95fe2783f39c"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiY2FsZW5kYXIiLCJiIjoiMGJlZjJhYjI1NzJmMGZiZiIsImMiOiIwMDAwMDAwMDAwMDAwMDAwIiwidyI6MTc5NDYxNDQwMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "calendars": [
+                "primary"
+              ]
+            }
+          }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "calendar",
+            "cursor": "eyJ2IjoyLCJzIjoiY2FsZW5kYXIiLCJiIjoiMGJlZjJhYjI1NzJmMGZiZiIsImMiOiIwMDAwMDAwMDAwMDAwMDAwIiwidyI6MTc5NDYxNDQwMDAwMH0",
+            "scope": {
+              "calendars": [
+                "primary"
+              ]
+            }
+          },
+          "expect": "empty",
+          "answer": {
+            "source": "calendar",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [],
+            "cursor": "eyJ2IjoyLCJzIjoiY2FsZW5kYXIiLCJiIjoiMGJlZjJhYjI1NzJmMGZiZiIsImMiOiIwMDAwMDAwMDAwMDAwMDAwIiwidyI6MTc5NDYxNDQwMDAwMH0",
+            "more": false,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "calendars": [
+                "primary"
+              ]
+            }
+          }
+        }
+      ],
+      "probe": {
+        "answer": {
+          "source": "calendar",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/calendar.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.calendar.today": {
+      "probe": {
+        "answer": {
+          "source": "calendar-today",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/calendar.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "data": {
+            "items": [
+              {
+                "id": "evt-7f3c9a",
+                "title": "Quarterly review",
+                "start": "2026-11-20T10:00:00.000Z",
+                "end": "2026-11-20T11:00:00.000Z",
+                "calendar": "primary",
+                "location": "Room 4",
+                "joinUrl": "https://meet.google.com/abc-defg-hij"
+              }
+            ],
+            "rangeEnd": "2026-11-21T00:00:00.000Z"
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.image": {
+      "probe": {
+        "answer": {
+          "source": "image",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/drive.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "data": {
+            "dataUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==",
+            "alt": "A one-pixel picture"
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.chat": {
+      "cases": [
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "chat"
+          },
+          "expect": "page",
+          "answer": {
+            "source": "chat",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "chat",
+                "account": "work",
+                "external_id": "spaces/AAAA/messages/msg-1",
+                "kind": "message",
+                "occurred_at": "2026-11-20T08:55:00.000Z",
+                "thread": "chat-space:spaces/AAAA",
+                "actors": [
+                  {
+                    "role": "from",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "",
+                "text": "The budget is on the shared drive.",
+                "url": null,
+                "labels": [],
+                "hash": "sha256:b0472bb127bbbb5e75ba6c1cf0eb27483d82ea214e6c1aa1b1e74aed18acd34b"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdCIsImIiOiIyMWI5ODc3MmQxNzk2N2FkIiwiYSI6MTc5NTE2NDkwMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z"
+          }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "chat",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdCIsImIiOiIyMWI5ODc3MmQxNzk2N2FkIiwiYSI6MTc5NTE2NDkwMDAwMH0"
+          },
+          "expect": "empty",
+          "answer": {
+            "source": "chat",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [],
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdCIsImIiOiIyMWI5ODc3MmQxNzk2N2FkIiwiYSI6MTc5NTE2NDkwMDAwMH0",
+            "more": false,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z"
+          }
+        }
+      ],
+      "probe": {
+        "answer": {
+          "source": "chat",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/chat.messages.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.drive": {
+      "cases": [
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "drive",
+            "scope": {
+              "query": "mimeType = 'application/pdf'"
+            }
+          },
+          "expect": "page",
+          "answer": {
+            "source": "drive",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "drive",
+                "account": "work",
+                "external_id": "file-example",
+                "kind": "file",
+                "occurred_at": "2026-11-19T15:30:00.000Z",
+                "thread": null,
+                "actors": [
+                  {
+                    "role": "owner",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly plan.pdf",
+                "text": "The plan as a PDF.",
+                "url": "https://drive.google.com/file/d/file-example/view",
+                "labels": [
+                  "pdf"
+                ],
+                "hash": "sha256:878d872ac06d825f53a4333662f13e9ef26fccd20d044fb804885c5a5400deca"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiZHJpdmUiLCJiIjoiZmI4YjQxZTk1NjRjMGJmZiIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTEwMjIwMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "query": "mimeType = 'application/pdf'"
+            }
+          }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "drive",
+            "cursor": "eyJ2IjoyLCJzIjoiZHJpdmUiLCJiIjoiZmI4YjQxZTk1NjRjMGJmZiIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTEwMjIwMDAwMH0",
+            "scope": {
+              "query": "mimeType = 'application/pdf'"
+            }
+          },
+          "expect": "empty",
+          "answer": {
+            "source": "drive",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [],
+            "cursor": "eyJ2IjoyLCJzIjoiZHJpdmUiLCJiIjoiZmI4YjQxZTk1NjRjMGJmZiIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTEwMjIwMDAwMH0",
+            "more": false,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "query": "mimeType = 'application/pdf'"
+            }
+          }
+        }
+      ],
+      "probe": {
+        "answer": {
+          "source": "drive",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/drive.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      }
+    },
+    "gws.tasks": {
+      "probe": {
+        "answer": {
+          "source": "tasks",
+          "account": "work",
+          "owner": {
+            "id": "gws:work",
+            "label": "Google Workspace work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/tasks.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "data": {
+            "items": [
+              {
+                "id": "task-1",
+                "text": "Send the budget",
+                "note": "To the finance team.",
+                "due": "2026-11-22"
+              }
+            ],
+            "editable": true
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
     }
   },
-  "sources": {},
   "events": {
     "emitted": [
       "changed"
@@ -51,7 +577,880 @@
       "unguardedAgents": []
     }
   },
-  "actions": [],
+  "actions": [
+    {
+      "id": "gws.write",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "drive.create_file",
+            "category": "write"
+          },
+          "changes": [
+            "write drive.create_file on work"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "drive.create_file",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.send",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "chat.send_message",
+            "category": "send"
+          },
+          "changes": [
+            "send chat.send_message on work"
+          ],
+          "reaches": [
+            {
+              "id": "the Chat conversation"
+            }
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "chat.send_message",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.share",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "drive.share_file",
+            "category": "share"
+          },
+          "changes": [
+            "share drive.share_file on work"
+          ],
+          "reaches": [
+            {
+              "id": "<redacted:email>"
+            }
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "drive.share_file",
+            "category": "share",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.delete",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "drive.trash_file",
+            "category": "delete"
+          },
+          "changes": [
+            "delete drive.trash_file on work"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "drive.trash_file",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.export",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "drive.download_file_content",
+            "category": "export"
+          },
+          "changes": [
+            "export drive.download_file_content on work"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "drive.download_file_content",
+            "category": "export",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.revoke",
+      "preview": {
+        "answer": {
+          "output": {
+            "operation": "revoke.local",
+            "category": "write"
+          },
+          "changes": [
+            "Revoke the Google Workspace sign-in state for account work only."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "operation": "revoke.local",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.reply",
+      "preview": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Re: Quarterly plan",
+            "to": [
+              "<redacted:email>"
+            ],
+            "body": "Thank you, I will look today."
+          },
+          "changes": [
+            "Preview gws.mail.reply."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Re: Quarterly plan",
+            "to": [
+              "<redacted:email>"
+            ],
+            "body": "Thank you, I will look today."
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.archive",
+      "preview": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Quarterly plan",
+            "from": "Ana Silva",
+            "url": "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6"
+          },
+          "changes": [
+            "Preview gws.mail.archive."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "threadId": "18f0a1b2c3d4e5f6",
+            "subject": "Quarterly plan",
+            "from": "Ana Silva",
+            "url": "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6"
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.send",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.send",
+            "operation": "gmail.send_message",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.mail.send."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.send",
+            "operation": "gmail.send_message",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.forward",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.forward",
+            "operation": "gmail.forward",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.mail.forward."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.forward",
+            "operation": "gmail.forward",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.draft",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.draft",
+            "operation": "gmail.create_draft",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.mail.draft."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.draft",
+            "operation": "gmail.create_draft",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.label",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.label",
+            "operation": "gmail.label_thread",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.mail.label."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.label",
+            "operation": "gmail.label_thread",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.mail.trash",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.trash",
+            "operation": "gmail.trash_thread",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.mail.trash."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.mail.trash",
+            "operation": "gmail.trash_thread",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.calendar.rsvp",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.rsvp",
+            "operation": "calendar.respond_to_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.calendar.rsvp."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.rsvp",
+            "operation": "calendar.respond_to_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.calendar.event-create",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-create",
+            "operation": "calendar.create_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.calendar.event-create."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-create",
+            "operation": "calendar.create_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.calendar.event-update",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-update",
+            "operation": "calendar.update_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.calendar.event-update."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-update",
+            "operation": "calendar.update_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.calendar.event-delete",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-delete",
+            "operation": "calendar.delete_event",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.calendar.event-delete."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.event-delete",
+            "operation": "calendar.delete_event",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.chat.send",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.send",
+            "operation": "chat.send_message",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.chat.send."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.send",
+            "operation": "chat.send_message",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.chat.react",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.react",
+            "operation": "chat.add_reaction",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.chat.react."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.react",
+            "operation": "chat.add_reaction",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.chat.mark-read",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.mark-read",
+            "operation": "chat.mark_as_read",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.chat.mark-read."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.chat.mark-read",
+            "operation": "chat.mark_as_read",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.tasks.create",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.create",
+            "operation": "tasks.create_task",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.tasks.create."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.create",
+            "operation": "tasks.create_task",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.tasks.complete",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.complete",
+            "operation": "tasks.complete_task",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.tasks.complete."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.complete",
+            "operation": "tasks.complete_task",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.tasks.delete",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.delete",
+            "operation": "tasks.delete_task",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.tasks.delete."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.tasks.delete",
+            "operation": "tasks.delete_task",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.drive.share",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.share",
+            "operation": "drive.share_file",
+            "category": "share",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.drive.share."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.share",
+            "operation": "drive.share_file",
+            "category": "share",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.drive.comment",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.comment",
+            "operation": "drive.add_comment_reply",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.drive.comment."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.comment",
+            "operation": "drive.add_comment_reply",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.drive.trash",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.trash",
+            "operation": "drive.trash_file",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.drive.trash."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.drive.trash",
+            "operation": "drive.trash_file",
+            "category": "delete",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.docs.update",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.docs.update",
+            "operation": "docs.update_doc",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.docs.update."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.docs.update",
+            "operation": "docs.update_doc",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.sheets.append",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.sheets.append",
+            "operation": "sheets.append_values",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.sheets.append."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.sheets.append",
+            "operation": "sheets.append_values",
+            "category": "write",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    }
+  ],
   "refusals": [
     {
       "method": "read",
@@ -63,6 +1462,15 @@
         "signIn": {
           "access": "read"
         }
+      }
+    },
+    {
+      "method": "read",
+      "account": "personal",
+      "code": "SCOPE_MISSING",
+      "shortfall": {
+        "what": "Google Calendar: change your events",
+        "fix": "settings"
       }
     }
   ],
@@ -104,7 +1512,249 @@
           "fileId": "file-example",
           "destinationPath": "/tmp/example-export"
         }
+      },
+      "plan_revoke": {},
+      "plan_reply_mail": {
+        "threadId": "18f0a1b2c3d4e5f6",
+        "body": "Thank you, I will look today."
+      },
+      "plan_archive_mail": {
+        "threadId": "18f0a1b2c3d4e5f6"
+      },
+      "plan_send_mail": {
+        "to": [
+          "<redacted:email>"
+        ],
+        "subject": "Example subject",
+        "body": "Example body."
+      },
+      "plan_forward_mail": {
+        "messageId": "message-example",
+        "to": [
+          "<redacted:email>"
+        ]
+      },
+      "plan_draft_mail": {
+        "to": [
+          "<redacted:email>"
+        ],
+        "subject": "Example subject",
+        "body": "Example body."
+      },
+      "plan_label_mail": {
+        "threadId": "18f0a1b2c3d4e5f6",
+        "labelIds": [
+          "Label_1"
+        ]
+      },
+      "plan_trash_mail": {
+        "threadId": "18f0a1b2c3d4e5f6"
+      },
+      "plan_calendar_rsvp": {
+        "eventId": "evt-7f3c9a",
+        "responseStatus": "accepted"
+      },
+      "plan_calendar_event_create": {
+        "summary": "Quarterly review",
+        "startTime": "2026-11-20T10:00:00Z",
+        "endTime": "2026-11-20T11:00:00Z"
+      },
+      "plan_calendar_event_update": {
+        "eventId": "evt-7f3c9a",
+        "summary": "Quarterly review, moved"
+      },
+      "plan_calendar_event_delete": {
+        "eventId": "evt-7f3c9a"
+      },
+      "plan_chat_send": {
+        "conversationId": "spaces/AAAA",
+        "messageText": "Running five minutes late."
+      },
+      "plan_chat_react": {
+        "messageId": "spaces/AAAA/messages/msg-1",
+        "emoji": "👍"
+      },
+      "plan_chat_mark_read": {
+        "conversationIds": [
+          "spaces/AAAA"
+        ]
+      },
+      "plan_tasks_create": {
+        "title": "Send the budget"
+      },
+      "plan_tasks_complete": {
+        "taskId": "task-1"
+      },
+      "plan_tasks_delete": {
+        "taskId": "task-1"
+      },
+      "plan_drive_share": {
+        "fileId": "file-example",
+        "role": "reader",
+        "emailAddress": "<redacted:email>"
+      },
+      "plan_drive_comment": {
+        "commentId": "comment-1",
+        "fileId": "file-example",
+        "replyContent": "Thank you."
+      },
+      "plan_drive_trash": {
+        "fileId": "file-example"
+      },
+      "plan_docs_update": {
+        "documentId": "document-example",
+        "requests": [
+          "[{\"insertText\":{\"text\":\"Hi\"}}]"
+        ]
+      },
+      "plan_sheets_append": {
+        "spreadsheetId": "sheet-example",
+        "range": "Sheet1!A1",
+        "values": [
+          "one,two"
+        ]
       }
     }
+  },
+  "grants": {
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEABP08uGSDnC6o+E2Sjo8y/yze1sg8k7lixASx1p1a85Y=\n-----END PUBLIC KEY-----\n",
+    "cases": [
+      {
+        "name": "valid",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL2d3cy1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmluYm94IiwiY2FwYWJpbGl0eSI6Imd3cy5yZXBseV9tYWlsIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6Imd3cy5tYWlsLnJlcGx5IiwiZGlnZXN0Ijoic2hhMjU2OjZmNmQ1ZGFiYTY1YTBhYTRhZDZjMTUwM2I0YzU3ZmY5Yzk5MDliNWE1OThhYTJkYzIwNjM0YjI0NDY1MmQ1ZWMiLCJtYW5pZmVzdCI6InNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6Imd3c19maXh0dXJlX3ZhbGlkXzEiLCJjZm0iOnRydWV9.YX_YBXTZqOSbABHKGgtz_xyw-uZLP3eP2cP66dPMWjW41Q_ABvRznwnNSY6c9pIXDxrxr_vEE_t66x-4DEG4Bg",
+        "input": {
+          "planId": "plan_fixture_1"
+        },
+        "request": {
+          "act": "gws.mail.reply",
+          "actions": {
+            "gws.mail.reply": "required"
+          },
+          "audience": "@we-the-rebel-alliance/gws-plugin",
+          "consumer": "consumer:inbox",
+          "capability": "gws.reply_mail",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "name": "wrong-audience",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6aW5ib3giLCJjYXBhYmlsaXR5IjoiZ3dzLnJlcGx5X21haWwiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoiZ3dzLm1haWwucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmY2ZDVkYWJhNjVhMGFhNGFkNmMxNTAzYjRjNTdmZjljOTkwOWI1YTU5OGFhMmRjMjA2MzRiMjQ0NjUyZDVlYyIsIm1hbmlmZXN0Ijoic2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZ3dzX2ZpeHR1cmVfd3JvbmdfYXVkXzEiLCJjZm0iOnRydWV9.1tD559Fn8TmxeO94-rczDh7p-x1RRH0Sh0FOqH5WbDLwQcNt4qXzlMrfaKI55vr_oPKi6gTgME1dnCXy8YFOAQ",
+        "input": {
+          "planId": "plan_fixture_1"
+        },
+        "request": {
+          "act": "gws.mail.reply",
+          "actions": {
+            "gws.mail.reply": "required"
+          },
+          "audience": "@we-the-rebel-alliance/gws-plugin",
+          "consumer": "consumer:inbox",
+          "capability": "gws.reply_mail",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_AUDIENCE_MISMATCH"
+        }
+      },
+      {
+        "name": "digest-mismatch",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL2d3cy1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmluYm94IiwiY2FwYWJpbGl0eSI6Imd3cy5yZXBseV9tYWlsIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6Imd3cy5tYWlsLnJlcGx5IiwiZGlnZXN0Ijoic2hhMjU2OjZmNmQ1ZGFiYTY1YTBhYTRhZDZjMTUwM2I0YzU3ZmY5Yzk5MDliNWE1OThhYTJkYzIwNjM0YjI0NDY1MmQ1ZWMiLCJtYW5pZmVzdCI6InNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6Imd3c19maXh0dXJlX2RpZ2VzdF8xIiwiY2ZtIjp0cnVlfQ.nVwIaB5SclrkJf7ECs_WOWdpFKZfUKYacILSpAs6TjXqDwM5E_tQd76I2SQiP0vNTLTIbRaZkrmEEfyxeL2gAw",
+        "input": {
+          "planId": "plan_fixture_2"
+        },
+        "request": {
+          "act": "gws.mail.reply",
+          "actions": {
+            "gws.mail.reply": "required"
+          },
+          "audience": "@we-the-rebel-alliance/gws-plugin",
+          "consumer": "consumer:inbox",
+          "capability": "gws.reply_mail",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_DIGEST_MISMATCH"
+        }
+      },
+      {
+        "name": "expired",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL2d3cy1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmluYm94IiwiY2FwYWJpbGl0eSI6Imd3cy5yZXBseV9tYWlsIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6Imd3cy5tYWlsLnJlcGx5IiwiZGlnZXN0Ijoic2hhMjU2OjZmNmQ1ZGFiYTY1YTBhYTRhZDZjMTUwM2I0YzU3ZmY5Yzk5MDliNWE1OThhYTJkYzIwNjM0YjI0NDY1MmQ1ZWMiLCJtYW5pZmVzdCI6InNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6Imd3c19maXh0dXJlX2V4cGlyZWRfMSIsImNmbSI6dHJ1ZX0.DqhvT3dZPPZJm-0Tcv9iaJ4kpVNyl2caq7RRfWrDyUO7TEpmGyEknBDmDRBoLYtbwChrMKXz6WAeevA1coM7AA",
+        "input": {
+          "planId": "plan_fixture_1"
+        },
+        "request": {
+          "act": "gws.mail.reply",
+          "actions": {
+            "gws.mail.reply": "required"
+          },
+          "audience": "@we-the-rebel-alliance/gws-plugin",
+          "consumer": "consumer:inbox",
+          "capability": "gws.reply_mail",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_EXPIRED"
+        }
+      },
+      {
+        "name": "replayed",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL2d3cy1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmluYm94IiwiY2FwYWJpbGl0eSI6Imd3cy5yZXBseV9tYWlsIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6Imd3cy5tYWlsLnJlcGx5IiwiZGlnZXN0Ijoic2hhMjU2OjZmNmQ1ZGFiYTY1YTBhYTRhZDZjMTUwM2I0YzU3ZmY5Yzk5MDliNWE1OThhYTJkYzIwNjM0YjI0NDY1MmQ1ZWMiLCJtYW5pZmVzdCI6InNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6Imd3c19maXh0dXJlX3JlcGxheWVkXzEiLCJjZm0iOnRydWV9.AxaNeyNLNEQjvjuRbAMOjjY4GC1NP1847oBE4pS1Fci1_M2gAqNjpHx2QPWl7ZAi9OEBxt64s9OUMtYMwdkkCA",
+        "input": {
+          "planId": "plan_fixture_1"
+        },
+        "request": {
+          "act": "gws.mail.reply",
+          "actions": {
+            "gws.mail.reply": "required"
+          },
+          "audience": "@we-the-rebel-alliance/gws-plugin",
+          "consumer": "consumer:inbox",
+          "capability": "gws.reply_mail",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "now": 1800000000
+        },
+        "store": {
+          "used": [
+            "gws_fixture_replayed_1"
+          ]
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_REPLAYED"
+        }
+      }
+    ]
   }
 }

@@ -744,10 +744,106 @@
           "people.get_user_profile"
         ]
       },
+      "events_list": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "chat.list_messages",
+          "chat.search_conversations",
+          "calendar.list_calendars",
+          "calendar.list_events",
+          "drive.list_recent_files",
+          "drive.search_files",
+          "gmail.get_thread",
+          "gmail.search_threads"
+        ]
+      },
+      "gmail_attention": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "gmail.get_thread",
+          "gmail.search_threads"
+        ]
+      },
+      "calendar_today": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "calendar.list_calendars",
+          "calendar.list_events"
+        ]
+      },
+      "images_read": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "drive.download_file_content",
+          "drive.get_file_metadata"
+        ]
+      },
+      "tasks_list": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "tasks.list_task_lists",
+          "tasks.list_tasks"
+        ]
+      },
       "plan_write": {
         "class": "read",
         "accounts": "optional",
         "plans": true,
+        "operations": [
+          "chat.create_conversation",
+          "chat.mark_as_read",
+          "chat.mark_as_unread",
+          "chat.update_notification_settings",
+          "docs.update_doc",
+          "drive.copy_file",
+          "drive.create_file",
+          "drive.resolve_comment_thread",
+          "drive.update_file",
+          "drive.upload_file_revision",
+          "gmail.apply_sensitive_message_label",
+          "gmail.apply_sensitive_thread_label",
+          "gmail.create_draft",
+          "gmail.create_filter",
+          "gmail.create_label",
+          "gmail.label_message",
+          "gmail.label_thread",
+          "gmail.mark_message_spam",
+          "gmail.mark_thread_spam",
+          "gmail.unlabel_message",
+          "gmail.unlabel_thread",
+          "gmail.unmark_message_spam",
+          "gmail.unmark_thread_spam",
+          "gmail.untrash_message",
+          "gmail.untrash_thread",
+          "gmail.update_draft",
+          "gmail.update_label",
+          "gmail.update_message_labels",
+          "sheets.append_values",
+          "sheets.copy_sheet_to_another_spreadsheet",
+          "sheets.insert_dimension",
+          "sheets.update_formulas",
+          "sheets.update_spreadsheet",
+          "sheets.update_values",
+          "slides.update_presentation",
+          "tasks.complete_task",
+          "tasks.create_task",
+          "tasks.create_task_list",
+          "tasks.move_task",
+          "tasks.uncomplete_task",
+          "tasks.undelete_task",
+          "tasks.update_task",
+          "tasks.update_task_list"
+        ]
+      },
+      "commit_write": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_write",
         "operations": [
           "chat.create_conversation",
           "chat.mark_as_read",
@@ -811,10 +907,38 @@
           "gmail.send_message"
         ]
       },
+      "commit_send": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_send",
+        "operations": [
+          "calendar.create_event",
+          "calendar.respond_to_event",
+          "calendar.update_event",
+          "chat.add_reaction",
+          "chat.send_message",
+          "drive.add_comment_reply",
+          "drive.request_access",
+          "gmail.forward",
+          "gmail.reply",
+          "gmail.send_message"
+        ]
+      },
       "plan_share": {
         "class": "read",
         "accounts": "optional",
         "plans": true,
+        "operations": [
+          "chat.add_membership",
+          "chat.remove_membership",
+          "chat.update_membership",
+          "drive.share_file"
+        ]
+      },
+      "commit_share": {
+        "class": "share",
+        "accounts": "none",
+        "commits": "plan_share",
         "operations": [
           "chat.add_membership",
           "chat.remove_membership",
@@ -835,97 +959,6 @@
           "tasks.delete_task"
         ]
       },
-      "plan_export": {
-        "class": "read",
-        "accounts": "optional",
-        "plans": true,
-        "operations": [
-          "drive.download_file_content"
-        ]
-      },
-      "plan_revoke": {
-        "class": "read",
-        "accounts": "optional",
-        "plans": true
-      },
-      "commit_write": {
-        "class": "write",
-        "accounts": "none",
-        "commits": "plan_write",
-        "operations": [
-          "chat.create_conversation",
-          "chat.mark_as_read",
-          "chat.mark_as_unread",
-          "chat.update_notification_settings",
-          "docs.update_doc",
-          "drive.copy_file",
-          "drive.create_file",
-          "drive.resolve_comment_thread",
-          "drive.update_file",
-          "drive.upload_file_revision",
-          "gmail.apply_sensitive_message_label",
-          "gmail.apply_sensitive_thread_label",
-          "gmail.create_draft",
-          "gmail.create_filter",
-          "gmail.create_label",
-          "gmail.label_message",
-          "gmail.label_thread",
-          "gmail.mark_message_spam",
-          "gmail.mark_thread_spam",
-          "gmail.unlabel_message",
-          "gmail.unlabel_thread",
-          "gmail.unmark_message_spam",
-          "gmail.unmark_thread_spam",
-          "gmail.untrash_message",
-          "gmail.untrash_thread",
-          "gmail.update_draft",
-          "gmail.update_label",
-          "gmail.update_message_labels",
-          "sheets.append_values",
-          "sheets.copy_sheet_to_another_spreadsheet",
-          "sheets.insert_dimension",
-          "sheets.update_formulas",
-          "sheets.update_spreadsheet",
-          "sheets.update_values",
-          "slides.update_presentation",
-          "tasks.complete_task",
-          "tasks.create_task",
-          "tasks.create_task_list",
-          "tasks.move_task",
-          "tasks.uncomplete_task",
-          "tasks.undelete_task",
-          "tasks.update_task",
-          "tasks.update_task_list"
-        ]
-      },
-      "commit_send": {
-        "class": "send",
-        "accounts": "none",
-        "commits": "plan_send",
-        "operations": [
-          "calendar.create_event",
-          "calendar.respond_to_event",
-          "calendar.update_event",
-          "chat.add_reaction",
-          "chat.send_message",
-          "drive.add_comment_reply",
-          "drive.request_access",
-          "gmail.forward",
-          "gmail.reply",
-          "gmail.send_message"
-        ]
-      },
-      "commit_share": {
-        "class": "share",
-        "accounts": "none",
-        "commits": "plan_share",
-        "operations": [
-          "chat.add_membership",
-          "chat.remove_membership",
-          "chat.update_membership",
-          "drive.share_file"
-        ]
-      },
       "commit_delete": {
         "class": "delete",
         "accounts": "none",
@@ -939,6 +972,14 @@
           "tasks.delete_task"
         ]
       },
+      "plan_export": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "drive.download_file_content"
+        ]
+      },
       "commit_export": {
         "class": "export",
         "accounts": "none",
@@ -947,14 +988,3043 @@
           "drive.download_file_content"
         ]
       },
+      "plan_revoke": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true
+      },
       "commit_revoke": {
         "class": "write",
         "accounts": "none",
         "commits": "plan_revoke"
+      },
+      "plan_reply_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.reply"
+        ]
+      },
+      "reply_mail": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_reply_mail",
+        "operations": [
+          "gmail.reply"
+        ]
+      },
+      "plan_archive_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.unlabel_thread"
+        ]
+      },
+      "archive_mail": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_archive_mail",
+        "operations": [
+          "gmail.unlabel_thread"
+        ]
+      },
+      "plan_send_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.send_message"
+        ]
+      },
+      "send_mail": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_send_mail",
+        "operations": [
+          "gmail.send_message"
+        ]
+      },
+      "plan_forward_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.forward"
+        ]
+      },
+      "forward_mail": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_forward_mail",
+        "operations": [
+          "gmail.forward"
+        ]
+      },
+      "plan_draft_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.create_draft"
+        ]
+      },
+      "draft_mail": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_draft_mail",
+        "operations": [
+          "gmail.create_draft"
+        ]
+      },
+      "plan_label_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.label_thread"
+        ]
+      },
+      "label_mail": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_label_mail",
+        "operations": [
+          "gmail.label_thread"
+        ]
+      },
+      "plan_trash_mail": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "gmail.trash_thread"
+        ]
+      },
+      "trash_mail": {
+        "class": "delete",
+        "accounts": "none",
+        "commits": "plan_trash_mail",
+        "operations": [
+          "gmail.trash_thread"
+        ]
+      },
+      "plan_calendar_rsvp": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "calendar.respond_to_event"
+        ]
+      },
+      "calendar_rsvp": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_calendar_rsvp",
+        "operations": [
+          "calendar.respond_to_event"
+        ]
+      },
+      "plan_calendar_event_create": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "calendar.create_event"
+        ]
+      },
+      "calendar_event_create": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_calendar_event_create",
+        "operations": [
+          "calendar.create_event"
+        ]
+      },
+      "plan_calendar_event_update": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "calendar.update_event"
+        ]
+      },
+      "calendar_event_update": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_calendar_event_update",
+        "operations": [
+          "calendar.update_event"
+        ]
+      },
+      "plan_calendar_event_delete": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "calendar.delete_event"
+        ]
+      },
+      "calendar_event_delete": {
+        "class": "delete",
+        "accounts": "none",
+        "commits": "plan_calendar_event_delete",
+        "operations": [
+          "calendar.delete_event"
+        ]
+      },
+      "plan_chat_send": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "chat.send_message"
+        ]
+      },
+      "chat_send": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_chat_send",
+        "operations": [
+          "chat.send_message"
+        ]
+      },
+      "plan_chat_react": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "chat.add_reaction"
+        ]
+      },
+      "chat_react": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_chat_react",
+        "operations": [
+          "chat.add_reaction"
+        ]
+      },
+      "plan_chat_mark_read": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "chat.mark_as_read"
+        ]
+      },
+      "chat_mark_read": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_chat_mark_read",
+        "operations": [
+          "chat.mark_as_read"
+        ]
+      },
+      "plan_tasks_create": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "tasks.create_task"
+        ]
+      },
+      "tasks_create": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_tasks_create",
+        "operations": [
+          "tasks.create_task"
+        ]
+      },
+      "plan_tasks_complete": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "tasks.complete_task"
+        ]
+      },
+      "tasks_complete": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_tasks_complete",
+        "operations": [
+          "tasks.complete_task"
+        ]
+      },
+      "plan_tasks_delete": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "tasks.delete_task"
+        ]
+      },
+      "tasks_delete": {
+        "class": "delete",
+        "accounts": "none",
+        "commits": "plan_tasks_delete",
+        "operations": [
+          "tasks.delete_task"
+        ]
+      },
+      "plan_drive_share": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "drive.share_file"
+        ]
+      },
+      "drive_share": {
+        "class": "share",
+        "accounts": "none",
+        "commits": "plan_drive_share",
+        "operations": [
+          "drive.share_file"
+        ]
+      },
+      "plan_drive_comment": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "drive.add_comment_reply"
+        ]
+      },
+      "drive_comment": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_drive_comment",
+        "operations": [
+          "drive.add_comment_reply"
+        ]
+      },
+      "plan_drive_trash": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "drive.trash_file"
+        ]
+      },
+      "drive_trash": {
+        "class": "delete",
+        "accounts": "none",
+        "commits": "plan_drive_trash",
+        "operations": [
+          "drive.trash_file"
+        ]
+      },
+      "plan_docs_update": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "docs.update_doc"
+        ]
+      },
+      "docs_update": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_docs_update",
+        "operations": [
+          "docs.update_doc"
+        ]
+      },
+      "plan_sheets_append": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "sheets.append_values"
+        ]
+      },
+      "sheets_append": {
+        "class": "write",
+        "accounts": "none",
+        "commits": "plan_sheets_append",
+        "operations": [
+          "sheets.append_values"
+        ]
       }
     },
-    "sources": [],
-    "actions": [],
+    "sources": [
+      {
+        "id": "gws.gmail",
+        "kind": "events",
+        "category": "email",
+        "reads": "message",
+        "method": "events_list",
+        "input": {
+          "source": "gmail"
+        },
+        "service": {
+          "id": "gws.gmail",
+          "label": "Gmail"
+        },
+        "operations": [
+          "gmail.get_thread",
+          "gmail.search_threads"
+        ],
+        "scope": {
+          "keys": [
+            "query",
+            "order"
+          ],
+          "describe": "Which threads to read: a Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches or \"oldest\" for the feed."
+        },
+        "cadence": {
+          "providerMinMinutes": 1,
+          "suggestMinutes": 2
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 262144,
+        "urlHosts": [
+          "mail.google.com"
+        ]
+      },
+      {
+        "id": "gws.gmail.attention",
+        "kind": "snapshot",
+        "category": "email",
+        "output": "inbox",
+        "method": "gmail_attention",
+        "input": {
+          "source": "gmail-attention"
+        },
+        "service": {
+          "id": "gws.gmail",
+          "label": "Gmail"
+        },
+        "operations": [
+          "gmail.get_thread",
+          "gmail.search_threads"
+        ],
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536,
+        "urlHosts": [
+          "mail.google.com"
+        ]
+      },
+      {
+        "id": "gws.calendar",
+        "kind": "events",
+        "category": "calendar",
+        "reads": "meeting",
+        "method": "events_list",
+        "input": {
+          "source": "calendar"
+        },
+        "service": {
+          "id": "gws.calendar",
+          "label": "Calendar"
+        },
+        "operations": [
+          "calendar.list_calendars",
+          "calendar.list_events"
+        ],
+        "scope": {
+          "keys": [
+            "calendars"
+          ],
+          "describe": "Which calendars to read: one or more calendar ids, or \"primary\" for the account's primary calendar."
+        },
+        "cadence": {
+          "providerMinMinutes": 1,
+          "suggestMinutes": 10
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 262144,
+        "urlHosts": [
+          "www.google.com"
+        ]
+      },
+      {
+        "id": "gws.calendar.today",
+        "kind": "snapshot",
+        "category": "calendar",
+        "output": "agenda",
+        "method": "calendar_today",
+        "input": {
+          "source": "calendar-today"
+        },
+        "service": {
+          "id": "gws.calendar",
+          "label": "Calendar"
+        },
+        "operations": [
+          "calendar.list_calendars",
+          "calendar.list_events"
+        ],
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536,
+        "urlHosts": [
+          "www.google.com"
+        ]
+      },
+      {
+        "id": "gws.image",
+        "kind": "snapshot",
+        "category": "file",
+        "output": "image",
+        "method": "images_read",
+        "input": {
+          "source": "image"
+        },
+        "service": {
+          "id": "gws.drive",
+          "label": "Drive"
+        },
+        "operations": [
+          "drive.download_file_content",
+          "drive.get_file_metadata"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 1048576,
+        "urlHosts": [
+          "drive.google.com",
+          "lh3.googleusercontent.com",
+          "lh4.googleusercontent.com",
+          "lh5.googleusercontent.com",
+          "lh6.googleusercontent.com",
+          "lh7.googleusercontent.com",
+          "lh7-rt.googleusercontent.com",
+          "lh7-us.googleusercontent.com"
+        ],
+        "params": {
+          "fileId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "describe": "The Drive file id of the picture to read."
+          }
+        }
+      },
+      {
+        "id": "gws.chat",
+        "kind": "events",
+        "category": "chat",
+        "reads": "message",
+        "method": "events_list",
+        "input": {
+          "source": "chat"
+        },
+        "service": {
+          "id": "gws.chat",
+          "label": "Chat"
+        },
+        "operations": [
+          "chat.list_messages",
+          "chat.search_conversations"
+        ],
+        "cadence": {
+          "providerMinMinutes": 1,
+          "suggestMinutes": 5
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 262144,
+        "urlHosts": [
+          "mail.google.com"
+        ]
+      },
+      {
+        "id": "gws.drive",
+        "kind": "events",
+        "category": "file",
+        "reads": "file",
+        "method": "events_list",
+        "input": {
+          "source": "drive"
+        },
+        "service": {
+          "id": "gws.drive",
+          "label": "Drive"
+        },
+        "operations": [
+          "drive.list_recent_files",
+          "drive.search_files"
+        ],
+        "scope": {
+          "keys": [
+            "query"
+          ],
+          "describe": "Which files to read: one Drive query such as mimeType = 'application/pdf', or nothing for the most recently changed files."
+        },
+        "cadence": {
+          "providerMinMinutes": 1,
+          "suggestMinutes": 15
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 262144,
+        "urlHosts": [
+          "drive.google.com",
+          "docs.google.com",
+          "sheets.google.com",
+          "slides.google.com"
+        ]
+      },
+      {
+        "id": "gws.tasks",
+        "kind": "snapshot",
+        "category": "work",
+        "output": "list",
+        "method": "tasks_list",
+        "input": {
+          "source": "tasks"
+        },
+        "service": {
+          "id": "gws.tasks",
+          "label": "Tasks"
+        },
+        "operations": [
+          "tasks.list_task_lists",
+          "tasks.list_tasks"
+        ],
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536
+      }
+    ],
+    "actions": [
+      {
+        "id": "gws.write",
+        "effect": "local",
+        "preview": "plan_write",
+        "commit": "commit_write",
+        "input": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9_-]*)+$",
+              "description": "A gwscli service command id from catalog, such as gmail.search_threads or drive.create_file.",
+              "title": "Operation"
+            },
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Flags for the gwscli command; call schema for the exact flag names and types.",
+              "title": "Input"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Export only: true replaces an existing destination file after the preview.",
+              "title": "Overwrite"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gwscli operation the plan runs or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The plan's or the commit's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            }
+          },
+          "required": [
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.send",
+        "effect": "notify",
+        "preview": "plan_send",
+        "commit": "commit_send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9_-]*)+$",
+              "description": "A gwscli service command id from catalog, such as gmail.search_threads or drive.create_file.",
+              "title": "Operation"
+            },
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Flags for the gwscli command; call schema for the exact flag names and types.",
+              "title": "Input"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Export only: true replaces an existing destination file after the preview.",
+              "title": "Overwrite"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gwscli operation the plan runs or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The plan's or the commit's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            }
+          },
+          "required": [
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.share",
+        "effect": "notify",
+        "preview": "plan_share",
+        "commit": "commit_share",
+        "input": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9_-]*)+$",
+              "description": "A gwscli service command id from catalog, such as gmail.search_threads or drive.create_file.",
+              "title": "Operation"
+            },
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Flags for the gwscli command; call schema for the exact flag names and types.",
+              "title": "Input"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Export only: true replaces an existing destination file after the preview.",
+              "title": "Overwrite"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gwscli operation the plan runs or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The plan's or the commit's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            }
+          },
+          "required": [
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.delete",
+        "effect": "irreversible",
+        "preview": "plan_delete",
+        "commit": "commit_delete",
+        "input": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9_-]*)+$",
+              "description": "A gwscli service command id from catalog, such as gmail.search_threads or drive.create_file.",
+              "title": "Operation"
+            },
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Flags for the gwscli command; call schema for the exact flag names and types.",
+              "title": "Input"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Export only: true replaces an existing destination file after the preview.",
+              "title": "Overwrite"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gwscli operation the plan runs or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The plan's or the commit's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            }
+          },
+          "required": [
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.export",
+        "effect": "local",
+        "preview": "plan_export",
+        "commit": "commit_export",
+        "input": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9_-]*)+$",
+              "description": "A gwscli service command id from catalog, such as gmail.search_threads or drive.create_file.",
+              "title": "Operation"
+            },
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Flags for the gwscli command; call schema for the exact flag names and types.",
+              "title": "Input"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Export only: true replaces an existing destination file after the preview.",
+              "title": "Overwrite"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The gwscli operation the plan runs or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The plan's or the commit's class.",
+              "title": "Category"
+            },
+            "preview": {
+              "type": "object",
+              "description": "The redacted command, its destination and the recipients it reaches.",
+              "title": "Preview"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit, with bodies redacted.",
+              "title": "Result"
+            },
+            "file": {
+              "type": "object",
+              "description": "The local file an export wrote, named by its path, size and SHA-256.",
+              "title": "File"
+            }
+          },
+          "required": [
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.revoke",
+        "effect": "local",
+        "preview": "plan_revoke",
+        "commit": "commit_revoke",
+        "input": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "account": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revoked": {
+              "const": true
+            },
+            "trust": {
+              "const": "untrusted"
+            }
+          },
+          "required": [
+            "ok",
+            "account",
+            "revoked",
+            "trust"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.reply",
+        "title": "Reply",
+        "description": "Send a reply to one Gmail thread.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_reply_mail",
+        "commit": "reply_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "The Gmail thread id, as the attention feed item's id gives it.",
+              "title": "Thread Id"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000,
+              "description": "The reply's plain text.",
+              "title": "Body"
+            }
+          },
+          "required": [
+            "threadId",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "to": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 320
+              }
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000
+            }
+          },
+          "required": [
+            "threadId",
+            "subject",
+            "to",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.archive",
+        "title": "Archive",
+        "description": "Remove one Gmail thread from the inbox.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_archive_mail",
+        "commit": "archive_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "The Gmail thread id, as the attention feed item's id gives it.",
+              "title": "Thread Id"
+            }
+          },
+          "required": [
+            "threadId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "threadId",
+            "subject",
+            "from",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.send",
+        "title": "Send mail",
+        "description": "Send a new Gmail message.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_send_mail",
+        "commit": "send_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to send to.",
+              "title": "To"
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The message's subject.",
+              "title": "Subject"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The message's plain text.",
+              "title": "Body"
+            },
+            "cc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to copy.",
+              "title": "Cc"
+            },
+            "bcc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to blind copy.",
+              "title": "Bcc"
+            },
+            "htmlBody": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The message's HTML body, when it has one.",
+              "title": "Html Body"
+            }
+          },
+          "required": [
+            "to",
+            "subject"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.mail.send",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.forward",
+        "title": "Forward",
+        "description": "Forward one Gmail message to new recipients.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_forward_mail",
+        "commit": "forward_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Gmail message to forward.",
+              "title": "Message Id"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to forward to.",
+              "title": "To"
+            },
+            "cc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to copy.",
+              "title": "Cc"
+            },
+            "bcc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to blind copy.",
+              "title": "Bcc"
+            },
+            "forwardText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "A note to send above the forwarded message.",
+              "title": "Forward Text"
+            }
+          },
+          "required": [
+            "messageId",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.mail.forward",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.draft",
+        "title": "Save a draft",
+        "description": "Save a Gmail draft without sending it.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_draft_mail",
+        "commit": "draft_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses the draft is for.",
+              "title": "To"
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The draft's subject.",
+              "title": "Subject"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The draft's plain text.",
+              "title": "Body"
+            },
+            "cc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to copy.",
+              "title": "Cc"
+            },
+            "bcc": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to blind copy.",
+              "title": "Bcc"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The message the draft replies to.",
+              "title": "Reply To Message Id"
+            }
+          },
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.mail.draft",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.label",
+        "title": "Label",
+        "description": "Apply a Gmail label to a thread.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_label_mail",
+        "commit": "label_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Gmail thread to label.",
+              "title": "Thread Id"
+            },
+            "labelIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The Gmail label ids to apply.",
+              "title": "Label Ids"
+            }
+          },
+          "required": [
+            "threadId",
+            "labelIds"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.mail.label",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.mail.trash",
+        "title": "Move to trash",
+        "description": "Move a Gmail thread to the trash.",
+        "appliesTo": {
+          "sources": [
+            "gws.gmail"
+          ]
+        },
+        "effect": "irreversible",
+        "preview": "plan_trash_mail",
+        "commit": "trash_mail",
+        "input": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Gmail thread to move to the trash.",
+              "title": "Thread Id"
+            }
+          },
+          "required": [
+            "threadId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.mail.trash",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.calendar.rsvp",
+        "title": "Answer an invitation",
+        "description": "Answer a Calendar invitation, which notifies the organiser.",
+        "appliesTo": {
+          "sources": [
+            "gws.calendar"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_calendar_rsvp",
+        "commit": "calendar_rsvp",
+        "input": {
+          "type": "object",
+          "properties": {
+            "eventId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Calendar event id to answer.",
+              "title": "Event Id"
+            },
+            "responseStatus": {
+              "type": "string",
+              "enum": [
+                "accepted",
+                "declined",
+                "tentative"
+              ],
+              "description": "The answer to give the invitation.",
+              "title": "Response Status"
+            },
+            "calendarId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The calendar the event is on; the primary calendar when absent.",
+              "title": "Calendar Id"
+            },
+            "responseComment": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "A note to the organiser, sent with the answer.",
+              "title": "Response Comment"
+            }
+          },
+          "required": [
+            "eventId",
+            "responseStatus"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.calendar.rsvp",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.calendar.event-create",
+        "title": "Create an event",
+        "description": "Create a Calendar event, which notifies its guests.",
+        "appliesTo": {
+          "sources": [
+            "gws.calendar"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_calendar_event_create",
+        "commit": "calendar_event_create",
+        "input": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The event's title.",
+              "title": "Summary"
+            },
+            "startTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's start, an RFC 3339 date-time or a date.",
+              "title": "Start Time"
+            },
+            "endTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's end, an RFC 3339 date-time or a date.",
+              "title": "End Time"
+            },
+            "calendarId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The calendar to create the event on; the primary calendar when absent.",
+              "title": "Calendar Id"
+            },
+            "location": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "Where the event happens.",
+              "title": "Location"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The event's description.",
+              "title": "Description"
+            },
+            "attendeeEmails": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to invite.",
+              "title": "Attendee Emails"
+            },
+            "attendees": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "Further attendees, as gwscli names them.",
+              "title": "Attendees"
+            },
+            "timeZone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's time zone, such as Europe/London.",
+              "title": "Time Zone"
+            },
+            "addGoogleMeetUrl": {
+              "type": "boolean",
+              "description": "Add a Google Meet link to the event.",
+              "title": "Add Google Meet Url"
+            },
+            "allDay": {
+              "type": "boolean",
+              "description": "True for an all-day event.",
+              "title": "All Day"
+            }
+          },
+          "required": [
+            "summary",
+            "startTime",
+            "endTime"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.calendar.event-create",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.calendar.event-update",
+        "title": "Change an event",
+        "description": "Change a Calendar event, which notifies its guests.",
+        "appliesTo": {
+          "sources": [
+            "gws.calendar"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_calendar_event_update",
+        "commit": "calendar_event_update",
+        "input": {
+          "type": "object",
+          "properties": {
+            "eventId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Calendar event id to change.",
+              "title": "Event Id"
+            },
+            "calendarId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The calendar the event is on; the primary calendar when absent.",
+              "title": "Calendar Id"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The event's new title.",
+              "title": "Summary"
+            },
+            "startTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's new start.",
+              "title": "Start Time"
+            },
+            "endTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's new end.",
+              "title": "End Time"
+            },
+            "location": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The event's new location.",
+              "title": "Location"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The event's new description.",
+              "title": "Description"
+            },
+            "addedAttendeeEmails": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to invite.",
+              "title": "Added Attendee Emails"
+            },
+            "removedAttendeeEmails": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The email addresses to remove.",
+              "title": "Removed Attendee Emails"
+            },
+            "timeZone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The event's time zone, such as Europe/London.",
+              "title": "Time Zone"
+            }
+          },
+          "required": [
+            "eventId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.calendar.event-update",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.calendar.event-delete",
+        "title": "Delete an event",
+        "description": "Delete a Calendar event, which notifies its guests.",
+        "appliesTo": {
+          "sources": [
+            "gws.calendar"
+          ]
+        },
+        "effect": "irreversible",
+        "preview": "plan_calendar_event_delete",
+        "commit": "calendar_event_delete",
+        "input": {
+          "type": "object",
+          "properties": {
+            "eventId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Calendar event id to delete.",
+              "title": "Event Id"
+            },
+            "calendarId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The calendar the event is on; the primary calendar when absent.",
+              "title": "Calendar Id"
+            }
+          },
+          "required": [
+            "eventId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.calendar.event-delete",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.chat.send",
+        "title": "Send a message",
+        "description": "Send a Google Chat message to a conversation.",
+        "appliesTo": {
+          "sources": [
+            "gws.chat"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_chat_send",
+        "commit": "chat_send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "conversationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Chat conversation (space, DM or group DM) id.",
+              "title": "Conversation Id"
+            },
+            "messageText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000,
+              "description": "The message's plain text.",
+              "title": "Message Text"
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The thread to reply in; a new thread when absent.",
+              "title": "Thread Id"
+            }
+          },
+          "required": [
+            "conversationId",
+            "messageText"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.chat.send",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.chat.react",
+        "title": "React",
+        "description": "Add a reaction to a Google Chat message.",
+        "appliesTo": {
+          "sources": [
+            "gws.chat"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_chat_react",
+        "commit": "chat_react",
+        "input": {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Chat message to react to.",
+              "title": "Message Id"
+            },
+            "emoji": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The reaction, such as 👍.",
+              "title": "Emoji"
+            }
+          },
+          "required": [
+            "messageId",
+            "emoji"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.chat.react",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.chat.mark-read",
+        "title": "Mark read",
+        "description": "Mark Google Chat conversations or threads read.",
+        "appliesTo": {
+          "sources": [
+            "gws.chat"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_chat_mark_read",
+        "commit": "chat_mark_read",
+        "input": {
+          "type": "object",
+          "properties": {
+            "conversationIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The conversations to mark read.",
+              "title": "Conversation Ids"
+            },
+            "threadIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The threads to mark read.",
+              "title": "Thread Ids"
+            }
+          },
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.chat.mark-read",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.tasks.create",
+        "title": "Add a task",
+        "description": "Add a Google Task.",
+        "appliesTo": {
+          "sources": [
+            "gws.tasks"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_tasks_create",
+        "commit": "tasks_create",
+        "input": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The task's title.",
+              "title": "Title"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "The task's notes.",
+              "title": "Description"
+            },
+            "taskListId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The task list to add it to; the default list when absent.",
+              "title": "Task List Id"
+            },
+            "deadlineDate": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The task's due date, as YYYY-MM-DD.",
+              "title": "Deadline Date"
+            },
+            "scheduledDate": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The day the task is scheduled for, as YYYY-MM-DD.",
+              "title": "Scheduled Date"
+            }
+          },
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.tasks.create",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.tasks.complete",
+        "title": "Complete a task",
+        "description": "Complete a Google Task.",
+        "appliesTo": {
+          "sources": [
+            "gws.tasks"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_tasks_complete",
+        "commit": "tasks_complete",
+        "input": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The task to complete.",
+              "title": "Task Id"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.tasks.complete",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.tasks.delete",
+        "title": "Delete a task",
+        "description": "Delete a Google Task.",
+        "appliesTo": {
+          "sources": [
+            "gws.tasks"
+          ]
+        },
+        "effect": "irreversible",
+        "preview": "plan_tasks_delete",
+        "commit": "tasks_delete",
+        "input": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The task to delete.",
+              "title": "Task Id"
+            },
+            "deleteSeries": {
+              "type": "boolean",
+              "description": "True to delete the whole recurring series.",
+              "title": "Delete Series"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.tasks.delete",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.drive.share",
+        "title": "Share a file",
+        "description": "Share a Drive file, which notifies the person it reaches.",
+        "appliesTo": {
+          "sources": [
+            "gws.drive"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_drive_share",
+        "commit": "drive_share",
+        "input": {
+          "type": "object",
+          "properties": {
+            "fileId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Drive file to share.",
+              "title": "File Id"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "reader",
+                "commenter",
+                "writer",
+                "fileOrganizer",
+                "organizer"
+              ],
+              "description": "The access to grant.",
+              "title": "Role"
+            },
+            "emailAddress": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320,
+              "description": "The person to share with, by email address.",
+              "title": "Email Address"
+            },
+            "permissionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "An existing permission to change, such as anyoneWithLink.",
+              "title": "Permission Id"
+            },
+            "chatSpaceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "A Chat space to share with, instead of a person.",
+              "title": "Chat Space Id"
+            },
+            "expirationTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "When the access ends, as an RFC 3339 date-time.",
+              "title": "Expiration Time"
+            }
+          },
+          "required": [
+            "fileId",
+            "role"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.drive.share",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.drive.comment",
+        "title": "Reply to a comment",
+        "description": "Reply to a comment on a Drive file, which notifies its audience.",
+        "appliesTo": {
+          "sources": [
+            "gws.drive"
+          ]
+        },
+        "effect": "notify",
+        "preview": "plan_drive_comment",
+        "commit": "drive_comment",
+        "input": {
+          "type": "object",
+          "properties": {
+            "commentId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The comment to reply to.",
+              "title": "Comment Id"
+            },
+            "fileId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Drive file the comment is on.",
+              "title": "File Id"
+            },
+            "replyContent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000,
+              "description": "The reply's text.",
+              "title": "Reply Content"
+            }
+          },
+          "required": [
+            "commentId",
+            "fileId",
+            "replyContent"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.drive.comment",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.drive.trash",
+        "title": "Trash a file",
+        "description": "Move a Drive file to the trash.",
+        "appliesTo": {
+          "sources": [
+            "gws.drive"
+          ]
+        },
+        "effect": "irreversible",
+        "preview": "plan_drive_trash",
+        "commit": "drive_trash",
+        "input": {
+          "type": "object",
+          "properties": {
+            "fileId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Drive file to move to the trash.",
+              "title": "File Id"
+            }
+          },
+          "required": [
+            "fileId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.drive.trash",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.docs.update",
+        "title": "Change a document",
+        "description": "Apply a batch of changes to a Google Doc.",
+        "appliesTo": {
+          "sources": [
+            "gws.drive"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_docs_update",
+        "commit": "docs_update",
+        "input": {
+          "type": "object",
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Doc to change.",
+              "title": "Document Id"
+            },
+            "requests": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 100,
+              "description": "The batch update requests, each as its JSON text.",
+              "title": "Requests"
+            },
+            "writeControl": {
+              "description": "The write control gwscli passes for a conditional update.",
+              "title": "Write Control"
+            }
+          },
+          "required": [
+            "documentId"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.docs.update",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.sheets.append",
+        "title": "Append rows",
+        "description": "Append rows to a Google Sheet.",
+        "appliesTo": {
+          "sources": [
+            "gws.drive"
+          ]
+        },
+        "effect": "local",
+        "preview": "plan_sheets_append",
+        "commit": "sheets_append",
+        "input": {
+          "type": "object",
+          "properties": {
+            "spreadsheetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Sheet to append to.",
+              "title": "Spreadsheet Id"
+            },
+            "range": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The A1 range the rows follow.",
+              "title": "Range"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              },
+              "maxItems": 50,
+              "description": "The row values, each row as its comma-separated text.",
+              "title": "Values"
+            }
+          },
+          "required": [
+            "spreadsheetId",
+            "range",
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "gws.sheets.append",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "action",
+            "operation",
+            "category",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
     "telemetry": {
       "catalogue": "telemetry/catalogue.json",
       "sha256": "5c661f00e3759ae1dcabf76107a837fb964aee474aaaff4c41052b55d9da0fc9"

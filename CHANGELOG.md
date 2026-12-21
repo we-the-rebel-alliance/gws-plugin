@@ -3,6 +3,35 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+Restores the sources, snapshots and typed actions the official gwscli rewrite removed, on the `gwscli` architecture and
+under Google's 2027 rules. Every read still goes through `runtime.read`, every change through `runtime.plan` and
+`runtime.commit`, and the plugin makes no direct REST call and ships no runtime dependency.
+
+- **Eight sources across nine services.** Four events feeds read through `events_list` with a cursor bound to the
+  plugin, source, account and scope: `gws.gmail` (a Gmail search, newest or oldest), `gws.calendar` (one or more
+  calendars in a seven-day window), `gws.chat` (the account's conversations) and `gws.drive` (a Drive query or the most
+  recently changed files). Four snapshots read the latest state on demand: `gws.gmail.attention` (the unread inbox
+  threads that need a reply, never a body), `gws.calendar.today` (today in the calendar's own time zone),
+  `gws.image` (one Drive picture as a PNG, JPEG, GIF or WebP data URI) and `gws.tasks` (the open tasks). A thread holding
+  a secret is refused for good; a thread Google failed this time holds the cursor back so the next call reads it again.
+- **Twenty-eight actions.** The six generic class actions (`gws.write`, `gws.send`, `gws.share`, `gws.delete`,
+  `gws.export`, `gws.revoke`) cover all 101 gwscli commands. Twenty-two typed actions each preview and commit one named
+  act backed by `runtime.plan` and `runtime.commit`, so they inherit the plugin's policy, recipient rules, audit, and
+  Google's own human approval: Gmail (`reply`, `archive`, `send`, `forward`, `draft`, `label`, `trash`), Calendar
+  (`rsvp`, `event-create`, `event-update`, `event-delete`), Chat (`send`, `react`, `mark-read`), Tasks (`create`,
+  `complete`, `delete`) and Drive, Docs and Sheets (`share`, `comment`, `trash`, `docs.update`, `sheets.append`). Every
+  preview writes nothing, and every commit takes only the single-use `planId` its preview answered.
+- **Manifest published from code.** `scripts/generate-capabilities.mjs` derives the method, source and action
+  declarations from the handler table, the source modules and the action modules, so the manifest cannot drift from what
+  the code serves. Every action input property carries a title.
+- **Fixture and tests.** `scripts/generate-fixture.mjs` builds `fixtures/conformance.json` from synthetic data and runs
+  the kit's own `record` redaction, so a page, a probe, a preview and a commit are recorded for every source and every
+  action without a Google account. The synthetic `gwscli` answers reads and writes across all nine services, and the
+  unit tests cover each source's cursor binding, secret refusal and empty page, and each action's preview, exact-planId
+  commit, read-only refusal and `act` door.
+
 ## 0.1.0 (2026-12-20)
 
 Breaking greenfield release for Google's 2027 AI-agent rules.

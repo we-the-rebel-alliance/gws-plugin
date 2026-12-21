@@ -9,14 +9,19 @@ export function probeHandler(runtime: Runtime): MethodHandler {
     description: "Read the signed-in Google account's email identity for an account, without reading any Workspace content.",
     input: PROBE_INPUT,
     output: PROBE_OUTPUT,
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        return await runtime.probe(call.account, {
+        const source = (input as Record<string, unknown>)["source"]
+        const answer = await runtime.probe(call.account, {
           sessionId: call.sessionID,
           agentId: call.agent,
           signal: call.signal,
           progress: (update) => void call.progress(update as unknown as Record<string, unknown>),
         })
+        return {
+          ...answer,
+          ...(typeof source === "string" ? { source } : {}),
+        }
       } catch (error) {
         return throwRefusal(error, "probe")
       }
