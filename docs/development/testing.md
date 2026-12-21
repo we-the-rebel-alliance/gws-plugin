@@ -40,4 +40,4 @@ implements only the commands the test calls. No test needs Google credentials or
 
 ## The contract pin
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.10.0`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.

@@ -33,7 +33,7 @@ release workflow, `native.json` and `native-provenance.json`.
 
 | What | From | Pin |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `v0.10.0` in `package.json`, commit `2b82d278d07186852382fba26b51f974f3529466` in `package-lock.json` |
+| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `v0.0.0-beta` in `package.json`, commit `06404083bb6a9f201e05c95410afefcbee0ca570` in `package-lock.json` |
 | OpenCode | OpenCode | `>=2.5.1 <2.7.0`, through `@opencode/plugin` 2.6.4 and `@opencode/sdk` 2.6.4 |
 | Official Google Workspace CLI | Google | `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`, pinned by SHA-256 and size in `native/provenance.json` and `manifest/native.json` |
 
