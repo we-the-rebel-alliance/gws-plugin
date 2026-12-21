@@ -168,7 +168,7 @@ function serializedSize(value: unknown): number {
 export const PLAN_BUDGET_BYTES = 60_000
 
 /**
- * Refuse a preview whose serialized plan is over `PLAN_BUDGET_BYTES`, which keeps the register's stored copy under
+ * Refuse a preview whose serialised plan is over `PLAN_BUDGET_BYTES`, which keeps the register's stored copy under
  * `PLAN_MAX_BYTES`. `Buffer.byteLength` counts the bytes of a multi-byte character, so a body of emoji or CJK text is
  * measured as Google would store it rather than by its character count.
  */

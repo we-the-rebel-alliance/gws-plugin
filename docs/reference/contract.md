@@ -22,7 +22,7 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.0
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.1
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
