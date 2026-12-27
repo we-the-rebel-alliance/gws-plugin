@@ -89,6 +89,7 @@ const NARROW_ALL_SCOPES = new Set([
   `${SCOPE_PREFIX}calendar.events.freebusy`,
   `${SCOPE_PREFIX}calendar.freebusy`,
   `${SCOPE_PREFIX}gmail.metadata`,
+  `${SCOPE_PREFIX}gmail.send.self`,
   `${SCOPE_PREFIX}chat.memberships.readonly`,
 ])
 

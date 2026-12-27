@@ -28747,6 +28747,7 @@ var NARROW_ALL_SCOPES = /* @__PURE__ */ new Set([
   `${SCOPE_PREFIX}calendar.events.freebusy`,
   `${SCOPE_PREFIX}calendar.freebusy`,
   `${SCOPE_PREFIX}gmail.metadata`,
+  `${SCOPE_PREFIX}gmail.send.self`,
   `${SCOPE_PREFIX}chat.memberships.readonly`
 ]);
 function acceptedScopes(operation) {
@@ -42394,7 +42395,11 @@ var Accounts = class {
                 connection = { connected: false, needsAuth: true, ...nextStep2 === void 0 ? {} : { nextStep: nextStep2 } };
               } else if (message2.startsWith("PERMISSION_DENIED:")) {
                 brokerError = true;
-                connection = { connected: false, needsAuth: false, ...nextStep2 === void 0 ? {} : { nextStep: nextStep2 } };
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep2 ?? "Ask your workspace administrator to allow Google Workspace access for this account, then retry status."
+                };
               } else if (message2.startsWith("INPUT_INVALID:")) {
                 brokerError = true;
                 connection = {

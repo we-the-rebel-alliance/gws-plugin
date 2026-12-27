@@ -89,7 +89,9 @@ describe("acceptedScopes union and narrow-scope filtering", () => {
     expect(acceptedScopes("docs.read_doc")).not.toContain("https://www.googleapis.com/auth/drive.file")
     expect(acceptedScopes("gmail.list_labels")).not.toContain("https://www.googleapis.com/auth/gmail.metadata")
     expect(acceptedScopes("gmail.send_message")).not.toContain("https://www.googleapis.com/auth/gmail.modify")
+    expect(acceptedScopes("gmail.send_message")).not.toContain("https://www.googleapis.com/auth/gmail.send.self")
     expect(acceptedScopes("gmail.reply")).not.toContain("https://www.googleapis.com/auth/gmail.modify")
+    expect(acceptedScopes("chat.search_messages")).not.toContain(memberships)
     expect(acceptedScopes("calendar.suggest_time")).not.toContain("https://www.googleapis.com/auth/calendar.freebusy")
   })
 })
@@ -140,7 +142,7 @@ describe("broker status reflects real grant state", () => {
         return { ok: false, code: "NEEDS_SIGN_IN", what: "Google account is not connected. Next step: ignored inner text", next: "Open Settings and connect Google Workspace.\nNow." }
       }
       if (mode === "denied") {
-        return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your administrator." }
+        return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your workspace administrator." }
       }
       if (mode === "invalid") {
         return { ok: false, code: "INPUT_INVALID", what: "Invalid scope request", next: "Check the configured scopes." }
@@ -194,7 +196,7 @@ describe("broker status reflects real grant state", () => {
       }
 
       for (const [nextMode, expectedHint] of [
-        ["denied", "Ask your administrator."],
+        ["denied", "Ask your workspace administrator"],
         ["invalid", "Check the configured scopes."],
         ["unreachable", "could not be reached"],
       ] as const) {
@@ -371,6 +373,7 @@ if (mode === "403") { process.stderr.write("HTTP 403 forbidden: ${leaked}\\n"); 
 if (mode === "404") { process.stderr.write("HTTP 404 NOT_FOUND: ${leaked}\\n"); process.exit(1); }
 if (mode === "400") { process.stderr.write("HTTP 400 INVALID_ARGUMENT: ${leaked}\\n"); process.exit(2); }
 if (mode === "numeric") { process.stderr.write("failed for item 14039 on 20240401: ${leaked}\\n"); process.exit(3); }
+if (mode === "signal") { process.stderr.write("terminated: ${leaked}\\n"); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 1000); }
 process.stderr.write("unexpected crash: ${leaked}\\n");
 process.stdout.write("stdout leak: ${leaked}\\n");
 process.exit(3);
@@ -383,6 +386,7 @@ process.exit(3);
         ["404", "GWS_VALIDATION_ERROR", "404"],
         ["400", "GWS_VALIDATION_ERROR", "400"],
         ["numeric", "GWS_UNAVAILABLE", "exit 3"],
+        ["signal", "GWS_UNAVAILABLE", "gwscli exited with an error"],
         ["generic", "GWS_UNAVAILABLE", "exit 3"],
       ] as const) {
         const authVal = ["syn", "value"].join("-")
@@ -402,6 +406,7 @@ process.exit(3);
           }
           expect(code, mode).toBe(expectedCode)
           expect(message, mode).not.toContain(leaked)
+          expect(message, mode).not.toContain("exit null")
           if (mode === "numeric") {
             expect(message, mode).not.toContain("HTTP 403")
             expect(message, mode).not.toContain("HTTP 404")

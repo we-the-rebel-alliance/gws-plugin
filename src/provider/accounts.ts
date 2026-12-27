@@ -317,7 +317,11 @@ export class Accounts {
                 connection = { connected: false, needsAuth: true, ...(nextStep === undefined ? {} : { nextStep }) }
               } else if (message.startsWith("PERMISSION_DENIED:")) {
                 brokerError = true
-                connection = { connected: false, needsAuth: false, ...(nextStep === undefined ? {} : { nextStep }) }
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep ?? "Ask your workspace administrator to allow Google Workspace access for this account, then retry status.",
+                }
               } else if (message.startsWith("INPUT_INVALID:")) {
                 brokerError = true
                 connection = {
