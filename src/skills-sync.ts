@@ -112,6 +112,7 @@ export function createSkillsSync(input: {
     if (disposed) return
     if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
       generation += 1
+      targetConnected = lastConnected
       pendingRetry = true
       return
     }

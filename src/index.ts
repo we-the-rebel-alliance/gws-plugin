@@ -34,6 +34,24 @@ export default Plugin.define({
     let skillSurface: QuietSurface | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
+    const CONNECTED_SESSION_TTL_MS = 10 * 60_000
+    const CONNECTED_SESSION_MAX = 256
+    const connectedSessions = new Map<string, number>()
+    const pruneConnectedSessions = (now = Date.now()): void => {
+      for (const [id, seenAt] of connectedSessions) {
+        if (now - seenAt > CONNECTED_SESSION_TTL_MS) connectedSessions.delete(id)
+      }
+      while (connectedSessions.size > CONNECTED_SESSION_MAX) {
+        const oldest = connectedSessions.keys().next().value
+        if (oldest === undefined) break
+        connectedSessions.delete(oldest)
+      }
+    }
+    const recordConnectedSession = (sid: string, now = Date.now()): void => {
+      connectedSessions.delete(sid)
+      connectedSessions.set(sid, now)
+      pruneConnectedSessions(now)
+    }
     const fetchAccountStatuses = async (): Promise<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined> => {
       if (runtime === undefined) return undefined
       try {
@@ -46,6 +64,9 @@ export default Plugin.define({
         }))
         // Preserve already-active surfaces across transient broker errors instead of tearing tools down on a timeout/503.
         if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) return undefined
+        // An unscoped probe has no sessionID, so do not tear down surfaces for live connected sessions.
+        pruneConnectedSessions()
+        if (!hasConnectedAccount(statuses) && connectedSessions.size > 0) return undefined
         return statuses
       } catch {
         return undefined
@@ -92,17 +113,22 @@ export default Plugin.define({
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
       let gateChangeSeq = 0
+      let activationSeq = 0
       let toolsActivationPending = false
       let pendingToolsActivate: Promise<void> | undefined
-      const connectedSessions = new Set<string>()
       const activateToolsNow = (): Promise<void> => {
+        if (registration?.setConnected === undefined) {
+          toolsActivationPending = true
+          return Promise.resolve()
+        }
+        const seq = ++activationSeq
         toolsActivationPending = true
-        const activation = Promise.resolve(registration?.setConnected?.(true))
+        const activation = Promise.resolve(registration.setConnected(true))
           .then(() => {
-            toolsActivationPending = false
+            if (seq === activationSeq) toolsActivationPending = false
           })
           .catch(() => {
-            toolsActivationPending = true
+            if (seq === activationSeq) toolsActivationPending = true
           })
         pendingToolsActivate = activation
         return activation
@@ -137,8 +163,14 @@ export default Plugin.define({
           activeRuntime.syncAccounts(nextAccounts, nextIds)
           if (gateChanged) {
             gateChangeSeq += 1
+            connectedSessions.clear()
             // Activate tools immediately when leaving all-auto-broker mode, even if an auto-broker account errors.
-            if (!allAutoBroker) void activateToolsNow()
+            if (!allAutoBroker) {
+              void activateToolsNow()
+            } else {
+              activationSeq += 1
+              toolsActivationPending = false
+            }
             skillsSync?.sync()
           }
         },
@@ -146,7 +178,7 @@ export default Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems)
         },
         onAccountRemoved: async (alias) => {
-          connectedSessions.clear()
+          if ((accounts?.profiles().length ?? 0) === 0) connectedSessions.clear()
           reportAuthState.forget(alias)
           tokenProvider.invalidate(alias)
           await activeRuntime.purgeAccount(alias).catch(() => undefined)
@@ -169,7 +201,7 @@ export default Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias, signal) => {
-            connectedSessions.clear()
+            if (activeAccounts.profiles().length <= 1) connectedSessions.clear()
             reportAuthState.forget(alias)
             try {
               await revokeAccountConnection(ctx, config, integrations, alias, signal)
@@ -193,24 +225,26 @@ export default Plugin.define({
             return added
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: (states, sessionID) => {
-            if (!allAutoBroker) {
-              if (toolsActivationPending) return activateToolsNow()
+          onAccountStates: async (states, sessionID) => {
+            const sid = sessionID !== undefined && sessionID !== "" ? sessionID : undefined
+            const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : undefined
+            if (hasConnectedAccount(states)) {
+              if (sid !== undefined) recordConnectedSession(sid)
+              await Promise.all([activatePromise, skillsSync?.applyStatuses(states)])
               return
             }
-            if (hasConnectedAccount(states)) {
-              if (sessionID !== undefined) connectedSessions.add(sessionID)
-              return skillsSync?.applyStatuses(states)
-            }
             if (states.some((entry) => entry.state === "error")) {
-              return skillsSync?.applyStatuses(states)
+              await Promise.all([activatePromise, skillsSync?.applyStatuses(states)])
+              return
             }
-            if (sessionID !== undefined) {
-              connectedSessions.delete(sessionID)
-              // Do not let a disconnected session tear down globally active tools/skills for another connected session.
-              if (connectedSessions.size > 0) return
+            if (sid !== undefined) connectedSessions.delete(sid)
+            pruneConnectedSessions()
+            // Do not let a disconnected or unscoped probe tear down globally active surfaces for another connected session.
+            if (connectedSessions.size > 0) {
+              await activatePromise
+              return
             }
-            return skillsSync?.applyStatuses(states)
+            await Promise.all([activatePromise, skillsSync?.applyStatuses(states)])
           },
         }),
         {

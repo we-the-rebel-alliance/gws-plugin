@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import {
   CONNECTOR_TOKEN_URL_ENV,
@@ -6,6 +9,7 @@ import {
 } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import { describe, expect, it } from "vitest"
 import { statusHandler } from "../../src/handlers/status.js"
+import plugin from "../../src/index.js"
 import { manifest, packageVersion } from "../../src/manifest.js"
 import { hasHostBroker } from "../../src/provider/auth/broker-detect.js"
 import { loadConfig, resolveDynamicProfile } from "../../src/provider/domain/config.js"
@@ -96,6 +100,14 @@ describe("automatic host connector-token mode", () => {
       const loadedEmptyOauth = loadConfig({ oauth: {} }, {})
       expect(loadedEmptyOauth.accounts.default?.mode).toBe("broker")
       expect(loadedEmptyOauth.accounts.default?.autoBroker).toBe(true)
+
+      // Per-account empty oauth: {} opts out of auto-broker in both loadConfig and resolveDynamicProfile.
+      const loadedPerAccountEmptyOauth = loadConfig({ accounts: { work: { oauth: {} } } }, {})
+      expect(loadedPerAccountEmptyOauth.accounts.work?.mode).toBe("interactive")
+      expect(loadedPerAccountEmptyOauth.accounts.work?.autoBroker).toBeUndefined()
+      const dynamicPerAccountEmptyOauth = resolveDynamicProfile("a0123456789af", { oauth: {} }, { redirect: {} }, {})
+      expect(dynamicPerAccountEmptyOauth.mode).toBe("interactive")
+      expect(dynamicPerAccountEmptyOauth.autoBroker).toBeUndefined()
 
       // Own "__proto__" keys from JSON.parse stay own properties and are rejected by strictObject.
       const protoPayload = JSON.parse('{"__proto__": {"polluted": true}}') as Record<string, unknown>
@@ -382,7 +394,7 @@ describe("auto-broker status reporting", () => {
     sync.dispose()
   })
 
-  it("does not desync when a superseding applyStatuses matches old lastConnected while setConnected is in flight, and retries rejections", async () => {
+  it("does not lose sync when a superseding applyStatuses matches old lastConnected while setConnected is in flight, and retries rejections", async () => {
     const calls: boolean[] = []
     let releaseFirst!: () => void
     let failNext = false
@@ -417,5 +429,171 @@ describe("auto-broker status reporting", () => {
     await sync.applyStatuses([{ state: "ready" }])
     expect(calls).toEqual([true, false, true, true])
     sync.dispose()
+  })
+
+  it("wires native connected gating, multi-session teardown protection and gate-exit retries through setup()", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gws-auto-broker-setup-"))
+    const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const previous = store[sym]
+    const sessionStates = new Map<string, "ready" | "needs_sign_in" | "error">()
+    store[sym] = async (_kind: string, req?: { readonly sessionID?: string }) => {
+      const state = req?.sessionID ? (sessionStates.get(req.sessionID) ?? "needs_sign_in") : "needs_sign_in"
+      if (state === "ready") {
+        return {
+          accessToken: ["broker", "placeholder", "1"].join("-"),
+          expiresAt: Date.now() + 5_000,
+          scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+          email: "alice@example.test",
+        }
+      }
+      if (state === "error") {
+        throw Object.assign(new Error("UNAVAILABLE: temporary outage"), { code: "UNAVAILABLE" })
+      }
+      throw Object.assign(new Error("NEEDS_SIGN_IN: Connect Google Workspace in Settings."), { code: "NEEDS_SIGN_IN" })
+    }
+    try {
+      const storage = new Map<string, unknown>()
+      const originalTool = { transform: async () => ({ dispose: async () => undefined }) }
+      const skillCalls: string[] = []
+      const ctx = {
+        app: { version: "2.6.7" },
+        location: { directory: dir },
+        options: {},
+        tool: originalTool,
+        storage: {
+          get: async (key: string) => storage.get(key),
+          set: async (key: string, value: unknown) => {
+            storage.set(key, value)
+          },
+          delete: async (key: string) => {
+            storage.delete(key)
+          },
+          list: async (prefix = "") => [...storage.keys()].filter((key) => key.startsWith(prefix)),
+        },
+        skill: {
+          transform: async (fn: (editor: { add: (skill: { id: string }) => void }) => void) => {
+            const added: string[] = []
+            fn({ add: (skill) => added.push(skill.id) })
+            skillCalls.push(`add:${added.length}`)
+            return {
+              dispose: async () => {
+                skillCalls.push("dispose")
+              },
+            }
+          },
+        },
+        command: { transform: async () => ({ dispose: async () => undefined }) },
+        agent: {
+          list: async () => ({ data: [] }),
+          transform: async () => ({ dispose: async () => undefined }),
+          get: async () => ({ data: undefined }),
+        },
+        session: { get: async () => ({ data: undefined }) },
+        permission: {
+          assert: async () => undefined,
+          hook: async () => ({ dispose: async () => undefined }),
+        },
+        rpc: { register: async () => ({ dispose: async () => undefined }) },
+        mcp: { list: async () => ({ data: [] }) },
+        integration: {
+          get: async () => ({ data: { methods: [] } }),
+          transform: async () => ({ dispose: async () => undefined }),
+          connection: {
+            active: async () => undefined,
+            resolve: async () => undefined,
+            status: async () => undefined,
+          },
+        },
+      }
+
+      const toolConnectedCalls: boolean[] = []
+      let initialConnectedArg: boolean | undefined
+      let failNextToolActivation = false
+      let capturedHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
+
+      const fakeRegister = async (
+        _ctx: unknown,
+        _manifest: unknown,
+        handlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }>,
+        options: { connected?: boolean; getAccounts?: () => readonly unknown[] },
+      ) => {
+        capturedHandlers = handlers
+        initialConnectedArg = options.connected
+        return {
+          dispose: async () => undefined,
+          setConnected: async (connected: boolean) => {
+            toolConnectedCalls.push(connected)
+            if (connected && failNextToolActivation) {
+              failNextToolActivation = false
+              throw new Error("host transient setConnected failure")
+            }
+          },
+        }
+      }
+
+      const setup = plugin.setup as unknown as (context: unknown, hostRegister: unknown) => Promise<(() => Promise<void>) | undefined>
+      const dispose = await setup(ctx, fakeRegister)
+      try {
+        // Cold start keeps tools unregistered without proxying ctx.tool.
+        expect(initialConnectedArg).toBe(false)
+        expect(ctx.tool).toBe(originalTool)
+        const statusCall = (sessionID?: string) => ({
+          sessionID,
+          traceparent: "00-00000000000000000000000000000010-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+
+        // Connect session s1 -> activates tools and skills.
+        sessionStates.set("s1", "ready")
+        await capturedHandlers!.status!.run({}, statusCall("s1"))
+        expect(toolConnectedCalls.at(-1)).toBe(true)
+        const countAfterS1 = toolConnectedCalls.length
+
+        // Disconnected session s2, empty sessionID "", and unscoped status must NOT tear down s1.
+        sessionStates.set("s2", "needs_sign_in")
+        await capturedHandlers!.status!.run({}, statusCall("s2"))
+        await capturedHandlers!.status!.run({}, statusCall(""))
+        await capturedHandlers!.status!.run({}, statusCall(undefined))
+        expect(toolConnectedCalls.length).toBe(countAfterS1)
+
+        // Disconnecting s1 itself tears down surfaces cleanly.
+        sessionStates.set("s1", "needs_sign_in")
+        await capturedHandlers!.status!.run({}, statusCall("s1"))
+        expect(toolConnectedCalls.at(-1)).toBe(false)
+
+        // Leaving allAutoBroker mode during a broker error activates tools, and retries on next status after rejection.
+        sessionStates.set("s1", "error")
+        failNextToolActivation = true
+        const added = (await capturedHandlers!.accounts_add!.run(
+          {
+            profile: {
+              mode: "interactive",
+              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "9"].join("-") },
+            },
+          },
+          { sessionID: "s1", traceparent: "00-00000000000000000000000000000011-0000000000000001-01" },
+        )) as { alias: string }
+        // First activation attempt failed; subsequent status retries and succeeds.
+        expect(toolConnectedCalls.at(-1)).toBe(true)
+        const afterFailedAdd = toolConnectedCalls.length
+        await capturedHandlers!.status!.run({}, statusCall("s1"))
+        expect(toolConnectedCalls.length).toBe(afterFailedAdd + 1)
+        expect(toolConnectedCalls.at(-1)).toBe(true)
+
+        // Removing the interactive account re-enters allAutoBroker mode cleanly.
+        await capturedHandlers!.accounts_remove!.run(
+          { alias: added.alias },
+          { sessionID: "s1", traceparent: "00-00000000000000000000000000000012-0000000000000001-01" },
+        )
+        expect(skillCalls.some((entry) => entry.startsWith("add:"))).toBe(true)
+      } finally {
+        await dispose?.()
+      }
+    } finally {
+      if (previous === undefined) delete store[sym]
+      else store[sym] = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
