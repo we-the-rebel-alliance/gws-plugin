@@ -584,26 +584,66 @@ function syncAgenticClientHint(profile: AccountProfile, nextStep: string | undef
 const BROKER_STATUS_TIMEOUT_MS = 5_000
 const NEXT_STEP_MAX_CHARS = 240
 
-function stripOscSequences(value: string): string {
+function findStringTerminator(value: string, start: number, allowBel: boolean): number {
+  let j = start
+  while (j < value.length) {
+    const code = value.charCodeAt(j)
+    if (allowBel && code === 0x07) return j + 1
+    if (code === 0x9c) return j + 1
+    if (code === 0x1b && value[j + 1] === "\\") return j + 2
+    j += 1
+  }
+  return value.length
+}
+
+function skipCsiSequence(value: string, start: number): number {
+  let j = start
+  while (j < value.length) {
+    const code = value.charCodeAt(j)
+    if (code >= 0x40 && code <= 0x7e) return j + 1
+    if (code < 0x20 || code > 0x3f) return j
+    j += 1
+  }
+  return value.length
+}
+
+function stripTerminalEscapes(value: string): string {
   let out = ""
   let i = 0
   while (i < value.length) {
-    if (value.charCodeAt(i) === 0x1b && value[i + 1] === "]") {
-      let j = i + 2
-      while (j < value.length) {
-        const code = value.charCodeAt(j)
-        if (code === 0x07) {
-          j += 1
-          break
+    const code = value.charCodeAt(i)
+    if (code === 0x1b) {
+      const next = value[i + 1]
+      if (next === "[") {
+        out += " "
+        i = skipCsiSequence(value, i + 2)
+        continue
+      }
+      if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
+        out += " "
+        i = findStringTerminator(value, i + 2, next === "]")
+        continue
+      }
+      if (next !== undefined) {
+        const nextCode = next.charCodeAt(0)
+        if (nextCode >= 0x20 && nextCode <= 0x7e) {
+          out += " "
+          i += 2
+          continue
         }
-        if (code === 0x1b && value[j + 1] === "\\") {
-          j += 2
-          break
-        }
-        j += 1
       }
       out += " "
-      i = j
+      i += 1
+      continue
+    }
+    if (code === 0x9b) {
+      out += " "
+      i = skipCsiSequence(value, i + 1)
+      continue
+    }
+    if (code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
+      out += " "
+      i = findStringTerminator(value, i + 1, code === 0x9d)
       continue
     }
     out += value[i]
@@ -612,15 +652,13 @@ function stripOscSequences(value: string): string {
   return out
 }
 
-function stripTerminalEscapes(value: string): string {
-  return stripAnsi(stripOscSequences(value))
-}
-
 function stripControlChars(value: string): string {
   let out = ""
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
-    out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : value[i]
+    const isBidiOrFormat =
+      (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff
+    out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || isBidiOrFormat ? " " : value[i]
   }
   return out
 }
@@ -639,7 +677,8 @@ export function extractNextStep(message: string): string | undefined {
         })()
   const cleaned = stripControlChars(stripTerminalEscapes(raw)).replace(/\s+/gu, " ").trim()
   if (cleaned === "") return undefined
-  return cleaned.length > NEXT_STEP_MAX_CHARS ? cleaned.slice(0, NEXT_STEP_MAX_CHARS).trimEnd() : cleaned
+  const points = Array.from(cleaned)
+  return points.length > NEXT_STEP_MAX_CHARS ? points.slice(0, NEXT_STEP_MAX_CHARS).join("").trimEnd() : cleaned
 }
 
 /** Map gwscli's stderr to the plugin's error codes without echoing raw command output. */

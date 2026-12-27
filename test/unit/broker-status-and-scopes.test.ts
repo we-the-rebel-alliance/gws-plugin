@@ -138,46 +138,13 @@ describe("broker status reflects real grant state", () => {
     const store = globalThis as unknown as Record<symbol, unknown>
     const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
     const previous = store[sym]
-    let mode: "needs_sign_in" | "denied" | "invalid" | "empty_scopes" | "omitted_scopes" | "ok" | "unreachable" = "needs_sign_in"
-    store[sym] = async () => {
-      if (mode === "needs_sign_in") {
-        return {
-          ok: false,
-          code: "NEEDS_SIGN_IN",
-          what: "Google account is not connected. Next step: ignored inner text",
-          next: "Open Settings and\u0085connect\u007f Google Workspace.\nNow.",
-        }
-      }
-      if (mode === "denied") {
-        return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your workspace administrator." }
-      }
-      if (mode === "invalid") {
-        return { ok: false, code: "INPUT_INVALID", what: "Invalid scope request", next: "Check the configured scopes." }
-      }
-      if (mode === "unreachable") {
-        return { ok: false, code: "UNAVAILABLE", what: "broker unreachable", next: "Retry later." }
-      }
-      const accessToken = ["syn", "access"].join("-")
-      if (mode === "empty_scopes") {
-        return { accessToken, grantedScopes: [], email: "ana.silva@example.test", expiresIn: 3600 }
-      }
-      if (mode === "omitted_scopes") {
-        return { accessToken, email: "ana.silva@example.test", expiresIn: 3600 }
-      }
-      return {
-        accessToken,
-        grantedScopes: [
-          "openid",
-          "https://www.googleapis.com/auth/userinfo.email",
-          "https://www.googleapis.com/auth/gmail.modify",
-          "https://www.googleapis.com/auth/calendar.readonly",
-          "https://www.googleapis.com/auth/calendar.events",
-        ],
-        email: "ana.silva@example.test",
-        domain: "example.test",
-        expiresIn: 3600,
-      }
-    }
+    let statusCalls = 0
+    store[sym] = async () => ({
+      ok: false,
+      code: "NEEDS_SIGN_IN",
+      what: "Google account is not connected. Next step: ignored inner text",
+      next: "Open Settings and\u0085connect\u007f Google Workspace.\nNow.",
+    })
 
     try {
       const runtime = await makeRuntime({
@@ -193,8 +160,18 @@ describe("broker status reflects real grant state", () => {
         expect(
           extractNextStep("err. Next step: \u001b[31mOpen Settings\u001b[0m \u001b]8;;https://example.test\u0007and\u0085connect\u007f Google."),
         ).toBe("Open Settings and connect Google.")
+        expect(
+          extractNextStep("err. Next step: \u009b31mOpen\u009b0m \u009d8;;https://evil.test\u009cSettings\u001b]8;;https://evil2.test\u009c Now."),
+        ).toBe("Open Settings Now.")
+        expect(
+          extractNextStep("err. Next step: \u001bP1$rpayload\u001b\\Open \u009fsecret\u009c\u202eSettings\u200b Now."),
+        ).toBe("Open Settings Now.")
+        const surrogateCapped = extractNextStep(`err. Next step: ${"a".repeat(239)}😀tail`)
+        expect(surrogateCapped).toBe(`${"a".repeat(239)}😀`)
+        expect(Array.from(surrogateCapped ?? "").length).toBe(240)
+        expect(extractNextStep(`err. Next step: ${"a".repeat(238)}😀tail`)).toBe(`${"a".repeat(238)}😀t`)
 
-        // Verify 240-character cap on long nextStep text.
+        // Verify 240-code-point cap on long nextStep text (host bridge safeDetail truncates at 200 with ellipsis).
         store[sym] = async () => ({
           ok: false,
           code: "NEEDS_SIGN_IN",
@@ -202,29 +179,35 @@ describe("broker status reflects real grant state", () => {
           next: "x".repeat(300),
         })
         const capped = await runtime.status()
-        expect((capped.accounts[0]?.nextStep ?? "").length).toBeLessThanOrEqual(240)
-        expect(extractNextStep(`err. Next step: ${"x".repeat(300)}`)?.length).toBe(240)
+        expect(capped.accounts[0]?.nextStep).toBe(`${"x".repeat(199)}…`)
+        expect(extractNextStep(`err. Next step: ${"x".repeat(300)}`)).toBe("x".repeat(240))
 
-        mode = "ok"
-        store[sym] = async () => ({
-          accessToken: ["syn", "access"].join("-"),
-          grantedScopes: [
-            "openid",
-            "https://www.googleapis.com/auth/userinfo.email",
-            "https://www.googleapis.com/auth/gmail.modify",
-            "https://www.googleapis.com/auth/calendar.readonly",
-            "https://www.googleapis.com/auth/calendar.events",
-          ],
-          email: "ana.silva@example.test",
-          domain: "example.test",
-          expiresIn: 3600,
-        })
+        store[sym] = async () => {
+          statusCalls += 1
+          return {
+            accessToken: ["syn", "access"].join("-"),
+            grantedScopes: [
+              "openid",
+              "https://www.googleapis.com/auth/userinfo.email",
+              "https://www.googleapis.com/auth/gmail.modify",
+              "https://www.googleapis.com/auth/calendar.readonly",
+              "https://www.googleapis.com/auth/calendar.events",
+            ],
+            email: "ana.silva@example.test",
+            domain: "example.test",
+            expiresIn: 3600,
+          }
+        }
         const ok = await runtime.status()
         expect(ok.accounts[0]?.connected).toBe(true)
         expect(ok.accounts[0]?.email).toBe("ana.silva@example.test")
         expect(ok.accounts[0]?.domain).toBe("example.test")
         expect(Array.isArray(ok.accounts[0]?.grantedScopes)).toBe(true)
         expect(ok.accounts[0]?.shortfalls?.filter((s) => s.what.toLowerCase().includes("calendar"))).toEqual([])
+        // Reuses cached credential on consecutive status() call until expiresAtMs - 30s.
+        const okAgain = await runtime.status()
+        expect(okAgain.accounts[0]?.connected).toBe(true)
+        expect(statusCalls).toBe(1)
       } finally {
         await runtime.close()
       }
@@ -258,7 +241,6 @@ describe("broker status reflects real grant state", () => {
         }
       }
 
-      mode = "empty_scopes"
       store[sym] = async () => ({
         accessToken: ["syn", "access"].join("-"),
         grantedScopes: [],
@@ -278,7 +260,6 @@ describe("broker status reflects real grant state", () => {
         await emptyRt.close()
       }
 
-      mode = "omitted_scopes"
       store[sym] = async () => ({
         accessToken: ["syn", "access"].join("-"),
         email: "ana.silva@example.test",
@@ -406,10 +387,69 @@ describe("broker status reflects real grant state", () => {
     expect(calls).toBe(2)
     expect(cachedS1.access).toBe(freshS1.access)
     expect(cachedS1.access).not.toBe(accessToken)
-    // A different session s2 must also send forceRefresh: true once after the alias-wide invalidation.
-    await cache("work", profile, undefined, { sessionID: "s2" })
+    // A different session s2 must also send forceRefresh: true once after the alias-wide invalidation, then hit cache.
+    const s2First = await cache("work", profile, undefined, { sessionID: "s2" })
     expect(calls).toBe(3)
     expect(forceFlags[2]).toEqual({ sessionID: "s2", forceRefresh: true })
+    const s2Second = await cache("work", profile, undefined, { sessionID: "s2" })
+    expect(calls).toBe(3)
+    expect(s2Second.access).toBe(s2First.access)
+
+    // Per-key invalidate(alias, sessionID): a failing refresh must keep forceRefresh: true for the retry.
+    {
+      let failNext = true
+      let perKeyCalls = 0
+      const perKeyFlags: boolean[] = []
+      let releaseAborted: ((value: Response) => void) | undefined
+      const perKeyCache = createBrokerCredentialCache({
+        env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-perkey.example.test/token" },
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          perKeyCalls += 1
+          const body = JSON.parse(String(init?.body ?? "{}")) as { forceRefresh?: boolean }
+          perKeyFlags.push(body.forceRefresh === true)
+          if (perKeyCalls === 1 && failNext) {
+            failNext = false
+            return new Response(JSON.stringify({ ok: false, code: "UNAVAILABLE", what: "temporary" }), {
+              status: 503,
+              headers: { "content-type": "application/json" },
+            })
+          }
+          if (perKeyCalls === 3) {
+            return new Promise<Response>((resolve) => {
+              releaseAborted = resolve
+            })
+          }
+          const accessToken = ["pk", String(perKeyCalls)].join("-")
+          return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }) as typeof globalThis.fetch,
+      })
+      perKeyCache.invalidate("work", "s1")
+      await expect(perKeyCache("work", profile, undefined, { sessionID: "s1" })).rejects.toThrow()
+      const retried = await perKeyCache("work", profile, undefined, { sessionID: "s1" })
+      expect(perKeyFlags).toEqual([true, true])
+      expect(retried.access).toBe("pk-2")
+
+      // An aborted probe whose bridge ignores AbortSignal must not repopulate the cache.
+      const abortController = new AbortController()
+      perKeyCache.invalidate("work", "s3")
+      const abortedCall = perKeyCache("work", profile, abortController.signal, { sessionID: "s3" })
+      abortController.abort()
+      const accessToken = ["late", "aborted"].join("-")
+      releaseAborted?.(
+        new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      await abortedCall
+      const afterAbort = await perKeyCache("work", profile, undefined, { sessionID: "s3" })
+      expect(perKeyFlags[2]).toBe(true)
+      expect(perKeyFlags[3]).toBe(true)
+      expect(afterAbort.access).toBe("pk-4")
+    }
   })
 
   it("times out a hanging broker probe after 5 seconds and maps brokerError to account state error in statusHandler", async () => {
@@ -505,6 +545,8 @@ describe("classifyFailure scrubs raw gwscli output", () => {
 const args = process.argv.slice(2);
 if (args[0] === "version") { console.log("gwscli version 1.0.24.1047115588"); process.exit(0); }
 const mode = process.env.FAIL_MODE;
+if (mode === "401") { process.stderr.write("HTTP 401 unauthorized: ${leaked}\\n"); process.exit(1); }
+if (mode === "429") { process.stderr.write("HTTP 429 rateLimitExceeded: ${leaked}\\n"); process.exit(1); }
 if (mode === "403") { process.stderr.write("HTTP 403 forbidden: ${leaked}\\n"); process.exit(1); }
 if (mode === "404") { process.stderr.write("HTTP 404 NOT_FOUND: ${leaked}\\n"); process.exit(1); }
 if (mode === "400") { process.stderr.write("HTTP 400 INVALID_ARGUMENT: ${leaked}\\n"); process.exit(2); }
@@ -518,6 +560,8 @@ process.exit(3);
 
     try {
       for (const [mode, expectedCode, expectedPart] of [
+        ["401", "AUTH_REQUIRED", "Google rejected the access token"],
+        ["429", "RATE_LIMITED", "rate limit or quota"],
         ["403", "PERMISSION_DENIED", "403"],
         ["404", "GWS_VALIDATION_ERROR", "404"],
         ["400", "GWS_VALIDATION_ERROR", "400"],

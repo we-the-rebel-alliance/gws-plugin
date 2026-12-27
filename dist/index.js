@@ -35782,7 +35782,6 @@ function createBrokerCredentialCache(options = {}) {
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
     if (forceRefresh) {
       cache2.delete(key);
-      invalidated.delete(key);
     } else {
       const cached4 = cache2.get(key);
       if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
@@ -35807,9 +35806,10 @@ function createBrokerCredentialCache(options = {}) {
       },
       signal
     );
-    const stillCurrent = (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
+    const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
     if (stillCurrent) {
-      keyAliasRefreshedGen.set(key, startAliasGen);
+      invalidated.delete(key);
+      if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen);
       if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache2.set(key, fresh);
       } else {
@@ -35834,6 +35834,9 @@ function createBrokerCredentialCache(options = {}) {
       }
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing);
+      }
+      for (const existing of [...keyAliasRefreshedGen.keys()]) {
+        if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing);
       }
     }
   });
@@ -42645,26 +42648,64 @@ function syncAgenticClientHint(profile, nextStep) {
 }
 var BROKER_STATUS_TIMEOUT_MS = 5e3;
 var NEXT_STEP_MAX_CHARS = 240;
-function stripOscSequences(value) {
+function findStringTerminator(value, start, allowBel) {
+  let j = start;
+  while (j < value.length) {
+    const code = value.charCodeAt(j);
+    if (allowBel && code === 7) return j + 1;
+    if (code === 156) return j + 1;
+    if (code === 27 && value[j + 1] === "\\") return j + 2;
+    j += 1;
+  }
+  return value.length;
+}
+function skipCsiSequence(value, start) {
+  let j = start;
+  while (j < value.length) {
+    const code = value.charCodeAt(j);
+    if (code >= 64 && code <= 126) return j + 1;
+    if (code < 32 || code > 63) return j;
+    j += 1;
+  }
+  return value.length;
+}
+function stripTerminalEscapes(value) {
   let out = "";
   let i = 0;
   while (i < value.length) {
-    if (value.charCodeAt(i) === 27 && value[i + 1] === "]") {
-      let j = i + 2;
-      while (j < value.length) {
-        const code = value.charCodeAt(j);
-        if (code === 7) {
-          j += 1;
-          break;
+    const code = value.charCodeAt(i);
+    if (code === 27) {
+      const next = value[i + 1];
+      if (next === "[") {
+        out += " ";
+        i = skipCsiSequence(value, i + 2);
+        continue;
+      }
+      if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
+        out += " ";
+        i = findStringTerminator(value, i + 2, next === "]");
+        continue;
+      }
+      if (next !== void 0) {
+        const nextCode = next.charCodeAt(0);
+        if (nextCode >= 32 && nextCode <= 126) {
+          out += " ";
+          i += 2;
+          continue;
         }
-        if (code === 27 && value[j + 1] === "\\") {
-          j += 2;
-          break;
-        }
-        j += 1;
       }
       out += " ";
-      i = j;
+      i += 1;
+      continue;
+    }
+    if (code === 155) {
+      out += " ";
+      i = skipCsiSequence(value, i + 1);
+      continue;
+    }
+    if (code === 157 || code === 144 || code === 152 || code === 158 || code === 159) {
+      out += " ";
+      i = findStringTerminator(value, i + 1, code === 157);
       continue;
     }
     out += value[i];
@@ -42672,14 +42713,12 @@ function stripOscSequences(value) {
   }
   return out;
 }
-function stripTerminalEscapes(value) {
-  return stripAnsi(stripOscSequences(value));
-}
 function stripControlChars(value) {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    out += code <= 31 || code >= 127 && code <= 159 ? " " : value[i];
+    const isBidiOrFormat = code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code >= 8294 && code <= 8297 || code === 65279;
+    out += code <= 31 || code >= 127 && code <= 159 || isBidiOrFormat ? " " : value[i];
   }
   return out;
 }
@@ -42693,7 +42732,8 @@ function extractNextStep(message2) {
   })();
   const cleaned = stripControlChars(stripTerminalEscapes(raw)).replace(/\s+/gu, " ").trim();
   if (cleaned === "") return void 0;
-  return cleaned.length > NEXT_STEP_MAX_CHARS ? cleaned.slice(0, NEXT_STEP_MAX_CHARS).trimEnd() : cleaned;
+  const points = Array.from(cleaned);
+  return points.length > NEXT_STEP_MAX_CHARS ? points.slice(0, NEXT_STEP_MAX_CHARS).join("").trimEnd() : cleaned;
 }
 function classifyFailure(text5, _operation, result) {
   const clean3 = stripAnsi(text5).replace(/\s+/gu, " ").trim();

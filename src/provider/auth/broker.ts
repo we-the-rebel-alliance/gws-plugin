@@ -180,7 +180,6 @@ export function createBrokerCredentialCache(options: {
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey
     if (forceRefresh) {
       cache.delete(key)
-      invalidated.delete(key)
     } else {
       const cached = cache.get(key)
       if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
@@ -205,9 +204,13 @@ export function createBrokerCredentialCache(options: {
       },
       signal,
     )
-    const stillCurrent = (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
+    const stillCurrent =
+      !signal?.aborted && (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
     if (stillCurrent) {
-      keyAliasRefreshedGen.set(key, startAliasGen)
+      invalidated.delete(key)
+      // Record the epoch only after an alias-wide invalidation so entries do not grow when none has occurred.
+      // New sessions created after an alias invalidation also refresh once in case the host broker caches per alias.
+      if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen)
       if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache.set(key, fresh)
       } else {
@@ -232,6 +235,9 @@ export function createBrokerCredentialCache(options: {
       }
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing)
+      }
+      for (const existing of [...keyAliasRefreshedGen.keys()]) {
+        if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing)
       }
     },
   })
