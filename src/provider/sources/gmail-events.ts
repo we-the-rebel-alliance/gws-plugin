@@ -36,8 +36,8 @@ import { readData, sourceOwner } from "./read.js"
  *   search, the current window's opening time (`a`), when a multi-page walk started (`w`), the provider page it read,
  *   how far into that page it answered, and whether the walk has drained (`d`). Every `gmail.search_threads` call sends
  *   a server-side `after:` lower bound so older mailbox pages are never scanned, a page trimmed by `limit` continues
- *   where it stopped, a resumed walk keeps the original window, and once a walk drains the next call polls from `w`
- *   instead of restarting from the initial window.
+ *   where it stopped, a resumed walk keeps the original window, and once a walk drains the next call polls from
+ *   `Math.max(since, w - 60_000)` instead of restarting from the initial window.
  * - A thread holding a secret is refused for good (`refused[]`, reason `secret`, by the contract's screening); a thread
  *   Gmail failed to answer this time (a rate limit, an outage or an unreadable hydrated answer) is `failed[]`, and the
  *   page holds the cursor back on a resumed page, a first page and a trimmed page alike, so the next call reads it
@@ -57,9 +57,49 @@ function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS
 }
 
+/** Strip negated `-(...)` and `-{...}` groups with balanced delimiter tracking so nested negations do not trigger `includeTrash`. */
+function stripNegatedGroups(query: string): string {
+  let out = ""
+  let index = 0
+  while (index < query.length) {
+    const ch = query[index]
+    const next = query[index + 1]
+    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({]/u.test(query[index - 1] ?? ""))) {
+      const open = next
+      const close = open === "(" ? ")" : "}"
+      let depth = 0
+      let cursor = index + 1
+      while (cursor < query.length) {
+        if (query[cursor] === open) depth += 1
+        else if (query[cursor] === close) {
+          depth -= 1
+          if (depth === 0) {
+            cursor += 1
+            break
+          }
+        }
+        cursor += 1
+      }
+      out += " "
+      index = cursor
+      continue
+    }
+    out += ch
+    index += 1
+  }
+  return out
+}
+
 /** True when an explicit Gmail search asks positively for Trash or all folders (`in:trash` or `in:anywhere`). */
 function queryNeedsTrash(query: string): boolean {
-  return /(?:^|[\s(])in:(?:trash|anywhere)(?=$|[\s)])/iu.test(query)
+  const unquoted = query.replace(/"(?:\\.|[^"\\])*"/gu, " ")
+  const cleaned = stripNegatedGroups(unquoted)
+  return /(?:^|[\s({])in:(?:trash|anywhere)(?=$|[\s)}])/iu.test(cleaned)
+}
+
+/** Clamp an initial epoch-millisecond timestamp into the range valid for cursor encoding. */
+function clampTimestamp(value: number): number {
+  return Math.min(MAX_DATE_MS, Math.max(0, Math.floor(value)))
 }
 
 /** Compute the UTC epoch-second `after:` lower bound (minus 1 s for sub-second rounding). */
@@ -207,11 +247,16 @@ function cursorRefusal(account: string): GwsError {
   })
 }
 
+const GMAIL_STATE_KEYS = new Set(["q", "t", "o", "a", "w", "d"])
+
 /** The state a cursor holds, when this account's search issued it. */
 function gmailStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], query: string): GmailState {
   const decoded = decodeBoundCursor(binding(account, scope), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
+  for (const key of Object.keys(state)) {
+    if (!GMAIL_STATE_KEYS.has(key)) throw cursorRefusal(account)
+  }
   const q = state["q"]
   const t = state["t"]
   const o = state["o"]
@@ -223,7 +268,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
   if (!isTimestamp(a)) throw cursorRefusal(account)
   if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
-  if (d !== undefined && typeof d !== "boolean") throw cursorRefusal(account)
+  if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (t !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
   return {
     q,
@@ -261,7 +306,7 @@ export async function gmailEvents(
   const decoded = request.cursor === undefined ? undefined : gmailStateOf(request.cursor, account, request.scope, scope.query)
   // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk or retry cursor keeps its window.
   const started = decoded?.d === true ? undefined : decoded
-  const since = decoded?.d === true ? decoded.a : (started?.a ?? startTime(request, now))
+  const since = decoded?.d === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
   const walkStartedAt = started?.w ?? now
   const asOf = new Date(now).toISOString()
 
@@ -345,22 +390,15 @@ export async function gmailEvents(
     build,
     maxBytes: PAGE_MAX_BYTES,
   })
-  // If a single event exceeded PAGE_MAX_BYTES, `pageStep` returned an empty drained page to avoid looping; skip only
-  // that item so later items on the same page and subsequent `nextPageToken` pages are still delivered.
-  const oversizedSkip = request.limit > 0 && rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset
-  const skipTo = (offset: number, more: boolean, token?: string) => ({
-    page: [] as SourceEvent[],
-    offset,
-    more,
-    ...(token === undefined ? {} : { token }),
-  })
-  const step = oversizedSkip
-    ? startOffset + 1 < bounded.length
-      ? skipTo(startOffset + 1, true, started?.t)
-      : nextPage !== undefined
-        ? skipTo(0, true, nextPage)
-        : rawStep
-    : rawStep
+  // Never silently drop events when the page envelope cannot fit the next item, and never drain unread mail on limit: 0.
+  const stalled = rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Gmail event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Gmail query or retry with fewer refusals or failures on the page.",
+    })
+  }
+  const token = started?.t
+  const step = stalled ? { page: [] as SourceEvent[], offset: startOffset, more: true, ...(token === undefined ? {} : { token }) } : rawStep
 
   const drained = !step.more && pageFailed.length === 0
   const state: GmailState = drained

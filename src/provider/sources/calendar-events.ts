@@ -57,6 +57,16 @@ const MAX_DATE_MS = 8_640_000_000_000_000
 function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS
 }
+
+/** Clamp an initial epoch-millisecond timestamp into the range valid for cursor encoding. */
+function clampTimestamp(value: number): number {
+  return Math.min(MAX_DATE_MS, Math.max(0, Math.floor(value)))
+}
+
+/** Floor an epoch-millisecond timestamp to whole UTC seconds, matching `iso()` output. */
+function floorSeconds(value: number): number {
+  return Math.floor(value / 1000)
+}
 /** How far ahead a window reaches, in days. */
 const AHEAD_DAYS = 7
 /** Width of each historical chunk when walking backwards across more than one week, in days. */
@@ -196,11 +206,16 @@ function cursorRefusal(account: string): GwsError {
   })
 }
 
+const CALENDAR_STATE_KEYS = new Set(["c", "w", "e", "l", "i", "t", "o", "d"])
+
 /** The state a cursor holds, when this account's window issued it. */
 function calendarStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], calendars: readonly string[]): CalendarState {
   const decoded = decodeBoundCursor(binding(account, scope), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
+  for (const key of Object.keys(state)) {
+    if (!CALENDAR_STATE_KEYS.has(key)) throw cursorRefusal(account)
+  }
   const c = state["c"]
   const w = state["w"]
   const e = state["e"]
@@ -216,7 +231,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account)
   if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
-  if (d !== undefined && typeof d !== "boolean") throw cursorRefusal(account)
+  if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (i !== calendars.length || t !== undefined || o !== undefined)) throw cursorRefusal(account)
   return {
     c,
@@ -262,10 +277,9 @@ export async function calendarEvents(
 
   const calendars = await read("calendar.list_calendars", { pageSize: 50 })
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars)
-  const walkStart = started !== undefined ? (started.l ?? started.w) : isPoll ? now - FIRST_RUN_MS : startTime(request, now)
-  const walkEnd = Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS
+  const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? now - FIRST_RUN_MS : startTime(request, now))
   const chunkStart = started !== undefined ? started.w : walkStart < now - DAY_MS ? Math.max(walkStart, now - DAY_MS) : walkStart
-  const chunkEnd = started !== undefined ? (started.e ?? started.w + AHEAD_DAYS * DAY_MS) : walkEnd
+  const chunkEnd = started !== undefined ? (started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS)) : Math.min(MAX_DATE_MS, Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS)
   const timeMin = iso(chunkStart)
   const timeMax = iso(chunkEnd)
 
@@ -301,14 +315,24 @@ export async function calendarEvents(
       ...(request.scope === undefined ? {} : { scope: request.scope }),
       ...(refused.length === 0 ? {} : { refused }),
     })
-  const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const startOffset = started?.o ?? 0
+  const rawStep = pageStep({ events: oldestFirst(events), offset: startOffset, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const stalled = rawStep.page.length === 0 && !rawStep.more && events.length > startOffset
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Calendar event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Calendar scope or retry with fewer refusals on the page.",
+    })
+  }
+  const token = started?.t
+  const step = stalled ? { page: [] as SourceEvent[], offset: startOffset, more: true, ...(token === undefined ? {} : { token }) } : rawStep
 
   // A trimmed page keeps its calendar and its offset; a drained page moves to the next calendar, then the previous
-  // 7-day chunk until the entire [walkStart, walkEnd] range has been read with no lost weeks.
+  // 7-day chunk until the entire [walkStart, walkEnd] range has been read with no lost weeks. Compare whole UTC seconds
+  // so sub-second rounding in `iso()` never issues a zero-width chunk.
   const chunkDone = step.offset === 0 && step.token === undefined
   const nextCalendar = startIndex + 1
   const moreCalendars = nextCalendar < scope.calendars.length
-  const moreChunks = chunkStart > walkStart
+  const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart)
   const state: CalendarState = !chunkDone
     ? {
         c: scopeDigest(scope.calendars),
@@ -329,7 +353,7 @@ export async function calendarEvents(
             l: walkStart,
             i: 0,
           }
-        : { c: scopeDigest(scope.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: scope.calendars.length, d: true }
+        : { c: scopeDigest(scope.calendars), w: chunkStart, ...(chunkEnd > chunkStart ? { e: chunkEnd } : {}), l: walkStart, i: scope.calendars.length, d: true }
   const more = step.more || !chunkDone || moreCalendars || moreChunks
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,

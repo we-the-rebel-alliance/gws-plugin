@@ -148,7 +148,9 @@ describe("events_list sources", () => {
     expect(queries).toEqual([`${GMAIL_DEFAULT_QUERY} after:${after}`])
     const ids = page.events.map((event) => event["external_id"])
     expect(ids).toEqual(expect.arrayContaining(["keep-updates", "keep-forums"]))
-    expect(ids).not.toEqual(expect.arrayContaining(["keep-spam", "keep-trash", "drop-draft", "drop-promo", "drop-social"]))
+    for (const excluded of ["keep-spam", "keep-trash", "drop-draft", "drop-promo", "drop-social"]) {
+      expect(ids).not.toContain(excluded)
+    }
     const labels = Object.fromEntries(page.events.map((event) => [String(event["external_id"]), event["labels"]]))
     expect(labels["keep-updates"]).toContain("updates")
     expect(labels["keep-forums"]).toContain("forums")

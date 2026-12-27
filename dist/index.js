@@ -40179,6 +40179,12 @@ var MAX_DATE_MS = 864e13;
 function isTimestamp(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS;
 }
+function clampTimestamp(value) {
+  return Math.min(MAX_DATE_MS, Math.max(0, Math.floor(value)));
+}
+function floorSeconds(value) {
+  return Math.floor(value / 1e3);
+}
 var AHEAD_DAYS = 7;
 var CHUNK_DAYS = 7;
 var FIRST_RUN_MS = FIRST_RUN_HOURS * 60 * 60 * 1e3;
@@ -40273,10 +40279,14 @@ function cursorRefusal(account) {
     next: "Call events_list without a cursor to start a new window, or pass the cursor this account and scope last answered."
   });
 }
+var CALENDAR_STATE_KEYS = /* @__PURE__ */ new Set(["c", "w", "e", "l", "i", "t", "o", "d"]);
 function calendarStateOf(cursor, account, scope3, calendars) {
   const decoded = decodeBoundCursor(binding(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal(account);
   const state = decoded.state;
+  for (const key of Object.keys(state)) {
+    if (!CALENDAR_STATE_KEYS.has(key)) throw cursorRefusal(account);
+  }
   const c = state["c"];
   const w = state["w"];
   const e = state["e"];
@@ -40292,7 +40302,7 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account);
   if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account);
-  if (d !== void 0 && typeof d !== "boolean") throw cursorRefusal(account);
+  if (d !== void 0 && d !== true) throw cursorRefusal(account);
   if (d === true && (i !== calendars.length || t !== void 0 || o !== void 0)) throw cursorRefusal(account);
   return {
     c,
@@ -40322,10 +40332,9 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const asOf = new Date(now).toISOString();
   const calendars = await read("calendar.list_calendars", { pageSize: 50 });
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars);
-  const walkStart = started !== void 0 ? started.l ?? started.w : isPoll ? now - FIRST_RUN_MS : startTime(request, now);
-  const walkEnd = Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS;
+  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? now - FIRST_RUN_MS : startTime(request, now));
   const chunkStart = started !== void 0 ? started.w : walkStart < now - DAY_MS ? Math.max(walkStart, now - DAY_MS) : walkStart;
-  const chunkEnd = started !== void 0 ? started.e ?? started.w + AHEAD_DAYS * DAY_MS : walkEnd;
+  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS);
   const timeMin = iso(chunkStart);
   const timeMax = iso(chunkEnd);
   const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
@@ -40357,11 +40366,20 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     ...request.scope === void 0 ? {} : { scope: request.scope },
     ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const startOffset = started?.o ?? 0;
+  const rawStep = pageStep({ events: oldestFirst(events2), offset: startOffset, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const stalled = rawStep.page.length === 0 && !rawStep.more && events2.length > startOffset;
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Calendar event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Calendar scope or retry with fewer refusals on the page."
+    });
+  }
+  const token = started?.t;
+  const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
   const chunkDone = step.offset === 0 && step.token === void 0;
   const nextCalendar = startIndex + 1;
   const moreCalendars = nextCalendar < scope3.calendars.length;
-  const moreChunks = chunkStart > walkStart;
+  const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart);
   const state = !chunkDone ? {
     c: scopeDigest(scope3.calendars),
     w: chunkStart,
@@ -40376,7 +40394,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     e: chunkStart,
     l: walkStart,
     i: 0
-  } : { c: scopeDigest(scope3.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: scope3.calendars.length, d: true };
+  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...chunkEnd > chunkStart ? { e: chunkEnd } : {}, l: walkStart, i: scope3.calendars.length, d: true };
   const more = step.more || !chunkDone || moreCalendars || moreChunks;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
@@ -40937,8 +40955,44 @@ var DRAIN_OVERLAP_MS = 6e4;
 function isTimestamp2(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS2;
 }
+function stripNegatedGroups(query) {
+  let out = "";
+  let index = 0;
+  while (index < query.length) {
+    const ch = query[index];
+    const next = query[index + 1];
+    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({]/u.test(query[index - 1] ?? ""))) {
+      const open4 = next;
+      const close = open4 === "(" ? ")" : "}";
+      let depth = 0;
+      let cursor = index + 1;
+      while (cursor < query.length) {
+        if (query[cursor] === open4) depth += 1;
+        else if (query[cursor] === close) {
+          depth -= 1;
+          if (depth === 0) {
+            cursor += 1;
+            break;
+          }
+        }
+        cursor += 1;
+      }
+      out += " ";
+      index = cursor;
+      continue;
+    }
+    out += ch;
+    index += 1;
+  }
+  return out;
+}
 function queryNeedsTrash(query) {
-  return /(?:^|[\s(])in:(?:trash|anywhere)(?=$|[\s)])/iu.test(query);
+  const unquoted = query.replace(/"(?:\\.|[^"\\])*"/gu, " ");
+  const cleaned = stripNegatedGroups(unquoted);
+  return /(?:^|[\s({])in:(?:trash|anywhere)(?=$|[\s)}])/iu.test(cleaned);
+}
+function clampTimestamp2(value) {
+  return Math.min(MAX_DATE_MS2, Math.max(0, Math.floor(value)));
 }
 function afterBoundSeconds(sinceMs) {
   return Math.max(0, Math.floor(sinceMs / 1e3) - 1);
@@ -41035,10 +41089,14 @@ function cursorRefusal4(account) {
     next: "Call events_list without a cursor to start again, or pass the cursor this account and scope last answered."
   });
 }
+var GMAIL_STATE_KEYS = /* @__PURE__ */ new Set(["q", "t", "o", "a", "w", "d"]);
 function gmailStateOf(cursor, account, scope3, query) {
   const decoded = decodeBoundCursor(binding4(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal4(account);
   const state = decoded.state;
+  for (const key of Object.keys(state)) {
+    if (!GMAIL_STATE_KEYS.has(key)) throw cursorRefusal4(account);
+  }
   const q = state["q"];
   const t = state["t"];
   const o = state["o"];
@@ -41050,7 +41108,7 @@ function gmailStateOf(cursor, account, scope3, query) {
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal4(account);
   if (!isTimestamp2(a)) throw cursorRefusal4(account);
   if (w !== void 0 && !isTimestamp2(w)) throw cursorRefusal4(account);
-  if (d !== void 0 && typeof d !== "boolean") throw cursorRefusal4(account);
+  if (d !== void 0 && d !== true) throw cursorRefusal4(account);
   if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal4(account);
   return {
     q,
@@ -41073,7 +41131,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const owner = sourceOwner(account);
   const decoded = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
   const started = decoded?.d === true ? void 0 : decoded;
-  const since = decoded?.d === true ? decoded.a : started?.a ?? startTime(request, now);
+  const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
   const walkStartedAt = started?.w ?? now;
   const asOf = new Date(now).toISOString();
   const listed = await read("gmail.search_threads", {
@@ -41139,14 +41197,14 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     build: build2,
     maxBytes: PAGE_MAX_BYTES
   });
-  const oversizedSkip = request.limit > 0 && rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset;
-  const skipTo = (offset2, more, token) => ({
-    page: [],
-    offset: offset2,
-    more,
-    ...token === void 0 ? {} : { token }
-  });
-  const step = oversizedSkip ? startOffset + 1 < bounded.length ? skipTo(startOffset + 1, true, started?.t) : nextPage !== void 0 ? skipTo(0, true, nextPage) : rawStep : rawStep;
+  const stalled = rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset;
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Gmail event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Gmail query or retry with fewer refusals or failures on the page."
+    });
+  }
+  const token = started?.t;
+  const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
   const drained = !step.more && pageFailed.length === 0;
   const state = drained ? {
     q: searchDigest(scope3.query),
