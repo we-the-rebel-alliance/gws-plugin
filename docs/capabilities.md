@@ -147,11 +147,11 @@ Every method and bus event the manifest declares.
   scope issued is refused with `CURSOR_INVALID`; a thread holding a secret is refused for good in `refused[]`; a thread
   Google failed this time is `failed[]` and the page holds the caller's cursor back, on the first page and on a
   trimmed page too, so the next call reads it again. Gmail adds a server-side `after:` lower bound, keeps its window across
-  pages and retries, passes `includeTrash: true` for explicit positive, unquoted, un-negated `in:trash` or `in:anywhere` queries, and advances to sixty
-  seconds before the walk start time once drained; Calendar reads `[now - 1d, now + 7d]` first when `since` precedes
-  `now - 1d`, then walks backwards in seven-day chunks down to `since` (delivering boundary-spanning events in both
-  adjacent chunks) before restarting a fresh window from a drained cursor; and Chat preserves the full remaining
-  conversation frontier
+  pages and retries, passes `includeTrash: true` for explicit positive, unquoted, non-negated `in:trash` or `in:anywhere`
+  queries, and advances to `Math.max(since, walkStartedAt - 60s)` once drained; Calendar reads `[now - 1d, now + 7d]`
+  first when `since` precedes `now - 1d`, then walks backwards in seven-day chunks down to `since` (delivering
+  boundary-spanning events in both adjacent chunks) before restarting a fresh window from a drained cursor; and Chat
+  preserves the full remaining conversation frontier
   and a bounded membership digest of every covered conversation page through the current page, so a reordered list on
   the same page neither skips a conversation nor replays a message token against another. On resume it re-verifies the
   whole covered prefix and refuses a changed covered page, a repeated, cycling or no-progress page token, an oversized

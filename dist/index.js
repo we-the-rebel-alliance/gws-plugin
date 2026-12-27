@@ -40991,7 +40991,7 @@ function stripNegatedGroups(query) {
 function queryNeedsTrash(query) {
   const unquoted = query.replace(/"(?:\\.|[^"\\])*"/gu, " ");
   const cleaned = stripNegatedGroups(unquoted);
-  return /(?:^|[\s({])in:(?:trash|anywhere)(?=$|[\s)}])/iu.test(cleaned);
+  return /(?:^|[\s({|])in:(?:trash|anywhere)(?=$|[\s)}|])/iu.test(cleaned);
 }
 function clampTimestamp2(value) {
   return Math.min(MAX_DATE_MS2, Math.max(0, Math.floor(value)));
@@ -41001,7 +41001,7 @@ function afterBoundSeconds(sinceMs) {
 }
 function gmailQueryWithAfter(query, sinceMs) {
   const afterSeconds = afterBoundSeconds(sinceMs);
-  return /\bOR\b/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`;
+  return /(?:\bOR\b|\|)/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`;
 }
 var PAGE_SIZE3 = 50;
 var FETCHES = 4;

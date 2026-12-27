@@ -94,7 +94,7 @@ function stripNegatedGroups(query: string): string {
 function queryNeedsTrash(query: string): boolean {
   const unquoted = query.replace(/"(?:\\.|[^"\\])*"/gu, " ")
   const cleaned = stripNegatedGroups(unquoted)
-  return /(?:^|[\s({])in:(?:trash|anywhere)(?=$|[\s)}])/iu.test(cleaned)
+  return /(?:^|[\s({|])in:(?:trash|anywhere)(?=$|[\s)}|])/iu.test(cleaned)
 }
 
 /** Clamp an initial epoch-millisecond timestamp into the range valid for cursor encoding. */
@@ -107,10 +107,10 @@ function afterBoundSeconds(sinceMs: number): number {
   return Math.max(0, Math.floor(sinceMs / 1000) - 1)
 }
 
-/** Append a server-side `after:` lower bound (minus 1 s for second rounding) without breaking `OR` precedence. */
+/** Append a server-side `after:` lower bound (minus 1 s for second rounding) without breaking `OR` or `|` precedence. */
 function gmailQueryWithAfter(query: string, sinceMs: number): string {
   const afterSeconds = afterBoundSeconds(sinceMs)
-  return /\bOR\b/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`
+  return /(?:\bOR\b|\|)/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`
 }
 
 /** Threads asked of one gwscli `gmail.search_threads` call. */

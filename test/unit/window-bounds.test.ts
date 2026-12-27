@@ -113,14 +113,17 @@ describe("gmail search window bounds", () => {
     expect(result.more).toBe(false)
   })
 
-  it("wraps OR queries before appending after: and clamps since: 0 to after:0", async () => {
+  it("wraps OR and pipe queries before appending after: and clamps since: 0 to after:0", async () => {
     const since = NOW - 7 * DAY
     const { runtime, calls } = stubRuntime((operation) => (operation === "gmail.search_threads" ? { threads: [] } : {}))
     await gmailEvents(runtime, account, { source: "gmail", since, limit: 10, scope: { query: "from:ana@example.test OR from:rui@example.test" } }, ctx, NOW)
     expect(String(calls[0]?.input["query"] ?? "")).toBe(`(from:ana@example.test OR from:rui@example.test) after:${expectedAfter(since)}`)
 
+    await gmailEvents(runtime, account, { source: "gmail", since, limit: 10, scope: { query: "from:ana@example.test | from:rui@example.test" } }, ctx, NOW)
+    expect(String(calls[1]?.input["query"] ?? "")).toBe(`(from:ana@example.test | from:rui@example.test) after:${expectedAfter(since)}`)
+
     await gmailEvents(runtime, account, { source: "gmail", since: 0, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
-    expect(String(calls[1]?.input["query"] ?? "")).toBe("in:inbox after:0")
+    expect(String(calls[2]?.input["query"] ?? "")).toBe("in:inbox after:0")
   })
 
   it("stops walking nextPageToken on a clean newest-first page strictly older than the rounding buffer", async () => {
@@ -416,7 +419,7 @@ describe("calendar 90-day chunked walk", () => {
     expect(Date.parse(String(lastLists.at(-1)?.input["endTime"]))).toBe(later + 7 * DAY)
   })
 
-  it("handles since inside [now - 7d, now - 1d], future since, and legacy beta.2 cursors", async () => {
+  it("handles since inside [now - 7d, now - 1d], future since, legacy beta.2 cursors, sub-second, MAX_DATE_MS, and pre-1970 bounds", async () => {
     const { runtime, calls } = stubRuntime((operation) => (operation === "calendar.list_calendars" ? { calendars: [{ id: "primary", timeZone: "UTC" }] } : { items: [] }))
 
     const threeDaysAgo = NOW - 3 * DAY
@@ -448,7 +451,7 @@ describe("calendar 90-day chunked walk", () => {
     expect(sameSec.more).toBe(false)
     expect(calls.filter((call) => call.operation === "calendar.list_events").length - beforeSameSec).toBe(1)
 
-    // Near MAX_DATE_MS upper bounds clamp safely without throwing RangeError and emit valid RFC 3339 timestamps.
+    // Near MAX_DATE_MS upper bounds clamp safely without throwing RangeError and emit valid extended ISO 8601 timestamps.
     const nearMax = MAX_DATE_MS - DAY
     const maxResult = await calendarEvents(runtime, account, { source: "calendar", since: nearMax, limit: 10, scope: { calendars: ["primary"] } }, ctx, MAX_DATE_MS - 2 * DAY)
     expect(maxResult.more).toBe(false)
@@ -628,6 +631,8 @@ describe("gmail default search excludes spam and trash", () => {
       ["in:anywhere", true],
       ["IN:TRASH", true],
       ["{in:trash in:spam}", true],
+      ["in:inbox|in:trash", true],
+      ["in:trash|in:spam", true],
       ["-(in:trash) in:anywhere", true],
       ["-(in:trash)", undefined],
       ["-(in:anywhere)", undefined],
