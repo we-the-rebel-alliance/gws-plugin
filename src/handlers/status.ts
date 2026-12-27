@@ -8,7 +8,8 @@ import type { StatusState } from "./state.js"
 
 /**
  * The contract's `status` (contract §11): the plugin and host, one entry per alias, and the agents that lack the
- * generated access rules. It reads the provider's stored state and never calls Google.
+ * generated access rules. It reads stored state and probes the host connector-token broker when configured; it never
+ * calls Google APIs directly.
  */
 export function statusHandler(input: {
   readonly manifest: Manifest

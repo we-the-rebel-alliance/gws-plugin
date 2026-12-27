@@ -35769,26 +35769,26 @@ function brokerCacheKey(alias2, sessionID) {
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
   const invalidated = /* @__PURE__ */ new Set();
-  const invalidatedAliases = /* @__PURE__ */ new Set();
   const aliasGeneration = /* @__PURE__ */ new Map();
   const keyGeneration = /* @__PURE__ */ new Map();
+  const keyAliasRefreshedGen = /* @__PURE__ */ new Map();
   const now = options.now ?? Date.now;
   const resolve6 = async (alias2, profile, signal, callOptions) => {
     const sessionID = callOptions?.sessionID !== void 0 && callOptions.sessionID !== "" ? callOptions.sessionID : void 0;
     const key = brokerCacheKey(alias2, sessionID);
-    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || invalidatedAliases.has(alias2);
+    const startAliasGen = aliasGeneration.get(alias2) ?? 0;
+    const startKeyGen = keyGeneration.get(key) ?? 0;
+    const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen;
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
     if (forceRefresh) {
       cache2.delete(key);
       invalidated.delete(key);
-      invalidatedAliases.delete(alias2);
     } else {
       const cached4 = cache2.get(key);
       if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
         return cached4;
       }
     }
-    const startAliasGen = aliasGeneration.get(alias2) ?? 0;
-    const startKeyGen = keyGeneration.get(key) ?? 0;
     const endpoint = options.endpointFor?.(alias2) ?? profile.brokerEndpoint;
     const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
     const kind = options.kindFor?.(alias2) ?? profile.brokerConnectorKind;
@@ -35809,6 +35809,7 @@ function createBrokerCredentialCache(options = {}) {
     );
     const stillCurrent = (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
     if (stillCurrent) {
+      keyAliasRefreshedGen.set(key, startAliasGen);
       if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache2.set(key, fresh);
       } else {
@@ -35834,7 +35835,6 @@ function createBrokerCredentialCache(options = {}) {
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing);
       }
-      invalidatedAliases.add(alias2);
     }
   });
 }
@@ -42645,11 +42645,41 @@ function syncAgenticClientHint(profile, nextStep) {
 }
 var BROKER_STATUS_TIMEOUT_MS = 5e3;
 var NEXT_STEP_MAX_CHARS = 240;
+function stripOscSequences(value) {
+  let out = "";
+  let i = 0;
+  while (i < value.length) {
+    if (value.charCodeAt(i) === 27 && value[i + 1] === "]") {
+      let j = i + 2;
+      while (j < value.length) {
+        const code = value.charCodeAt(j);
+        if (code === 7) {
+          j += 1;
+          break;
+        }
+        if (code === 27 && value[j + 1] === "\\") {
+          j += 2;
+          break;
+        }
+        j += 1;
+      }
+      out += " ";
+      i = j;
+      continue;
+    }
+    out += value[i];
+    i += 1;
+  }
+  return out;
+}
+function stripTerminalEscapes(value) {
+  return stripAnsi(stripOscSequences(value));
+}
 function stripControlChars(value) {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    out += code <= 31 || code === 127 ? " " : value[i];
+    out += code <= 31 || code >= 127 && code <= 159 ? " " : value[i];
   }
   return out;
 }
@@ -42661,7 +42691,7 @@ function extractNextStep(message2) {
     const index = message2.lastIndexOf(fallbackMarker);
     return index === -1 ? "" : message2.slice(index + fallbackMarker.length);
   })();
-  const cleaned = stripControlChars(stripAnsi(raw)).replace(/\s+/gu, " ").trim();
+  const cleaned = stripControlChars(stripTerminalEscapes(raw)).replace(/\s+/gu, " ").trim();
   if (cleaned === "") return void 0;
   return cleaned.length > NEXT_STEP_MAX_CHARS ? cleaned.slice(0, NEXT_STEP_MAX_CHARS).trimEnd() : cleaned;
 }

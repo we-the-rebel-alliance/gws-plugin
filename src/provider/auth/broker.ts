@@ -162,9 +162,9 @@ export function createBrokerCredentialCache(options: {
 } = {}): BrokerCredentialCache {
   const cache = new Map<string, BrokerCredential>()
   const invalidated = new Set<string>()
-  const invalidatedAliases = new Set<string>()
   const aliasGeneration = new Map<string, number>()
   const keyGeneration = new Map<string, number>()
+  const keyAliasRefreshedGen = new Map<string, number>()
   const now = options.now ?? Date.now
   const resolve = async (
     alias: string,
@@ -174,19 +174,19 @@ export function createBrokerCredentialCache(options: {
   ): Promise<BrokerCredential> => {
     const sessionID = callOptions?.sessionID !== undefined && callOptions.sessionID !== "" ? callOptions.sessionID : undefined
     const key = brokerCacheKey(alias, sessionID)
-    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || invalidatedAliases.has(alias)
+    const startAliasGen = aliasGeneration.get(alias) ?? 0
+    const startKeyGen = keyGeneration.get(key) ?? 0
+    const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey
     if (forceRefresh) {
       cache.delete(key)
       invalidated.delete(key)
-      invalidatedAliases.delete(alias)
     } else {
       const cached = cache.get(key)
       if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
         return cached
       }
     }
-    const startAliasGen = aliasGeneration.get(alias) ?? 0
-    const startKeyGen = keyGeneration.get(key) ?? 0
     const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
     const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
     const kind = options.kindFor?.(alias) ?? profile.brokerConnectorKind
@@ -207,6 +207,7 @@ export function createBrokerCredentialCache(options: {
     )
     const stillCurrent = (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
     if (stillCurrent) {
+      keyAliasRefreshedGen.set(key, startAliasGen)
       if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache.set(key, fresh)
       } else {
@@ -232,7 +233,6 @@ export function createBrokerCredentialCache(options: {
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing)
       }
-      invalidatedAliases.add(alias)
     },
   })
 }

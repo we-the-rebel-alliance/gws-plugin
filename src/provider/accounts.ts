@@ -584,17 +584,49 @@ function syncAgenticClientHint(profile: AccountProfile, nextStep: string | undef
 const BROKER_STATUS_TIMEOUT_MS = 5_000
 const NEXT_STEP_MAX_CHARS = 240
 
+function stripOscSequences(value: string): string {
+  let out = ""
+  let i = 0
+  while (i < value.length) {
+    if (value.charCodeAt(i) === 0x1b && value[i + 1] === "]") {
+      let j = i + 2
+      while (j < value.length) {
+        const code = value.charCodeAt(j)
+        if (code === 0x07) {
+          j += 1
+          break
+        }
+        if (code === 0x1b && value[j + 1] === "\\") {
+          j += 2
+          break
+        }
+        j += 1
+      }
+      out += " "
+      i = j
+      continue
+    }
+    out += value[i]
+    i += 1
+  }
+  return out
+}
+
+function stripTerminalEscapes(value: string): string {
+  return stripAnsi(stripOscSequences(value))
+}
+
 function stripControlChars(value: string): string {
   let out = ""
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
-    out += code <= 0x1f || code === 0x7f ? " " : value[i]
+    out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : value[i]
   }
   return out
 }
 
 /** Extract the broker's structured remediation sentence, stripped of control characters and bounded in length. */
-function extractNextStep(message: string): string | undefined {
+export function extractNextStep(message: string): string | undefined {
   const spacedMarker = " Next step: "
   const spacedIndex = message.lastIndexOf(spacedMarker)
   const fallbackMarker = "Next step:"
@@ -605,7 +637,7 @@ function extractNextStep(message: string): string | undefined {
           const index = message.lastIndexOf(fallbackMarker)
           return index === -1 ? "" : message.slice(index + fallbackMarker.length)
         })()
-  const cleaned = stripControlChars(stripAnsi(raw)).replace(/\s+/gu, " ").trim()
+  const cleaned = stripControlChars(stripTerminalEscapes(raw)).replace(/\s+/gu, " ").trim()
   if (cleaned === "") return undefined
   return cleaned.length > NEXT_STEP_MAX_CHARS ? cleaned.slice(0, NEXT_STEP_MAX_CHARS).trimEnd() : cleaned
 }

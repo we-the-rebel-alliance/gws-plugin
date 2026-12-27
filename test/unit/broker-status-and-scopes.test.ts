@@ -2,10 +2,12 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_CONNECTOR_TOKEN_SYMBOL } from "@we-the-rebel-alliance/plugin-contract/credentials"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { accountsListHandler } from "../../src/handlers/accounts-list.js"
-import { packageVersion } from "../../src/manifest.js"
-import type { CallContext } from "../../src/provider/accounts.js"
+import { statusHandler } from "../../src/handlers/status.js"
+import { manifest, packageVersion } from "../../src/manifest.js"
+import { extractNextStep, type CallContext } from "../../src/provider/accounts.js"
 import { createBrokerCredentialCache } from "../../src/provider/auth/broker.js"
 import { statusShortfalls } from "../../src/provider/auth/shortfall.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
@@ -139,7 +141,12 @@ describe("broker status reflects real grant state", () => {
     let mode: "needs_sign_in" | "denied" | "invalid" | "empty_scopes" | "omitted_scopes" | "ok" | "unreachable" = "needs_sign_in"
     store[sym] = async () => {
       if (mode === "needs_sign_in") {
-        return { ok: false, code: "NEEDS_SIGN_IN", what: "Google account is not connected. Next step: ignored inner text", next: "Open Settings and connect Google Workspace.\nNow." }
+        return {
+          ok: false,
+          code: "NEEDS_SIGN_IN",
+          what: "Google account is not connected. Next step: ignored inner text",
+          next: "Open Settings and\u0085connect\u007f Google Workspace.\nNow.",
+        }
       }
       if (mode === "denied") {
         return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your workspace administrator." }
@@ -183,8 +190,35 @@ describe("broker status reflects real grant state", () => {
         expect(needs.accounts[0]?.needsAuth).toBe(true)
         expect(needs.accounts[0]?.brokerError).toBeUndefined()
         expect(needs.accounts[0]?.nextStep).toBe("Open Settings and connect Google Workspace. Now.")
+        expect(
+          extractNextStep("err. Next step: \u001b[31mOpen Settings\u001b[0m \u001b]8;;https://example.test\u0007and\u0085connect\u007f Google."),
+        ).toBe("Open Settings and connect Google.")
+
+        // Verify 240-character cap on long nextStep text.
+        store[sym] = async () => ({
+          ok: false,
+          code: "NEEDS_SIGN_IN",
+          what: "Not connected",
+          next: "x".repeat(300),
+        })
+        const capped = await runtime.status()
+        expect((capped.accounts[0]?.nextStep ?? "").length).toBeLessThanOrEqual(240)
+        expect(extractNextStep(`err. Next step: ${"x".repeat(300)}`)?.length).toBe(240)
 
         mode = "ok"
+        store[sym] = async () => ({
+          accessToken: ["syn", "access"].join("-"),
+          grantedScopes: [
+            "openid",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/gmail.modify",
+            "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/calendar.events",
+          ],
+          email: "ana.silva@example.test",
+          domain: "example.test",
+          expiresIn: 3600,
+        })
         const ok = await runtime.status()
         expect(ok.accounts[0]?.connected).toBe(true)
         expect(ok.accounts[0]?.email).toBe("ana.silva@example.test")
@@ -200,7 +234,15 @@ describe("broker status reflects real grant state", () => {
         ["invalid", "Check the configured scopes."],
         ["unreachable", "could not be reached"],
       ] as const) {
-        mode = nextMode
+        store[sym] = async () => {
+          if (nextMode === "denied") {
+            return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your workspace administrator." }
+          }
+          if (nextMode === "invalid") {
+            return { ok: false, code: "INPUT_INVALID", what: "Invalid scope request", next: "Check the configured scopes." }
+          }
+          return { ok: false, code: "UNAVAILABLE", what: "broker unreachable", next: "Retry later." }
+        }
         const rt = await makeRuntime({
           binaryPath: script,
           account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
@@ -217,6 +259,12 @@ describe("broker status reflects real grant state", () => {
       }
 
       mode = "empty_scopes"
+      store[sym] = async () => ({
+        accessToken: ["syn", "access"].join("-"),
+        grantedScopes: [],
+        email: "ana.silva@example.test",
+        expiresIn: 3600,
+      })
       const emptyRt = await makeRuntime({
         binaryPath: script,
         account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
@@ -231,6 +279,11 @@ describe("broker status reflects real grant state", () => {
       }
 
       mode = "omitted_scopes"
+      store[sym] = async () => ({
+        accessToken: ["syn", "access"].join("-"),
+        email: "ana.silva@example.test",
+        expiresIn: 3600,
+      })
       const omittedRt = await makeRuntime({
         binaryPath: script,
         account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
@@ -312,17 +365,20 @@ describe("broker status reflects real grant state", () => {
     }
 
     let calls = 0
+    const forceFlags: { sessionID: string; forceRefresh: boolean }[] = []
     let releaseFirst: ((value: Response) => void) | undefined
     const cache = createBrokerCredentialCache({
       env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-race.example.test/token" },
-      fetch: (async () => {
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
         calls += 1
+        const body = JSON.parse(String(init?.body ?? "{}")) as { sessionID?: string; forceRefresh?: boolean }
+        forceFlags.push({ sessionID: String(body.sessionID ?? ""), forceRefresh: body.forceRefresh === true })
         if (calls === 1) {
           return new Promise<Response>((resolve) => {
             releaseFirst = resolve
           })
         }
-        const accessToken = ["fresh", "val"].join("-")
+        const accessToken = ["fresh", body.sessionID ?? "val", String(calls)].join("-")
         return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -330,8 +386,13 @@ describe("broker status reflects real grant state", () => {
       }) as typeof globalThis.fetch,
     })
     const profile: AccountProfile = { mode: "broker", enabledServices: ["gmail"], access: "read", scopes: [] }
+    // Start a slow pre-invalidation read for s1.
     const first = cache("work", profile, undefined, { sessionID: "s1" })
+    // Invalidate the whole alias, then finish a fresh read for s1 BEFORE the stale read settles.
     cache.invalidate("work")
+    const freshS1 = await cache("work", profile, undefined, { sessionID: "s1" })
+    expect(forceFlags[1]).toEqual({ sessionID: "s1", forceRefresh: true })
+    // Now release the stale in-flight read; generation checks must prevent it from overwriting freshS1.
     const accessToken = ["stale", "val"].join("-")
     releaseFirst?.(
       new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
@@ -340,9 +401,84 @@ describe("broker status reflects real grant state", () => {
       }),
     )
     await first
-    const second = await cache("work", profile, undefined, { sessionID: "s1" })
+    // A subsequent non-forced read for s1 must still return freshS1 from cache (no extra fetch).
+    const cachedS1 = await cache("work", profile, undefined, { sessionID: "s1" })
     expect(calls).toBe(2)
-    expect(second.access).not.toBe(accessToken)
+    expect(cachedS1.access).toBe(freshS1.access)
+    expect(cachedS1.access).not.toBe(accessToken)
+    // A different session s2 must also send forceRefresh: true once after the alias-wide invalidation.
+    await cache("work", profile, undefined, { sessionID: "s2" })
+    expect(calls).toBe(3)
+    expect(forceFlags[2]).toEqual({ sessionID: "s2", forceRefresh: true })
+  })
+
+  it("times out a hanging broker probe after 5 seconds and maps brokerError to account state error in statusHandler", async () => {
+    const dir = mkdtempSync(join(homedir(), ".gws-broker-timeout-"))
+    const script = makeFakeBinary(dir)
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+    const previous = store[sym]
+    store[sym] = () =>
+      new Promise(() => {
+        // Intentionally never settles to verify the 5-second timeout.
+      })
+
+    try {
+      const runtime = await makeRuntime({
+        binaryPath: script,
+        account: { mode: "broker", enabledServices: ["gmail"] },
+      })
+      try {
+        vi.useFakeTimers()
+        const pending = runtime.status()
+        await vi.advanceTimersByTimeAsync(5_100)
+        const result = await pending
+        expect(result.accounts[0]?.connected).toBe(false)
+        expect(result.accounts[0]?.brokerError).toBe(true)
+        expect(result.accounts[0]?.nextStep ?? "").toContain("timed out")
+      } finally {
+        vi.useRealTimers()
+        await runtime.close()
+      }
+
+      const handler = statusHandler({
+        manifest,
+        version: packageVersion,
+        state: { hostVersion: "2.6.7", accountProblems: [] },
+        runtimeStatus: async () => ({
+          auditDegraded: false,
+          version: packageVersion,
+          binary: { path: script, version: "1.0.24.1047115588" },
+          services: ["gmail"],
+          accounts: [
+            {
+              alias: "work",
+              mode: "broker",
+              services: ["gmail"],
+              connected: false,
+              brokerError: true,
+              nextStep: "Broker probe timed out.",
+              access: "read",
+              integrationID: "gws-work",
+            },
+          ],
+        }),
+        accountTelemetry: createAccountTelemetry(manifest, { version: packageVersion }),
+      })
+      const statusOut = (await handler.run({}, {
+        sessionID: "s-status",
+        traceparent: "00-00000000000000000000000000000001-0000000000000001-01",
+        unguardedAgents: async () => [],
+      } as unknown as Parameters<typeof handler.run>[1])) as {
+        accounts: { alias: string; state: string }[]
+      }
+      expect(statusOut.accounts[0]?.alias).toBe("work")
+      expect(statusOut.accounts[0]?.state).toBe("error")
+    } finally {
+      if (previous === undefined) delete store[sym]
+      else store[sym] = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("forwards sessionID from accounts_list to runtimeStatus", async () => {
@@ -411,7 +547,12 @@ process.exit(3);
             expect(message, mode).not.toContain("HTTP 403")
             expect(message, mode).not.toContain("HTTP 404")
           }
-          expect(message, mode).toContain(expectedPart)
+          if (mode === "signal") {
+            expect(message, mode).toContain("gwscli exited with an error.")
+            expect(message, mode).not.toMatch(/\(exit /)
+          } else {
+            expect(message, mode).toContain(expectedPart)
+          }
         } finally {
           await runtime.close()
         }
