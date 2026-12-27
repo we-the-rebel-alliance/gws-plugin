@@ -38151,7 +38151,7 @@ function todayBounds(now, zone) {
   return { start: startOf(today, zone), end: startOf(nextDay(today), zone) };
 }
 function iso(instant) {
-  return `${new Date(instant).toISOString().slice(0, 19)}Z`;
+  return new Date(instant).toISOString().replace(/\.\d{3}Z$/u, "Z");
 }
 var isRecord6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function httpsLink(value) {
@@ -40304,6 +40304,7 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account);
   if (d !== void 0 && d !== true) throw cursorRefusal(account);
   if (d === true && (i !== calendars.length || t !== void 0 || o !== void 0)) throw cursorRefusal(account);
+  if (i === calendars.length && (t !== void 0 || o !== void 0)) throw cursorRefusal(account);
   return {
     c,
     w,
@@ -40376,25 +40377,26 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   }
   const token = started?.t;
   const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
-  const chunkDone = step.offset === 0 && step.token === void 0;
+  const chunkDone = !step.more && step.offset === 0 && step.token === void 0;
   const nextCalendar = startIndex + 1;
   const moreCalendars = nextCalendar < scope3.calendars.length;
   const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart);
+  const endProp = chunkEnd > chunkStart ? { e: chunkEnd } : {};
   const state = !chunkDone ? {
     c: scopeDigest(scope3.calendars),
     w: chunkStart,
-    e: chunkEnd,
+    ...endProp,
     l: walkStart,
     i: startIndex,
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset }
-  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: nextCalendar } : moreChunks ? {
+  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar } : moreChunks ? {
     c: scopeDigest(scope3.calendars),
     w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
     e: chunkStart,
     l: walkStart,
     i: 0
-  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...chunkEnd > chunkStart ? { e: chunkEnd } : {}, l: walkStart, i: scope3.calendars.length, d: true };
+  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope3.calendars.length, d: true };
   const more = step.more || !chunkDone || moreCalendars || moreChunks;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
@@ -41132,7 +41134,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const decoded = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
   const started = decoded?.d === true ? void 0 : decoded;
   const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
-  const walkStartedAt = started?.w ?? now;
+  const walkStartedAt = started?.w ?? clampTimestamp2(now);
   const asOf = new Date(now).toISOString();
   const listed = await read("gmail.search_threads", {
     query: gmailQueryWithAfter(scope3.query, since),

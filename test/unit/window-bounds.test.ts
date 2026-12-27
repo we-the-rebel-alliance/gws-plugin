@@ -212,14 +212,18 @@ describe("gmail search window bounds", () => {
   it("holds the cursor on limit: 0 instead of draining and clamps pre-1970 since into cursor bounds", async () => {
     const since = NOW - DAY
     const item = mailThread("keep-1", NOW - 1_000)
-    const { runtime } = stubRuntime((operation) => (operation === "gmail.search_threads" ? { threads: [item] } : item))
+    const { runtime, calls } = stubRuntime((operation) => (operation === "gmail.search_threads" ? { threads: [item] } : item))
     const zero = await gmailEvents(runtime, account, { source: "gmail", since, limit: 0, scope: { query: "in:inbox" } }, ctx, NOW)
     expect(zero.events).toEqual([])
     expect(zero.more).toBe(true)
+    const afterZero = await gmailEvents(runtime, account, { source: "gmail", cursor: zero.cursor, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
+    expect(afterZero.events.map((event) => event.external_id)).toEqual(["keep-1"])
+    expect(afterZero.more).toBe(false)
 
     const pre1970 = Date.parse("1969-12-31T23:59:59.000Z")
     const first = await gmailEvents(runtime, account, { source: "gmail", since: pre1970, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW)
     expect(first.more).toBe(false)
+    expect(parseAfterSeconds(String(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(0)
     const resumed = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 10, scope: { query: "in:inbox" } }, ctx, NOW + 5 * 60_000)
     expect(resumed.more).toBe(false)
   })
@@ -227,11 +231,14 @@ describe("gmail search window bounds", () => {
   it("refuses with TOO_LARGE instead of dropping valid events under refused[] envelope pressure", async () => {
     const since = NOW - DAY
     const secret = ["ghp", "123456789012345678901234567890123456"].join("_")
-    // Fill most of the 262,144-byte envelope with refused[] entries so build([]) fits while build([valid]) does not.
-    const refusals = Array.from({ length: 1_550 }, (_, index) => mailThread(`r-${"x".repeat(120)}-${index}`, NOW - 1_000, ["INBOX"], `token=${secret}`))
+    // Fill just under 262,144 bytes with refused[] entries so build([]) fits while build([valid]) does not.
+    const refusals = Array.from({ length: 466 }, (_, index) => mailThread(`r-${"x".repeat(480)}-${String(index).padStart(4, "0")}`, NOW - 1_000, ["INBOX"], `token=${secret}`))
     const valid = mailThread("valid-after-refusals", NOW - 500, ["INBOX"], "a".repeat(600))
     const { runtime } = stubRuntime((operation) => (operation === "gmail.search_threads" ? { threads: [...refusals, valid] } : valid))
-    await expect(gmailEvents(runtime, account, { source: "gmail", since, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW)).rejects.toMatchObject({ code: "TOO_LARGE" })
+    await expect(gmailEvents(runtime, account, { source: "gmail", since, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW)).rejects.toMatchObject({
+      code: "TOO_LARGE",
+      message: expect.stringContaining("the page envelope cannot fit the next Gmail event"),
+    })
   })
 })
 
@@ -351,6 +358,7 @@ describe("calendar 90-day chunked walk", () => {
         return { calendar: "primary", id: `past-w${index}`, summary: `Past week ${index}`, start: { dateTime: new Date(at).toISOString() }, end: { dateTime: new Date(at + 3_600_000).toISOString() } }
       }),
       { calendar: "team@example.test", id: "team-old", summary: "Team retro", start: { dateTime: new Date(NOW - 80 * DAY).toISOString() }, end: { dateTime: new Date(NOW - 80 * DAY + 3_600_000).toISOString() } },
+      { calendar: "team@example.test", id: "team-old-2", summary: "Team sync", start: { dateTime: new Date(NOW - 80 * DAY + 7_200_000).toISOString() }, end: { dateTime: new Date(NOW - 80 * DAY + 10_800_000).toISOString() } },
       { calendar: "primary", id: "boundary-span", summary: "Boundary meeting", start: { dateTime: new Date(NOW - 8 * DAY - 1_800_000).toISOString() }, end: { dateTime: new Date(NOW - 8 * DAY + 1_800_000).toISOString() } },
       { calendar: "primary", id: "upcoming", summary: "Upcoming", start: { dateTime: new Date(NOW + 3 * DAY).toISOString() }, end: { dateTime: new Date(NOW + 3 * DAY + 3_600_000).toISOString() } },
     ]
@@ -435,30 +443,80 @@ describe("calendar 90-day chunked walk", () => {
     // Sub-second same-UTC-second since does not emit a zero-width chunk.
     const subSecNow = Date.parse("2026-12-27T12:00:00.500Z")
     const subSecSince = subSecNow - DAY - 100
+    const beforeSameSec = calls.filter((call) => call.operation === "calendar.list_events").length
     const sameSec = await calendarEvents(runtime, account, { source: "calendar", since: subSecSince, limit: 10, scope: { calendars: ["primary"] } }, ctx, subSecNow)
     expect(sameSec.more).toBe(false)
+    expect(calls.filter((call) => call.operation === "calendar.list_events").length - beforeSameSec).toBe(1)
 
-    // Near MAX_DATE_MS upper bounds clamp safely without throwing RangeError.
+    // Near MAX_DATE_MS upper bounds clamp safely without throwing RangeError and emit valid RFC 3339 timestamps.
     const nearMax = MAX_DATE_MS - DAY
     const maxResult = await calendarEvents(runtime, account, { source: "calendar", since: nearMax, limit: 10, scope: { calendars: ["primary"] } }, ctx, MAX_DATE_MS - 2 * DAY)
     expect(maxResult.more).toBe(false)
+    expect(String(calls.filter((call) => call.operation === "calendar.list_events").at(-1)?.input["endTime"])).toMatch(/^\+275760-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u)
     const legacyMax = calendarCursor({ c: calDigest(["primary"]), w: MAX_DATE_MS - DAY, i: 0 }, { calendars: ["primary"] })
     const legacyMaxResult = await calendarEvents(runtime, account, { source: "calendar", cursor: legacyMax, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
     expect(legacyMaxResult.more).toBe(false)
 
-    // Exact MAX_DATE_MS emits a valid drained cursor that resumes cleanly.
-    const exactMax = await calendarEvents(runtime, account, { source: "calendar", since: MAX_DATE_MS, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
-    expect(exactMax.more).toBe(false)
-    const exactMaxPoll = await calendarEvents(runtime, account, { source: "calendar", cursor: exactMax.cursor, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
-    expect(exactMaxPoll.more).toBe(false)
+    // Exact MAX_DATE_MS across two calendars omits invalid e === w on moreCalendars and drained cursors.
+    const exactMaxFirst = await calendarEvents(runtime, account, { source: "calendar", since: MAX_DATE_MS, limit: 10, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(exactMaxFirst.more).toBe(true)
+    const exactMaxSecond = await calendarEvents(runtime, account, { source: "calendar", cursor: exactMaxFirst.cursor, limit: 10, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(exactMaxSecond.more).toBe(false)
+    const exactMaxCall = calls.filter((call) => call.operation === "calendar.list_events").at(-1)
+    expect(String(exactMaxCall?.input["startTime"])).toBe("+275760-09-13T00:00:00Z")
+    expect(String(exactMaxCall?.input["endTime"])).toBe("+275760-09-13T00:00:00Z")
+    const exactMaxPoll = await calendarEvents(runtime, account, { source: "calendar", cursor: exactMaxSecond.cursor, limit: 10, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(exactMaxPoll.more).toBe(true)
+    const exactMaxPoll2 = await calendarEvents(runtime, account, { source: "calendar", cursor: exactMaxPoll.cursor, limit: 10, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(exactMaxPoll2.more).toBe(false)
 
-    // Pre-1970 ISO since clamps cleanly and resumes without CURSOR_INVALID.
+    // Pre-1970 ISO since clamps cleanly to 1970-01-01T00:00:00Z and resumes without CURSOR_INVALID.
     const pre1970 = Date.parse("1969-12-31T23:59:59.000Z")
     const preFirst = await calendarEvents(runtime, account, { source: "calendar", since: pre1970, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
     expect(preFirst.more).toBe(true)
     const preNext = await calendarEvents(runtime, account, { source: "calendar", cursor: preFirst.cursor, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
     expect(Date.parse(String(calls.filter((call) => call.operation === "calendar.list_events").at(-1)?.input["endTime"]))).toBe(NOW - DAY)
     expect(preNext.more).toBe(true)
+    const preEarly = await calendarEvents(runtime, account, { source: "calendar", since: pre1970, limit: 10, scope: { calendars: ["primary"] } }, ctx, Date.parse("1970-01-01T12:00:00.000Z"))
+    expect(preEarly.more).toBe(false)
+    expect(String(calls.filter((call) => call.operation === "calendar.list_events").at(-1)?.input["startTime"])).toBe("1970-01-01T00:00:00Z")
+  })
+
+  it("holds Calendar cursor on limit: 0 without skipping or draining and throws TOO_LARGE under envelope pressure", async () => {
+    const meeting = { id: "keep-cal", summary: "Keep meeting", start: { dateTime: new Date(NOW + 3_600_000).toISOString() }, end: { dateTime: new Date(NOW + 7_200_000).toISOString() } }
+    const { runtime } = stubRuntime((operation, input) => {
+      if (operation === "calendar.list_calendars") return { calendars: [{ id: "primary", timeZone: "UTC" }, { id: "team@example.test", timeZone: "UTC" }] }
+      return input["calendarId"] === "primary" ? { items: [meeting] } : { items: [] }
+    })
+    const zero = await calendarEvents(runtime, account, { source: "calendar", since: NOW - DAY, limit: 0, scope: { calendars: ["primary"] } }, ctx, NOW)
+    expect(zero.events).toEqual([])
+    expect(zero.more).toBe(true)
+    const resumed = await calendarEvents(runtime, account, { source: "calendar", cursor: zero.cursor, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
+    expect(resumed.events.map((event) => String(event.ids?.["eventId"]))).toEqual(["keep-cal"])
+    expect(resumed.more).toBe(false)
+
+    const zeroMulti = await calendarEvents(runtime, account, { source: "calendar", since: NOW - DAY, limit: 0, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(zeroMulti.more).toBe(true)
+    const resumedMulti = await calendarEvents(runtime, account, { source: "calendar", cursor: zeroMulti.cursor, limit: 10, scope: { calendars: ["primary", "team@example.test"] } }, ctx, NOW)
+    expect(resumedMulti.events.map((event) => String(event.ids?.["eventId"]))).toEqual(["keep-cal"])
+
+    const secret = ["ghp", "123456789012345678901234567890123456"].join("_")
+    const refusals = Array.from({ length: 460 }, (_, index) => ({
+      id: `${"y".repeat(480)}-${String(index).padStart(4, "0")}`,
+      summary: `Refused ${index}`,
+      description: `token=${secret}`,
+      start: { dateTime: new Date(NOW + 3_600_000).toISOString() },
+      end: { dateTime: new Date(NOW + 7_200_000).toISOString() },
+    }))
+    const valid = { id: "valid-cal", summary: "Valid", description: "b".repeat(1_800), start: { dateTime: new Date(NOW + 3_600_000).toISOString() }, end: { dateTime: new Date(NOW + 7_200_000).toISOString() } }
+    const { runtime: pressureRuntime } = stubRuntime((operation) => {
+      if (operation === "calendar.list_calendars") return { calendars: [{ id: "primary", timeZone: "UTC" }] }
+      return { items: [...refusals, valid] }
+    })
+    await expect(calendarEvents(pressureRuntime, account, { source: "calendar", since: NOW - DAY, limit: 50, scope: { calendars: ["primary"] } }, ctx, NOW)).rejects.toMatchObject({
+      code: "TOO_LARGE",
+      message: expect.stringContaining("the page envelope cannot fit the next Calendar event"),
+    })
   })
 })
 
@@ -501,6 +559,8 @@ describe("cursor state invariant validation", () => {
       { c, w: NOW, i: 0, d: true },
       { c, w: NOW, i: 1, d: true, t: "tok" },
       { c, w: NOW, i: 1, d: true, o: 1 },
+      { c, w: NOW, i: 1, t: "tok" },
+      { c, w: NOW, i: 1, o: 1 },
       { c, w: NOW, i: 0, extra: 1 },
     ]
     for (const state of badCalendar) {

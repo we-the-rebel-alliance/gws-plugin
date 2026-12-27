@@ -307,7 +307,7 @@ export async function gmailEvents(
   // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk or retry cursor keeps its window.
   const started = decoded?.d === true ? undefined : decoded
   const since = decoded?.d === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
-  const walkStartedAt = started?.w ?? now
+  const walkStartedAt = started?.w ?? clampTimestamp(now)
   const asOf = new Date(now).toISOString()
 
   const listed = await read("gmail.search_threads", {

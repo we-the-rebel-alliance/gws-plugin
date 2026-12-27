@@ -147,7 +147,7 @@ Every method and bus event the manifest declares.
   scope issued is refused with `CURSOR_INVALID`; a thread holding a secret is refused for good in `refused[]`; a thread
   Google failed this time is `failed[]` and the page holds the caller's cursor back, on the first page and on a
   trimmed page too, so the next call reads it again. Gmail adds a server-side `after:` lower bound, keeps its window across
-  pages and retries, passes `includeTrash: true` for explicit `in:trash` or `in:anywhere` queries, and advances to sixty
+  pages and retries, passes `includeTrash: true` for explicit positive, unquoted, un-negated `in:trash` or `in:anywhere` queries, and advances to sixty
   seconds before the walk start time once drained; Calendar reads `[now - 1d, now + 7d]` first when `since` precedes
   `now - 1d`, then walks backwards in seven-day chunks down to `since` (delivering boundary-spanning events in both
   adjacent chunks) before restarting a fresh window from a drained cursor; and Chat preserves the full remaining

@@ -67,6 +67,7 @@ function clampTimestamp(value: number): number {
 function floorSeconds(value: number): number {
   return Math.floor(value / 1000)
 }
+
 /** How far ahead a window reaches, in days. */
 const AHEAD_DAYS = 7
 /** Width of each historical chunk when walking backwards across more than one week, in days. */
@@ -233,6 +234,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
   if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (i !== calendars.length || t !== undefined || o !== undefined)) throw cursorRefusal(account)
+  if (i === calendars.length && (t !== undefined || o !== undefined)) throw cursorRefusal(account)
   return {
     c,
     w,
@@ -329,22 +331,23 @@ export async function calendarEvents(
   // A trimmed page keeps its calendar and its offset; a drained page moves to the next calendar, then the previous
   // 7-day chunk until the entire [walkStart, walkEnd] range has been read with no lost weeks. Compare whole UTC seconds
   // so sub-second rounding in `iso()` never issues a zero-width chunk.
-  const chunkDone = step.offset === 0 && step.token === undefined
+  const chunkDone = !step.more && step.offset === 0 && step.token === undefined
   const nextCalendar = startIndex + 1
   const moreCalendars = nextCalendar < scope.calendars.length
   const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart)
+  const endProp = chunkEnd > chunkStart ? { e: chunkEnd } : {}
   const state: CalendarState = !chunkDone
     ? {
         c: scopeDigest(scope.calendars),
         w: chunkStart,
-        e: chunkEnd,
+        ...endProp,
         l: walkStart,
         i: startIndex,
         ...(step.token === undefined ? {} : { t: step.token }),
         ...(step.offset === 0 ? {} : { o: step.offset }),
       }
     : moreCalendars
-      ? { c: scopeDigest(scope.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: nextCalendar }
+      ? { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar }
       : moreChunks
         ? {
             c: scopeDigest(scope.calendars),
@@ -353,7 +356,7 @@ export async function calendarEvents(
             l: walkStart,
             i: 0,
           }
-        : { c: scopeDigest(scope.calendars), w: chunkStart, ...(chunkEnd > chunkStart ? { e: chunkEnd } : {}), l: walkStart, i: scope.calendars.length, d: true }
+        : { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope.calendars.length, d: true }
   const more = step.more || !chunkDone || moreCalendars || moreChunks
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
