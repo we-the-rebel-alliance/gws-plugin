@@ -669,17 +669,20 @@ function stripTerminalEscapes(value: string): string {
 
 function stripControlChars(value: string): string {
   let out = ""
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0
     const isBidiOrFormat =
       code === 0x00ad ||
       code === 0x061c ||
+      code === 0x180e ||
       (code >= 0x200b && code <= 0x200f) ||
       (code >= 0x202a && code <= 0x202e) ||
-      code === 0x2060 ||
+      (code >= 0x2060 && code <= 0x2064) ||
       (code >= 0x2066 && code <= 0x2069) ||
-      code === 0xfeff
-    out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || isBidiOrFormat ? " " : value[i]
+      code === 0xfeff ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      (code >= 0xe0000 && code <= 0xe007f)
+    out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || isBidiOrFormat ? " " : ch
   }
   return out
 }
@@ -749,7 +752,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Check the ids and parameters with catalog and schema, then retry.",
     })
   }
-  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean) && exitCode !== null && exitCode !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean) && exitCode != null && exitCode !== 0) {
     const detail = /\b400\b/.test(clean) ? " (HTTP 400)" : exitNote
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail}`, {
       next: "Check the operation's flags with schema, fix input, then retry.",

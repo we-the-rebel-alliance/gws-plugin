@@ -169,6 +169,9 @@ describe("broker status reflects real grant state", () => {
         expect(
           extractNextStep("err. Next step: \u001b(B\u061cOpen\u2060\u00ad \u001b]8;;https://evil.test\u001b\\Settings\u001b_apc\u009c \u0090dcs\u0007still\u009cNow."),
         ).toBe("Open Settings Now.")
+        expect(
+          extractNextStep("err. Next step: \u001bXsos\u009c\u001b^pm\u009c\u009epm2\u009cOpen\u{e0041} \u0098s\u009cSettings\u001bcNow."),
+        ).toBe("Open Settings Now.")
         const surrogateCapped = extractNextStep(`err. Next step: ${"a".repeat(239)}😀tail`)
         expect(surrogateCapped).toBe(`${"a".repeat(239)}😀`)
         expect(Array.from(surrogateCapped ?? "").length).toBe(240)
@@ -495,6 +498,42 @@ describe("broker status reflects real grant state", () => {
       expect(afterRace.access).toBe(forced.access)
       expect(afterRace.access).not.toBe(accessToken)
     }
+
+    // Failed direct forceRefresh: true keeps forceRefresh: true on retry, and non-cacheable credentials
+    // refresh only once per session after an alias-wide invalidation.
+    {
+      let calls2 = 0
+      const flags2: boolean[] = []
+      const retryCache = createBrokerCredentialCache({
+        env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-retry.example.test/token" },
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          calls2 += 1
+          const body = JSON.parse(String(init?.body ?? "{}")) as { forceRefresh?: boolean }
+          flags2.push(body.forceRefresh === true)
+          if (calls2 === 1) {
+            return new Response(JSON.stringify({ ok: false, code: "UNAVAILABLE", what: "temporary" }), {
+              status: 503,
+              headers: { "content-type": "application/json" },
+            })
+          }
+          const accessToken = ["rt", String(calls2)].join("-")
+          const expiresIn = calls2 >= 3 ? 10 : 3600
+          return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }) as typeof globalThis.fetch,
+      })
+      await expect(retryCache("work", profile, undefined, { sessionID: "s-dfr", forceRefresh: true })).rejects.toThrow()
+      const recovered = await retryCache("work", profile, undefined, { sessionID: "s-dfr" })
+      expect(flags2).toEqual([true, true])
+      expect(recovered.access).toBe("rt-2")
+
+      retryCache.invalidate("work")
+      await retryCache("work", profile, undefined, { sessionID: "s-nc" })
+      await retryCache("work", profile, undefined, { sessionID: "s-nc" })
+      expect(flags2.slice(2)).toEqual([true, false])
+    }
   })
 
   it("times out a hanging broker probe after 5 seconds and maps brokerError to account state error in statusHandler", async () => {
@@ -555,8 +594,12 @@ describe("broker status reflects real grant state", () => {
         traceparent: "00-00000000000000000000000000000001-0000000000000001-01",
         unguardedAgents: async () => [],
       } as unknown as Parameters<typeof handler.run>[1])) as {
+        state: string
+        nextStep: string | null
         accounts: { alias: string; state: string; reason?: string }[]
       }
+      expect(statusOut.state).toBe("error")
+      expect(statusOut.nextStep).toContain("timed out")
       expect(statusOut.accounts[0]?.alias).toBe("work")
       expect(statusOut.accounts[0]?.state).toBe("error")
       expect(statusOut.accounts[0]?.reason).toContain("timed out")
@@ -609,10 +652,14 @@ if (mode === "403") { process.stderr.write("HTTP 403 forbidden: ${leaked}\\n"); 
 if (mode === "404") { process.stderr.write("HTTP 404 NOT_FOUND: ${leaked}\\n"); process.exit(1); }
 if (mode === "400") { process.stderr.write("HTTP 400 INVALID_ARGUMENT: ${leaked}\\n"); process.exit(2); }
 if (mode === "numeric") { process.stderr.write("failed for items 14009 14019 14039 14299 on 20240401: ${leaked}\\n"); process.exit(3); }
-if (mode === "signal") { process.stderr.write("terminated: unknown signal ${leaked}\\n"); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 1000); }
-process.stderr.write("unexpected crash: ${leaked}\\n");
-process.stdout.write("stdout leak: ${leaked}\\n");
-process.exit(3);
+if (mode === "signal") {
+  process.stderr.write("terminated: unknown signal ${leaked}\\n", () => { process.kill(process.pid, "SIGTERM"); });
+  setTimeout(() => {}, 1000);
+} else {
+  process.stderr.write("unexpected crash: ${leaked}\\n");
+  process.stdout.write("stdout leak: ${leaked}\\n");
+  process.exit(3);
+}
 `,
     )
 

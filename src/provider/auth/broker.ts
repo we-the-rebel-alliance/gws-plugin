@@ -151,6 +151,17 @@ function brokerCacheKey(alias: string, sessionID: string | undefined): string {
   return `${alias}\0${sessionID ?? ""}`
 }
 
+const MAX_TRACKED_KEYS = 512
+
+function setBounded(map: Map<string, number>, key: string, value: number): void {
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > MAX_TRACKED_KEYS) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
 /** In-memory cache of short-lived broker credentials per `(alias, sessionID)`, bounded by `expiresAtMs - 30s`. */
 export function createBrokerCredentialCache(options: {
   readonly endpointFor?: (alias: string) => string | undefined
@@ -177,7 +188,10 @@ export function createBrokerCredentialCache(options: {
     const startAliasGen = aliasGeneration.get(alias) ?? 0
     const existingKeyGen = keyGeneration.get(key) ?? 0
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen
-    if (callOptions?.forceRefresh === true) keyGeneration.set(key, startKeyGen)
+    if (callOptions?.forceRefresh === true) {
+      setBounded(keyGeneration, key, startKeyGen)
+      invalidated.add(key)
+    }
     const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey
     if (forceRefresh) {
@@ -210,11 +224,10 @@ export function createBrokerCredentialCache(options: {
       !signal?.aborted && (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
     if (stillCurrent) {
       invalidated.delete(key)
-      const cacheable = fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs
-      if (cacheable) {
-        // Record the epoch only after an alias-wide invalidation and only for cached credentials to bound map size.
-        // New sessions created after an alias invalidation also refresh once in case the host broker caches per alias.
-        if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen)
+      // Record the epoch after a successful refresh so both cacheable and non-cacheable credentials
+      // refresh once per session after an alias-wide invalidation rather than on every subsequent call.
+      if (startAliasGen > 0) setBounded(keyAliasRefreshedGen, key, startAliasGen)
+      if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache.set(key, fresh)
       } else {
         cache.delete(key)
@@ -226,7 +239,7 @@ export function createBrokerCredentialCache(options: {
     invalidate(alias: string, sessionID?: string) {
       if (sessionID !== undefined && sessionID !== "") {
         const key = brokerCacheKey(alias, sessionID)
-        keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
+        setBounded(keyGeneration, key, (keyGeneration.get(key) ?? 0) + 1)
         cache.delete(key)
         invalidated.add(key)
         return

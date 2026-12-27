@@ -25,7 +25,14 @@ export function statusHandler(input: {
     output: STATUS_OUTPUT,
     async run(_input, call) {
       const status = await input.runtimeStatus(call.sessionID)
-      const problems = [...input.state.accountProblems]
+      const brokerProblems = status.accounts
+        .filter((account) => account.brokerError === true)
+        .map((account) =>
+          account.nextStep === undefined
+            ? `Account '${account.alias}' broker check failed.`
+            : `Account '${account.alias}': ${account.nextStep}`,
+        )
+      const problems = [...input.state.accountProblems, ...brokerProblems]
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)

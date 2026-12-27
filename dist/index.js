@@ -35766,6 +35766,15 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
 function brokerCacheKey(alias2, sessionID) {
   return `${alias2}\0${sessionID ?? ""}`;
 }
+var MAX_TRACKED_KEYS = 512;
+function setBounded(map2, key, value) {
+  map2.delete(key);
+  map2.set(key, value);
+  if (map2.size > MAX_TRACKED_KEYS) {
+    const oldest = map2.keys().next().value;
+    if (oldest !== void 0) map2.delete(oldest);
+  }
+}
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
   const invalidated = /* @__PURE__ */ new Set();
@@ -35779,7 +35788,10 @@ function createBrokerCredentialCache(options = {}) {
     const startAliasGen = aliasGeneration.get(alias2) ?? 0;
     const existingKeyGen = keyGeneration.get(key) ?? 0;
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen;
-    if (callOptions?.forceRefresh === true) keyGeneration.set(key, startKeyGen);
+    if (callOptions?.forceRefresh === true) {
+      setBounded(keyGeneration, key, startKeyGen);
+      invalidated.add(key);
+    }
     const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen;
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
     if (forceRefresh) {
@@ -35811,9 +35823,8 @@ function createBrokerCredentialCache(options = {}) {
     const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
     if (stillCurrent) {
       invalidated.delete(key);
-      const cacheable = fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs;
-      if (cacheable) {
-        if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen);
+      if (startAliasGen > 0) setBounded(keyAliasRefreshedGen, key, startAliasGen);
+      if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
         cache2.set(key, fresh);
       } else {
         cache2.delete(key);
@@ -35825,7 +35836,7 @@ function createBrokerCredentialCache(options = {}) {
     invalidate(alias2, sessionID) {
       if (sessionID !== void 0 && sessionID !== "") {
         const key = brokerCacheKey(alias2, sessionID);
-        keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1);
+        setBounded(keyGeneration, key, (keyGeneration.get(key) ?? 0) + 1);
         cache2.delete(key);
         invalidated.add(key);
         return;
@@ -41830,7 +41841,10 @@ function statusHandler(input) {
     output: STATUS_OUTPUT,
     async run(_input, call) {
       const status = await input.runtimeStatus(call.sessionID);
-      const problems = [...input.state.accountProblems];
+      const brokerProblems = status.accounts.filter((account) => account.brokerError === true).map(
+        (account) => account.nextStep === void 0 ? `Account '${account.alias}' broker check failed.` : `Account '${account.alias}': ${account.nextStep}`
+      );
+      const problems = [...input.state.accountProblems, ...brokerProblems];
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]));
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
@@ -42736,10 +42750,10 @@ function stripTerminalEscapes(value) {
 }
 function stripControlChars(value) {
   let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    const isBidiOrFormat = code === 173 || code === 1564 || code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code === 8288 || code >= 8294 && code <= 8297 || code === 65279;
-    out += code <= 31 || code >= 127 && code <= 159 || isBidiOrFormat ? " " : value[i];
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isBidiOrFormat = code === 173 || code === 1564 || code === 6158 || code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code >= 8288 && code <= 8292 || code >= 8294 && code <= 8297 || code === 65279 || code >= 65529 && code <= 65531 || code >= 917504 && code <= 917631;
+    out += code <= 31 || code >= 127 && code <= 159 || isBidiOrFormat ? " " : ch;
   }
   return out;
 }
@@ -42802,7 +42816,7 @@ function classifyFailure(text5, _operation, result) {
       next: "Check the ids and parameters with catalog and schema, then retry."
     });
   }
-  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean3) && exitCode !== null && exitCode !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean3) && exitCode != null && exitCode !== 0) {
     const detail2 = /\b400\b/.test(clean3) ? " (HTTP 400)" : exitNote;
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail2}`, {
       next: "Check the operation's flags with schema, fix input, then retry."
