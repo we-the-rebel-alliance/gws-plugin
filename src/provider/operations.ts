@@ -500,9 +500,9 @@ export class Operations {
       }
       if (isMailOp) extraDetails.push(...recipientGroupLines(resolved.input))
       if (isMailOp) {
-        extraDetails.push(...textPreviewLines("Body", resolved.input["body"]))
-        extraDetails.push(...textPreviewLines("Forward note", resolved.input["forwardText"]))
-        extraDetails.push(...textPreviewLines("HTML body", resolved.input["htmlBody"]))
+        extraDetails.push(...textPreviewLines("Body", resolved.input["body"], "full text redacted in output"))
+        extraDetails.push(...textPreviewLines("Forward note", resolved.input["forwardText"], "full text redacted in output"))
+        extraDetails.push(...textPreviewLines("HTML body", resolved.input["htmlBody"], "full text redacted in output"))
       }
       if (resolved.operation === "drive.update_file" && category === "share") {
         const { fileId, parentId, writersCanShare, inheritedPermissionsDisabled } = resolved.input
@@ -517,7 +517,7 @@ export class Operations {
         extraDetails.push(`Move the Gmail ${resolved.input["threadId"] === undefined ? "message" : "thread"} ${String(resolved.input["threadId"] ?? resolved.input["messageId"])} to ${String(resolved.input["labelOption"])}.`)
       }
       if (resolved.operation === "drive.add_comment_reply") {
-        extraDetails.push(...textPreviewLines("Comment", resolved.input["replyContent"]))
+        extraDetails.push(...textPreviewLines("Comment", resolved.input["replyContent"], "full text redacted in output"))
       }
       if (resolved.operation === "docs.update_doc") {
         extraDetails.push(...docsUpdateDetails(resolved.input["requests"]))

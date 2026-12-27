@@ -3,6 +3,13 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.2 (2026-12-27)
+
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.3, commit `adf52f959f68bab604d8a28c457f7d60a1517986`.
+- **Preview truncation:** text previews over 600 characters now show the start and the end, state how many characters are omitted, and note that the full text is in `output`. Long mail recipient lines keep both the start and the end with the omitted count inside the 500-character limit.
+- **Release workflow:** pins `reusable-plugin-release.yml` at `676c58ee37ae4d3661ffca68150f37bfe84adabc` and removes a missing design-document reference from `.github/workflows/native.yml`.
+- **Tests:** adds confirmation decline and replay tests for `drive_share`, `commit_export` and `reply_mail`, calendar attachment preview checks, truncated preview and recipient-group checks, and scope short-name checks.
+
 ## 0.0.0-beta.1 (2026-12-27)
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.2, commit `e6eb2d0715665d27fbe5f921171c5de224d2c3bd`.

@@ -8,7 +8,7 @@ import { createHost } from "@we-the-rebel-alliance/plugin-contract/kit"
 import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { connectionPage, connectionView, parsePresentation } from "@we-the-rebel-alliance/plugin-contract/presentation"
 import { manifest } from "../../src/manifest.js"
-import { requestedScopes, serviceScopes } from "../../src/provider/domain/scopes.js"
+import { requestedScopes, scopeUrl, serviceScopes, shortScope } from "../../src/provider/domain/scopes.js"
 import { normalizeCalendarId } from "../../src/provider/sources/calendar.js"
 import { installFakeGwscli } from "../support/fake.js"
 
@@ -47,6 +47,30 @@ describe("scopes and branded presentation", () => {
     expect(new Set(read).size).toBe(read.length)
     expect(new Set(write).size).toBe(write.length)
     for (const scope of read) expect(write).toContain(scope)
+  })
+
+  it("formats short scope names cleanly and expands them back to URLs", () => {
+    expect(shortScope("https://www.googleapis.com/auth/gmail.readonly")).toBe("gmail.readonly")
+    expect(shortScope("https://www.googleapis.com/auth/drive.file")).toBe("drive.file")
+    expect(shortScope("openid")).toBe("openid")
+    expect(shortScope("https://example.test/custom.scope")).toBe("https://example.test/custom.scope")
+    expect(scopeUrl("gmail.readonly")).toBe("https://www.googleapis.com/auth/gmail.readonly")
+    expect(scopeUrl("openid")).toBe("openid")
+    expect(() => scopeUrl("not a scope")).toThrow(/not an OAuth scope/)
+    const descriptions = presentation.connection?.scopeDescriptions ?? {}
+    expect(Object.keys(descriptions)).toHaveLength(38)
+    for (const scope of [
+      "https://www.googleapis.com/auth/calendar.events.readonly",
+      "https://www.googleapis.com/auth/chat.memberships.readonly",
+      "https://www.googleapis.com/auth/chat.messages.readonly",
+      "https://www.googleapis.com/auth/chat.spaces.readonly",
+      "https://www.googleapis.com/auth/chat.users.readstate",
+      "https://www.googleapis.com/auth/chat.users.readstate.readonly",
+      "https://www.googleapis.com/auth/chat.users.spacesettings",
+    ]) {
+      expect(descriptions[scope], scope).toBeTruthy()
+      expect(descriptions[scope], scope).not.toBe("Access Google Workspace for this permission.")
+    }
   })
 
   it("renders neutral and alternate-brand screens and fails closed on a wrong account", () => {

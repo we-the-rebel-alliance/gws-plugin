@@ -335,20 +335,27 @@ export function hasRecipientValue(value: unknown): boolean {
 }
 
 const PREVIEW_TEXT_MAX = 600
+const PREVIEW_HEAD_CHARS = 300
+const PREVIEW_TAIL_CHARS = 300
 const PREVIEW_LINE_CHARS = 420
 
-/** Disclose the first 600 characters and total length of a text field inside the contract's per-line bound. */
-export function textPreviewLines(label: string, value: unknown): string[] {
+/** Disclose a text field inside the contract's per-line bound, keeping start and end when over 600 characters. */
+export function textPreviewLines(label: string, value: unknown, note = "full text in output"): string[] {
   if (typeof value !== "string" || value === "") return []
   const total = value.length
-  const truncated = total > PREVIEW_TEXT_MAX
-  const shown = truncated ? value.slice(0, PREVIEW_TEXT_MAX) : value
-  const header = truncated ? `${label} (${total} chars, first ${PREVIEW_TEXT_MAX}): ` : `${label} (${total} chars): `
-  if (shown.length <= PREVIEW_LINE_CHARS) return [`${header}${shown}`]
-  return [`${header}${shown.slice(0, PREVIEW_LINE_CHARS)}`, `${label} (cont.): ${shown.slice(PREVIEW_LINE_CHARS)}${truncated ? "…" : ""}`]
+  if (total > PREVIEW_TEXT_MAX) {
+    const omitted = total - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS
+    return [
+      `${label} (${total} chars, ${omitted} omitted; ${note}): ${value.slice(0, PREVIEW_HEAD_CHARS)}`,
+      `${label} (end): …${value.slice(total - PREVIEW_TAIL_CHARS)}`,
+    ]
+  }
+  const header = `${label} (${total} chars): `
+  if (total <= PREVIEW_LINE_CHARS) return [`${header}${value}`]
+  return [`${header}${value.slice(0, PREVIEW_LINE_CHARS)}`, `${label} (cont.): ${value.slice(PREVIEW_LINE_CHARS)}`]
 }
 
-/** Separate `To:`, `Cc:` and `Bcc:` summary lines for mail previews. */
+/** Separate `To:`, `Cc:` and `Bcc:` summary lines for mail previews, keeping start and end when over `CHANGE_MAX`. */
 export function recipientGroupLines(input: Readonly<Record<string, unknown>>): string[] {
   const lines: string[] = []
   for (const [key, label] of [
@@ -363,8 +370,50 @@ export function recipientGroupLines(input: Readonly<Record<string, unknown>>): s
     if (addrs.length > 0) {
       const joined = addrs.join(", ")
       const line = `${label}: ${joined}`
-      if (line.length <= CHANGE_MAX) lines.push(line)
-      else lines.push(`${label} (${addrs.length}): ${joined.slice(0, CHANGE_MAX - 32)}…`)
+      if (line.length <= CHANGE_MAX) {
+        lines.push(line)
+      } else {
+        const prefix = `${label} (${addrs.length}): `
+        const format = (head: readonly string[], tail: readonly string[], omitted: number): string =>
+          `${prefix}${[...(head.length > 0 ? [head.join(", ")] : []), ...(omitted > 0 ? [`… (${omitted} more)`] : []), ...(tail.length > 0 ? [tail.join(", ")] : [])].join(", ")}`
+        const head: string[] = []
+        const tail: string[] = []
+        let left = 0
+        let right = addrs.length - 1
+        while (left <= right) {
+          const takeHead = head.length <= tail.length
+          const nextHead = takeHead ? [...head, addrs[left]!] : head
+          const nextTail = takeHead ? tail : [addrs[right]!, ...tail]
+          const nextOmitted = right - left
+          if (format(nextHead, nextTail, nextOmitted).length > CHANGE_MAX) break
+          if (takeHead) {
+            head.push(addrs[left]!)
+            left += 1
+          } else {
+            tail.unshift(addrs[right]!)
+            right -= 1
+          }
+        }
+        const omitted = right - left + 1
+        if (head.length > 0 && (tail.length > 0 || omitted === 0)) {
+          lines.push(format(head, tail, omitted))
+        } else {
+          const sep = `… (${addrs.length} total)…`
+          const budget = Math.max(2, CHANGE_MAX - prefix.length - sep.length)
+          const first = addrs[0]!
+          const last = addrs[addrs.length - 1]!
+          const half = Math.floor(budget / 2)
+          const [start, end] =
+            first.length + last.length <= budget
+              ? [first, last]
+              : first.length <= half
+                ? [first, last.slice(-(budget - first.length))]
+                : last.length <= half
+                  ? [first.slice(0, budget - last.length), last]
+                  : [first.slice(0, half), last.slice(-(budget - half))]
+          lines.push(`${prefix}${start}${sep}${end}`)
+        }
+      }
     }
   }
   return lines

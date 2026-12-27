@@ -496,12 +496,16 @@ export class TypedRunner {
     const normalized = privatePlan["input"] !== undefined ? recordOf(privatePlan["input"]) : flags
     const prepared = action.prepare ? await action.prepare(this.runtime, account, normalized, ctx) : undefined
     const preparedActive = (prepared?.changes?.length ?? 0) > 0
-    const plannedChanges = preparedActive
-      ? planned.changes.filter((line) => !line.startsWith("Google's default mails all event guests") && !line.startsWith("No guests will be mailed"))
-      : planned.changes
+    const extraChanges = action.extraChanges?.(normalized) ?? []
+    const extraSet = new Set(extraChanges)
+    const plannedChanges = planned.changes.filter((line) => {
+      if (preparedActive && (line.startsWith("Google's default mails all event guests") || line.startsWith("No guests will be mailed"))) return false
+      if (line.includes("; full text redacted in output): ") && extraSet.has(line.replace("; full text redacted in output): ", "; full text in output): "))) return false
+      return true
+    })
     const changes = exactChanges(method, [
       action.describe(normalized),
-      ...(action.extraChanges?.(normalized) ?? []),
+      ...extraChanges,
       ...(prepared?.changes ?? []),
       ...plannedChanges,
     ])

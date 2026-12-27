@@ -37,6 +37,7 @@ async function createWorld(options: {
   account?: Record<string, unknown>
   binaryPath?: string
   env?: Record<string, string>
+  readRoots?: string[]
 } = {}) {
   const config = loadConfig(
     {
@@ -51,6 +52,7 @@ async function createWorld(options: {
       },
       binary: { path: options.binaryPath ?? fake.binary },
       audit: { enabled: false },
+      ...(options.readRoots === undefined ? {} : { execution: { allowedReadRoots: options.readRoots } }),
       ...(options.policyRules === undefined ? {} : { policy: { rules: options.policyRules } }),
     },
     {},
@@ -195,8 +197,8 @@ describe("preview contents", () => {
       expect(calUpd.reaches).toContainEqual({ id: "sam.okafor@example.test", label: "guest" })
       expect(calUpd.reaches).toContainEqual({ id: "new@example.test" })
 
-      // Mail send: cc/bcc separate from to, first 600 chars + length in changes, whole text in output
-      const longBody = `TEXT-A-${"b".repeat(720)}`
+      // Mail send: cc/bcc separate from to, start and end + omitted count + full text location when over 600 chars
+      const longBody = `TEXT-START-${"b".repeat(720)}-TEXT-END`
       const htmlBody = "<p>DIFFERENT-HTML</p>"
       const send = (await world.call("plan_send_mail", {
         to: ["to@example.test"],
@@ -213,34 +215,119 @@ describe("preview contents", () => {
       expect(sendText).toContain("To: to@example.test")
       expect(sendText).toContain("Cc: cc@example.test")
       expect(sendText).toContain("Bcc: bcc@example.test")
-      expect(sendText).toContain(`Body (${longBody.length} chars, first 600):`)
-      expect(send.changes.join("").includes(longBody.slice(0, 420))).toBe(true)
-      expect(send.changes.join("").includes(longBody.slice(420, 600))).toBe(true)
+      expect(sendText).toContain(`Body (${longBody.length} chars, ${longBody.length - 600} omitted; full text in output):`)
+      expect(sendText).not.toContain("full text redacted in output")
+      expect(send.changes.join("").includes(longBody.slice(0, 300))).toBe(true)
+      expect(send.changes.join("").includes(longBody.slice(-300))).toBe(true)
       expect(sendText).toContain("DIFFERENT-HTML")
       expect(send.output["body"]).toBe(longBody)
       expect(send.output["htmlBody"]).toBe(htmlBody)
       expect(send.changes.every((line) => line.length <= 500)).toBe(true)
 
-      // Forward note: first 600 chars + length in changes, whole text in output
-      const note = `FWD-${"n".repeat(650)}`
+      // Long recipient list preserves start and end with omitted count inside CHANGE_MAX
+      const manyRecipients = Array.from({ length: 20 }, (_, index) => `example-recipient-${String(index).padStart(2, "0")}-team@example.test`)
+      const manySend = (await world.call("plan_send_mail", {
+        to: manyRecipients,
+        subject: "Many recipients",
+        body: "Hello.",
+      })) as { changes: string[]; reaches?: { id: string; label?: string }[] }
+      const toLine = manySend.changes.find((line) => line.startsWith("To (20): "))
+      expect(toLine).toBeDefined()
+      expect(toLine!.length).toBeLessThanOrEqual(500)
+      expect(toLine).toContain("example-recipient-00-team@example.test")
+      expect(toLine).toContain("example-recipient-19-team@example.test")
+      expect(toLine).toMatch(/… \(\d+ more\)/)
+
+      // Long first and last recipients (260-320 chars each) keep both start and end inside CHANGE_MAX
+      const longFirst = `first-${"a".repeat(280)}@first.example.test`
+      const longLast = `last-${"z".repeat(280)}@last.example.test`
+      const longPairSend = (await world.call("plan_send_mail", {
+        to: [longFirst, "mid@example.test", longLast],
+        subject: "Long endpoints",
+        body: "Hello.",
+      })) as { changes: string[]; reaches?: { id: string; label?: string }[] }
+      const longPairLine = longPairSend.changes.find((line) => line.startsWith("To (3): "))
+      expect(longPairLine).toBeDefined()
+      expect(longPairLine!.length).toBeLessThanOrEqual(500)
+      expect(longPairLine).toContain("first-")
+      expect(longPairLine).toContain("@last.example.test")
+      expect(longPairLine).toContain("… (3 total)…")
+
+      // Generic plan_send route redacts long text in preview args and does not claim full text in output
+      const genericBody = `GEN-START-${"g".repeat(650)}-GEN-END`
+      const genericSend = (await world.call("plan_send", {
+        operation: "gmail.send_message",
+        input: { to: ["to@example.test"], subject: "Generic send", body: genericBody },
+      })) as { changes: string[]; output: { preview: { args: string[] } } }
+      const genericText = genericSend.changes.join(" ")
+      expect(genericText).toContain(`Body (${genericBody.length} chars, ${genericBody.length - 600} omitted; full text redacted in output):`)
+      expect(genericText).not.toContain("full text in output")
+      expect(genericSend.changes.join("")).toContain("GEN-START-")
+      expect(genericSend.changes.join("")).toContain("-GEN-END")
+      expect(genericSend.output.preview.args).toContain("--body=[redacted]")
+      expect(genericSend.changes.every((line) => line.length <= 500)).toBe(true)
+
+      // Reply mail: full unredacted body in output, so long body says "full text in output"
+      const replyBody = `RPL-START-${"r".repeat(650)}-RPL-END`
+      const replyPreview = (await world.call("plan_reply_mail", { threadId: "thread-example", body: replyBody })) as {
+        changes: string[]
+        output: Record<string, unknown>
+      }
+      const replyPreviewText = replyPreview.changes.join(" ")
+      expect(replyPreviewText).toContain(`Body (${replyBody.length} chars, ${replyBody.length - 600} omitted; full text in output):`)
+      expect(replyPreviewText).not.toContain("full text redacted in output")
+      expect(replyPreview.changes.join("")).toContain("RPL-START-")
+      expect(replyPreview.changes.join("")).toContain("-RPL-END")
+      expect(replyPreview.output["body"]).toBe(replyBody)
+      expect(replyPreview.changes.every((line) => line.length <= 500)).toBe(true)
+
+      // Forward note: start and end + omitted count + full text location when over 600 chars
+      const note = `FWD-START-${"n".repeat(650)}-FWD-END`
       const fwd = (await world.call("plan_forward_mail", { messageId: "m1", to: ["to@example.test"], cc: ["cc@example.test"], forwardText: note })) as {
         changes: string[]
         reaches?: { id: string; label?: string }[]
         output: Record<string, unknown>
       }
       expect(fwd.reaches).toContainEqual({ id: "cc@example.test", label: "cc" })
-      expect(fwd.changes.join(" ")).toContain(`Forward note (${note.length} chars, first 600):`)
+      expect(fwd.changes.join(" ")).toContain(`Forward note (${note.length} chars, ${note.length - 600} omitted; full text in output):`)
+      expect(fwd.changes.join(" ")).not.toContain("full text redacted in output")
+      expect(fwd.changes.join("")).toContain("FWD-START-")
+      expect(fwd.changes.join("")).toContain("-FWD-END")
       expect(fwd.output["forwardText"]).toBe(note)
 
-      // Drive comment: first 600 chars + length in changes, whole text in output
-      const comment = `CMT-${"c".repeat(650)}`
+      // Drive comment: start and end + omitted count + full text location when over 600 chars
+      const comment = `CMT-START-${"c".repeat(650)}-CMT-END`
       const cmt = (await world.call("plan_drive_comment", { fileId: "f1", commentId: "c1", replyContent: comment })) as {
         changes: string[]
         output: Record<string, unknown>
       }
-      expect(cmt.changes.join(" ")).toContain(`Comment (${comment.length} chars, first 600):`)
+      expect(cmt.changes.join(" ")).toContain(`Comment (${comment.length} chars, ${comment.length - 600} omitted; full text in output):`)
+      expect(cmt.changes.join(" ")).not.toContain("full text redacted in output")
+      expect(cmt.changes.join("")).toContain("CMT-START-")
+      expect(cmt.changes.join("")).toContain("-CMT-END")
       expect(cmt.output["replyContent"]).toBe(comment)
       expect(cmt.changes.every((line) => line.length <= 500)).toBe(true)
+
+      // Calendar update names added and removed attachments on the generic route
+      const attachDir = mkdtempSync(join(scratch, "attach-"))
+      const attachPath = join(attachDir, "example-brief.pdf")
+      writeFileSync(attachPath, "example-pdf-bytes")
+      const attachWorld = await createWorld({ readRoots: [attachDir] })
+      try {
+        const calAttach = (await attachWorld.call("plan_send", {
+          operation: "calendar.update_event",
+          input: {
+            eventId: "evt-7f3c9a",
+            addedAttachments: [attachPath],
+            removedAttachmentFileUrls: ["https://drive.google.com/file/d/example-old/view"],
+          },
+        })) as { changes: string[] }
+        const calAttachText = calAttach.changes.join(" ")
+        expect(calAttachText).toContain(`Add attachment(s) ${attachPath} to the event.`)
+        expect(calAttachText).toContain("Remove attachment(s) https://drive.google.com/file/d/example-old/view from the event.")
+      } finally {
+        await attachWorld.close()
+      }
 
       // Docs update discloses concrete request details
       const docs = (await world.call("plan_docs_update", {
