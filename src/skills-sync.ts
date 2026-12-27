@@ -50,6 +50,7 @@ export function createSkillsSync(input: {
   let lastConnected = input.initialConnected
   let pendingRetry = false
   const lastAuthStatus = new Map<string, AuthState["status"]>()
+  const inFlight = new Map<string, AuthState["status"]>()
   const epochs = new Map<string, number>()
 
   const sync = (): void => {
@@ -78,16 +79,21 @@ export function createSkillsSync(input: {
     const epoch = (epochs.get(alias) ?? 0) + 1
     epochs.set(alias, epoch)
     lastAuthStatus.set(alias, next)
+    inFlight.set(alias, next)
     let settled = false
     return {
       commit() {
         if (settled || disposed || epochs.get(alias) !== epoch) return
         settled = true
+        inFlight.delete(alias)
         sync()
       },
       cancel() {
         if (settled || disposed || epochs.get(alias) !== epoch) return
         settled = true
+        inFlight.delete(alias)
+        // A cancelled superseding transition may have invalidated an earlier in-flight token whose IPC succeeded.
+        pendingRetry = true
         if (previous === undefined) lastAuthStatus.delete(alias)
         else lastAuthStatus.set(alias, previous)
       },
@@ -98,6 +104,8 @@ export function createSkillsSync(input: {
     sync,
     observeAuthState(alias, state) {
       if (disposed) return undefined
+      // Never let a duplicate observation supersede an unsettled token for the same alias and status (even when retrying).
+      if (inFlight.get(alias) === state.status) return undefined
       const previous = lastAuthStatus.get(alias)
       const shouldSync =
         state.status === "needs_auth"
@@ -114,8 +122,7 @@ export function createSkillsSync(input: {
     onRevoked(alias) {
       if (disposed) return
       const previous = lastAuthStatus.get(alias)
-      issueToken(alias, previous, "needs_auth")
-      sync()
+      issueToken(alias, previous, "needs_auth").commit()
     },
     dispose() {
       disposed = true

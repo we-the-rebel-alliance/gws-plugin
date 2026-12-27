@@ -44474,6 +44474,7 @@ function createSkillsSync(input) {
   let lastConnected = input.initialConnected;
   let pendingRetry = false;
   const lastAuthStatus = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
   const epochs = /* @__PURE__ */ new Map();
   const sync = () => {
     if (disposed) return;
@@ -44497,16 +44498,20 @@ function createSkillsSync(input) {
     const epoch = (epochs.get(alias2) ?? 0) + 1;
     epochs.set(alias2, epoch);
     lastAuthStatus.set(alias2, next);
+    inFlight.set(alias2, next);
     let settled = false;
     return {
       commit() {
         if (settled || disposed || epochs.get(alias2) !== epoch) return;
         settled = true;
+        inFlight.delete(alias2);
         sync();
       },
       cancel() {
         if (settled || disposed || epochs.get(alias2) !== epoch) return;
         settled = true;
+        inFlight.delete(alias2);
+        pendingRetry = true;
         if (previous === void 0) lastAuthStatus.delete(alias2);
         else lastAuthStatus.set(alias2, previous);
       }
@@ -44516,6 +44521,7 @@ function createSkillsSync(input) {
     sync,
     observeAuthState(alias2, state) {
       if (disposed) return void 0;
+      if (inFlight.get(alias2) === state.status) return void 0;
       const previous = lastAuthStatus.get(alias2);
       const shouldSync = state.status === "needs_auth" ? previous !== "needs_auth" || pendingRetry : previous === "needs_auth" || !lastConnected || pendingRetry;
       if (!shouldSync) return void 0;
@@ -44531,8 +44537,7 @@ function createSkillsSync(input) {
     onRevoked(alias2) {
       if (disposed) return;
       const previous = lastAuthStatus.get(alias2);
-      issueToken(alias2, previous, "needs_auth");
-      sync();
+      issueToken(alias2, previous, "needs_auth").commit();
     },
     dispose() {
       disposed = true;

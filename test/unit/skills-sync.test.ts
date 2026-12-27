@@ -99,7 +99,7 @@ describe("createSkillsSync", () => {
     expect(setConnected).toHaveBeenLastCalledWith(false)
   })
 
-  it("rolls back latch when a transition token is cancelled after abort", async () => {
+  it("rolls back latch and schedules retry when a superseding token is cancelled after abort", async () => {
     const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "needs_sign_in" }])
     const setConnected = vi.fn()
     const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
@@ -113,6 +113,51 @@ describe("createSkillsSync", () => {
     sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "real" })?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
+
+    // Interleaving: token1(needs_auth) superseded by token2(ok), token2 cancels, token1 commits (dropped), next needs_auth retries.
+    fetchStatuses.mockResolvedValueOnce([{ state: "ready" }])
+    sync.observeAuthState("work", { status: "ok" })?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(2)
+
+    const call1 = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "call1" })
+    const call2 = sync.observeAuthState("work", { status: "ok" })
+    call2?.cancel()
+    call1?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(2)
+
+    fetchStatuses.mockResolvedValueOnce([{ state: "needs_sign_in" }])
+    const call3 = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "retry" })
+    expect(call3).toBeDefined()
+    call3?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(3)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
+  })
+
+  it("does not supersede an in-flight token for the same alias and status when pendingRetry is true", async () => {
+    const fetchStatuses = vi
+      .fn<() => Promise<readonly StatusItem[] | undefined>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([{ state: "needs_sign_in" }])
+    const setConnected = vi.fn()
+    const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
+
+    // Trigger a transient failure so pendingRetry becomes true.
+    sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "first" })?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+
+    const inFlightCall = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "second" })
+    expect(inFlightCall).toBeDefined()
+    // Parallel duplicate with the same status must not supersede inFlightCall.
+    expect(sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "duplicate" })).toBeUndefined()
+
+    inFlightCall?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(2)
     expect(setConnected).toHaveBeenLastCalledWith(false)
   })
 
