@@ -1,0 +1,418 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { DEFAULT_CONNECTOR_TOKEN_SYMBOL } from "@we-the-rebel-alliance/plugin-contract/credentials"
+import { describe, expect, it } from "vitest"
+import { accountsListHandler } from "../../src/handlers/accounts-list.js"
+import { packageVersion } from "../../src/manifest.js"
+import type { CallContext } from "../../src/provider/accounts.js"
+import { createBrokerCredentialCache } from "../../src/provider/auth/broker.js"
+import { statusShortfalls } from "../../src/provider/auth/shortfall.js"
+import { loadConfig } from "../../src/provider/domain/config.js"
+import { acceptedScopes, grants } from "../../src/provider/domain/scopes.js"
+import type { AccountProfile } from "../../src/provider/domain/types.js"
+import { Runtime } from "../../src/provider/index.js"
+import { calendarEvents } from "../../src/provider/sources/calendar-events.js"
+
+const NOW = Date.parse("2026-12-27T12:00:00.000Z")
+const ctx: CallContext = { sessionId: "s-broker", agentId: "test-agent" }
+const account: AccountProfile = { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write", scopes: [] }
+
+function makeFakeBinary(dir: string, body?: string): string {
+  const script = join(dir, "gwscli")
+  writeFileSync(
+    script,
+    body ??
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "version") { console.log("gwscli version 1.0.24.1047115588"); process.exit(0); }
+console.log("{}");
+`,
+    { mode: 0o700 },
+  )
+  chmodSync(script, 0o700)
+  return script
+}
+
+async function makeRuntime(options: {
+  binaryPath: string
+  account: Record<string, unknown>
+  env?: Record<string, string>
+  fetchImpl?: typeof globalThis.fetch
+}): Promise<Runtime> {
+  const config = loadConfig(
+    {
+      access: "all",
+      accounts: { work: options.account },
+      binary: { path: options.binaryPath },
+      audit: { enabled: false },
+    },
+    {},
+  )
+  return Runtime.create(config, {
+    pluginVersion: packageVersion,
+    projectDirectory: "/home/example/project",
+    ...(options.env === undefined ? {} : { env: options.env }),
+    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+  })
+}
+
+describe("acceptedScopes union and narrow-scope filtering", () => {
+  it("accepts calendar.events for Calendar write operations and gmail.modify for Gmail reads", () => {
+    const calendarEventScope = "https://www.googleapis.com/auth/calendar.events"
+    for (const op of ["calendar.respond_to_event", "calendar.create_event", "calendar.update_event", "calendar.delete_event"]) {
+      expect(acceptedScopes(op), op).toContain(calendarEventScope)
+    }
+
+    const tier1 = [
+      "openid",
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+      "https://www.googleapis.com/auth/gmail.modify",
+      "https://www.googleapis.com/auth/calendar.readonly",
+      calendarEventScope,
+    ]
+    expect(grants(acceptedScopes("gmail.search_threads"), tier1)).toBe(true)
+    expect(grants(acceptedScopes("calendar.list_events"), tier1)).toBe(true)
+    expect(grants(acceptedScopes("calendar.respond_to_event"), tier1)).toBe(true)
+    const shortfalls = statusShortfalls(account, tier1)
+    expect(shortfalls.filter((s) => s.what.toLowerCase().includes("calendar"))).toEqual([])
+  })
+
+  it("keeps scopes declared only in command.scopes and excludes narrow allScopes entries", () => {
+    const memberships = "https://www.googleapis.com/auth/chat.memberships.readonly"
+    expect(acceptedScopes("chat.send_message")).toContain(memberships)
+    expect(acceptedScopes("drive.search_files")).not.toContain("https://www.googleapis.com/auth/drive.file")
+    expect(acceptedScopes("drive.search_files")).not.toContain("https://www.googleapis.com/auth/drive.appdata")
+    expect(acceptedScopes("drive.search_files")).not.toContain("https://www.googleapis.com/auth/drive.photos.readonly")
+    expect(acceptedScopes("drive.search_files")).not.toContain("https://www.googleapis.com/auth/drive.meet.readonly")
+    expect(acceptedScopes("docs.read_doc")).not.toContain("https://www.googleapis.com/auth/drive.file")
+    expect(acceptedScopes("gmail.list_labels")).not.toContain("https://www.googleapis.com/auth/gmail.metadata")
+    expect(acceptedScopes("gmail.send_message")).not.toContain("https://www.googleapis.com/auth/gmail.modify")
+    expect(acceptedScopes("gmail.reply")).not.toContain("https://www.googleapis.com/auth/gmail.modify")
+    expect(acceptedScopes("calendar.suggest_time")).not.toContain("https://www.googleapis.com/auth/calendar.freebusy")
+  })
+})
+
+describe("Calendar needsaction label", () => {
+  it("emits needsaction for unanswered invitations instead of dropping responseStatus", async () => {
+    const runtime = {
+      config: { execution: { maxItems: 50 } },
+      read: async (operation: string) => {
+        if (operation === "calendar.list_calendars") return { data: { calendars: [{ id: "primary", timeZone: "UTC" }] } }
+        return {
+          data: {
+            items: [
+              {
+                id: "invite-1",
+                summary: "Design review",
+                status: "confirmed",
+                start: { dateTime: new Date(NOW + 3_600_000).toISOString() },
+                end: { dateTime: new Date(NOW + 7_200_000).toISOString() },
+                attendees: [
+                  { email: "ana.silva@example.test", self: true, responseStatus: "needsAction" },
+                  { email: "rui.mendes@example.test", responseStatus: "accepted" },
+                ],
+              },
+            ],
+          },
+        }
+      },
+    } as unknown as Runtime
+
+    const result = await calendarEvents(runtime, "work", { source: "calendar", since: NOW - 3_600_000, limit: 10, scope: { calendars: ["primary"] } }, ctx, NOW)
+    expect(result.events).toHaveLength(1)
+    expect(result.events[0]?.labels).toContain("needsaction")
+    expect(result.events[0]?.labels).toContain("confirmed")
+  })
+})
+
+describe("broker status reflects real grant state", () => {
+  it("distinguishes needsAuth, PERMISSION_DENIED, INPUT_INVALID, empty grantedScopes, omitted grantedScopes, and authorised state", async () => {
+    const dir = mkdtempSync(join(homedir(), ".gws-broker-status-"))
+    const script = makeFakeBinary(dir)
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+    const previous = store[sym]
+    let mode: "needs_sign_in" | "denied" | "invalid" | "empty_scopes" | "omitted_scopes" | "ok" | "unreachable" = "needs_sign_in"
+    store[sym] = async () => {
+      if (mode === "needs_sign_in") {
+        return { ok: false, code: "NEEDS_SIGN_IN", what: "Google account is not connected. Next step: ignored inner text", next: "Open Settings and connect Google Workspace.\nNow." }
+      }
+      if (mode === "denied") {
+        return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your administrator." }
+      }
+      if (mode === "invalid") {
+        return { ok: false, code: "INPUT_INVALID", what: "Invalid scope request", next: "Check the configured scopes." }
+      }
+      if (mode === "unreachable") {
+        return { ok: false, code: "UNAVAILABLE", what: "broker unreachable", next: "Retry later." }
+      }
+      const accessToken = ["syn", "access"].join("-")
+      if (mode === "empty_scopes") {
+        return { accessToken, grantedScopes: [], email: "ana.silva@example.test", expiresIn: 3600 }
+      }
+      if (mode === "omitted_scopes") {
+        return { accessToken, email: "ana.silva@example.test", expiresIn: 3600 }
+      }
+      return {
+        accessToken,
+        grantedScopes: [
+          "openid",
+          "https://www.googleapis.com/auth/userinfo.email",
+          "https://www.googleapis.com/auth/gmail.modify",
+          "https://www.googleapis.com/auth/calendar.readonly",
+          "https://www.googleapis.com/auth/calendar.events",
+        ],
+        email: "ana.silva@example.test",
+        domain: "example.test",
+        expiresIn: 3600,
+      }
+    }
+
+    try {
+      const runtime = await makeRuntime({
+        binaryPath: script,
+        account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
+      })
+      try {
+        const needs = await runtime.status()
+        expect(needs.accounts[0]?.connected).toBe(false)
+        expect(needs.accounts[0]?.needsAuth).toBe(true)
+        expect(needs.accounts[0]?.brokerError).toBeUndefined()
+        expect(needs.accounts[0]?.nextStep).toBe("Open Settings and connect Google Workspace. Now.")
+
+        mode = "ok"
+        const ok = await runtime.status()
+        expect(ok.accounts[0]?.connected).toBe(true)
+        expect(ok.accounts[0]?.email).toBe("ana.silva@example.test")
+        expect(ok.accounts[0]?.domain).toBe("example.test")
+        expect(Array.isArray(ok.accounts[0]?.grantedScopes)).toBe(true)
+        expect(ok.accounts[0]?.shortfalls?.filter((s) => s.what.toLowerCase().includes("calendar"))).toEqual([])
+      } finally {
+        await runtime.close()
+      }
+
+      for (const [nextMode, expectedHint] of [
+        ["denied", "Ask your administrator."],
+        ["invalid", "Check the configured scopes."],
+        ["unreachable", "could not be reached"],
+      ] as const) {
+        mode = nextMode
+        const rt = await makeRuntime({
+          binaryPath: script,
+          account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
+        })
+        try {
+          const result = await rt.status()
+          expect(result.accounts[0]?.connected, nextMode).toBe(false)
+          expect(result.accounts[0]?.needsAuth, nextMode).toBeUndefined()
+          expect(result.accounts[0]?.brokerError, nextMode).toBe(true)
+          expect(result.accounts[0]?.nextStep ?? "", nextMode).toContain(expectedHint)
+        } finally {
+          await rt.close()
+        }
+      }
+
+      mode = "empty_scopes"
+      const emptyRt = await makeRuntime({
+        binaryPath: script,
+        account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
+      })
+      try {
+        const empty = await emptyRt.status()
+        expect(empty.accounts[0]?.connected).toBe(true)
+        expect(empty.accounts[0]?.grantedScopes).toEqual([])
+        expect((empty.accounts[0]?.shortfalls ?? []).length).toBeGreaterThan(0)
+      } finally {
+        await emptyRt.close()
+      }
+
+      mode = "omitted_scopes"
+      const omittedRt = await makeRuntime({
+        binaryPath: script,
+        account: { mode: "broker", enabledServices: ["gmail", "calendar"], access: "write" },
+      })
+      try {
+        const omitted = await omittedRt.status()
+        expect(omitted.accounts[0]?.connected).toBe(true)
+        expect(omitted.accounts[0]?.grantedScopes).toBeUndefined()
+        expect(omitted.accounts[0]?.shortfalls).toBeUndefined()
+      } finally {
+        await omittedRt.close()
+      }
+    } finally {
+      if (previous === undefined) delete store[sym]
+      else store[sym] = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("cancels an in-flight broker probe immediately on runtime.close()", async () => {
+    const dir = mkdtempSync(join(homedir(), ".gws-broker-cancel-"))
+    const script = makeFakeBinary(dir)
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+    const previous = store[sym]
+    let started: (() => void) | undefined
+    const ready = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    store[sym] = () => {
+      started?.()
+      return new Promise(() => {
+        // Intentionally never settles to verify runtime.close() cancels promptly.
+      })
+    }
+
+    try {
+      const runtime = await makeRuntime({
+        binaryPath: script,
+        account: { mode: "broker", enabledServices: ["gmail"] },
+      })
+      const pending = runtime.status()
+      await ready
+      const start = Date.now()
+      await runtime.close()
+      await expect(pending).rejects.toThrow()
+      expect(Date.now() - start).toBeLessThan(1_500)
+    } finally {
+      if (previous === undefined) delete store[sym]
+      else store[sym] = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("forwards runtime env and fetchImpl to the broker credential cache and prevents stale cache writes after invalidate()", async () => {
+    const dir = mkdtempSync(join(homedir(), ".gws-broker-env-"))
+    const script = makeFakeBinary(dir)
+    const seenUrls: string[] = []
+    const runtime = await makeRuntime({
+      binaryPath: script,
+      account: { mode: "broker", enabledServices: ["gmail"] },
+      env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-env.example.test/token" },
+      fetchImpl: (async (url: string | URL | Request) => {
+        seenUrls.push(String(url))
+        const accessToken = ["tok", "env"].join("-")
+        return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }) as typeof globalThis.fetch,
+    })
+    try {
+      const status = await runtime.status()
+      expect(status.accounts[0]?.connected).toBe(true)
+      expect(seenUrls.some((url) => url.startsWith("https://broker-env.example.test/"))).toBe(true)
+    } finally {
+      await runtime.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    let calls = 0
+    let releaseFirst: ((value: Response) => void) | undefined
+    const cache = createBrokerCredentialCache({
+      env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-race.example.test/token" },
+      fetch: (async () => {
+        calls += 1
+        if (calls === 1) {
+          return new Promise<Response>((resolve) => {
+            releaseFirst = resolve
+          })
+        }
+        const accessToken = ["fresh", "val"].join("-")
+        return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }) as typeof globalThis.fetch,
+    })
+    const profile: AccountProfile = { mode: "broker", enabledServices: ["gmail"], access: "read", scopes: [] }
+    const first = cache("work", profile, undefined, { sessionID: "s1" })
+    cache.invalidate("work")
+    const accessToken = ["stale", "val"].join("-")
+    releaseFirst?.(
+      new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    await first
+    const second = await cache("work", profile, undefined, { sessionID: "s1" })
+    expect(calls).toBe(2)
+    expect(second.access).not.toBe(accessToken)
+  })
+
+  it("forwards sessionID from accounts_list to runtimeStatus", async () => {
+    const seen: (string | undefined)[] = []
+    const handler = accountsListHandler({
+      title: "Google Workspace",
+      runtimeStatus: async (sessionID) => {
+        seen.push(sessionID)
+        return { auditDegraded: false, version: packageVersion, binary: { path: "", version: "" }, services: [], accounts: [] }
+      },
+    })
+    await handler.run({}, { sessionID: "sess-123" } as Parameters<typeof handler.run>[1])
+    expect(seen).toEqual(["sess-123"])
+  })
+})
+
+describe("classifyFailure scrubs raw gwscli output", () => {
+  it("never echoes arbitrary stderr or stdout text for 403, 404, 400, numeric IDs, or exit 3", async () => {
+    const dir = mkdtempSync(join(homedir(), ".gws-scrub-"))
+    const leaked = "SENSITIVE_SUBJECT_LINE_AND_MARKER_987654"
+    const script = makeFakeBinary(
+      dir,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "version") { console.log("gwscli version 1.0.24.1047115588"); process.exit(0); }
+const mode = process.env.FAIL_MODE;
+if (mode === "403") { process.stderr.write("HTTP 403 forbidden: ${leaked}\\n"); process.exit(1); }
+if (mode === "404") { process.stderr.write("HTTP 404 NOT_FOUND: ${leaked}\\n"); process.exit(1); }
+if (mode === "400") { process.stderr.write("HTTP 400 INVALID_ARGUMENT: ${leaked}\\n"); process.exit(2); }
+if (mode === "numeric") { process.stderr.write("failed for item 14039 on 20240401: ${leaked}\\n"); process.exit(3); }
+process.stderr.write("unexpected crash: ${leaked}\\n");
+process.stdout.write("stdout leak: ${leaked}\\n");
+process.exit(3);
+`,
+    )
+
+    try {
+      for (const [mode, expectedCode, expectedPart] of [
+        ["403", "PERMISSION_DENIED", "403"],
+        ["404", "GWS_VALIDATION_ERROR", "404"],
+        ["400", "GWS_VALIDATION_ERROR", "400"],
+        ["numeric", "GWS_UNAVAILABLE", "exit 3"],
+        ["generic", "GWS_UNAVAILABLE", "exit 3"],
+      ] as const) {
+        const authVal = ["syn", "value"].join("-")
+        const runtime = await makeRuntime({
+          binaryPath: script,
+          account: { mode: "access_token", tokenEnv: "GWS_TEST_CRED", enabledServices: ["gmail"] },
+          env: { GWS_TEST_CRED: authVal, FAIL_MODE: mode },
+        })
+        try {
+          let message = ""
+          let code = ""
+          try {
+            await runtime.read("work", { operation: "gmail.list_labels", input: {} }, { sessionId: "s", agentId: "test-agent" })
+          } catch (error) {
+            code = String((error as { code?: unknown }).code ?? "")
+            message = error instanceof Error ? error.message : String(error)
+          }
+          expect(code, mode).toBe(expectedCode)
+          expect(message, mode).not.toContain(leaked)
+          if (mode === "numeric") {
+            expect(message, mode).not.toContain("HTTP 403")
+            expect(message, mode).not.toContain("HTTP 404")
+          }
+          expect(message, mode).toContain(expectedPart)
+        } finally {
+          await runtime.close()
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

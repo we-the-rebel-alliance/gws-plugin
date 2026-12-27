@@ -52,6 +52,9 @@ function signalOf(account: AccountView): {
   shortfalls?: Shortfall[]
 } {
   const integrationID = account.integrationID === undefined ? {} : { integrationID: account.integrationID }
+  if (account.brokerError === true) {
+    return { state: "error", ...integrationID, ...(account.nextStep === undefined ? {} : { reason: account.nextStep }) }
+  }
   if (account.needsAuth === true || !account.connected) {
     return { state: "needs_sign_in", ...integrationID, ...(account.nextStep === undefined ? {} : { reason: account.nextStep }) }
   }

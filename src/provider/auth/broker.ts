@@ -25,6 +25,7 @@ interface BrokerCredential extends AccountCredential {
   readonly email?: string
   readonly domain?: string
   readonly expiresAtMs?: number
+  readonly scopesReported?: boolean
 }
 
 interface BrokerResolveOptions {
@@ -116,15 +117,20 @@ async function resolveBrokerCredential(
     if (result.code === "PERMISSION_DENIED") {
       throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`)
     }
+    if (result.code === "INPUT_INVALID") {
+      throw new Error(`INPUT_INVALID: ${result.what}. Next step: ${result.next}`)
+    }
     throw new Error(`GWS_UNAVAILABLE: ${result.what}. Next step: ${result.next}`)
   }
 
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now())
-  const grantedScopes = result.value.grantedScopes !== undefined ? [...result.value.grantedScopes] : [...scopes]
+  const scopesReported = result.value.grantedScopes !== undefined
+  const grantedScopes = scopesReported ? [...result.value.grantedScopes!] : [...scopes]
 
   return {
     access: result.value.accessToken,
     grantedScopes,
+    scopesReported,
     ...(result.value.email === undefined ? {} : { email: result.value.email }),
     ...(result.value.domain === undefined ? {} : { domain: result.value.domain }),
     ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
@@ -157,6 +163,8 @@ export function createBrokerCredentialCache(options: {
   const cache = new Map<string, BrokerCredential>()
   const invalidated = new Set<string>()
   const invalidatedAliases = new Set<string>()
+  const aliasGeneration = new Map<string, number>()
+  const keyGeneration = new Map<string, number>()
   const now = options.now ?? Date.now
   const resolve = async (
     alias: string,
@@ -177,6 +185,8 @@ export function createBrokerCredentialCache(options: {
         return cached
       }
     }
+    const startAliasGen = aliasGeneration.get(alias) ?? 0
+    const startKeyGen = keyGeneration.get(key) ?? 0
     const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
     const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
     const kind = options.kindFor?.(alias) ?? profile.brokerConnectorKind
@@ -195,10 +205,13 @@ export function createBrokerCredentialCache(options: {
       },
       signal,
     )
-    if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
-      cache.set(key, fresh)
-    } else {
-      cache.delete(key)
+    const stillCurrent = (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
+    if (stillCurrent) {
+      if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+        cache.set(key, fresh)
+      } else {
+        cache.delete(key)
+      }
     }
     return fresh
   }
@@ -206,10 +219,12 @@ export function createBrokerCredentialCache(options: {
     invalidate(alias: string, sessionID?: string) {
       if (sessionID !== undefined && sessionID !== "") {
         const key = brokerCacheKey(alias, sessionID)
+        keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
         cache.delete(key)
         invalidated.add(key)
         return
       }
+      aliasGeneration.set(alias, (aliasGeneration.get(alias) ?? 0) + 1)
       const prefix = `${alias}\0`
       for (const existing of [...cache.keys()]) {
         if (existing.startsWith(prefix)) cache.delete(existing)

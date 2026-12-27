@@ -58,6 +58,7 @@ export interface AccountView {
   services: string[]
   connected: boolean
   needsAuth?: true
+  brokerError?: true
   integrationID?: string
   access?: "read" | "write"
   grantedScopes?: string[]
@@ -274,13 +275,30 @@ export class Accounts {
         if (profile.mode === "broker") {
           const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
           let connection: ConnectionView = { connected: false, needsAuth: false }
+          let brokerError = false
+          let scopesReported = true
           if (hasHostBroker(endpoint, this.env())) {
-            const timeout = AbortSignal.timeout(BROKER_STATUS_TIMEOUT_MS)
-            const probeSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+            const timeoutController = new AbortController()
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const timedOut = new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                timeoutController.abort(new Error("broker status timeout"))
+                reject(new Error("BROKER_TIMEOUT"))
+              }, BROKER_STATUS_TIMEOUT_MS)
+            })
             try {
-              const cred = await this.broker(alias, profile, probeSignal, {
-                ...(sessionID === undefined || sessionID === "" ? {} : { sessionID }),
-              })
+              const cred = await this.runtime.wait(
+                (settled) =>
+                  Promise.race([
+                    this.broker(alias, profile, AbortSignal.any([settled, timeoutController.signal]), {
+                      ...(sessionID === undefined || sessionID === "" ? {} : { sessionID }),
+                    }),
+                    timedOut,
+                  ]),
+                signal,
+              )
+              this.runtime.assertActive(signal)
+              scopesReported = cred.scopesReported !== false
               connection = {
                 connected: true,
                 needsAuth: false,
@@ -298,14 +316,32 @@ export class Accounts {
               if (message.startsWith("AUTH_REQUIRED:")) {
                 connection = { connected: false, needsAuth: true, ...(nextStep === undefined ? {} : { nextStep }) }
               } else if (message.startsWith("PERMISSION_DENIED:")) {
+                brokerError = true
                 connection = { connected: false, needsAuth: false, ...(nextStep === undefined ? {} : { nextStep }) }
+              } else if (message.startsWith("INPUT_INVALID:")) {
+                brokerError = true
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep ?? "Check the broker account configuration and requested scopes, then retry status.",
+                }
+              } else if (timeoutController.signal.aborted || message === "BROKER_TIMEOUT") {
+                brokerError = true
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment.",
+                }
               } else {
+                brokerError = true
                 connection = {
                   connected: false,
                   needsAuth: false,
                   nextStep: "The host connector-token broker could not be reached. Retry status in a moment.",
                 }
               }
+            } finally {
+              if (timer !== undefined) clearTimeout(timer)
             }
           }
           const signIn = accountSignInStatus({
@@ -316,17 +352,19 @@ export class Accounts {
             connection,
             env: this.env(),
           })
-          const shortfalls = signIn.connected && signIn.grantedScopes !== undefined && signIn.grantedScopes.length > 0 ? statusShortfalls(profile, signIn.grantedScopes) : []
+          const shortfalls = signIn.connected && scopesReported && signIn.grantedScopes !== undefined ? statusShortfalls(profile, signIn.grantedScopes) : []
+          const nextStep = signIn.connected && shortfalls.length === 0 ? undefined : signIn.nextStep
           return {
             ...base,
             integrationID,
             connected: signIn.connected,
             ...(signIn.needsAuth ? { needsAuth: true as const } : {}),
+            ...(brokerError ? { brokerError: true as const } : {}),
             ...(signIn.access === undefined ? {} : { access: signIn.access }),
-            ...(signIn.grantedScopes === undefined ? {} : { grantedScopes: signIn.grantedScopes }),
+            ...(scopesReported && signIn.grantedScopes !== undefined ? { grantedScopes: signIn.grantedScopes } : {}),
             ...(signIn.email === undefined ? {} : { email: signIn.email }),
             ...(signIn.domain === undefined ? {} : { domain: signIn.domain }),
-            ...(signIn.nextStep === undefined ? {} : { nextStep: signIn.nextStep }),
+            ...(nextStep === undefined ? {} : { nextStep }),
             ...(shortfalls.length === 0 ? {} : { shortfalls }),
           }
         }
@@ -540,21 +578,39 @@ function syncAgenticClientHint(profile: AccountProfile, nextStep: string | undef
 }
 
 const BROKER_STATUS_TIMEOUT_MS = 5_000
+const NEXT_STEP_MAX_CHARS = 240
 
-/** Extract the broker's structured remediation sentence when present. */
+function stripControlChars(value: string): string {
+  let out = ""
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    out += code <= 0x1f || code === 0x7f ? " " : value[i]
+  }
+  return out
+}
+
+/** Extract the broker's structured remediation sentence, stripped of control characters and bounded in length. */
 function extractNextStep(message: string): string | undefined {
-  const marker = "Next step:"
-  const index = message.indexOf(marker)
-  if (index === -1) return undefined
-  const value = message.slice(index + marker.length).trim()
-  return value === "" ? undefined : value
+  const spacedMarker = " Next step: "
+  const spacedIndex = message.lastIndexOf(spacedMarker)
+  const fallbackMarker = "Next step:"
+  const raw =
+    spacedIndex !== -1
+      ? message.slice(spacedIndex + spacedMarker.length)
+      : (() => {
+          const index = message.lastIndexOf(fallbackMarker)
+          return index === -1 ? "" : message.slice(index + fallbackMarker.length)
+        })()
+  const cleaned = stripControlChars(stripAnsi(raw)).replace(/\s+/gu, " ").trim()
+  if (cleaned === "") return undefined
+  return cleaned.length > NEXT_STEP_MAX_CHARS ? cleaned.slice(0, NEXT_STEP_MAX_CHARS).trimEnd() : cleaned
 }
 
 /** Map gwscli's stderr to the plugin's error codes without echoing raw command output. */
 function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {
   const clean = stripAnsi(text).replace(/\s+/gu, " ").trim()
   const exitCode = result?.exitCode
-  const exitNote = exitCode === undefined ? "" : ` (exit ${exitCode})`
+  const exitNote = exitCode == null ? "" : ` (exit ${exitCode})`
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean)) {
     return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
       next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
@@ -575,7 +631,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Sign in again and approve the scope, or mint a token with the scopes gwscli --show-scopes names.",
     })
   }
-  if (/RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quota exceeded|429|Too Many Requests/i.test(clean)) {
+  if (/RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quota exceeded|\b429\b|Too Many Requests/i.test(clean)) {
     return new GwsError("RATE_LIMITED", "Google Workspace rate limit or quota was reached for this project or product", {
       next: "Wait for the quota window to reset, or review the project's Standard or Scaled Tier quota in Google Cloud console; retry with fewer requests.",
     })
@@ -585,19 +641,19 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Enable the product's API and its *mcp.googleapis.com service in Google Cloud, wait a minute, then retry.",
     })
   }
-  if (/PERMISSION_DENIED|403|forbidden/i.test(clean)) {
+  if (/PERMISSION_DENIED|\b403\b|forbidden/i.test(clean)) {
     const httpNote = /\b403\b/.test(clean) ? " (HTTP 403)" : ""
     return new GwsError("PERMISSION_DENIED", `Google refused the action${httpNote}`, {
       next: "Check the account's access to the resource and any Workspace administrator policy; do not work around a denial.",
     })
   }
-  if (/NOT_FOUND|404/i.test(clean)) {
+  if (/NOT_FOUND|\b404\b/i.test(clean)) {
     const httpNote = /\b404\b/.test(clean) ? " (HTTP 404)" : ""
     return new GwsError("GWS_VALIDATION_ERROR", `the requested resource was not found${httpNote}`, {
       next: "Check the ids and parameters with catalog and schema, then retry.",
     })
   }
-  if (/INVALID_ARGUMENT|400|flag|unknown|required/i.test(clean) && (exitCode ?? 1) !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|flag|unknown|required/i.test(clean) && (exitCode ?? 1) !== 0) {
     const detail = /\b400\b/.test(clean) ? " (HTTP 400)" : exitNote
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail}`, {
       next: "Check the operation's flags with schema, fix input, then retry.",
