@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.0-beta.5",
+  "version": "0.0.0-beta.6",
   "description": "Official Google Workspace CLI (gwscli) for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People with plans and commits.",
   "type": "module",
   "license": "MIT",
@@ -60,7 +60,7 @@
     "@opencode/plugin": "2.6.7",
     "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.3",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.4",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -787,7 +787,6 @@
         "class": "read",
         "accounts": "optional",
         "operations": [
-          "tasks.list_task_lists",
           "tasks.list_tasks"
         ]
       },
@@ -1716,7 +1715,6 @@
           "label": "Tasks"
         },
         "operations": [
-          "tasks.list_task_lists",
           "tasks.list_tasks"
         ],
         "signals": [

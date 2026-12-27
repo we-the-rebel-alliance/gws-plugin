@@ -82,7 +82,7 @@ const methodTable = () => {
     gmail_attention: { class: "read", accounts: "optional", operations: ["gmail.get_thread", "gmail.search_threads"] },
     calendar_today: { class: "read", accounts: "optional", operations: ["calendar.list_calendars", "calendar.list_events"] },
     images_read: { class: "read", accounts: "optional", operations: ["drive.download_file_content", "drive.get_file_metadata"] },
-    tasks_list: { class: "read", accounts: "optional", operations: ["tasks.list_task_lists", "tasks.list_tasks"] },
+    tasks_list: { class: "read", accounts: "optional", operations: ["tasks.list_tasks"] },
   }
   const ASK_COMMITS = new Set(["send", "share", "delete", "export"])
   for (const category of ["write", "send", "share", "delete", "export"]) {
@@ -530,7 +530,7 @@ function sources() {
       method: "tasks_list",
       input: { source: "tasks" },
       service: { id: "gws.tasks", label: "Tasks" },
-      operations: ["tasks.list_task_lists", "tasks.list_tasks"],
+      operations: ["tasks.list_tasks"],
       signals: ["bus"],
       private: true,
       cost: { class: "free" },

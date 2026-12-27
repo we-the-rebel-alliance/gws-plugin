@@ -6,25 +6,37 @@ import { clip, recordOf, recordsOf, secretKindsOf, stringsOf } from "./text.js"
  * an event.
  */
 
+/** Headers whose repeated RFC 5322 lines are combined instead of dropping later lines. */
+const MULTI_HEADERS = new Set(["to", "cc"])
+
 /** The headers of a message, from either an array of `{ name, value }` or a plain object. */
 function headersOf(message: Record<string, unknown>): Map<string, string> {
   const found = new Map<string, string>()
   const payload = recordOf(message["payload"])
   const candidates = [message["headers"], payload["headers"]]
   for (const candidate of candidates) {
+    const local = new Map<string, string>()
     if (Array.isArray(candidate)) {
       for (const entry of candidate) {
         const header = recordOf(entry)
         const name = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : ""
         const value = typeof header["value"] === "string" ? header["value"] : ""
-        if (name !== "" && value.trim() !== "" && !found.has(name)) found.set(name, value)
+        if (name === "" || value.trim() === "") continue
+        const existing = local.get(name)
+        if (existing === undefined) local.set(name, value)
+        else if (MULTI_HEADERS.has(name)) local.set(name, `${existing}, ${value}`)
       }
-      continue
+    } else if (typeof candidate === "object" && candidate !== null) {
+      for (const [rawName, value] of Object.entries(candidate)) {
+        const name = rawName.trim().toLowerCase()
+        if (name === "" || typeof value !== "string" || value.trim() === "") continue
+        const existing = local.get(name)
+        if (existing === undefined) local.set(name, value)
+        else if (MULTI_HEADERS.has(name)) local.set(name, `${existing}, ${value}`)
+      }
     }
-    if (typeof candidate === "object" && candidate !== null) {
-      for (const [name, value] of Object.entries(candidate)) {
-        if (typeof value === "string" && value.trim() !== "" && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), value)
-      }
+    for (const [name, value] of local) {
+      if (!found.has(name)) found.set(name, value)
     }
   }
   return found
@@ -149,15 +161,17 @@ export function replyThreadFacts(value: unknown): { readonly id: string; readonl
   const messages: ReplyMessageFacts[] = []
   for (const message of single) {
     const headers = headersOf(message)
-    const time = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
-    if (time === undefined) continue
-    const msgId = typeof message["id"] === "string" ? message["id"] : undefined
+    const labels = stringsOf(message["labels"] ?? message["labelIds"])
+    const rawTime = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
+    // Preserve timeless SENT messages with time 0 so reply-all still checks their From header and secret status.
+    if (rawTime === undefined && !labels.includes("SENT")) continue
+    const time = rawTime ?? 0
+    const msgId = typeof message["id"] === "string" && message["id"] !== "" ? message["id"] : undefined
     const subject = headerText(message["subject"], headers.get("subject"))
     const from = headerText(message["from"], headers.get("from"))
     const to = headerText(message["to"], headers.get("to"))
     const cc = headerText(message["cc"], headers.get("cc"))
     const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
-    const labels = stringsOf(message["labels"] ?? message["labelIds"])
     const kinds = secretKindsOf(subject, from, to, cc, snippet)
     if (kinds.length > 0) {
       messages.push({ ...(msgId === undefined ? {} : { id: msgId }), time, labels, secretKinds: kinds })

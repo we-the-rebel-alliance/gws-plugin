@@ -1,7 +1,7 @@
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
-import { type AgendaEvent, AGENDA_MAX_EVENTS, dayEvents, iso, knownZone, todayBounds } from "../domain/calendar.js"
-import { recordOf, recordsOf } from "../domain/text.js"
+import { type AgendaEvent, AGENDA_MAX_EVENTS, calendarZoneOf, dayEvents, iso, todayBounds } from "../domain/calendar.js"
+import { recordOf } from "../domain/text.js"
 import { GwsError } from "../errors.js"
 import { type SnapshotData, fitPrefix, snapshotEnvelope } from "./budget.js"
 import { readData } from "./read.js"
@@ -25,14 +25,8 @@ interface AgendaAnswer {
   readonly data: SnapshotData
 }
 
-/** The primary calendar's time zone, from its `list_calendars` answer; UTC when it names none. */
-function zoneOf(calendars: unknown): string {
-  for (const calendar of recordsOf(calendars)) {
-    const zone = calendar["timeZone"]
-    if (knownZone(zone)) return zone
-  }
-  return "UTC"
-}
+/** At most this many event pages one agenda snapshot reads. */
+const MAX_AGENDA_PAGES = 10
 
 /**
  * The one calendar an agenda call names, checked. Omitted means `primary`; `primary` stays as it is, and a literal
@@ -89,19 +83,28 @@ export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
       readData({ runtime, account, operation, input, ctx })
     const calendars = await read("calendar.list_calendars", { pageSize: 50 })
     const listed = calendars["calendars"] ?? calendars["items"] ?? calendars
-    const zone = zoneOf(listed)
+    const zone = calendarZoneOf(listed, selected)
     const bounds = todayBounds(instant, zone)
     const events: AgendaEvent[] = []
-    for (const calendar of [selected]) {
+    const seenTokens = new Set<string>()
+    let pageToken: string | undefined
+    for (let page = 0; page < MAX_AGENDA_PAGES; page += 1) {
       const answer = await read("calendar.list_events", {
-        calendarId: calendar,
+        calendarId: selected,
         startTime: iso(bounds.start),
         endTime: iso(bounds.end),
         pageSize: 100,
         orderBy: "startTime",
+        eventType: ["default", "outOfOffice", "focusTime"],
         timeZone: zone,
+        ...(pageToken === undefined ? {} : { pageToken }),
       })
-      events.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar))
+      const record = recordOf(answer)
+      events.push(...dayEvents(record["items"] ?? record["events"], zone, instant, selected))
+      const next = typeof record["nextPageToken"] === "string" && record["nextPageToken"] !== "" ? record["nextPageToken"] : undefined
+      if (next === undefined || seenTokens.has(next)) break
+      seenTokens.add(next)
+      pageToken = next
     }
     const sorted = [...events]
       .sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id))

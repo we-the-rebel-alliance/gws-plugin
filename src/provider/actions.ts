@@ -150,7 +150,7 @@ function isAbortError(error: unknown, ctx: CallContext): boolean {
   return (
     ctx.signal?.aborted === true ||
     (error instanceof Error && error.name === "AbortError") ||
-    (error instanceof GwsError && error.code === "CANCELLED")
+    GwsError.from(error)?.code === "CANCELLED"
   )
 }
 
@@ -220,7 +220,7 @@ function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
     })
   }
   if (rawNote !== undefined && (typeof rawNote !== "string" || hasControlChar(rawNote))) {
-    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+    throw new GwsError("INPUT_INVALID", "proposed time note must be a string without control characters or line breaks", {
       next: "Write the note on a single line without control characters, then preview again.",
     })
   }
@@ -228,6 +228,11 @@ function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
   const endTime = rawEnd.trim()
   const timeZone = rawZone === undefined ? "" : rawZone.trim()
   const note = rawNote === undefined ? "" : rawNote.trim()
+  if (rawZone !== undefined && timeZone === "") {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone.",
+    })
+  }
   if (startTime === "" || endTime === "") {
     throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
       next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again.",

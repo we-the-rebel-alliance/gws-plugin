@@ -13,7 +13,7 @@ import {
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
-import { eventInstant, httpsLink, iso, knownZone } from "../domain/calendar.js"
+import { calendarZoneOf, eventInstant, httpsLink, iso } from "../domain/calendar.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail, stringsOf } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
@@ -247,14 +247,6 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   }
 }
 
-/** The primary calendar's time zone, from its `list_calendars` answer; UTC when it names none. */
-function zoneOf(calendars: unknown): string {
-  for (const calendar of recordsOf(calendars)) {
-    const zone = calendar["timeZone"]
-    if (knownZone(zone)) return zone
-  }
-  return "UTC"
-}
 
 /**
  * Lists the meetings of `account`'s calendars inside the request's window. `runtime.read` runs each read under the
@@ -277,15 +269,6 @@ export async function calendarEvents(
   const started = isPoll ? undefined : decoded
   const asOf = new Date(now).toISOString()
 
-  const calendars = await read("calendar.list_calendars", { pageSize: 50 })
-  const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars)
-  const safeNow = clampTimestamp(now)
-  const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow))
-  const chunkStart = started !== undefined ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart
-  const chunkEnd = started !== undefined ? (started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS)) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS)
-  const timeMin = iso(chunkStart)
-  const timeMax = iso(chunkEnd)
-
   const startIndex = Math.min(started?.i ?? 0, scope.calendars.length)
   const calendar = scope.calendars[startIndex]
   if (calendar === undefined) {
@@ -293,6 +276,14 @@ export async function calendarEvents(
       next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.',
     })
   }
+  const calendars = await read("calendar.list_calendars", { pageSize: 50 })
+  const zone = calendarZoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars, calendar)
+  const safeNow = clampTimestamp(now)
+  const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow))
+  const chunkStart = started !== undefined ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart
+  const chunkEnd = started !== undefined ? (started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS)) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS)
+  const timeMin = iso(chunkStart)
+  const timeMax = iso(chunkEnd)
   const answer = await read("calendar.list_events", {
     calendarId: calendar,
     startTime: timeMin,
