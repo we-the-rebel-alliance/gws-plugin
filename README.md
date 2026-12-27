@@ -83,7 +83,7 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   `native-provenance.json`. The beta release reuses the four pinned `gwscli` files from release `v0.1.1`, listed in
   `manifest/native.json` and `native/pins.json`, and checks both the compressed download and the decompressed
   executable against those SHA-256 digests and byte sizes (including on cache reads). `binary.path` remains supported.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta.3`, the exact OpenCode `2.6.7` host through
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta.4`, the exact OpenCode `2.6.7` host through
   `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.

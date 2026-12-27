@@ -69,7 +69,7 @@ describe("dynamic accounts", () => {
     const options = { accounts: { work: {} }, audit: { enabled: false } }
     const config = loadConfig(options)
     const ids = integrationIds(config.accounts)
-    const { ctx, integrations, reloadIntegration } = makeContext(options, store.storage)
+    const { ctx, integrations, methods, reloadIntegration } = makeContext(options, store.storage)
     const removed: string[] = []
     const synced: string[][] = []
 
@@ -108,17 +108,28 @@ describe("dynamic accounts", () => {
     expect(first.problems).toEqual([])
     for (const value of Object.values(first)) expect(value).not.toBeUndefined()
 
-    // Live state sees both static and dynamic accounts immediately
+    // Live state sees both static and dynamic accounts immediately, including registered OAuth method
     expect(config.accounts[first.alias]).toBeDefined()
     expect(ids.get(first.alias)).toBe(`gws-${first.alias}`)
     expect(integrations.has(`gws-${first.alias}`)).toBe(true)
+    expect(methods.some((entry) => (entry as { integrationID?: string }).integrationID === `gws-${first.alias}`)).toBe(true)
     expect(reloadIntegration).toHaveBeenCalled()
 
-    // Adding a second dynamic account omits optional keys when absent
+    // Adding a second dynamic account omits optional keys when absent and registers its OAuth method
     const second = await controller.add({})
     expect("label" in second).toBe(false)
     expect("ownerId" in second).toBe(false)
+    expect(methods.some((entry) => (entry as { integrationID?: string }).integrationID === `gws-${second.alias}`)).toBe(true)
     expect(controller.profiles().map((entry) => entry.alias).sort()).toEqual([first.alias, second.alias, "work"].sort())
+
+    // Simulated restart: a fresh controller registers OAuth methods for persisted profile-less dynamic accounts during sync()
+    const restartConfig = loadConfig(options)
+    const restartIds = integrationIds(restartConfig.accounts)
+    const restartCtx = makeContext(options, store.storage)
+    const restartController = createIntegrationAccounts(restartCtx.ctx, { manifest, config: restartConfig, integrations: restartIds })
+    await restartController.sync()
+    expect(restartCtx.methods.some((entry) => (entry as { integrationID?: string }).integrationID === `gws-${first.alias}`)).toBe(true)
+    expect(restartCtx.methods.some((entry) => (entry as { integrationID?: string }).integrationID === `gws-${second.alias}`)).toBe(true)
 
     // Duplicate alias rejected
     await expect(controller.add({ alias: first.alias })).rejects.toMatchObject({ code: "ACCOUNT_DUPLICATE" })
@@ -241,5 +252,40 @@ describe("dynamic accounts", () => {
     const tokenProvider = integrationTokenProvider(ctx, config, ids)
     expect(typeof tokenProvider.invalidate).toBe("function")
     expect(() => tokenProvider.invalidate("work")).not.toThrow()
+  })
+
+  it("does not mutate live state when dispose races with an in-flight sync", async () => {
+    const store = makeStorage({
+      "accounts.dynamic.v1": [{ alias: "a0123456789ab", addedAt: "2026-12-27T00:00:00.000Z" }],
+    })
+    const options = { accounts: { work: {} }, audit: { enabled: false } }
+    const config = loadConfig(options)
+    const ids = integrationIds(config.accounts)
+    let markEntered!: () => void
+    const enteredGet = new Promise<void>((resolve) => {
+      markEntered = resolve
+    })
+    let releaseGet!: () => void
+    const getGate = new Promise<void>((resolve) => {
+      releaseGet = resolve
+    })
+    const { ctx } = makeContext(options, {
+      async get(key) {
+        markEntered()
+        await getGate
+        return store.storage.get(key)
+      },
+      async set(key, value) {
+        return store.storage.set(key, value)
+      },
+    })
+    const controller = createIntegrationAccounts(ctx, { manifest, config, integrations: ids })
+    const syncing = controller.sync()
+    await enteredGet
+    const disposing = controller.dispose()
+    releaseGet()
+    await syncing
+    await disposing
+    expect(config.accounts["a0123456789ab"]).toBeUndefined()
   })
 })

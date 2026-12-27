@@ -37650,19 +37650,19 @@ function connectionResolver(ctx, lifetime) {
     return credential?.type === "oauth" ? credential : void 0;
   };
 }
-function authFactory(ctx, config3, options = {}) {
+function authFactory(ctx, config3, staticAccounts, options = {}) {
   const lifetime = new Lifecycle();
   const resolve6 = connectionResolver(ctx, lifetime);
   return (account, integrationID) => {
-    let profile = config3.accounts[account.alias];
-    if (profile === void 0 && account.profile !== void 0) {
+    let profile = staticAccounts[account.alias];
+    if (profile === void 0) {
       try {
-        profile = resolveDynamicProfile(account.alias, account.profile, config3);
+        profile = resolveDynamicProfile(account.alias, account.profile === void 0 ? {} : account.profile, config3);
       } catch {
         return [];
       }
     }
-    if (profile === void 0 || profile.mode !== "interactive") return [];
+    if (profile.mode !== "interactive") return [];
     const definition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config3.oauthClient,
       redirect: config3.redirect,
@@ -37753,7 +37753,7 @@ function createIntegrationAccounts(ctx, request) {
   const staticAccounts = { ...request.config.accounts };
   const activeFlows = /* @__PURE__ */ new Set();
   const storage = hostStorageOf(ctx);
-  const auth = authFactory(ctx, request.config, {
+  const auth = authFactory(ctx, request.config, staticAccounts, {
     ...request.onSignedIn === void 0 ? {} : { onSignedIn: request.onSignedIn },
     activeFlows
   });
@@ -37809,6 +37809,7 @@ function createIntegrationAccounts(ctx, request) {
           options: ctx.options,
           auth
         });
+        if (disposed) return reg;
         return syncLive(reg);
       });
     },
@@ -43341,9 +43342,9 @@ function imagesReadHandler(runtime) {
       try {
         sourceOf(input, "image");
         const fileId = input["fileId"];
-        if (typeof fileId !== "string" || fileId === "") {
-          throw new GwsError("INPUT_INVALID", "images_read needs the Drive file id of the picture", {
-            next: "Pass the picture's Drive file id as fileId."
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "images_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the picture's exact Drive file id as fileId."
           });
         }
         const answer = await runtime.imagesRead(call.account, fileId, contextOf(call));
@@ -45758,6 +45759,7 @@ var index_default = Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias2, signal) => {
+            reportAuthState.forget(alias2);
             await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
             tokenProvider.invalidate(alias2);
             await runtime.purgeAccount(alias2);

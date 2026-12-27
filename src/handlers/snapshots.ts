@@ -104,9 +104,9 @@ export function imagesReadHandler(runtime: Runtime): MethodHandler {
       try {
         sourceOf(input, "image")
         const fileId = input["fileId"]
-        if (typeof fileId !== "string" || fileId === "") {
-          throw new GwsError("INPUT_INVALID", "images_read needs the Drive file id of the picture", {
-            next: "Pass the picture's Drive file id as fileId.",
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "images_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the picture's exact Drive file id as fileId.",
           })
         }
         const answer = await runtime.imagesRead(call.account, fileId, contextOf(call))

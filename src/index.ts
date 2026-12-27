@@ -127,6 +127,7 @@ export default Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias, signal) => {
+            reportAuthState.forget(alias)
             await revokeAccountConnection(ctx, config, integrations, alias, signal)
             tokenProvider.invalidate(alias)
             await runtime.purgeAccount(alias)

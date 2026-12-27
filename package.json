@@ -1629,6 +1629,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
+            "pattern": "^[^\\s]+$",
             "required": true,
             "describe": "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
             "binding": {
@@ -1678,6 +1679,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
+            "pattern": "^[^\\s]+$",
             "required": true,
             "describe": "The Drive file id of the document (via drive.read_file_content). On a host-authorised contractRead, the grant must name this exact file.",
             "binding": {

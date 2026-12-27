@@ -51,20 +51,21 @@ function connectionResolver(ctx: Plugin.Context, lifetime: Lifecycle) {
 function authFactory(
   ctx: Plugin.Context,
   config: PluginConfig,
+  staticAccounts: Readonly<Record<string, AccountProfile>>,
   options: { readonly onSignedIn?: (alias: string) => void; readonly activeFlows?: Set<() => Promise<void>> } = {},
 ): (account: { readonly alias: string; readonly profile?: Readonly<Record<string, unknown>> }, integrationID: string) => readonly { readonly integrationID: string; readonly [key: string]: unknown }[] {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   return (account, integrationID) => {
-    let profile: AccountProfile | undefined = config.accounts[account.alias]
-    if (profile === undefined && account.profile !== undefined) {
+    let profile: AccountProfile | undefined = staticAccounts[account.alias]
+    if (profile === undefined) {
       try {
-        profile = resolveDynamicProfile(account.alias, account.profile, config)
+        profile = resolveDynamicProfile(account.alias, account.profile === undefined ? {} : account.profile, config)
       } catch {
         return []
       }
     }
-    if (profile === undefined || profile.mode !== "interactive") return []
+    if (profile.mode !== "interactive") return []
     const definition: GoogleIntegrationDefinition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config.oauthClient,
       redirect: config.redirect,
@@ -193,7 +194,7 @@ export function createIntegrationAccounts(
   const staticAccounts: Record<string, AccountProfile> = { ...request.config.accounts }
   const activeFlows = new Set<() => Promise<void>>()
   const storage = hostStorageOf(ctx)
-  const auth = authFactory(ctx, request.config, {
+  const auth = authFactory(ctx, request.config, staticAccounts, {
     ...(request.onSignedIn === undefined ? {} : { onSignedIn: request.onSignedIn }),
     activeFlows,
   })
@@ -261,6 +262,7 @@ export function createIntegrationAccounts(
                 options: ctx.options as Readonly<Record<string, unknown>> | undefined,
                 auth,
               })
+        if (disposed) return reg
         return syncLive(reg)
       })
     },
