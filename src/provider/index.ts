@@ -10,7 +10,7 @@ import { Accounts, type CallContext, type RuntimeOptions, type RuntimeStatus } f
 import { Operations } from "./operations.js"
 import { resolveBinary } from "./process/binary.js"
 import { probeEnv } from "./process/env.js"
-import { ownedDir, pluginPaths, type PluginPaths } from "./process/paths.js"
+import { pluginPaths, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
 import { createWorkDir, removeStaleWorkDirs } from "./process/workdir.js"
 import { eventsRequest } from "./sources/event-sources.js"
@@ -226,9 +226,9 @@ export class Runtime {
     return this.invocation(ctx, (control) => gmailAttention(this)(account, { ...ctx, ...control }))
   }
 
-  /** Read today's agenda snapshot. */
-  async calendarToday(account: string, ctx: CallContext) {
-    return this.invocation(ctx, (control) => calendarToday(this)(account, { ...ctx, ...control }))
+  /** Read today's agenda snapshot on one named calendar, primary by default. */
+  async calendarToday(account: string, ctx: CallContext, calendarId?: string) {
+    return this.invocation(ctx, (control) => calendarToday(this)(account, { ...ctx, ...control }, calendarId))
   }
 
   /** Read one picture snapshot. */
@@ -256,5 +256,3 @@ export class Runtime {
     return this.closing
   }
 }
-
-export { ownedDir }

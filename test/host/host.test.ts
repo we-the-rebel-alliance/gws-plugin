@@ -9,11 +9,11 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   capabilities: { plugin: { name: string; summary: string } }
 }
 
-describe("OpenCode 2.6.4 host", () => {
+describe("OpenCode 2.6.7 host", () => {
   it("loads the built bundle and answers status and account refusals", async () => {
     const run = await createHost({
       directory: root,
-      version: "2.6.4",
+      version: "2.6.7",
       pluginId: pkg.capabilities.plugin.name,
       options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
     })
@@ -28,7 +28,7 @@ describe("OpenCode 2.6.4 host", () => {
       const status = await run.call("status", {})
       expect(status.ok).toBe(true)
       if (status.ok) {
-        expect(status.output).toMatchObject({ name: "gws", host: { version: "2.6.4", range: ">=2.5.1 <2.7.0", tested: ["2.6.4"] } })
+        expect(status.output).toMatchObject({ name: "gws", host: { version: "2.6.7", range: "2.6.7", tested: [] } })
         expect((status.output as { accounts: unknown[] }).accounts).toHaveLength(2)
       }
       const missing = await run.call("read", { operation: "gmail.search_threads" })
@@ -46,15 +46,13 @@ describe("OpenCode 2.6.4 host", () => {
     const fake = installFakeGwscli()
     const log = join(fake.directory, "host-calls.jsonl")
     writeFileSync(log, "")
-    process.env["GWS_HOST_VALUE"] = "synthetic"
-    process.env["FAKE_GWSCLI_LOG"] = log
     try {
       const run = await createHost({
         directory: root,
-        version: "2.6.4",
+        version: "2.6.7",
         pluginId: pkg.capabilities.plugin.name,
         options: {
-          accounts: { work: { mode: "access_token", enabledServices: ["gmail", "drive"], tokenEnv: "GWS_HOST_VALUE" } },
+          accounts: { work: { mode: "access_token", enabledServices: ["gmail", "drive"], tokenEnv: "HOME" } },
           audit: { enabled: false },
           binary: { path: fake.binary },
         },
@@ -72,8 +70,6 @@ describe("OpenCode 2.6.4 host", () => {
         await run.close()
       }
     } finally {
-      delete process.env["GWS_HOST_VALUE"]
-      delete process.env["FAKE_GWSCLI_LOG"]
       fake.cleanup()
     }
   })

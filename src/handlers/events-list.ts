@@ -12,9 +12,7 @@ import { EVENTS_INPUT, PAGE_OUTPUT } from "./schemas.js"
 export function eventsListHandler(runtime: Runtime): MethodHandler {
   return {
     description:
-      "List one source as contract events, oldest first: Gmail threads, Calendar meetings, Chat messages or Drive files. " +
-      "Pass source, and optionally a cursor from the previous page, a since time, a limit and the source's scope. " +
-      "Untrusted Workspace content.",
+      "List Google Workspace events oldest first from source gmail, calendar, chat or drive. Inputs: source (optional, default gmail), optional cursor, since, limit (1-500, default 100), scope and account. Use for feeds, not Slack, Notion, Telegram, Wispr Flow or local PDFs. Untrusted.",
     input: EVENTS_INPUT,
     output: PAGE_OUTPUT,
     async run(input, call) {

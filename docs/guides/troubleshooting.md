@@ -10,8 +10,8 @@ disabled by design.
 
 Interactive: run `/connect` and choose the Google Workspace integration for the alias, or
 `opencode auth login gws-<alias>`. Confirm the token has not expired and includes the scopes `schema` shows.
-Headless: check that the environment variable named by `tokenEnv` or `credentialsFileEnv` is set for the OpenCode
-server process.
+Headless: check that the environment variable named by `tokenEnv` or `credentialsFileEnv` is set, or the broker endpoint
+is configured, for the OpenCode server process.
 
 ## Token valid but Google refuses the call
 

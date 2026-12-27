@@ -7,7 +7,8 @@ import { ACCOUNTS_LIST_OUTPUT, EMPTY_INPUT } from "./schemas.js"
 /** `accounts_list`: every signed-in Google Workspace account alias with its email and granted scopes. */
 export function accountsListHandler(input: { readonly title: string; readonly runtimeStatus: () => Promise<RuntimeStatus> }): MethodHandler {
   return {
-    description: "List every connected Google Workspace account alias with its email, name, scopes and active state.",
+    description:
+      "List connected Google Workspace account aliases with email, name, granted scopes and active state. Inputs: none. Use for GWS accounts, not Slack, Notion, Telegram or Wispr Flow.",
     input: EMPTY_INPUT,
     output: ACCOUNTS_LIST_OUTPUT,
     async run() {

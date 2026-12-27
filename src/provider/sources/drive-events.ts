@@ -47,7 +47,7 @@ const TEXT_MAX = 1_000
 const FOLDER = "application/vnd.google-apps.folder"
 
 /** What a call narrows the source to: the Drive query it lists. */
-export interface DriveScope {
+interface DriveScope {
   readonly query?: string
 }
 
@@ -105,6 +105,7 @@ export function driveEvent(file: Record<string, unknown>, account: string): Even
         ...(mimeType !== undefined && !folder ? [mimeType.replace(/^application\/vnd\.google-apps\./u, "google-").replace(/[^a-zA-Z0-9-]/gu, "-").toLowerCase()] : []),
         ...(file["trashed"] === true ? ["trashed"] : []),
       ],
+      ids: { fileId: id },
     }),
   }
 }
@@ -126,7 +127,7 @@ function binding(account: string, scope: EventsListRequest["scope"]): { plugin: 
 }
 
 /** The digest of a query, or of the recent-files listing when there is none. */
-export function queryDigest(query: string | undefined): string {
+function queryDigest(query: string | undefined): string {
   return createHash("sha256").update(query ?? "").digest("hex").slice(0, 16)
 }
 
@@ -137,7 +138,7 @@ function cursorRefusal(account: string): GwsError {
 }
 
 /** The state a cursor holds, when this account's query issued it. */
-export function driveStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], query: string | undefined): DriveState {
+function driveStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], query: string | undefined): DriveState {
   const decoded = decodeBoundCursor(binding(account, scope), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state

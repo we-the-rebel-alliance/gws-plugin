@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import type { CommitCategory, Category } from "./domain/types.js"
+import type { Category } from "./domain/types.js"
 import { GwsError } from "./errors.js"
 
 /** One gwscli flag parsed from the pinned binary's help. */
@@ -21,7 +21,7 @@ export interface CommandEntry {
   readonly allScopes?: readonly string[]
 }
 
-export interface Catalogue {
+interface Catalogue {
   readonly gwscliVersion: string
   readonly generatedAt: string
   readonly services: readonly string[]
@@ -45,7 +45,7 @@ export function catalogue(): Catalogue {
   return load()
 }
 
-export function commandIndex(): ReadonlyMap<string, CommandEntry> {
+function commandIndex(): ReadonlyMap<string, CommandEntry> {
   if (byId === undefined) byId = new Map(load().commands.map((command) => [command.id, command]))
   return byId
 }
@@ -54,9 +54,17 @@ export function commandOf(operation: string): CommandEntry | undefined {
   return commandIndex().get(operation)
 }
 
-/** Effective class of one command for this input: persistent download is an export, everything else its catalogue class. */
+/** Effective class of one command for this input: persistent download is export, Drive permission/location changes are share, everything else its catalogue class. */
 export function effectiveCategory(entry: CommandEntry, input: Readonly<Record<string, unknown>>): Category {
   if (entry.id === "drive.download_file_content" && typeof input["destinationPath"] === "string" && input["destinationPath"] !== "") return "export"
+  if (
+    entry.id === "drive.update_file" &&
+    ((typeof input["parentId"] === "string" && input["parentId"] !== "") ||
+      input["writersCanShare"] !== undefined ||
+      input["inheritedPermissionsDisabled"] !== undefined)
+  ) {
+    return "share"
+  }
   return entry.category as Category
 }
 
@@ -65,11 +73,15 @@ export function operationsFor(category: Category): string[] {
   return load()
     .commands.filter((entry) => (category === "export" ? entry.id === "drive.download_file_content" : entry.category === category && entry.id !== "drive.download_file_content"))
     .map((entry) => entry.id)
-    .concat(category === "read" ? ["drive.download_file_content"] : category === "export" ? ["drive.download_file_content"] : [])
+    .concat(
+      category === "read"
+        ? ["drive.download_file_content"]
+        : category === "export"
+          ? ["drive.download_file_content"]
+          : category === "share"
+            ? ["drive.update_file"]
+            : [],
+    )
     .filter((id, index, all) => all.indexOf(id) === index)
     .sort()
-}
-
-export function isCommitCategory(value: string): value is CommitCategory {
-  return value === "write" || value === "send" || value === "share" || value === "delete" || value === "export"
 }

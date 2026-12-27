@@ -16,18 +16,17 @@ const CAPABILITIES: Readonly<Record<string, string>> = {
 }
 
 /** The source a class's operation changes, so a commit nudges the right declaration. */
-export function capabilityOf(operation: string): string {
+function capabilityOf(operation: string): string {
   const service = operation.split(".")[0] ?? "drive"
   return CAPABILITIES[service] ?? `gws.${service}`
 }
 
 /** `plan_<category>`: preview one change without contacting Google; the matching commit runs it after confirmation. */
 export function planHandler(runtime: Runtime, category: CommitCategory): MethodHandler {
+  const inputs = category === "export" ? "operation, input flags with absolute destinationPath, optional overwrite" : "operation, input flags"
   return {
     description:
-      `Preview one ${category} operation without making it. The preview names the exact gwscli command, recipients and ` +
-      `destination; show it to the person, then call commit_${category} with only the planId. gwscli may ask Google's own ` +
-      "approval during the commit.",
+      `Preview one Google Workspace ${category} operation without running gwscli. Inputs: ${inputs}; optional account. Show preview, then call commit_${category} with planId. For Google Workspace only, not Slack, Notion, Telegram or local PDFs.`,
     input: REQUEST_INPUT,
     output: PLAN_OUTPUT,
     async run(input, call) {
@@ -47,7 +46,7 @@ export function planHandler(runtime: Runtime, category: CommitCategory): MethodH
  */
 export function commitHandler(runtime: Runtime, category: CommitCategory): MethodHandler {
   return {
-    description: `Commit one ${category} plan from plan_${category}, exactly as its preview showed. Pass only the planId.`,
+    description: `Commit one ${category} plan from plan_${category} exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Workspace ${category} actions, not Slack, Notion, Telegram or local PDFs.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call) {

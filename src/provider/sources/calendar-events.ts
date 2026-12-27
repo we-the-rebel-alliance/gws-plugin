@@ -34,7 +34,8 @@ import { readData, sourceOwner } from "./read.js"
  * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope). It names the window's opening
  *   time, the calendar it reached, that calendar's own page token and the offset answered inside that page, so a cursor
  *   from another account or scope is refused with CURSOR_INVALID, a trimmed page continues where it stopped, and one
- *   calendar's token is never replayed against another.
+ *   calendar's token is never replayed against another. A drained cursor is a poll: the next call starts a fresh window
+ *   instead of answering empty forever.
  * - A meeting holding a secret is refused for good (`refused[]`, reason `secret`). A Calendar page is one `list_events`
  *   answer per calendar, so a calendar that fails the whole call fails the read rather than one event.
  */
@@ -50,7 +51,7 @@ const PAGE_SIZE = 100
 const TEXT_MAX = 2_000
 
 /** What a call narrows the source to: the calendars it reads. */
-export interface CalendarScope {
+interface CalendarScope {
   readonly calendars: readonly string[]
 }
 
@@ -129,7 +130,7 @@ export function calendarEvent(item: Record<string, unknown>, calendar: string, a
       source: CALENDAR_SOURCE,
       account,
       external_id: externalId,
-      kind: "meeting",
+      kind: "event",
       occurred_at: at,
       thread: null,
       actors: cancelled ? [] : eventActors(item),
@@ -137,6 +138,7 @@ export function calendarEvent(item: Record<string, unknown>, calendar: string, a
       text: description ?? "",
       url: httpsLink(item["htmlLink"]),
       labels: eventLabels(item),
+      ids: { calendarId: calendar, eventId: id },
     }),
   }
 }
@@ -171,7 +173,7 @@ function cursorRefusal(account: string): GwsError {
 }
 
 /** The state a cursor holds, when this account's window issued it. */
-export function calendarStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], calendars: readonly string[]): CalendarState {
+function calendarStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], calendars: readonly string[]): CalendarState {
   const decoded = decodeBoundCursor(binding(account, scope), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
@@ -212,7 +214,9 @@ export async function calendarEvents(
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
   const owner = sourceOwner(account)
-  const started = request.cursor === undefined ? undefined : calendarStateOf(request.cursor, account, request.scope, scope.calendars)
+  const decoded = request.cursor === undefined ? undefined : calendarStateOf(request.cursor, account, request.scope, scope.calendars)
+  // A drained cursor is a poll: start a fresh window on the next call instead of answering empty forever.
+  const started = decoded !== undefined && decoded.i >= scope.calendars.length ? undefined : decoded
   const asOf = new Date(now).toISOString()
 
   const calendars = await read("calendar.list_calendars", { pageSize: 50 })
@@ -224,12 +228,8 @@ export async function calendarEvents(
   const startIndex = Math.min(started?.i ?? 0, scope.calendars.length)
   const calendar = scope.calendars[startIndex]
   if (calendar === undefined) {
-    // The walk is drained: the last calendar was delivered whole.
-    const state: CalendarState = { c: scopeDigest(scope.calendars), w: windowStart, i: scope.calendars.length }
-    return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, [], encodeBoundCursor(binding(account, request.scope), state), false, {
-      plugin: PLUGIN_PACKAGE,
-      asOf,
-      ...(request.scope === undefined ? {} : { scope: request.scope }),
+    throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
+      next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.',
     })
   }
   const answer = await read("calendar.list_events", {

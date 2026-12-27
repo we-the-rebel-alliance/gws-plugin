@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { canonicalScope, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
-import { eventHash, makeEvent } from "@we-the-rebel-alliance/plugin-contract/events"
+import { makeEvent } from "@we-the-rebel-alliance/plugin-contract/events"
 import { digestInput } from "@we-the-rebel-alliance/plugin-contract/grant"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -72,6 +72,7 @@ const gmailEvent = makeEvent({
   text: "The quarterly plan is ready for review.",
   url: "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6",
   labels: ["inbox", "unread"],
+  ids: { threadId: "18f0a1b2c3d4e5f6", messageId: "message-example" },
 })
 
 /* Calendar: one meeting, one event. */
@@ -80,7 +81,7 @@ const calendarEvent = makeEvent({
   source: "calendar",
   account: "work",
   external_id: "primary:evt-7f3c9a",
-  kind: "meeting",
+  kind: "event",
   occurred_at: "2026-11-20T10:00:00.000Z",
   thread: null,
   actors: [
@@ -91,6 +92,7 @@ const calendarEvent = makeEvent({
   text: "Review the plan and the budget.",
   url: "https://www.google.com/calendar/event?eid=evt-7f3c9a",
   labels: ["confirmed", "accepted"],
+  ids: { calendarId: "primary", eventId: "evt-7f3c9a" },
 })
 
 /* Chat: one message, one event. */
@@ -106,6 +108,7 @@ const chatEvent = makeEvent({
   text: "The budget is on the shared drive.",
   url: null,
   labels: [],
+  ids: { space: "spaces/AAAA", thread: "spaces/AAAA" },
 })
 
 /* Drive: one file, one event. */
@@ -122,15 +125,8 @@ const driveEvent = makeEvent({
   text: "The plan as a PDF.",
   url: "https://drive.google.com/file/d/file-example/view",
   labels: ["pdf"],
+  ids: { fileId: "file-example" },
 })
-
-/* The second page of each events source: an empty page at the cursor the first answered. */
-const empties = {
-  gmail: { source: "gmail", account: "work", scope: gmailScope, state: { q: "0".repeat(16), a: 0 } },
-  calendar: { source: "calendar", account: "work", scope: calendarScope, state: { c: "0".repeat(16), w: 0 } },
-  chat: { source: "chat", account: "work", scope: undefined, state: { a: 0 } },
-  drive: { source: "drive", account: "work", scope: driveScope, state: { q: "0".repeat(16), a: 0 } },
-}
 
 const gmailCursor = cursor("gmail", "work", { q: "0".repeat(16), a: Date.parse("2026-11-20T08:42:00.000Z") }, gmailScope)
 const calendarCursor = cursor("calendar", "work", { c: "0".repeat(16), w: Date.parse("2026-11-14T00:00:00.000Z") }, calendarScope)
@@ -165,6 +161,7 @@ const sourceFixture = {
   "gws.calendar.today": {
     probe: { answer: { source: "calendar-today", account: "work", owner: owner("work"), scopes: ["https://www.googleapis.com/auth/calendar.readonly"], trust: "untrusted" } },
     snapshot: {
+      input: { source: "calendar-today", calendarId: "primary", scope: { calendar: "primary" } },
       answer: {
         data: {
           items: [
@@ -180,6 +177,7 @@ const sourceFixture = {
   "gws.image": {
     probe: { answer: { source: "image", account: "work", owner: owner("work"), scopes: ["https://www.googleapis.com/auth/drive.readonly"], trust: "untrusted" } },
     snapshot: {
+      input: { source: "image", fileId: "file-example", scope: { file: "file-example" } },
       answer: {
         data: {
           dataUri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==",
@@ -289,7 +287,7 @@ const refusals = [
 const status = {
   name,
   version,
-  host: { version: "2.6.4", range: ">=2.5.1 <2.7.0", tested: ["2.6.4"] },
+  host: { version: "2.6.7", range: "2.6.7", tested: [] },
   state: "needs_sign_in",
   accounts: [
     { alias: "work", state: "needs_sign_in", integrationID: "gws-work", reason: "To sign in, run /connect and choose Google Workspace (work)." },
@@ -346,7 +344,17 @@ const fixture = {
   events: { emitted: ["changed"], status },
   actions: actionFixture,
   refusals,
-  rpc: { inputs: rpcInputs },
+  rpc: {
+    inputs: rpcInputs,
+    calls: [
+      { method: "archive_mail", ask: "denied", expect: { code: "PERMISSION_DENIED" } },
+      { method: "commit_export", ask: "denied", expect: { code: "PERMISSION_DENIED" } },
+      { method: "reply_mail", ask: "denied", expect: { code: "PERMISSION_DENIED" } },
+      { method: "archive_mail", ask: "none", grant: "host-signed", expect: { ok: true } },
+      { method: "commit_export", ask: "none", grant: "host-signed", expect: { ok: true } },
+      { method: "reply_mail", ask: "none", grant: "host-signed", expect: { ok: true } },
+    ],
+  },
   grants: grantFixture(),
 }
 
@@ -448,9 +456,3 @@ if (process.argv.includes("--check")) {
   const events = [gmailEvent, calendarEvent, chatEvent, driveEvent]
   console.log(`generate-fixture: wrote ${Object.keys(sourceFixture).length} sources, ${actionFixture.length} actions, ${events.length} recorded events`)
 }
-
-/** Unused but kept explicit: an event's hash must always match its fields. */
-void eventHash
-void createHash
-void createPrivateKey
-void empties

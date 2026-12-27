@@ -59,13 +59,14 @@ to `PERMISSION_DENIED` with the contract's final next-step sentence.
 
 ## Local data
 
-The audit spool writes CloudEvents (`plugin.gws.plugin_loaded`, `operation_read`, `operation_plan`, `operation_commit`)
-to `$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl` unless `audit.path` is set. Startup and hourly pruning remove
+The audit spool writes CloudEvents (`plugin.gws.plugin_loaded@1`, `plugin.gws.operation_read@1`,
+`plugin.gws.operation_plan@1`, `plugin.gws.operation_commit@1`) to
+`$XDG_DATA_HOME/opencode/plugin-data/gws/events.jsonl` unless `audit.path` is set. Startup and hourly pruning remove
 entries older than 30 days; revoke removes that alias's `plugin.gws.*` entries while leaving contract call telemetry.
 
 ## OpenCode APIs
 
-The plugin uses only `@opencode/plugin` 2.6.4: `ctx.integration` for account sign-in, connections and auth state,
+The plugin uses only `@opencode/plugin` 2.6.7: `ctx.integration` for account sign-in, connections and auth state,
 `ctx.session.form` for trusted human approval, `ctx.command.transform` and `ctx.session.synthetic` for `/gws-install`,
 `ctx.skill.transform` for packaged skills, `ctx.location.directory`, `ctx.app.version`, and `ctx.options`. All tools,
 Code Mode entries and RPC methods come from plugin-contract's `register`.

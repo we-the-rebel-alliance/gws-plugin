@@ -6,9 +6,9 @@
 import type { Plugin } from "@opencode/plugin"
 import type { Runtime } from "./provider/index.js"
 
-export type CommandContext = Pick<Plugin.Context, "command" | "session">
+type CommandContext = Pick<Plugin.Context, "command" | "session">
 
-export const INSTALL_COMMAND = {
+const INSTALL_COMMAND = {
   name: "gws-install",
   description: "Google Workspace: download and verify the official gwscli binary for this platform",
 } as const

@@ -2,11 +2,12 @@
 /**
  * `npm run test:pack`: pack the plugin the way a release does, install the tarball with no dependency, and load the
  * installed copy in the contract's host harness at the oldest OpenCode the plugin supports, so the floor the host range
- * promises is proven. With `OPENCODE_BIN_2_4_5` set, it also starts that stock CLI and checks the plugin becomes active
+ * promises is proven. With `OPENCODE_BIN_2_6_7` set, it also starts that stock CLI and checks the plugin becomes active
  * and answers `status` over RPC.
  *
  * The tarball carries no gwscli binary and no runtime dependency; with access all the plugin downloads its pinned
- * executable on first use. The packaged manifest/native.json must name the package version's release tag.
+ * executable on first use. The packaged manifest/native.json must name the package version's release tag (or v0.1.1 for
+ * a beta reusing those assets), and every asset URL must match that tag.
  */
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -19,7 +20,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const MAIN = "@we-the-rebel-alliance/gws-plugin"
 const PLUGIN_ID = "gws"
-const HOST_RANGE = ">=2.5.1 <2.7.0"
+const HOST_RANGE = "2.6.7"
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
 
 function check(condition, message) {
@@ -75,13 +76,25 @@ function checkTarball(tarball, version) {
   const gwsNotice = run("tar", ["-xOzf", tarball, "package/licenses/gwscli/NOTICE"])
   check(gwsNotice.includes("Open Source Licenses"), "licenses/gwscli/NOTICE lacks the upstream notices")
   const nativeManifest = JSON.parse(run("tar", ["-xOzf", tarball, "package/manifest/native.json"]))
-  const tag = `v${version}`
-  check(nativeManifest.tag === tag, `manifest/native.json names ${nativeManifest.tag}, not ${tag}`)
   const nativeEntries = Object.entries(nativeManifest.modules?.gwscli ?? {})
   check(nativeEntries.length > 0, "manifest/native.json names no gwscli targets")
-  for (const [target, entry] of nativeEntries) {
-    const url = entry?.url
-    check(typeof url === "string" && url.includes(`/releases/download/${tag}/`), `manifest/native.json URL for ${target} does not name ${tag}`)
+  if (nativeManifest.mode === "engineering-only") {
+    check(nativeManifest.tag === undefined && nativeManifest.built === undefined, "the engineering-only manifest carries release metadata")
+    for (const [target, entry] of nativeEntries) {
+      check(entry?.url === undefined, `engineering-only manifest URL for ${target} is present`)
+    }
+  } else {
+    const beta = /^(0\.0\.(?:0|[1-9][0-9]*))-beta$/.exec(version)
+    const stable = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version)
+    const expectedTag = beta === null ? (stable ? `v${version}` : undefined) : `beta-v${beta[1]}`
+    check(expectedTag !== undefined, `package version ${version} has no canonical release tag`)
+    const manifestTag = nativeManifest.tag
+    const tagAllowed = manifestTag === expectedTag || (beta !== null && manifestTag === "v0.1.1")
+    check(tagAllowed, `manifest/native.json names ${manifestTag}, not ${beta !== null ? `${expectedTag} or v0.1.1` : expectedTag}`)
+    for (const [target, entry] of nativeEntries) {
+      const url = entry?.url
+      check(typeof url === "string" && url === `https://github.com/${nativeManifest.repository}/releases/download/${manifestTag}/${entry.name}`, `manifest/native.json URL for ${target} does not name ${manifestTag}`)
+    }
   }
   check(!listing.some((path) => /(^|\/)gwscli$/.test(path)), "the tarball contains a gwscli binary")
   check(!listing.some((path) => /\.d\.[cm]?ts$/.test(path)), "the tarball contains type declarations")
@@ -138,12 +151,12 @@ async function kitHostLoad(installed, version) {
   const { createHost } = await import("@we-the-rebel-alliance/plugin-contract/kit")
   const runHost = await createHost({
     directory: installed,
-    version: "2.5.1",
+    version: "2.6.7",
     pluginId: PLUGIN_ID,
     options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } },
   })
   try {
-    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the range floor 2.5.1: ${runHost.refusal}`)
+    if (runHost.refusal !== undefined) throw new Error(`the plugin refused the supported 2.6.7 host: ${runHost.refusal}`)
     if (runHost.failure !== undefined) throw new Error(`the plugin does not load: ${runHost.failure}`)
     check(runHost.definition?.id === PLUGIN_ID, "the installed package's id is not gws")
     check(runHost.namespace?.name === PLUGIN_ID, "the tool namespace is not gws")
@@ -159,7 +172,7 @@ async function kitHostLoad(installed, version) {
     check(!missing.ok && missing.code === "ACCOUNT_REQUIRED", `read without an account answered ${missing.ok ? "a result" : missing.code}`)
     const unknown = await runHost.call("read", { account: "nobodyhere", operation: "gmail.search_threads" })
     check(!unknown.ok && unknown.code === "ACCOUNT_UNKNOWN", `read with an unknown alias answered ${unknown.ok ? "a result" : unknown.code}`)
-    console.log("ok contract host harness at the range floor 2.5.1: 67 tools, one RPC id, status and two-account refusals")
+    console.log("ok contract host harness at the supported 2.6.7 host: 67 tools, one RPC id, status and two-account refusals")
   } finally {
     await runHost.close()
   }
@@ -193,7 +206,7 @@ async function poll(read, done, what, timeoutMs = 120_000) {
 
 async function stockLoad(binary, installed, version, root) {
   const reported = run(binary, ["--version"]).trim()
-  check(/2\.4\.5$/.test(reported), `${binary} reports ${reported}, not 2.4.5`)
+  check(/2\.6\.7$/.test(reported), `${binary} reports ${reported}, not 2.6.7`)
   const project = join(root, "project")
   mkdirSync(project, { recursive: true })
   writeFileSync(join(project, "opencode.json"), JSON.stringify({ plugins: [{ package: installed, options: { accounts: { work: {}, personal: {} }, audit: { enabled: false } } }] }))
@@ -255,9 +268,9 @@ async function main() {
     check(main.version === version, "the installed copy's version differs")
     check(main.exports?.["./server"] === "./dist/index.js", "the installed package has no ./server export")
     await kitHostLoad(installed, version)
-    const binary = process.env.OPENCODE_BIN_2_4_5
+    const binary = process.env.OPENCODE_BIN_2_6_7
     if (binary) await stockLoad(binary, installed, version, join(root, "stock"))
-    else console.log("skip stock OpenCode: set OPENCODE_BIN_2_4_5 to a stock 2.4.5 binary to run it")
+    else console.log("skip stock OpenCode: set OPENCODE_BIN_2_6_7 to a stock 2.6.7 binary to run it")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

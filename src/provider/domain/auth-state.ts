@@ -4,7 +4,7 @@
  * told only when an account's state actually changes.
  */
 
-export type AuthProblemCode = "AUTH_REQUIRED" | "AUTH_SCOPE_MISSING"
+type AuthProblemCode = "AUTH_REQUIRED" | "AUTH_SCOPE_MISSING"
 
 export type AuthState =
   | { status: "ok" }

@@ -1,8 +1,8 @@
 name: native
 
-# Builds the gws release files for a release (NATIVE-DESIGN.md, section 4). Runs on master only, so the candidate manifest
-# pins master's commit. It writes one gzip per platform and the candidate manifest/native.json the release commit copies,
-# attests the gzips and uploads them as artifacts. It publishes nothing: the lead attaches the run's files, and the candidate native manifest, to the release.
+# Builds the gws release files for a release (NATIVE-DESIGN.md, section 4). Runs on master only, so the generated manifest
+# pins master's commit. It writes one gzip per platform and the manifest/native.json file the release commit copies,
+# attests the gzips and uploads them as artifacts. It publishes nothing: attach the run's files and native manifest to the release.
 
 on:
   workflow_dispatch:
@@ -28,7 +28,7 @@ jobs:
       - name: Refuse anything but master
         run: |
           if [ "$GITHUB_REF" != "refs/heads/master" ]; then
-            echo "::error::native builds run on master only, so the candidate pins master's commit."
+            echo "::error::native builds run on master only, so the manifest pins master's commit."
             exit 1
           fi
 
@@ -53,7 +53,7 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/native/*.gz
 
-      # The artifacts the release job reads: the candidate manifest as native.json, and the gzips of each platform.
+      # The artifacts the release job reads: the generated manifest as native.json, and the gzips of each platform.
       - name: Stage the artifacts
         run: |
           set -euo pipefail
@@ -66,7 +66,7 @@ jobs:
           done
           ls -R "$staged"
 
-      - name: Upload the candidate manifest
+      - name: Upload the native manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-manifest

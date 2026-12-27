@@ -9,7 +9,7 @@ and [the contract](https://github.com/we-the-rebel-alliance/plugin-contract/blob
 The official Google Workspace CLI (`gwscli`) for OpenCode, covering Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat,
 Tasks and People. Accounts use the contract's `integration` mechanism: one OpenCode integration per alias holds the
 credential, and the access token is passed to gwscli only through `GWSCLI_OAUTH_TOKEN`. The plugin pins official gwscli
-`1.0.24.1047115588` from `dl.google.com`, loads `manifest/generated.json` for its 101 commands, and declares 67 methods:
+`1.0.24.1047115588` from `dl.google.com`, loads `manifest/generated.json` for its 101 commands, and declares 67 methods, 8 sources and 28 actions across v2 capabilities:
 status, accounts_list, command search, schema, read, probe, five plan/commit class pairs, and plan_revoke/commit_revoke. Every
 change is previewed by a plan and run by the matching commit. gwscli's stderr approval prompt is bridged to a trusted
 OpenCode session form; the model never answers it.
@@ -66,7 +66,7 @@ docs/            MkDocs site
 8. **Greenfield:** delete dead code rather than keeping compatibility shims or legacy paths.
 9. **Google 2027:** official gwscli or Workspace MCP only, no direct REST agents. Keep gwscli telemetry disabled, audit
    metadata at most 30 days, and purge an account's plugin metadata on revoke.
-10. **Public OpenCode API only** (`@opencode/plugin` 2.6.4); approval forms via `ctx.session.form`, never model
+10. **Public OpenCode API only** (`@opencode/plugin` 2.6.7); approval forms via `ctx.session.form`, never model
     answers.
 
 ## Forbidden

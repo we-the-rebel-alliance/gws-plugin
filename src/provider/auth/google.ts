@@ -20,9 +20,9 @@ import { idTokenIdentity, type IdTokenExpectation, type SignInIdentity } from ".
  * credential it returns.
  */
 
-export const GOOGLE_AUTHORIZE_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+const GOOGLE_AUTHORIZE_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
-export const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
+const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 export const GOOGLE_METHOD_ID = "google"
 const DEFAULT_AUTH_TIMEOUT_MS = 10 * 60 * 1000
 /** Finish with the plugin's own error before OpenCode's 30-second renewal deadline. */
@@ -30,7 +30,7 @@ const TOKEN_REQUEST_TIMEOUT_MS = 20_000
 
 /**
  * Structural twin of the host's `Credential.OAuth`. Declared here so this
- * module stays host-agnostic; `src/host/integrations.ts` adapts it.
+ * module stays host-agnostic; `src/accounts.ts` adapts it.
  */
 export interface OAuthCredential {
   type: "oauth"
@@ -84,7 +84,7 @@ interface Pkce {
   challenge: string
 }
 
-export function createPkce(): Pkce {
+function createPkce(): Pkce {
   const verifier = randomBytes(32).toString("base64url")
   return {
     verifier,
@@ -122,7 +122,7 @@ interface BuildAuthorizeUrlInput {
   authorizeEndpoint?: string
 }
 
-export function buildAuthorizeUrl(input: BuildAuthorizeUrlInput): string {
+function buildAuthorizeUrl(input: BuildAuthorizeUrlInput): string {
   const url = new URL(input.authorizeEndpoint ?? GOOGLE_AUTHORIZE_ENDPOINT)
   url.searchParams.set("response_type", "code")
   url.searchParams.set("client_id", input.clientId)

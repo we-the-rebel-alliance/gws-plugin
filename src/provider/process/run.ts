@@ -18,7 +18,7 @@ export interface ApprovalRequest {
 
 export type ApprovalHandler = (request: ApprovalRequest, options?: { readonly signal?: AbortSignal; readonly sessionID?: string }) => Promise<string>
 
-export interface RunOptions {
+interface RunOptions {
   binary: string
   argv: string[]
   cwd: string

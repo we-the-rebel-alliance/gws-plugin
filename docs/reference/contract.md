@@ -8,7 +8,8 @@ imports only the contract's published modules.
 
 Google Workspace in OpenCode through the official Google Workspace CLI (`gwscli`): Gmail, Calendar, Drive, Docs,
 Sheets, Slides, Chat, Tasks and People. The plugin holds several account aliases through OpenCode integrations and makes
-every change a preview plan followed by one matching commit.
+every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 67 methods,
+8 personal sources, 28 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
 
 ## Not for
 
@@ -22,19 +23,21 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.1
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
-(`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com` by the
-release workflow, `native.json` and `native-provenance.json`.
+(`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com`,
+`native.json` and `native-provenance.json`. The beta release reuses the four pinned `gwscli` files from release `v0.1.1`,
+listed in `manifest/native.json` and `native/pins.json`, and verifies both the downloaded archive and the executable
+(including cached copies) against their SHA-256 digests and byte sizes.
 
 ## Consumes
 
 | What | From | Pin |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `v0.0.0-beta` in `package.json`, commit `06404083bb6a9f201e05c95410afefcbee0ca570` in `package-lock.json` |
-| OpenCode | OpenCode | `>=2.5.1 <2.7.0`, through `@opencode/plugin` 2.6.4 and `@opencode/sdk` 2.6.4 |
+| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.1, at commit `db6f0b6c3d407022e0ec8527df9063589a33fc10` |
+| OpenCode | OpenCode | exact `2.6.7`, through `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7 |
 | Official Google Workspace CLI | Google | `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`, pinned by SHA-256 and size in `native/provenance.json` and `manifest/native.json` |
 
 The OAuth client is the user's own Desktop app client marked **Use this client for an AI-powered agent**, or an

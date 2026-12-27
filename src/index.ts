@@ -16,7 +16,7 @@ import { registerSkills } from "./skills.js"
  */
 export default Plugin.define({
   id: manifest.plugin.name,
-  async setup(ctx) {
+  async setup(ctx, hostRegister: typeof register = register) {
     assertHost(ctx, manifest)
     const config = loadConfig(ctx.options)
     const integrations = integrationIds(config.accounts)
@@ -49,7 +49,7 @@ export default Plugin.define({
         hostVersion: ctx.app.version,
         accountProblems: [...accounts.problems()],
       }
-      registration = await register(
+      registration = await hostRegister(
         ctx,
         manifest,
         createHandlers({

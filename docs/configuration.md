@@ -7,12 +7,12 @@ Options are set in `opencode.json`. The generated table lists every option and p
 |---|---|---|---|
 | `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin's methods may do: everything, reads without asking and changes after an ask, or reads only. |
 | `accounts` | object | none | One profile per account alias. With no accounts option there is one default interactive account. |
-| `allowUntestedHost` | boolean | `false` | Start outside the tested OpenCode range. |
+| `allowUntestedHost` | boolean | `false` | Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested. |
 | `services` | array | none | The services the model may see. Default: every service the accounts enable. |
 | `oauthClient` | value | none | A Google OAuth client marked Use this client for an AI-powered agent. None ships with the plugin. |
 | `redirectUri` | string | none | The absolute URL Google redirects to, when the host supplies one. |
 | `callbackPort` | integer | none | The local port the redirect reaches. |
-| `oauth` | object | none |  |
+| `oauth` | object | none | The OAuth redirect URI and callback port pair for a hosted sign-in, overriding redirectUri and callbackPort. |
 | `connectorTokenEndpoint` | string | none | Optional host connector-token broker URL for broker-mode accounts. |
 | `policy` | object | `{}` | Deny-only content, recipient and path rules. |
 | `execution` | object | `{}` | Limits, timeout and allowed local file roots for gwscli runs. |

@@ -2,8 +2,9 @@
 // it. It imports only Node built-ins. Each plugin passes in its names, its platform key, its cache root and its install
 // command; the policy (who may download, and when) and the plugin's own trust checks stay at the call site.
 //
-// A plugin's release commit carries `manifest/native.json`, which pins, for each module and platform, the release
-// asset (gzip) by its sha256 and the executable it holds by its size and sha256. Nothing runs until both match.
+// A release package carries `manifest/native.json`, which pins, for each module and platform, the release asset (gzip)
+// by its size and sha256 and the executable it holds by its size and sha256. Nothing runs until both match. A beta
+// release reuses the pinned `v0.1.1` release assets.
 import { createHash, randomUUID } from "node:crypto"
 import { constants, createReadStream, createWriteStream } from "node:fs"
 import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises"
@@ -78,7 +79,18 @@ export interface NativeOptions {
 
 const HEX64 = /^[a-f0-9]{64}$/
 const HEX40 = /^[a-f0-9]{40}$/
+const STABLE_VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/
+const BETA_VERSION = /^(0\.0\.(?:0|[1-9][0-9]*))-beta$/
 const DEFAULT_STALL_MS = 120_000
+
+/** The release tag for a canonical package version: beta-v0.0.N for 0.0.N-beta, v<version> for X.Y.Z. */
+export function releaseTagForVersion(version: string): string | undefined {
+  if (typeof version !== "string" || version === "") return undefined
+  const beta = BETA_VERSION.exec(version)
+  if (beta !== null) return `beta-v${beta[1]}`
+  if (!STABLE_VERSION.test(version)) return undefined
+  return `v${version}`
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -105,7 +117,9 @@ const digest = (value: unknown, field: string): string => {
 /** Validates a parsed `manifest/native.json`. Every URL must be the release asset of this repository and tag. */
 export function parseNativeManifest(raw: unknown): NativeManifest {
   if (!isRecord(raw)) invalid("is not an object")
-  const { schema, plugin, repository, tag, built, modules } = raw as Record<string, unknown>
+  const record = raw as Record<string, unknown>
+  if (record.mode === "engineering-only") invalid("is engineering-only and carries no release metadata")
+  const { schema, plugin, repository, tag, built, modules } = record
   if (schema !== 1) invalid("has an unknown schema")
   if (typeof plugin !== "string" || typeof tag !== "string" || typeof repository !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     invalid("names no repository or tag")

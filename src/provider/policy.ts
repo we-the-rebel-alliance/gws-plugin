@@ -1,12 +1,25 @@
 import { isAbsolute, relative as relativePath, resolve } from "node:path"
+import { hasRecipientValue, parseMailboxes } from "./domain/text.js"
 import type { AccountProfile, Category, PluginConfig, PolicyRule } from "./domain/types.js"
 import { GwsError } from "./errors.js"
 
 const LOCAL_READ_FLAGS = new Set(["filePath", "attachments", "addedAttachments"])
 const LOCAL_WRITE_FLAGS = new Set(["destinationPath"])
-const RECIPIENT_FLAGS = new Set(["to", "cc", "bcc", "attendeeEmails", "addedAttendeeEmails", "attendees"])
+const RECIPIENT_FLAGS = new Set([
+  "to",
+  "cc",
+  "bcc",
+  "attendeeEmails",
+  "addedAttendeeEmails",
+  "attendees",
+  "addedAttendees",
+  "removedAttendeeEmails",
+  "memberEmail",
+  "groupEmail",
+  "members",
+])
 
-export interface RecipientInfo {
+interface RecipientInfo {
   readonly known: string[]
   readonly public: boolean
   readonly unknown?: string
@@ -22,31 +35,52 @@ function stringsOf(value: unknown): string[] {
 export function extractRecipients(operation: string, input: Readonly<Record<string, unknown>>): RecipientInfo {
   const known: string[] = []
   let publicShare = false
-  let unknown: string | undefined
-  for (const [key, value] of Object.entries(input)) {
-    if (RECIPIENT_FLAGS.has(key)) {
-      for (const item of stringsOf(value)) {
-        for (const match of item.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu)) known.push(match[0].toLowerCase())
-      }
+  const unknown: string[] = []
+  const noteUnknown = (reason: string) => {
+    if (!unknown.includes(reason)) unknown.push(reason)
+  }
+  const collect = (key: string, value: unknown, requireMailbox: boolean) => {
+    const parsed = parseMailboxes(value)
+    for (const mailbox of parsed.mailboxes) known.push(mailbox.address)
+    const emptyList = Array.isArray(value) && value.length === 0
+    if (parsed.unresolved || (requireMailbox && parsed.mailboxes.length === 0 && !emptyList)) {
+      noteUnknown(`flag '${key}' names a recipient that is not an email address`)
     }
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (RECIPIENT_FLAGS.has(key) && value !== undefined) collect(key, value, true)
   }
   if (operation === "drive.share_file") {
-    if (typeof input["emailAddress"] === "string" && input["emailAddress"] !== "") {
-      const value = input["emailAddress"].trim().toLowerCase()
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value)) known.push(value)
-      else unknown = "the emailAddress flag is not an email address"
+    if (input["emailAddress"] !== undefined) {
+      const parsed = parseMailboxes(input["emailAddress"])
+      for (const mailbox of parsed.mailboxes) known.push(mailbox.address)
+      if (parsed.unresolved || parsed.mailboxes.length !== 1) noteUnknown("the emailAddress flag is not an email address")
     }
-    if (typeof input["permissionId"] === "string" && input["permissionId"].replaceAll('"', "") === "anyoneWithLink") publicShare = true
-    if (typeof input["chatSpaceId"] === "string" && input["chatSpaceId"] !== "") unknown = "sharing with a Chat space does not name an email recipient"
+    const permission = typeof input["permissionId"] === "string" ? input["permissionId"].replaceAll('"', "") : undefined
+    if (permission === "anyoneWithLink") publicShare = true
+    else if (permission !== undefined && permission !== "") noteUnknown("the permissionId flag does not name an email recipient")
+    if (typeof input["chatSpaceId"] === "string" && input["chatSpaceId"] !== "") noteUnknown("sharing with a Chat space does not name an email recipient")
+    if (known.length === 0 && !publicShare && unknown.length === 0) noteUnknown("sharing names no email recipient or public link")
   }
-  if (operation === "drive.request_access") unknown = "request_access notifies the file owner, whom the request does not name"
-  if (operation === "calendar.respond_to_event") unknown = "responding to an event notifies the organiser, whom the input does not name"
-  if (operation === "chat.send_message" || operation === "chat.add_reaction") unknown = "Chat recipients are a conversation or message id, not an email address"
+  if (operation === "drive.request_access") noteUnknown("request_access notifies the file owner, whom the request does not name")
+  if (operation === "calendar.respond_to_event") noteUnknown("responding to an event notifies the organiser, whom the input does not name")
+  if (operation === "chat.send_message" || operation === "chat.add_reaction") noteUnknown("Chat recipients are a conversation or message id, not an email address")
+  if (operation === "chat.add_membership" && known.length === 0 && unknown.length === 0) noteUnknown("the Chat membership names no member email")
+  if (operation === "chat.remove_membership" && typeof input["memberId"] === "string" && input["memberId"] !== "" && known.length === 0) {
+    noteUnknown("the memberId flag does not name an email recipient")
+  }
+  if (operation === "gmail.send_message" && typeof input["draftId"] === "string" && input["draftId"] !== "") {
+    noteUnknown("the draft names recipients the input does not carry")
+  }
+  if (operation === "gmail.reply" && !hasRecipientValue(input["to"])) {
+    noteUnknown("reply without 'to' sends to the original sender, whom the input does not name")
+  }
   if ((operation === "gmail.send_message" || operation === "gmail.reply" || operation === "gmail.forward") && known.length === 0) {
-    if (typeof input["draftId"] === "string" || typeof input["messageId"] === "string") unknown = "the draft or original message names recipients the input does not carry"
+    if (typeof input["draftId"] === "string" || typeof input["messageId"] === "string") noteUnknown("the draft or original message names recipients the input does not carry")
   }
-  if (operation === "drive.add_comment_reply") unknown = "the comment's audience is not named in the input"
-  return { known: [...new Set(known)], public: publicShare, ...(unknown === undefined ? {} : { unknown }) }
+  if (operation === "gmail.reply" && input["replyAll"] === true) noteUnknown("reply-all reaches participants the input does not name")
+  if (operation === "drive.add_comment_reply") noteUnknown("the comment's audience is not named in the input")
+  return { known: [...new Set(known)], public: publicShare, ...(unknown.length === 0 ? {} : { unknown: unknown.join("; ") }) }
 }
 
 export function localPaths(input: Readonly<Record<string, unknown>>): { read: string[]; write: string[] } {
@@ -69,7 +103,13 @@ function domainOf(email: string): string {
   return at === -1 ? "" : email.slice(at + 1).toLowerCase()
 }
 
-export interface PolicyInput {
+/** Keep the exact local part and normalise only the domain case. */
+function preserveLocal(email: string): string {
+  const at = email.lastIndexOf("@")
+  return at <= 0 ? email : `${email.slice(0, at)}@${email.slice(at + 1).toLowerCase()}`
+}
+
+interface PolicyInput {
   readonly account: string
   readonly profile: AccountProfile
   readonly service: string
@@ -108,7 +148,7 @@ function recipientRule(rule: PolicyRule): boolean {
   )
 }
 
-export interface PolicyOutcome {
+interface PolicyOutcome {
   readonly effect: "allow" | "deny"
   readonly code?: string
   readonly violations: string[]
@@ -143,38 +183,37 @@ export function evaluatePolicy(config: PluginConfig, call: PolicyInput): PolicyO
         rule.deniedRecipientDomains !== undefined ||
         rule.allowExternalRecipients === false
       if (hasRecipientConstraint) {
-        if (recipients!.unknown !== undefined && recipients!.known.length === 0 && !recipients!.public) {
+        if (recipients!.unknown !== undefined) {
           violations.push(`recipients are unknown: ${recipients!.unknown}`)
           code ??= "RECIPIENTS_UNKNOWN"
-          next ??= "Name the recipients in the request flags (to, cc, bcc, attendeeEmails or emailAddress), or tell the user the policy rule refuses this operation."
-        } else {
-          if (rule.allowedRecipients !== undefined) {
-            const allowed = new Set(rule.allowedRecipients.map((item) => item.toLowerCase()))
-            const bad = recipients!.known.filter((email) => !allowed.has(email))
-            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to ${[...allowed].join(", ")}`)
-          }
-          if (rule.allowedRecipientDomains !== undefined) {
-            const allowed = new Set(rule.allowedRecipientDomains.map((item) => item.toLowerCase()))
-            const bad = recipients!.known.filter((email) => !allowed.has(domainOf(email)))
-            if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to domains ${[...allowed].join(", ")}`)
-          }
-          if (rule.deniedRecipientDomains !== undefined) {
-            const denied = new Set(rule.deniedRecipientDomains.map((item) => item.toLowerCase()))
-            if (recipients!.known.some((email) => denied.has(domainOf(email)))) violations.push(`rule ${rule.id} denies recipients in ${[...denied].join(", ")}`)
-          }
-          if (rule.allowExternalRecipients === false) {
-            const domains = call.profile.domains
-            if (recipients!.public) {
-              violations.push(`rule ${rule.id} forbids public link sharing under the external-recipient restriction`)
-            } else if (domains === undefined || domains.length === 0) {
-              violations.push(`rule ${rule.id} forbids external recipients and account '${call.account}' names no domains`)
-              code ??= "ACCOUNT_DOMAIN_UNKNOWN"
-              next ??= `Ask the user to set accounts.${call.account}.domains to the account's email domains, then retry.`
-            } else {
-              const own = new Set(domains.map((item) => item.toLowerCase()))
-              const external = recipients!.known.filter((email) => !own.has(domainOf(email)))
-              if (external.length > 0) violations.push(`rule ${rule.id} forbids external recipients (${external.length})`)
-            }
+          next ??= "Name every recipient exactly in the request flags (to, cc, bcc, attendeeEmails, memberEmail or emailAddress), or tell the user the policy rule refuses this operation."
+        }
+        if (rule.allowedRecipients !== undefined) {
+          const allowed = new Set(rule.allowedRecipients.map((item) => preserveLocal(item)))
+          const bad = recipients!.known.filter((email) => !allowed.has(email))
+          if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to ${[...allowed].join(", ")}`)
+        }
+        if (rule.allowedRecipientDomains !== undefined) {
+          const allowed = new Set(rule.allowedRecipientDomains.map((item) => item.toLowerCase()))
+          const bad = recipients!.known.filter((email) => !allowed.has(domainOf(email)))
+          if (bad.length > 0) violations.push(`rule ${rule.id} limits recipients to domains ${[...allowed].join(", ")}`)
+        }
+        if (rule.deniedRecipientDomains !== undefined) {
+          const denied = new Set(rule.deniedRecipientDomains.map((item) => item.toLowerCase()))
+          if (recipients!.known.some((email) => denied.has(domainOf(email)))) violations.push(`rule ${rule.id} denies recipients in ${[...denied].join(", ")}`)
+        }
+        if (rule.allowExternalRecipients === false) {
+          const domains = call.profile.domains
+          if (recipients!.public) {
+            violations.push(`rule ${rule.id} forbids public link sharing under the external-recipient restriction`)
+          } else if (domains === undefined || domains.length === 0) {
+            violations.push(`rule ${rule.id} forbids external recipients and account '${call.account}' names no domains`)
+            code ??= "ACCOUNT_DOMAIN_UNKNOWN"
+            next ??= `Ask the user to set accounts.${call.account}.domains to the account's email domains, then retry.`
+          } else {
+            const own = new Set(domains.map((item) => item.toLowerCase()))
+            const external = recipients!.known.filter((email) => !own.has(domainOf(email)))
+            if (external.length > 0) violations.push(`rule ${rule.id} forbids external recipients (${external.length})`)
           }
         }
       }

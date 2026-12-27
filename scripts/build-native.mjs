@@ -6,9 +6,12 @@
  *       Development: puts each verified binary at .cache/gwscli/<target>/gwscli for tests and catalogue generation.
  *
  *   node scripts/build-native.mjs --release <dir> --tag <tag> --repository <owner/repo> --commit <sha> --run <id>
- *       Release: writes <dir>/gwscli-<target>.gz and <dir>/native-manifest.json from the verified binaries.
+ *       Legacy stable release: writes <dir>/gwscli-<target>.gz and <dir>/native-manifest.json from the verified
+ *       binaries. Beta release builds are disabled: a branch ref in worker environment does not prove that no tag
+ *       exists or that an independent protected verifier attested the build, so beta assets must not be built here.
  *
- * Every download is checked against the SHA-256 and byte size in native/provenance.json before anything is written.
+ * Every download is checked against the SHA-256 and byte size in native/provenance.json and the original pins in
+ * native/pins.json before anything is written.
  */
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -16,14 +19,26 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, 
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
+import { ORIGINAL, verifyPinsData, verifyProvenanceData } from "./verify-native.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const PROVENANCE = join(ROOT, "native", "provenance.json")
+const PINS = join(ROOT, "native", "pins.json")
 const DOWNLOADS = join(ROOT, ".cache", "gwscli-downloads")
 const MODULE = "gwscli"
+const HEX40 = /^[0-9a-f]{40}$/
 
 const readProvenance = () => JSON.parse(readFileSync(PROVENANCE, "utf8"))
+const readPins = () => JSON.parse(readFileSync(PINS, "utf8"))
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex")
+
+/** Beta release builds stay disabled without an independent protected verifier and central authority. */
+export function assertBetaReleaseDisabled(tag, version) {
+  const beta = String(tag).startsWith("beta-") || String(tag).includes("-beta") || String(version).endsWith("-beta") || String(version).includes("-beta")
+  if (beta) {
+    throw new Error("beta native release builds are disabled: no independent protected verifier authority or actual pre-tag attestation is configured")
+  }
+}
 
 function run(command, args) {
   const result = spawnSync(command, args, { encoding: "utf8", shell: false })
@@ -38,6 +53,11 @@ function verifiedBinary(target, provenance) {
   if (!entry) throw new Error(`unknown target ${target}; known: ${Object.keys(provenance.targets).join(", ")}`)
   const pinned = entry.download
   if (!pinned || !/^https:\/\/dl\.google\.com\//.test(pinned.url)) throw new Error(`${target}: download URL must be on dl.google.com`)
+  const expected = ORIGINAL.targets[target]
+  if (!expected) throw new Error(`${target}: not in the original native pins`)
+  if (pinned.url !== expected.upstream.url || pinned.sha256 !== expected.upstream.sha256 || pinned.bytes !== expected.upstream.bytes) {
+    throw new Error(`${target}: native/provenance.json does not match the original verified upstream pin`)
+  }
   mkdirSync(DOWNLOADS, { recursive: true })
   const path = join(DOWNLOADS, `${target}-${pinned.sha256.slice(0, 16)}`)
   if (existsSync(path) && lstatSync(path).isFile() && sha256(path) === pinned.sha256 && lstatSync(path).size === pinned.bytes) {
@@ -69,7 +89,8 @@ function fetchDevelopment(targets, provenance) {
   }
 }
 
-function buildRelease(dir, { tag, repository, commit, run: runId }, provenance, pkgName) {
+function buildRelease(dir, { tag, repository, commit, run: runId }, provenance, pkgName, pkgVersion) {
+  assertBetaReleaseDisabled(tag, pkgVersion)
   mkdirSync(dir, { recursive: true })
   const modules = {}
   for (const target of Object.keys(provenance.targets)) {
@@ -102,6 +123,8 @@ function hostTarget(provenance, platform = process.platform, arch = process.arch
 
 function main(argv) {
   const provenance = readProvenance()
+  verifyProvenanceData(provenance)
+  verifyPinsData(readPins())
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
   const flags = { all: false, target: undefined, release: undefined, tag: undefined, repository: undefined, commit: undefined, run: undefined }
   for (let index = 0; index < argv.length; index++) {
@@ -116,10 +139,10 @@ function main(argv) {
     else throw new Error(`unknown argument ${arg}`)
   }
   if (flags.release !== undefined) {
-    if (!flags.tag || !flags.repository || !/^[a-f0-9]{40}$/.test(flags.commit ?? "") || !/^\d+$/.test(flags.run ?? "")) {
+    if (!flags.tag || !flags.repository || !HEX40.test(flags.commit ?? "") || !/^\d+$/.test(flags.run ?? "")) {
       throw new Error("--release needs --tag, --repository, --commit (the 40-hex commit built) and --run (the workflow run id)")
     }
-    buildRelease(resolve(flags.release), flags, provenance, pkg.name.replace(/^@[^/]+\//, ""))
+    buildRelease(resolve(flags.release), flags, provenance, pkg.name.replace(/^@[^/]+\//, ""), pkg.version)
     return
   }
   const all = Object.keys(provenance.targets)
@@ -128,4 +151,11 @@ function main(argv) {
   fetchDevelopment(targets, provenance)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2))
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv.slice(2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}

@@ -18,8 +18,7 @@ export function planReplyMailHandler(runtime: Runtime): MethodHandler {
   const reply = replyMail(runtime)
   return {
     description:
-      "Preview gws.mail.reply for one Gmail thread: the recipients, the subject and the person's own text. It writes " +
-      "nothing. The commit, reply_mail, takes only the planId.",
+      "Preview one Gmail reply to a thread: recipients, subject and reply text; reads the thread and writes nothing. Inputs: threadId, body; optional account. Show preview, then reply_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     input: MAIL_REPLY_INPUT,
     output: PLAN_OUTPUT,
     async run(input, call) {
@@ -35,7 +34,8 @@ export function planReplyMailHandler(runtime: Runtime): MethodHandler {
 export function replyMailHandler(runtime: Runtime): MethodHandler {
   const reply = replyMail(runtime)
   return {
-    description: "Commit a gws.mail.reply plan: send the reply its preview showed to the thread it named. Pass only the planId.",
+    description:
+      "Commit a reply_mail plan: send the Gmail reply exactly as previewed to the thread it named. Inputs: planId only; account comes from the plan. Use for Gmail replies, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT,
     output: actionCommitOutput(MAIL_REPLY_OUTPUT),
     async run(_input, call) {
@@ -58,8 +58,7 @@ export function planArchiveMailHandler(runtime: Runtime): MethodHandler {
   const archive = archiveMail(runtime)
   return {
     description:
-      "Preview gws.mail.archive for one Gmail thread: its subject, its sender and its permalink, and the inbox it leaves. " +
-      "It writes nothing. The commit, archive_mail, takes only the planId.",
+      "Preview removing one Gmail thread from the inbox: subject, sender, permalink and inbox change; writes nothing. Inputs: threadId; optional account. Show preview, then archive_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     input: MAIL_ARCHIVE_INPUT,
     output: PLAN_OUTPUT,
     async run(input, call) {
@@ -75,7 +74,8 @@ export function planArchiveMailHandler(runtime: Runtime): MethodHandler {
 export function archiveMailHandler(runtime: Runtime): MethodHandler {
   const archive = archiveMail(runtime)
   return {
-    description: "Commit a gws.mail.archive plan: remove the thread its preview named from the inbox. Pass only the planId.",
+    description:
+      "Commit an archive_mail plan: remove the Gmail thread its preview named from the inbox. Inputs: planId only; account comes from the plan. Use for Gmail inbox changes, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT,
     output: actionCommitOutput(MAIL_ARCHIVE_OUTPUT),
     async run(_input, call) {

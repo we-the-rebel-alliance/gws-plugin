@@ -7,7 +7,7 @@ import { CATALOG_INPUT, CATALOG_OUTPUT } from "./schemas.js"
 export function catalogHandler(runtime: Runtime): MethodHandler {
   return {
     description:
-      "Search the pinned official gwscli command catalogue by service, class or words. Each entry names the operation id to pass to schema and read, or to plan_write, plan_send, plan_share, plan_delete or plan_export.",
+      "Search the pinned official gwscli catalogue for Google Workspace commands. Inputs: query, service, category, limit (1-200, default 50); optional account. Use before schema, read or plan; not for Slack, Notion, Telegram or local PDFs.",
     input: CATALOG_INPUT,
     output: CATALOG_OUTPUT,
     async run(input, call) {

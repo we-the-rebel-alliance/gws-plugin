@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -70,13 +71,14 @@ async function harness() {
     runtime,
     manifest,
     version: packageVersion,
-    state: { hostVersion: "2.6.4", accountProblems: [] },
+    state: { hostVersion: "2.6.7", accountProblems: [] },
     revokeAccount: async () => undefined,
   })
   const host = registerHost()
   const ledger = grantLedger()
   const registration = await register(host.context, manifest, handlers, {
     grant: { keys: { keys: { [KID]: keys.publicPem } }, audience: PACKAGE, store: ledger.store, now: () => NOW },
+    execution: { path: join(writeRoot, `journal-${randomUUID()}.sqlite`) },
     telemetry: { path: join(writeRoot, "events.jsonl"), version: packageVersion },
   })
 
@@ -148,7 +150,7 @@ async function harness() {
         runtime,
         manifest,
         version: packageVersion,
-        state: { hostVersion: "2.6.4", accountProblems: [] },
+        state: { hostVersion: "2.6.7", accountProblems: [] },
         revokeAccount: async () => undefined,
       })
       return (await handlers.chat_send!.run({ planId: "plan_stored" }, { ...toolContext("chat_send"), plan } as never)) as unknown
@@ -235,7 +237,7 @@ describe("every action through the real register, act and a host-signed grant", 
     }
   })
 
-  it("refuses a commit whose grant is absent, or signed for another act or another input", async () => {
+  it("runs an unhosted commit through the forced permission ask and refuses a bad signed grant", async () => {
     const plugin = await harness()
     try {
       const action = manifest.actions.find((candidate) => candidate.id === "gws.chat.send")
@@ -244,7 +246,7 @@ describe("every action through the real register, act and a host-signed grant", 
       const preview = await plugin.preview(action, { conversationId: "spaces/AAAA", messageText: "Late." })
       expect(preview.ok).toBe(true)
       if (!preview.ok || preview.phase !== "preview") return
-      // No grant token at all: the register's own commit path demands one, so act refuses before the tool runs.
+      // No grant token: the unhosted commit runs through a forced ctx.permission.assert question and the local journal.
       const unsigned = await act(plugin.actHost, {
         installed,
         action: action.id,
@@ -253,16 +255,21 @@ describe("every action through the real register, act and a host-signed grant", 
         phase: "commit",
         planId: preview.preview.planId,
       })
-      expect(unsigned.ok).toBe(false)
-      if (!unsigned.ok) expect(unsigned.failure.code).toBe("PERMISSION_DENIED")
-      // A grant signed for another act's input is refused by the digest the register checks.
+      expect(unsigned.ok, unsigned.ok ? "" : unsigned.failure.message).toBe(true)
+      const ask = plugin.host.requested.find((entry) => entry.action === "gws.chat_send")
+      expect(ask?.metadata).toMatchObject({ required: true, input: expect.any(Object) })
+      expect(ask?.save).toBeUndefined()
+      // A grant signed for another act's input is still refused by the digest the register checks, leaving its plan unspent.
+      const badPreview = await plugin.preview(action, { conversationId: "spaces/AAAA", messageText: "Later." })
+      expect(badPreview.ok).toBe(true)
+      if (!badPreview.ok || badPreview.phase !== "preview") return
       const wrong = await act(plugin.actHost, {
         installed,
         action: action.id,
         grant: { consumer: "consumer:test", action: action.id, account: "work", manifestHash: installed.hash },
         consumer: "consumer:test",
         phase: "commit",
-        planId: preview.preview.planId,
+        planId: badPreview.preview.planId,
         grantToken: signGrant({
           key: keys.privatePem,
           kid: KID,
@@ -362,7 +369,7 @@ describe("every action through the real register, act and a host-signed grant", 
       // Another source's name is what the register's own schema refuses, before the handler runs.
       await expect(call("gmail_attention", { source: "tasks" })).rejects.toThrow(/INPUT_INVALID/)
       // The handler's own check is the second door: a malformed source is SOURCE_UNKNOWN.
-      const handlers = createHandlers({ runtime: plugin.runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.4", accountProblems: [] }, revokeAccount: async () => undefined })
+      const handlers = createHandlers({ runtime: plugin.runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.7", accountProblems: [] }, revokeAccount: async () => undefined })
       await expect(handlers.gmail_attention!.run({ source: 7 }, toolContext("gmail_attention") as never)).rejects.toMatchObject({ refusal: { code: "SOURCE_UNKNOWN" } })
       const image = (await call("images_read", { source: "image", fileId: "file-example" })) as { output: { data: { dataUri: string }; trust: string } }
       expect(image.output.data.dataUri.startsWith("data:image/png;base64,")).toBe(true)
@@ -398,7 +405,7 @@ describe("every action through the real register, act and a host-signed grant", 
     )
     const runtime = await Runtime.create(config, { pluginVersion: packageVersion, projectDirectory: "/home/example/project", env: { GWS_ACTION_VALUE: "synthetic-token" } })
     try {
-      const handlers = createHandlers({ runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.4", accountProblems: [] }, revokeAccount: async () => undefined })
+      const handlers = createHandlers({ runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.7", accountProblems: [] }, revokeAccount: async () => undefined })
       await expect(handlers.plan_chat_send!.run({ conversationId: "spaces/AAAA", messageText: "Late." }, toolContext("plan_chat_send") as never)).rejects.toMatchObject({ refusal: { code: "PERMISSION_DENIED" } })
     } finally {
       await runtime.close()
@@ -417,7 +424,7 @@ describe("every action through the real register, act and a host-signed grant", 
     )
     const runtime = await Runtime.create(config, { pluginVersion: packageVersion, projectDirectory: "/home/example/project", env: { GWS_ACTION_VALUE: "synthetic-token" } })
     try {
-      const handlers = createHandlers({ runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.4", accountProblems: [] }, revokeAccount: async () => undefined })
+      const handlers = createHandlers({ runtime, manifest, version: packageVersion, state: { hostVersion: "2.6.7", accountProblems: [] }, revokeAccount: async () => undefined })
       await expect(handlers.plan_send_mail!.run({ to: ["someone@elsewhere.test"], subject: "Example" }, toolContext("plan_send_mail") as never)).rejects.toMatchObject({ refusal: { code: "PERMISSION_DENIED" } })
       // An internal recipient is allowed and plans.
       const allowed = await handlers.plan_send_mail!.run({ to: ["ana.silva@example.test"], subject: "Example" }, toolContext("plan_send_mail") as never)

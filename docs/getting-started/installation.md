@@ -3,8 +3,10 @@
 ## Install the plugin
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.1
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta
 ```
+
+`v0.0.0-beta` is a beta release for OpenCode 2.6.7.
 
 OpenCode loads the committed bundle. The package has no runtime dependencies and no install scripts.
 
@@ -22,8 +24,10 @@ At `access: "ask-changes"` or `"read-only"`, automatic download is disabled. Run
 Alternatively set `binary.path` to an absolute path of the official `gwscli` `1.0.24.1047115588` executable outside
 the project directory. The file must not be group or world writable.
 
-Supported targets are macOS arm64 and x64, and Linux arm64 and x64 with glibc. The package pins upstream binary digests
-in `native/provenance.json` and `manifest/native.json`; both must match.
+Supported targets are macOS arm64 and x64, and Linux arm64 and x64 with glibc. The repository pins the upstream
+binary and gzip digests in `native/provenance.json`, `native/pins.json` and `manifest/native.json` (which points beta
+releases at the four `v0.1.1` release assets). Downloads and cached executables are checked against both SHA-256 digests
+and byte sizes; `binary.path` remains supported as an explicit override.
 
 ## Create a Google OAuth client
 

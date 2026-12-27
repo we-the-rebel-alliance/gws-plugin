@@ -43,7 +43,7 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
-## @we-the-rebel-alliance/plugin-contract 0.0.0-beta (MIT)
+## @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1 (MIT)
 
 MIT License
 
@@ -68,7 +68,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The pinned gws executable is a separate download, not part of this package.
-Its licence and notice ship beside it from the upstream release; the pin is in
-manifest/native.json, which records each release archive's URL and the
-SHA-256 digests of the archive and the executable. native/provenance.json in
-the repository records the upstream release and verification.
+Its licence and notice ship beside it from the upstream release. The original
+executable and archive SHA-256 digests and URLs are recorded in
+native/pins.json and manifest/native.json (beta releases reuse the pinned v0.1.1
+assets). native/provenance.json
+records the upstream release and verification.

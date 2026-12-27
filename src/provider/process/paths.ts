@@ -1,4 +1,3 @@
-import { chmodSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
@@ -28,12 +27,4 @@ export function pluginPaths(env: NodeJS.ProcessEnv = process.env, platform: Node
   const cache = xdg("XDG_CACHE_HOME") ?? (mac ? join(home, "Library", "Caches") : join(home, ".cache"))
   const state = xdg("XDG_STATE_HOME") ?? (mac ? join(home, "Library", "Application Support") : join(home, ".local", "state"))
   return { cacheDir: join(cache, "gws"), stateDir: join(state, "gws") }
-}
-
-/** Create a plugin-owned directory, readable only by its owner, and return it. */
-export function ownedDir(path: string): string {
-  mkdirSync(path, { recursive: true, mode: 0o700 })
-  // mkdir's mode is masked by the umask and ignored for an existing directory.
-  chmodSync(path, 0o700)
-  return path
 }

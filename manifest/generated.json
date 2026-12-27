@@ -469,7 +469,7 @@
       "id": "chat.create_conversation",
       "service": "chat",
       "tool": "create_conversation",
-      "category": "write",
+      "category": "share",
       "description": "Creates a Google Chat conversation (named space, direct message (DM), or group chat) with optional space description, history state, and external user access.",
       "flags": {
         "description": {
@@ -1482,7 +1482,7 @@
       "id": "gmail.apply_sensitive_message_label",
       "service": "gmail",
       "tool": "apply_sensitive_message_label",
-      "category": "write",
+      "category": "delete",
       "description": "Prefer `trash_message` or `mark_message_spam` instead.",
       "flags": {
         "labelOption": {
@@ -1507,7 +1507,7 @@
       "id": "gmail.apply_sensitive_thread_label",
       "service": "gmail",
       "tool": "apply_sensitive_thread_label",
-      "category": "write",
+      "category": "delete",
       "description": "Prefer `trash_thread` or `mark_thread_spam` instead.",
       "flags": {
         "labelOption": {

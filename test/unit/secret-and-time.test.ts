@@ -178,7 +178,7 @@ describe("a secret straddling a clip boundary is refused, never abbreviated", ()
 
   it("refuses a message whose RAW text holds a secret before it is cut, so no cut prefix is carried", () => {
     const message = { id: "m", internalDate: String(NOW), headers: { from: "Ana <ana@example.test>", subject: "Plan" }, snippet: straddling(4_090) }
-    const facts = messageFacts(message, 0)
+    const facts = messageFacts(message)
     expect(facts?.secretKinds).toContain("token")
     expect(facts?.snippet).toBeUndefined()
     expect(JSON.stringify(facts)).not.toContain("abcdefghijklmnop")

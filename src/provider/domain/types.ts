@@ -15,7 +15,7 @@ export type CommitCategory = (typeof COMMIT_CATEGORIES)[number]
 export type Category = "read" | CommitCategory
 
 /** Who can allow what an account lacks (contract §12). */
-export type ShortfallFix = "sign_in" | "settings" | "provider_admin" | "none"
+type ShortfallFix = "sign_in" | "settings" | "provider_admin" | "none"
 
 /** What an account lacks for one act, and what would allow it (contract §12). */
 export interface Shortfall {
@@ -40,7 +40,7 @@ export interface RedirectConfig {
   callbackPort?: number
 }
 
-export type AccountMode = "interactive" | "access_token" | "broker" | "service_account"
+type AccountMode = "interactive" | "access_token" | "broker" | "service_account"
 
 export interface AccountProfile {
   mode: AccountMode
@@ -88,7 +88,7 @@ interface PolicyConfig {
   rules: PolicyRule[]
 }
 
-export interface ExecutionConfig {
+interface ExecutionConfig {
   timeoutMs: number
   maxStdoutBytes: number
   maxStderrBytes: number
@@ -120,7 +120,7 @@ export interface PluginConfig {
   /** Optional host connector-token broker endpoint URL for `mode: "broker"` accounts. */
   connectorTokenEndpoint?: string
   binary: BinaryConfig
-  /** Continue on an OpenCode host outside the tested range, with a status warning. */
+  /** Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested. */
   allowUntestedHost: boolean
   /** What the generated default rules allow: everything, changes ask, or read-only. */
   access: Access

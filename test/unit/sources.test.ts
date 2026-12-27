@@ -4,13 +4,14 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { installFakeGwscli } from "../support/fake.js"
+import { manifest } from "../../src/manifest.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
 import { Runtime } from "../../src/provider/index.js"
 import { EVENT_SOURCES, eventsRequest } from "../../src/provider/sources/event-sources.js"
 import { gmailAttention } from "../../src/provider/sources/gmail-attention.js"
 import { calendarToday } from "../../src/provider/sources/calendar.js"
 import { tasksList } from "../../src/provider/sources/tasks.js"
-import { gmailScope } from "../../src/provider/sources/gmail-events.js"
+import { GMAIL_DEFAULT_QUERY, gmailEvents, gmailScope } from "../../src/provider/sources/gmail-events.js"
 import { calendarScope } from "../../src/provider/sources/calendar-events.js"
 import { driveScope } from "../../src/provider/sources/drive-events.js"
 
@@ -40,6 +41,49 @@ describe("events_list sources", () => {
     expect(EVENT_SOURCES).toEqual(["gmail", "calendar", "chat", "drive"])
   })
 
+  it("declares each source's specific event kind, its ids keys and the appliesTo.events bindings", () => {
+    const kinds: Readonly<Record<string, { readonly reads: string; readonly ids: readonly string[] }>> = {
+      "gws.gmail": { reads: "message", ids: ["threadId", "messageId"] },
+      "gws.calendar": { reads: "event", ids: ["calendarId", "eventId"] },
+      "gws.chat": { reads: "message", ids: ["space", "thread"] },
+      "gws.drive": { reads: "file", ids: ["fileId"] },
+    }
+    for (const [id, expected] of Object.entries(kinds)) {
+      const source = manifest.sources.find((entry) => entry.id === id)
+      expect(source?.kind, id).toBe("events")
+      if (source?.kind === "events") expect(source.reads, id).toBe(expected.reads)
+    }
+    const mapped = manifest.actions.filter((action) => action.appliesTo?.events !== undefined)
+    expect(mapped).toHaveLength(17)
+    for (const action of mapped) {
+      for (const binding of action.appliesTo?.events ?? []) {
+        const kind = typeof binding.kind === "string" ? binding.kind : binding.kind?.[0]
+        expect(["message", "event", "file"], action.id).toContain(kind)
+        const properties = action.input.properties as Record<string, unknown> | undefined
+        for (const [inputField, eventField] of Object.entries(binding.input)) {
+          expect(properties, `${action.id}.${inputField}`).toHaveProperty(inputField)
+          expect(eventField, `${action.id}.${inputField}`).toMatch(/^(?:external_id|kind|occurred_at|url|thread|actors|labels|hash|source|account|reply_to|audience|domains|ids\.[a-zA-Z][a-zA-Z0-9_]{0,63})$/)
+          const key = eventField.startsWith("ids.") ? eventField.slice(4) : undefined
+          if (key !== undefined) {
+            const sourceIds = Object.values(kinds).flatMap((entry) => entry.ids)
+            expect(sourceIds, `${action.id}.${inputField}`).toContain(key)
+          }
+        }
+        if (binding.promptField !== undefined) {
+          const property = properties?.[binding.promptField]
+          expect(property, `${action.id}.${binding.promptField}`).toMatchObject({ type: "string" })
+          expect(Object.hasOwn(binding.input, binding.promptField), `${action.id}.${binding.promptField}`).toBe(false)
+        }
+      }
+    }
+    const byId = Object.fromEntries(mapped.map((action) => [action.id, action.appliesTo?.events]))
+    expect(byId["gws.mail.reply"]).toEqual([{ kind: "message", input: { threadId: "ids.threadId" }, promptField: "body" }])
+    expect(byId["gws.calendar.rsvp"]).toEqual([{ kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "responseComment" }])
+    expect(byId["gws.chat.send"]).toEqual([{ kind: "message", input: { conversationId: "ids.space", threadId: "ids.thread" }, promptField: "messageText" }])
+    expect(byId["gws.drive.trash"]).toEqual([{ kind: "file", input: { fileId: "ids.fileId" } }])
+    expect(manifest.actions.find((action) => action.id === "gws.mail.send")?.appliesTo?.events).toBeUndefined()
+  })
+
   it("names a source and refuses one it does not serve", () => {
     expect(eventsRequest({ source: "gmail" }).source.id).toBe("gmail")
     expect(() => eventsRequest({ source: "nope" })).toThrowError(/SOURCE_UNKNOWN/)
@@ -55,6 +99,53 @@ describe("events_list sources", () => {
     expect(driveScope({ limit: 10, scope: { query: "mimeType = 'application/pdf'" } }).query).toBe("mimeType = 'application/pdf'")
   })
 
+  it("defaults the Gmail feed to excluding only drafts, Promotions and Social, while keeping the other labels", async () => {
+    expect(gmailScope({ limit: 10 }).query).toBe(GMAIL_DEFAULT_QUERY)
+    expect(GMAIL_DEFAULT_QUERY).toBe("in:anywhere -in:drafts -category:promotions -category:social")
+    const queries: string[] = []
+    const threads = [
+      ["keep-updates", ["INBOX", "CATEGORY_UPDATES"]],
+      ["keep-forums", ["CATEGORY_FORUMS"]],
+      ["keep-spam", ["SPAM"]],
+      ["keep-trash", ["TRASH"]],
+      ["drop-draft", ["DRAFT"]],
+      ["drop-promo", ["CATEGORY_PROMOTIONS"]],
+      ["drop-social", ["CATEGORY_SOCIAL"]],
+    ].map(([id, labels]) => ({
+      id,
+      threadId: id,
+      messages: [
+        {
+          id: `message-${id}`,
+          threadId: id,
+          internalDate: "2026-11-20T08:00:00.000Z",
+          headers: { from: "Ana Silva <ana.silva@example.test>", subject: id },
+          snippet: "A synthetic thread.",
+          labelIds: labels,
+        },
+      ],
+    }))
+    const runtime = {
+      async read(_account: string, input: { operation: string; input?: Record<string, unknown> }) {
+        if (input.operation === "gmail.search_threads") {
+          queries.push(String((input.input as Record<string, unknown>)["query"] ?? ""))
+          return { ok: true, account: "work", operation: input.operation, service: "gmail", data: { threads }, trust: "untrusted" }
+        }
+        return { ok: true, account: "work", operation: input.operation, service: "gmail", data: {}, trust: "untrusted" }
+      },
+    } as unknown as Pick<Runtime, "read">
+    const page = await gmailEvents(runtime, "work", { source: "gmail", limit: 50, scope: { order: "newest" } }, ctx, Date.parse("2026-11-20T09:00:00.000Z"))
+    expect(queries).toEqual([GMAIL_DEFAULT_QUERY])
+    const ids = page.events.map((event) => event["external_id"])
+    expect(ids).toEqual(expect.arrayContaining(["keep-updates", "keep-forums", "keep-spam", "keep-trash"]))
+    expect(ids).not.toEqual(expect.arrayContaining(["drop-draft", "drop-promo", "drop-social"]))
+    const labels = Object.fromEntries(page.events.map((event) => [String(event["external_id"]), event["labels"]]))
+    expect(labels["keep-updates"]).toContain("updates")
+    expect(labels["keep-forums"]).toContain("forums")
+    expect(labels["keep-spam"]).toContain("spam")
+    expect(labels["keep-trash"]).toContain("trash")
+  })
+
   it("reads Gmail threads as events and binds the cursor to the account", async () => {
     const runtime = await makeRuntime()
     try {
@@ -62,6 +153,7 @@ describe("events_list sources", () => {
       expect(first.source).toBe("gmail")
       expect(first.events.length).toBeGreaterThan(0)
       expect(first.events[0]).toMatchObject({ source: "gmail", kind: "message", account: "work" })
+      expect(first.events[0]?.ids).toMatchObject({ threadId: "thread-example", messageId: "message-thread-example" })
       expect(first.events[0]?.url).toContain("mail.google.com")
       expect(typeof first.cursor).toBe("string")
       // The same cursor read as another account is refused rather than continued.
@@ -87,7 +179,7 @@ describe("events_list sources", () => {
     try {
       const page = await runtime.eventsList("work", { source: "calendar", limit: 10, scope: { calendars: ["primary"] } }, ctx)
       expect(page.source).toBe("calendar")
-      expect(page.events[0]).toMatchObject({ source: "calendar", kind: "meeting" })
+      expect(page.events[0]).toMatchObject({ source: "calendar", kind: "event", ids: { calendarId: "primary", eventId: "evt-7f3c9a" } })
       await expect(runtime.eventsList("work", { source: "gmail", cursor: page.cursor }, ctx)).rejects.toMatchObject({ code: "CURSOR_INVALID" })
     } finally {
       await runtime.close()
@@ -99,10 +191,10 @@ describe("events_list sources", () => {
     try {
       const chat = await runtime.eventsList("work", { source: "chat", limit: 10 }, ctx)
       expect(chat.source).toBe("chat")
-      expect(chat.events[0]).toMatchObject({ source: "chat", kind: "message" })
+      expect(chat.events[0]).toMatchObject({ source: "chat", kind: "message", ids: { space: "spaces/AAAA", thread: "spaces/AAAA" } })
       const drive = await runtime.eventsList("work", { source: "drive", limit: 10, scope: { query: "mimeType = 'application/pdf'" } }, ctx)
       expect(drive.source).toBe("drive")
-      expect(drive.events[0]).toMatchObject({ source: "drive", kind: "file" })
+      expect(drive.events[0]).toMatchObject({ source: "drive", kind: "file", ids: { fileId: "file-example" } })
     } finally {
       await runtime.close()
     }
@@ -144,6 +236,36 @@ describe("snapshot sources", () => {
     } finally {
       await runtime.close()
     }
+  })
+
+  it("defaults calendar_today to primary and reads only the exact calendar it was given", async () => {
+    const calls: { operation: string; input: Record<string, unknown> }[] = []
+    const runtime = {
+      async read(_account: string, input: { operation: string; input?: Record<string, unknown> }) {
+        const operation = input.operation
+        const inputRecord = input.input ?? {}
+        calls.push({ operation, input: inputRecord })
+        const data =
+          operation === "calendar.list_calendars"
+            ? { calendars: [{ id: "primary", timeZone: "Europe/London" }, { id: "team@example.test", timeZone: "Europe/London" }] }
+            : { items: [] }
+        return { ok: true, account: "work", operation, service: operation.split(".")[0] ?? "", data, trust: "untrusted" }
+      },
+    } as unknown as Pick<Runtime, "read">
+    const now = () => Date.parse("2026-11-20T09:00:00Z")
+    await calendarToday(runtime, now)("work", ctx)
+    expect(calls.filter((call) => call.operation === "calendar.list_events")).toEqual([
+      expect.objectContaining({ input: expect.objectContaining({ calendarId: "primary" }) }),
+    ])
+    calls.length = 0
+    await calendarToday(runtime, now)("work", ctx, "team@example.test")
+    expect(calls.filter((call) => call.operation === "calendar.list_events")).toEqual([
+      expect.objectContaining({ input: expect.objectContaining({ calendarId: "team@example.test" }) }),
+    ])
+    await expect(calendarToday(runtime, now)("work", ctx, "$me")).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+      next: "Pass one exact calendar id or email address, or leave calendarId out for primary.",
+    })
   })
 
   it("answers the four snapshot outputs the contract's own schema accepts, inside each source's maxBytes", async () => {

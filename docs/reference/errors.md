@@ -10,9 +10,9 @@ person what to do now.
 | Sign-in | `NEEDS_SIGN_IN`, `SCOPE_MISSING` | the account's token is missing, invalid or lacks a scope |
 | Accounts | `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN` | the call named no alias with several configured, or an unknown alias |
 | Input | `INPUT_INVALID`, `SCHEMA_VIOLATION` | the input does not match the schema, a gwscli flag is wrong, or the answer is malformed |
-| Change gates | `PLAN_INVALID`, `PLAN_USED`, `PERMISSION_DENIED` | the plan is missing, expired, used, of another class, denied by policy, or the person declined a Google approval |
+| Change gates | `PLAN_INVALID`, `PLAN_USED`, `PERMISSION_DENIED`, `GRANT_INVALID` | the plan is missing, expired, used, of another class, denied by policy, the person declined, or an action grant failed |
 | Limits | `RATE_LIMITED`, `TOO_LARGE` | Google quota/rate limit reached, or output/file exceeded a configured cap |
-| Host | `HOST_UNTESTED`, `OPTIONS_INVALID` | OpenCode outside the tested range, or plugin options invalid |
+| Host | `HOST_UNTESTED`, `OPTIONS_INVALID` | OpenCode other than 2.6.7 (other releases start and `status` reports them as untested; only a missing host function refuses), or plugin options invalid |
 | Provider | `UNAVAILABLE` | gwscli, the binary download, Google API or network failed |
 
 ## Google 2027 notes

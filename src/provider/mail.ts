@@ -22,7 +22,7 @@ import { readData } from "./sources/read.js"
  */
 
 /** What a mail reply's preview and commit answer inside `output`. */
-export interface ReplyOutput {
+interface ReplyOutput {
   readonly threadId: string
   readonly subject: string
   readonly to: string[]
@@ -30,7 +30,7 @@ export interface ReplyOutput {
 }
 
 /** What an archive's preview and commit answer inside `output`. */
-export interface ArchiveOutput {
+interface ArchiveOutput {
   readonly threadId: string
   readonly subject: string
   readonly from: string
@@ -38,14 +38,14 @@ export interface ArchiveOutput {
 }
 
 /** What one action's answer adds beside the person-facing output. */
-export interface MailAnswer<T> {
+interface MailAnswer<T> {
   readonly output: T
   /** The declared source ids the change nudges. */
   readonly capabilities: readonly string[]
 }
 
 /** One action's preview answer, as a plan handler answers it. */
-export interface MailPreview<T> {
+interface MailPreview<T> {
   readonly method: string
   readonly output: T
   readonly reaches?: { id: string }[]
@@ -68,7 +68,7 @@ const MAX_RECIPIENTS = MAX_REACHES
 const RECIPIENT_MAX = REACH_ID_MAX
 
 /** The plan a stored answer carries, checked; a plan from another action, thread or account is refused. */
-export function mailPlanOf(plan: unknown, method: string): MailPlan {
+function mailPlanOf(plan: unknown, method: string): MailPlan {
   const stored = recordOf(plan)
   if (stored["method"] !== method) {
     throw new GwsError("PLAN_INVALID", `the stored plan is not the preview ${method} answered`, {
@@ -96,11 +96,16 @@ function outputOf<T>(plan: unknown, method: string): T {
   return output as unknown as T
 }
 
-/** The thread a Gmail answer carries, from a `get_thread` answer or one `search_threads` entry. */
+/** The thread a Gmail answer carries, from a `get_thread` answer or one `search_threads` entry, for the requested id. */
 function threadOf(value: unknown, threadId: string): ThreadFacts {
   const found = threadFacts(value)
   if (found === undefined || found.id === "") {
     throw new GwsError("GWS_UNAVAILABLE", `Gmail answered no readable thread for ${threadId}`, {
+      next: "Check the thread id with the attention feed or a Gmail search, then try again.",
+    })
+  }
+  if (found.id !== threadId) {
+    throw new GwsError("GWS_UNAVAILABLE", `Gmail answered a different thread than ${threadId}`, {
       next: "Check the thread id with the attention feed or a Gmail search, then try again.",
     })
   }
@@ -112,12 +117,18 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
     async plan(account: string, input: { threadId: string; body: string }, ctx: CallContext): Promise<MailPreview<ReplyOutput>> {
       const thread = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
-      const to = addressesOf(thread.newest.from).filter((address) => address.length <= RECIPIENT_MAX).slice(0, MAX_RECIPIENTS)
-      if (to.length === 0) {
+      const from = addressesOf(thread.newest.from)
+      if (from.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no sender to reply to`, {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients.",
         })
       }
+      if (from.length > MAX_RECIPIENTS || from.some((address) => address.length > RECIPIENT_MAX)) {
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names more recipients than one reply preview can show exactly`, {
+          next: "Use a Gmail tool that names its recipients, or ask the sender to split the thread.",
+        })
+      }
+      const to = from
       // A reply answers one message, and the commit sends it by that message's id. A thread whose newest message
       // carries none cannot be committed, so the preview refuses now rather than minting a plan no commit can run.
       const messageId = thread.newest.id
@@ -135,7 +146,12 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
         method: "reply_mail",
         output,
         reaches: reachesOf(planned.reaches ?? [], to.map((id) => ({ id }))),
-        changes: [changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
+        changes: [
+          changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`),
+          ...planned.changes.map(changeOf),
+        ]
+          .filter((sentence): sentence is string => sentence !== undefined)
+          .slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
         mail: { threadId: input.threadId, account, messageId },

@@ -47,11 +47,20 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Check whether this release reuses an existing native release
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          node -e 'const fs = require("node:fs"); const tag = process.env.TAG; const m = JSON.parse(fs.readFileSync("manifest/native.json", "utf8")); const reuse = tag.includes("-beta") && typeof m.tag === "string" && m.tag !== tag && /^v\d+\.\d+\.\d+$/.test(m.tag); fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=" + reuse + "\n"); if (reuse) console.log("Beta release " + tag + " reuses native files from " + m.tag + "; skipping native build and upload.");'
       - name: Build the pinned official gwscli files
+        if: steps.check.outputs.skip != 'true'
         run: |
           set -euo pipefail
           node scripts/build-native.mjs --release "$RUNNER_TEMP/native" --tag "$GITHUB_REF_NAME" --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
       - name: The produced files match the committed manifest
+        if: steps.check.outputs.skip != 'true'
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -60,6 +69,7 @@ jobs:
           cp manifest/native.json "$RUNNER_TEMP/native.json"
           cp native/provenance.json "$RUNNER_TEMP/native-provenance.json"
       - name: Attach the native files to the Release
+        if: steps.check.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

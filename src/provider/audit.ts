@@ -2,11 +2,11 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, 
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { type BrickCatalogue, createEvent, isTraceparent, isTracestate, startTraceparent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
-import { GwsError, isErrorCode } from "./errors.js"
+import { isErrorCode } from "./errors.js"
 import { commandOf } from "./catalogue.js"
 
 /** The catalogue event type each emitted event name becomes. */
-export const EVENT_MAP: Readonly<Record<string, string>> = {
+const EVENT_MAP: Readonly<Record<string, string>> = {
   "plugin.loaded": "plugin.gws.plugin_loaded@1",
   "operation.read": "plugin.gws.operation_read@1",
   "operation.plan": "plugin.gws.operation_plan@1",
@@ -24,7 +24,7 @@ const CALL_FIELDS = [
 ] as const
 
 /** The brick telemetry catalogue matching `telemetry/catalogue.json`. */
-export const GWS_TELEMETRY_CATALOGUE: BrickCatalogue = {
+const GWS_TELEMETRY_CATALOGUE: BrickCatalogue = {
   format: 1,
   namespace: "plugin.gws",
   events: [
@@ -41,7 +41,7 @@ export const GWS_TELEMETRY_CATALOGUE: BrickCatalogue = {
 }
 
 /** Days the plugin keeps local audit metadata before pruning it. */
-export const RETENTION_DAYS = 30
+const RETENTION_DAYS = 30
 
 /** The default CloudEvents JSON Lines spool path. */
 export function defaultTelemetryPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -51,10 +51,6 @@ export function defaultTelemetryPath(env: NodeJS.ProcessEnv = process.env): stri
 
 const CATEGORIES = new Set(["read", "write", "send", "share", "delete", "export"])
 const UNKNOWN_ERROR = "UNKNOWN_ERROR"
-
-export function auditErrorCode(error: unknown): string {
-  return GwsError.from(error)?.code ?? UNKNOWN_ERROR
-}
 
 interface AuditEvent {
   event: string
@@ -70,7 +66,7 @@ interface AuditEvent {
 }
 
 /** The JSONL file's size cap; one rotation keeps disk use bounded. */
-export const AUDIT_MAX_BYTES = 5 * 1024 * 1024
+const AUDIT_MAX_BYTES = 5 * 1024 * 1024
 
 /**
  * Bounded local audit spool with 30-day retention and per-account purge. Writes are complete lines synchronously so a
