@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import {
   EVENT_LIMITS,
+  FIRST_RUN_HOURS,
   type EventsListRequest,
   type EventsListResult,
   type SourceEvent,
@@ -24,18 +25,22 @@ import { readData, sourceOwner } from "./read.js"
  * events. Every read goes through `runtime.read`, so each one passes the plugin's policy and audit like any other
  * read.
  *
- * - A listing reads one bounded window: from the call's `since` (or the source's first-run window) through seven days
- *   ahead. Google bounds `timeMin` by an event's end and `timeMax` by its start, so a recurring series is expanded only
- *   into the window, never years ahead.
+ * - A listing covers the full range from the call's `since` (or the source's first-run window) through seven days
+ *   ahead, walking in seven-day chunks newest first so upcoming events arrive first and no week between `since` and
+ *   today is skipped. Google bounds `timeMin` by an event's end and `timeMax` by its start, so a recurring series is
+ *   expanded only into each chunk, never years ahead.
  * - `scope.calendars` names the calendars to read: one or more ids, or `primary`. Repeats are dropped, so a scope never
  *   reads one calendar twice. A call without it reads the account's primary calendar only.
  * - The event id is the calendar id and the Google event id, joined, so two calendars that share an event id never
  *   collide; a cancelled instance is listed with the `cancelled` label and no text or actors, so a consumer retracts it.
- * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope). It names the window's opening
- *   time, the calendar it reached, that calendar's own page token and the offset answered inside that page, so a cursor
- *   from another account or scope is refused with CURSOR_INVALID, a trimmed page continues where it stopped, and one
- *   calendar's token is never replayed against another. A drained cursor is a poll: the next call starts a fresh window
- *   instead of answering empty forever.
+ * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope). It names the current chunk start
+ *   (`w`), chunk end (`e`), overall walk lower bound (`l`), the calendar it reached (`i`), that calendar's own page token
+ *   (`t`), the offset answered inside that page (`o`), and whether the walk is drained (`d`). A cursor from another
+ *   account or scope is refused with CURSOR_INVALID, a trimmed page continues where it stopped, and one calendar's token
+ *   is never replayed against another. When `since` precedes `now - 1d`, the first chunk covers `[now - 1d, now + 7d]`
+ *   and subsequent chunks step backwards seven days at a time down to `since`; events spanning a chunk boundary may be
+ *   delivered in both adjacent chunks (at-least-once delivery). A drained cursor is a poll: the next call starts a fresh
+ *   default window instead of answering empty forever.
  * - A meeting holding a secret is refused for good (`refused[]`, reason `secret`). A Calendar page is one `list_events`
  *   answer per calendar, so a calendar that fails the whole call fails the read rather than one event.
  */
@@ -43,8 +48,21 @@ import { readData, sourceOwner } from "./read.js"
 /** The source's declared scope keys. */
 export const CALENDAR_SCOPE_KEY_LIST: readonly string[] = CALENDAR_SCOPE_KEYS
 
+/** One day in milliseconds. */
+const DAY_MS = 24 * 60 * 60 * 1000
+/** Maximum epoch millisecond supported by JavaScript Date. */
+const MAX_DATE_MS = 8_640_000_000_000_000
+
+/** True when `value` is a safe integer epoch millisecond representable by `Date`. */
+function isTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS
+}
 /** How far ahead a window reaches, in days. */
 const AHEAD_DAYS = 7
+/** Width of each historical chunk when walking backwards across more than one week, in days. */
+const CHUNK_DAYS = 7
+/** Default lookback when polling from a drained cursor. */
+const FIRST_RUN_MS = FIRST_RUN_HOURS * 60 * 60 * 1000
 /** Events asked of one gwscli `calendar.list_events` call. */
 const PAGE_SIZE = 100
 /** The most bytes of one meeting's description an event carries. */
@@ -143,18 +161,24 @@ export function calendarEvent(item: Record<string, unknown>, calendar: string, a
   }
 }
 
-/** The state a cursor holds: when the window opened, and where in the calendars its page stopped. */
+/** The state a cursor holds: the current chunk, the walk lower bound, and where in the calendars its page stopped. */
 interface CalendarState extends Record<string, unknown> {
   /** The digest of the calendar scope the window was opened for. */
   readonly c: string
-  /** When the window opened, in epoch milliseconds. */
+  /** When the current chunk opened, in epoch milliseconds. */
   readonly w: number
+  /** When the current chunk closes, in epoch milliseconds. */
+  readonly e?: number
+  /** The overall lower bound of the backfill walk, in epoch milliseconds. */
+  readonly l?: number
   /** The calendar the walk reached, by its index in the deduplicated scope. */
   readonly i: number
   /** That calendar's own page token, absent once its walk is drained. */
   readonly t?: string
   /** How many events of that calendar's page the cursor answered. */
   readonly o?: number
+  /** True once all chunks and calendars of the walk are drained. */
+  readonly d?: boolean
 }
 
 function binding(account: string, scope: EventsListRequest["scope"]): { plugin: string; source: string; account: string; scope?: Record<string, string | readonly string[]> } {
@@ -179,15 +203,31 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   const state = decoded.state
   const c = state["c"]
   const w = state["w"]
+  const e = state["e"]
+  const l = state["l"]
   const i = state["i"]
   const t = state["t"]
   const o = state["o"]
+  const d = state["d"]
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account)
-  if (typeof w !== "number" || !Number.isSafeInteger(w) || w < 0) throw cursorRefusal(account)
+  if (!isTimestamp(w)) throw cursorRefusal(account)
+  if (e !== undefined && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account)
+  if (l !== undefined && (!isTimestamp(l) || l > w)) throw cursorRefusal(account)
   if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account)
-  if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
+  if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
-  return { c, w, i, ...(typeof t === "string" ? { t } : {}), ...(typeof o === "number" ? { o } : {}) }
+  if (d !== undefined && typeof d !== "boolean") throw cursorRefusal(account)
+  if (d === true && (i !== calendars.length || t !== undefined || o !== undefined)) throw cursorRefusal(account)
+  return {
+    c,
+    w,
+    ...(typeof e === "number" ? { e } : {}),
+    ...(typeof l === "number" ? { l } : {}),
+    i,
+    ...(typeof t === "string" ? { t } : {}),
+    ...(typeof o === "number" ? { o } : {}),
+    ...(d === true ? { d: true } : {}),
+  }
 }
 
 /** The primary calendar's time zone, from its `list_calendars` answer; UTC when it names none. */
@@ -215,15 +255,19 @@ export async function calendarEvents(
     readData({ runtime, account, operation, input, ctx })
   const owner = sourceOwner(account)
   const decoded = request.cursor === undefined ? undefined : calendarStateOf(request.cursor, account, request.scope, scope.calendars)
-  // A drained cursor is a poll: start a fresh window on the next call instead of answering empty forever.
-  const started = decoded !== undefined && decoded.i >= scope.calendars.length ? undefined : decoded
+  // A drained cursor is a poll: start a fresh default window instead of answering empty forever.
+  const isPoll = decoded !== undefined && (decoded.d === true || decoded.i >= scope.calendars.length)
+  const started = isPoll ? undefined : decoded
   const asOf = new Date(now).toISOString()
 
   const calendars = await read("calendar.list_calendars", { pageSize: 50 })
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars)
-  const windowStart = started?.w ?? startTime(request, now)
-  const timeMin = iso(windowStart)
-  const timeMax = iso(windowStart + AHEAD_DAYS * 24 * 60 * 60 * 1000)
+  const walkStart = started !== undefined ? (started.l ?? started.w) : isPoll ? now - FIRST_RUN_MS : startTime(request, now)
+  const walkEnd = Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS
+  const chunkStart = started !== undefined ? started.w : walkStart < now - DAY_MS ? Math.max(walkStart, now - DAY_MS) : walkStart
+  const chunkEnd = started !== undefined ? (started.e ?? started.w + AHEAD_DAYS * DAY_MS) : walkEnd
+  const timeMin = iso(chunkStart)
+  const timeMax = iso(chunkEnd)
 
   const startIndex = Math.min(started?.i ?? 0, scope.calendars.length)
   const calendar = scope.calendars[startIndex]
@@ -259,20 +303,34 @@ export async function calendarEvents(
     })
   const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
 
-  // A trimmed page keeps its calendar and its offset; a drained page moves the walk to the next calendar.
-  const state: CalendarState =
-    step.offset === 0 && step.token === undefined
-      ? { c: scopeDigest(scope.calendars), w: windowStart, i: Math.min(startIndex + 1, scope.calendars.length) }
-      : {
-          c: scopeDigest(scope.calendars),
-          w: windowStart,
-          i: startIndex,
-          ...(step.token === undefined ? {} : { t: step.token }),
-          ...(step.offset === 0 ? {} : { o: step.offset }),
-        }
-  // The walk has more only while a calendar it has not reached is left: a drained sole (or final) calendar answers
-  // `more: false` right away, as the Chat feed does, instead of promising a page the next call answers empty.
-  const more = step.more || state.i < scope.calendars.length
+  // A trimmed page keeps its calendar and its offset; a drained page moves to the next calendar, then the previous
+  // 7-day chunk until the entire [walkStart, walkEnd] range has been read with no lost weeks.
+  const chunkDone = step.offset === 0 && step.token === undefined
+  const nextCalendar = startIndex + 1
+  const moreCalendars = nextCalendar < scope.calendars.length
+  const moreChunks = chunkStart > walkStart
+  const state: CalendarState = !chunkDone
+    ? {
+        c: scopeDigest(scope.calendars),
+        w: chunkStart,
+        e: chunkEnd,
+        l: walkStart,
+        i: startIndex,
+        ...(step.token === undefined ? {} : { t: step.token }),
+        ...(step.offset === 0 ? {} : { o: step.offset }),
+      }
+    : moreCalendars
+      ? { c: scopeDigest(scope.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: nextCalendar }
+      : moreChunks
+        ? {
+            c: scopeDigest(scope.calendars),
+            w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
+            e: chunkStart,
+            l: walkStart,
+            i: 0,
+          }
+        : { c: scopeDigest(scope.calendars), w: chunkStart, e: chunkEnd, l: walkStart, i: scope.calendars.length, d: true }
+  const more = step.more || !chunkDone || moreCalendars || moreChunks
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,

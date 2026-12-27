@@ -343,7 +343,7 @@ function sources() {
           {
             key: "query",
             kind: "opaque",
-            describe: "One exact Gmail search query, such as \"in:inbox\" or \"label:work\"; omitting the scope excludes only drafts, Promotions and Social; Updates, Forums, Spam and Trash remain listed with their labels.",
+            describe: "One exact Gmail search query, such as \"in:inbox\" or \"label:work\"; omitting the scope excludes spam, trash, drafts, Promotions and Social; Updates and Forums remain listed with their labels.",
           },
           {
             key: "order",

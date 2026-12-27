@@ -65,8 +65,8 @@ are shown as limited access.
 
 Every source publishes its exact filters and snapshot parameters in the manifest and consent hash. A bare scope key is
 an exact static array of non-empty strings; `scalar` is one exact JSON value; `opaque` preserves one exact longer query.
-Gmail takes one exact `query` and one exact `order`; omitting `query` excludes only drafts, Promotions and Social, while
-Updates, Forums, Spam and Trash remain listed with their labels. Calendar events take one exact set of `calendars`;
+Gmail takes one exact `query` and one exact `order`; omitting `query` excludes spam, trash, drafts, Promotions and
+Social, while Updates and Forums remain listed with their labels. Calendar events take one exact set of `calendars`;
 Drive takes one exact `query`; Chat is whole-account with no scope. A request may not change a granted value, drop a
 restriction, or narrow a set unless the source declares that dimension independent. On the host-authorised `contractRead`
 path, `gws.calendar.today` binds the optional `calendarId` param to the exact scalar `calendar` selector: omitted

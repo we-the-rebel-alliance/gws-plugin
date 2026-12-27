@@ -33,18 +33,45 @@ import { readData, sourceOwner } from "./read.js"
  *   (the default: a feed is read from what arrived) or `oldest`. A page is always oldest first, so a newest read is
  *   reversed into that order before it is answered.
  * - The cursor is the contract's version 2, bound to (gws, gmail, account, scope), and names a digest of the Gmail
- *   search, the first call's `since` window, the provider page it read and how far into that page it answered, so a
- *   cursor from another account, another scope or another search is refused with CURSOR_INVALID rather than silently
- *   continued, a page trimmed by `limit` continues where it stopped instead of answering its first threads again, and
- *   a resumed walk keeps the original window.
+ *   search, the current window's opening time (`a`), when a multi-page walk started (`w`), the provider page it read,
+ *   how far into that page it answered, and whether the walk has drained (`d`). Every `gmail.search_threads` call sends
+ *   a server-side `after:` lower bound so older mailbox pages are never scanned, a page trimmed by `limit` continues
+ *   where it stopped, a resumed walk keeps the original window, and once a walk drains the next call polls from `w`
+ *   instead of restarting from the initial window.
  * - A thread holding a secret is refused for good (`refused[]`, reason `secret`, by the contract's screening); a thread
  *   Gmail failed to answer this time (a rate limit, an outage or an unreadable hydrated answer) is `failed[]`, and the
  *   page holds the cursor back on a resumed page, a first page and a trimmed page alike, so the next call reads it
  *   again.
  */
 
-/** The search a read without `scope.query` lists: the whole mailbox, without drafts, Promotions or Social. */
-export const GMAIL_DEFAULT_QUERY = "in:anywhere -in:drafts -category:promotions -category:social"
+/** The search a read without `scope.query` lists: mail excluding spam, trash, drafts, Promotions and Social. */
+export const GMAIL_DEFAULT_QUERY = "-in:spam -in:trash -in:drafts -category:promotions -category:social"
+
+/** Maximum epoch millisecond supported by JavaScript Date. */
+const MAX_DATE_MS = 8_640_000_000_000_000
+/** Overlap subtracted from the walk start time on drain to absorb clock skew and indexing lag. */
+const DRAIN_OVERLAP_MS = 60_000
+
+/** True when `value` is a safe integer epoch millisecond representable by `Date`. */
+function isTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS
+}
+
+/** True when an explicit Gmail search asks positively for Trash or all folders (`in:trash` or `in:anywhere`). */
+function queryNeedsTrash(query: string): boolean {
+  return /(?:^|[\s(])in:(?:trash|anywhere)(?=$|[\s)])/iu.test(query)
+}
+
+/** Compute the UTC epoch-second `after:` lower bound (minus 1 s for sub-second rounding). */
+function afterBoundSeconds(sinceMs: number): number {
+  return Math.max(0, Math.floor(sinceMs / 1000) - 1)
+}
+
+/** Append a server-side `after:` lower bound (minus 1 s for second rounding) without breaking `OR` precedence. */
+function gmailQueryWithAfter(query: string, sinceMs: number): string {
+  const afterSeconds = afterBoundSeconds(sinceMs)
+  return /\bOR\b/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`
+}
 
 /** Threads asked of one gwscli `gmail.search_threads` call. */
 const PAGE_SIZE = 50
@@ -66,7 +93,7 @@ interface GmailScope {
 /** The source's declared scope keys, so the events_list input check knows what it accepts. */
 export const GMAIL_SCOPE_KEY_LIST: readonly string[] = GMAIL_SCOPE_KEYS
 
-/** The search and the order a call names, checked. A call without them lists the whole mailbox, newest first. */
+/** The search and the order a call names, checked. Without `scope.query`, spam, trash, drafts, Promotions and Social are excluded. */
 export function gmailScope(request: EventsListRequest): GmailScope {
   const named = recordOf(request.scope)
   const query = named["query"]
@@ -156,8 +183,12 @@ interface GmailState extends Record<string, unknown> {
   readonly t?: string
   /** How many events of that provider page the cursor answered. */
   readonly o?: number
-  /** The original window's opening time in epoch milliseconds, kept across the whole walk and its retries. */
+  /** The window's opening time in epoch milliseconds, kept across retries and advanced once a walk drains. */
   readonly a: number
+  /** When the current multi-page walk started in epoch milliseconds, so a drained walk never skips concurrent mail. */
+  readonly w?: number
+  /** True once the walk drained; the next call polls from `a` instead of resuming a retry or an old page. */
+  readonly d?: boolean
 }
 
 /** The cursor's binding: the plugin, the source, the account and the scope the call named. */
@@ -185,11 +216,23 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   const t = state["t"]
   const o = state["o"]
   const a = state["a"]
+  const w = state["w"]
+  const d = state["d"]
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal(account)
-  if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
+  if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
-  if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
-  return { q, ...(typeof t === "string" ? { t } : {}), ...(typeof o === "number" ? { o } : {}), a }
+  if (!isTimestamp(a)) throw cursorRefusal(account)
+  if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
+  if (d !== undefined && typeof d !== "boolean") throw cursorRefusal(account)
+  if (d === true && (t !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
+  return {
+    q,
+    ...(typeof t === "string" ? { t } : {}),
+    ...(typeof o === "number" ? { o } : {}),
+    a,
+    ...(typeof w === "number" ? { w } : {}),
+    ...(d === true ? { d: true } : {}),
+  }
 }
 
 /** A thread read Google failed this time, as the contract's retryable code; undefined for a failure that is not retryable. */
@@ -215,12 +258,17 @@ export async function gmailEvents(
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
   const owner = sourceOwner(account)
-  const started = request.cursor === undefined ? undefined : gmailStateOf(request.cursor, account, request.scope, scope.query)
+  const decoded = request.cursor === undefined ? undefined : gmailStateOf(request.cursor, account, request.scope, scope.query)
+  // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk or retry cursor keeps its window.
+  const started = decoded?.d === true ? undefined : decoded
+  const since = decoded?.d === true ? decoded.a : (started?.a ?? startTime(request, now))
+  const walkStartedAt = started?.w ?? now
   const asOf = new Date(now).toISOString()
 
   const listed = await read("gmail.search_threads", {
-    query: scope.query,
+    query: gmailQueryWithAfter(scope.query, since),
     pageSize: PAGE_SIZE,
+    ...(queryNeedsTrash(scope.query) ? { includeTrash: true } : {}),
     ...(started?.t === undefined ? {} : { pageToken: started.t }),
   })
   const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"])
@@ -258,9 +306,7 @@ export async function gmailEvents(
 
   // A page is always oldest first; a `newest` read reverses the provider's newest-first order into that.
   const ordered = oldestFirst(scope.order === "newest" ? fromProvider : [...fromProvider].reverse())
-  // Gmail's search takes no lower bound here, so the first call's window (its `since`, or 24 hours before now) is
-  // applied to the events' own time and kept in the cursor for every resume.
-  const since = started?.a ?? startTime(request, now)
+  // The server-side `after:` bound already trims older threads; apply exact millisecond filtering here as well.
   const bounded = ordered.filter((event) => Date.parse(event.occurred_at) >= since)
 
   // Every raw field a provider item cut was screened before the cut, so the events need no second screen.
@@ -268,6 +314,18 @@ export async function gmailEvents(
   const refusedIds = new Set(refused.map((entry) => entry.external_id))
   const keptIds = new Set(bounded.map((event) => event.external_id))
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id))
+  // Stop walking `nextPageToken` on a newest-first page only when every listed entry hydrated cleanly with no noise,
+  // no secret refusal and no retryable failure, and every thread predates the `after:` rounding buffer.
+  const lowerBoundMs = afterBoundSeconds(since) * 1000
+  const pastWindow =
+    scope.order === "newest" &&
+    entries.length > 0 &&
+    fromProvider.length === entries.length &&
+    bounded.length === 0 &&
+    pageFailed.length === 0 &&
+    refused.length === 0 &&
+    fromProvider.every((event) => Date.parse(event.occurred_at) < lowerBoundMs)
+  const nextPage = pastWindow ? undefined : morePage
 
   const build = (page: SourceEvent[]) =>
     eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
@@ -277,14 +335,47 @@ export async function gmailEvents(
       ...(refused.length === 0 ? {} : { refused }),
       ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
     })
-  const step = pageStep({ events: bounded, offset: started?.o ?? 0, limit: request.limit, ...(started?.t === undefined ? {} : { token: started?.t }), ...(morePage === undefined ? {} : { next: morePage }), build, maxBytes: PAGE_MAX_BYTES })
+  const startOffset = started?.o ?? 0
+  const rawStep = pageStep({
+    events: bounded,
+    offset: startOffset,
+    limit: request.limit,
+    ...(started?.t === undefined ? {} : { token: started?.t }),
+    ...(nextPage === undefined ? {} : { next: nextPage }),
+    build,
+    maxBytes: PAGE_MAX_BYTES,
+  })
+  // If a single event exceeded PAGE_MAX_BYTES, `pageStep` returned an empty drained page to avoid looping; skip only
+  // that item so later items on the same page and subsequent `nextPageToken` pages are still delivered.
+  const oversizedSkip = request.limit > 0 && rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset
+  const skipTo = (offset: number, more: boolean, token?: string) => ({
+    page: [] as SourceEvent[],
+    offset,
+    more,
+    ...(token === undefined ? {} : { token }),
+  })
+  const step = oversizedSkip
+    ? startOffset + 1 < bounded.length
+      ? skipTo(startOffset + 1, true, started?.t)
+      : nextPage !== undefined
+        ? skipTo(0, true, nextPage)
+        : rawStep
+    : rawStep
 
-  const state: GmailState = {
-    q: searchDigest(scope.query),
-    ...(step.token === undefined ? {} : { t: step.token }),
-    ...(step.offset === 0 ? {} : { o: step.offset }),
-    a: since,
-  }
+  const drained = !step.more && pageFailed.length === 0
+  const state: GmailState = drained
+    ? {
+        q: searchDigest(scope.query),
+        a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS),
+        d: true,
+      }
+    : {
+        q: searchDigest(scope.query),
+        ...(step.token === undefined ? {} : { t: step.token }),
+        ...(step.offset === 0 ? {} : { o: step.offset }),
+        a: since,
+        w: walkStartedAt,
+      }
   // Any retryable failure holds the cursor back: an incoming cursor is returned unchanged, and a first call answers
   // a cursor for the start of its window so the next call reads the same provider page again.
   const cursor =
@@ -292,7 +383,7 @@ export async function gmailEvents(
       ? encodeBoundCursor(binding(account, request.scope), state)
       : request.cursor !== undefined
         ? request.cursor
-        : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since })
+        : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt })
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,

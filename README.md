@@ -109,7 +109,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.2
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.3
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +117,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.2
 opencode
 ```
 
-`v0.0.0-beta.2` is a beta release for OpenCode 2.6.7.
+`v0.0.0-beta.3` is a beta release for OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run

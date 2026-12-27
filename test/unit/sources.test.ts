@@ -99,10 +99,13 @@ describe("events_list sources", () => {
     expect(driveScope({ limit: 10, scope: { query: "mimeType = 'application/pdf'" } }).query).toBe("mimeType = 'application/pdf'")
   })
 
-  it("defaults the Gmail feed to excluding only drafts, Promotions and Social, while keeping the other labels", async () => {
+  it("defaults the Gmail feed to excluding spam, trash, drafts, Promotions and Social, while keeping Updates and Forums", async () => {
     expect(gmailScope({ limit: 10 }).query).toBe(GMAIL_DEFAULT_QUERY)
-    expect(GMAIL_DEFAULT_QUERY).toBe("in:anywhere -in:drafts -category:promotions -category:social")
+    expect(GMAIL_DEFAULT_QUERY).toBe("-in:spam -in:trash -in:drafts -category:promotions -category:social")
     const queries: string[] = []
+    const now = Date.parse("2026-11-20T09:00:00.000Z")
+    const since = now - 24 * 3_600_000
+    const after = Math.floor(since / 1000) - 1
     const threads = [
       ["keep-updates", ["INBOX", "CATEGORY_UPDATES"]],
       ["keep-forums", ["CATEGORY_FORUMS"]],
@@ -128,22 +131,27 @@ describe("events_list sources", () => {
     const runtime = {
       async read(_account: string, input: { operation: string; input?: Record<string, unknown> }) {
         if (input.operation === "gmail.search_threads") {
-          queries.push(String((input.input as Record<string, unknown>)["query"] ?? ""))
-          return { ok: true, account: "work", operation: input.operation, service: "gmail", data: { threads }, trust: "untrusted" }
+          const query = String((input.input as Record<string, unknown>)["query"] ?? "")
+          queries.push(query)
+          const filtered = threads.filter((item) => {
+            const labels = item.messages[0]!.labelIds as string[]
+            if (query.includes("-in:spam") && labels.includes("SPAM")) return false
+            if (query.includes("-in:trash") && labels.includes("TRASH")) return false
+            return true
+          })
+          return { ok: true, account: "work", operation: input.operation, service: "gmail", data: { threads: filtered }, trust: "untrusted" }
         }
         return { ok: true, account: "work", operation: input.operation, service: "gmail", data: {}, trust: "untrusted" }
       },
     } as unknown as Pick<Runtime, "read">
-    const page = await gmailEvents(runtime, "work", { source: "gmail", limit: 50, scope: { order: "newest" } }, ctx, Date.parse("2026-11-20T09:00:00.000Z"))
-    expect(queries).toEqual([GMAIL_DEFAULT_QUERY])
+    const page = await gmailEvents(runtime, "work", { source: "gmail", limit: 50, scope: { order: "newest" } }, ctx, now)
+    expect(queries).toEqual([`${GMAIL_DEFAULT_QUERY} after:${after}`])
     const ids = page.events.map((event) => event["external_id"])
-    expect(ids).toEqual(expect.arrayContaining(["keep-updates", "keep-forums", "keep-spam", "keep-trash"]))
-    expect(ids).not.toEqual(expect.arrayContaining(["drop-draft", "drop-promo", "drop-social"]))
+    expect(ids).toEqual(expect.arrayContaining(["keep-updates", "keep-forums"]))
+    expect(ids).not.toEqual(expect.arrayContaining(["keep-spam", "keep-trash", "drop-draft", "drop-promo", "drop-social"]))
     const labels = Object.fromEntries(page.events.map((event) => [String(event["external_id"]), event["labels"]]))
     expect(labels["keep-updates"]).toContain("updates")
     expect(labels["keep-forums"]).toContain("forums")
-    expect(labels["keep-spam"]).toContain("spam")
-    expect(labels["keep-trash"]).toContain("trash")
   })
 
   it("reads Gmail threads as events and binds the cursor to the account", async () => {

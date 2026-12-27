@@ -17,8 +17,8 @@ tool.
 2. `read` with `{ "operation": "gmail.search_threads", "input": { "query": "is:unread newer_than:7d", "pageSize": 10 } }`.
 3. Read a thread with `gmail.get_thread` and `threadId`. For unread threads that need a reply, call
    `tools.gws.gmail_attention`; for a feed, call `tools.gws.events_list` with `source: "gmail"` and continue from the
-   cursor it answers. Omitting `scope.query` on a Gmail feed excludes only drafts, Promotions and Social; Updates,
-   Forums, Spam and Trash remain listed with their labels.
+   cursor it answers. Omitting `scope.query` on a Gmail feed excludes spam, trash, drafts, Promotions and Social;
+   Updates and Forums remain listed with their labels.
 
 ## Send a reply
 

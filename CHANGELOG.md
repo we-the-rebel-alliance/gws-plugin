@@ -3,6 +3,16 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.3 (2026-12-27)
+
+- **Gmail search window:** `gws.gmail` now appends a server-side `after:` lower bound (wrapping `OR` queries so precedence stays intact) and stops walking `nextPageToken` once a newest-first page hydrates cleanly with every thread strictly older than the lower-bound rounding buffer.
+- **Gmail cursor advancement:** once a Gmail walk drains, the cursor records the walk start time (minus a 60-second overlap for clock skew and indexing lag) and marks the walk drained so the next poll queries only new mail while still catching messages that arrived during the walk. Oversized single events skip only that item instead of ending the walk early.
+- **Gmail default query:** omitting `scope.query` now excludes spam and trash alongside drafts, Promotions and Social (`-in:spam -in:trash -in:drafts -category:promotions -category:social`); explicit queries such as `in:spam`, `in:trash` or `in:anywhere` continue to work with their labels preserved, and explicit `in:trash` or `in:anywhere` queries pass `includeTrash: true`. In-flight `0.0.0-beta.2` Gmail cursors issued without `scope.query` return `CURSOR_INVALID` after upgrade because the default query digest changes; restart from `since`.
+- **Calendar backfill windows:** when `since` precedes `now - 1d`, `gws.calendar` reads `[now - 1d, now + 7d]` first and then walks backwards in seven-day chunks down to `since`, delivering upcoming events on the first page and reading every earlier week without gaps before polling normally. Events spanning a chunk boundary may appear in both adjacent chunks for at-least-once delivery.
+- **Cursor validation:** tightens timestamp bounds (`0` to JavaScript maximum `Date`), non-empty `pageToken` checks, Calendar range ordering (`e > w`, `l <= w`), and drained-state invariants in both Gmail and Calendar cursors.
+- **Version references:** updates `package.json`, `package-lock.json`, `fixtures/conformance.json`, `README.md`, `docs/getting-started/installation.md` and `docs/reference/contract.md` to `0.0.0-beta.3`.
+- **Tests:** adds `test/unit/window-bounds.test.ts` covering Gmail `after:` bounds, `OR` precedence, early page stopping guards, drained cursor advancement with overlap, retry preservation, oversized-event skip, multi-calendar backfill, invalid cursor states and default spam/trash exclusion.
+
 ## 0.0.0-beta.2 (2026-12-27)
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.3, commit `adf52f959f68bab604d8a28c457f7d60a1517986`.
