@@ -52,9 +52,10 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   command, recipients and local destination. `commit_*` takes only the single-use `planId`. Export writes a local file
   only inside configured write roots.
 - **Feeds and snapshots.** Four events sources (`gws.gmail`, `gws.calendar`, `gws.chat`, `gws.drive`) list a service as
-  contract events through a cursor bound to the account and scope, and four snapshots (`gws.gmail.attention`,
-  `gws.calendar.today`, `gws.image`, `gws.tasks`) read the latest state on demand. Every source read is a
-  `runtime.read`, so it passes the same policy, audit and token handling as any other read.
+  contract events through a cursor bound to the account and exact scope, and four snapshots (`gws.gmail.attention`,
+  `gws.calendar.today`, `gws.image`, `gws.tasks`) read the latest state on demand with exact scope-bound selectors
+  (`calendarId` defaults to `primary`; no `$me` expansion). Every source read uses the contract `read` door, so it passes the same
+  policy, audit and token handling as any other read.
 - **Typed actions on top.** Twenty-two typed actions, such as `gws.mail.reply`, `gws.calendar.rsvp`, `gws.chat.send`,
   `gws.tasks.complete`, `gws.drive.share` and `gws.sheets.append`, preview and commit one named act backed by
   `runtime.plan` and `runtime.commit`, so they inherit the same policy, recipient rules, audit, and Google's own
@@ -73,14 +74,17 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 ## Contract
 
 - **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
-  the plugin declares accounts and methods through `plugin-contract` v0.0.0-beta.
+  the plugin declares accounts, 67 methods, 8 sources and 28 actions through `plugin-contract` v0.0.0-beta.1 using
+  capabilities manifest version 2.
 - **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
-- **Publishes:** GitHub Releases on the `v0.1.0` line, never npm. Each release carries the packed package, the
+- **Publishes:** GitHub Releases, never npm. Each stable release carries the packed package, the
   `plugin-contract` conformance report, `SHA256SUMS`, the official `gwscli` binary gzip for `darwin-arm64`,
   `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gwscli-<target>.gz`, `native.json` and
-  `native-provenance.json`.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta`, OpenCode `>=2.5.1 <2.7.0` through
-  `@opencode/plugin` 2.6.4, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
+  `native-provenance.json`. The beta release reuses the four pinned `gwscli` files from release `v0.1.1`, listed in
+  `manifest/native.json` and `native/pins.json`, and checks both the compressed download and the decompressed
+  executable against those SHA-256 digests and byte sizes (including on cache reads). `binary.path` remains supported.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta.1`, the exact OpenCode `2.6.7` host through
+  `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.
 
@@ -105,13 +109,15 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.1
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
 # then ask: "What is on my calendar today?" or "Search my unread mail from this week."
 opencode
 ```
+
+`v0.0.0-beta` is a beta release for OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
@@ -148,14 +154,14 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `calendar_today` | read | optional | `calendar.list_calendars`, `calendar.list_events` |
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
 | `tasks_list` | read | optional | `tasks.list_task_lists`, `tasks.list_tasks` |
-| `plan_write` | read | optional | `chat.create_conversation`, `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
-| `commit_write` | write | none | `chat.create_conversation`, `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
+| `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
+| `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `plan_send` | read | optional | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
 | `commit_send` | send | none | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
-| `plan_share` | read | optional | `chat.add_membership`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file` |
-| `commit_share` | share | none | `chat.add_membership`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file` |
-| `plan_delete` | read | optional | `calendar.delete_event`, `drive.trash_file`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
-| `commit_delete` | delete | none | `calendar.delete_event`, `drive.trash_file`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
+| `plan_share` | read | optional | `chat.add_membership`, `chat.create_conversation`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file`, `drive.update_file` |
+| `commit_share` | share | none | `chat.add_membership`, `chat.create_conversation`, `chat.remove_membership`, `chat.update_membership`, `drive.share_file`, `drive.update_file` |
+| `plan_delete` | read | optional | `calendar.delete_event`, `drive.trash_file`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
+| `commit_delete` | delete | none | `calendar.delete_event`, `drive.trash_file`, `gmail.apply_sensitive_message_label`, `gmail.apply_sensitive_thread_label`, `gmail.trash_message`, `gmail.trash_thread`, `sheets.batch_clear_values`, `tasks.delete_task` |
 | `plan_export` | read | optional | `drive.download_file_content` |
 | `commit_export` | export | none | `drive.download_file_content` |
 | `plan_revoke` | read | optional | none |
@@ -207,20 +213,20 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `gws.gmail` | events | `message` | `events_list` | free |
-| `gws.gmail.attention` | snapshot | `inbox` | `gmail_attention` | free |
-| `gws.calendar` | events | `meeting` | `events_list` | free |
-| `gws.calendar.today` | snapshot | `agenda` | `calendar_today` | free |
-| `gws.image` | snapshot | `image` | `images_read` | free |
-| `gws.chat` | events | `message` | `events_list` | free |
-| `gws.drive` | events | `file` | `events_list` | free |
-| `gws.tasks` | snapshot | `list` | `tasks_list` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `gws.gmail` | events | `message` | `events_list` | email | true | `gmail.get_thread`, `gmail.search_threads` | free |
+| `gws.gmail.attention` | snapshot | `inbox` | `gmail_attention` | email | true | `gmail.get_thread`, `gmail.search_threads` | free |
+| `gws.calendar` | events | `event` | `events_list` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
+| `gws.calendar.today` | snapshot | `agenda` | `calendar_today` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
+| `gws.image` | snapshot | `image` | `images_read` | file | true | `drive.download_file_content`, `drive.get_file_metadata` | free |
+| `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
+| `gws.drive` | events | `file` | `events_list` | file | true | `drive.list_recent_files`, `drive.search_files` | free |
+| `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_task_lists`, `tasks.list_tasks` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
+| Action | Effects | Preview | Commit |
 |---|---|---|---|
 | `gws.write` | local | `plan_write` | `commit_write` |
 | `gws.send` | notify | `plan_send` | `commit_send` |

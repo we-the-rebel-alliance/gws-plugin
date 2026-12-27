@@ -15,7 +15,7 @@ import { GMAIL_SCOPE_KEY_LIST, gmailEvents } from "./gmail-events.js"
  */
 
 /** One source of `events_list`. */
-export interface EventSource {
+interface EventSource {
   /** The `source` value that names it. */
   readonly id: string
   /** The scope keys it declares; none for a source that reads the whole account. */

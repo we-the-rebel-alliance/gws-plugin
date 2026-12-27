@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { GWS_TARGETS, GWS_VERSION, type Platform, gwsTarget } from "../domain/backend.js"
 import type { PluginConfig } from "../domain/types.js"
-import { NativeError, cachedNative, installNative, readNativeManifest } from "./install.js"
+import { NativeError, cachedNative, installNative, readNativeManifest, releaseTagForVersion } from "./install.js"
 
 /**
  * Resolve the official `gwscli` binary. An explicit `binary.path` is admitted by location and ownership here. Without
@@ -16,7 +16,7 @@ const BINARY_PATH_RULE = `an absolute path to a gwscli 1.0.24.1047115588 executa
 const OVERRIDE = `Set "binary.path" to ${BINARY_PATH_RULE}`
 const MODULE = "gwscli"
 
-export interface NativeInput {
+interface NativeInput {
   readonly cacheRoot: string
   readonly mayDownload?: () => Promise<void>
   readonly signal?: AbortSignal
@@ -61,7 +61,7 @@ function assertTrusted(path: string, projectDirectory: string | undefined): stri
 }
 
 /** This process's platform; on Linux, glibc as reported by Node's diagnostic report header. */
-export function currentPlatform(): Platform {
+function currentPlatform(): Platform {
   let glibc = false
   if (process.platform === "linux") {
     const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
@@ -122,14 +122,16 @@ export async function resolvePackagedBinary(native: NativeInput, platform: Platf
     throw new Error(`GWS_UNAVAILABLE: No gwscli binary is released for ${describePlatform(platform)}; releases exist for macOS arm64 and x64 and Linux arm64 and x64 with glibc. Next step: ${OVERRIDE}.`)
   }
   const root = packageRoot(from)
+  const version = packageVersion(root)
+  const expectedTag = releaseTagForVersion(version)
   const manifest = await readNativeManifest(root)
   if (manifest === undefined) {
     throw new Error(`GWS_UNAVAILABLE: This copy of the plugin has no release manifest, so it names no gwscli binary. Next step: ${OVERRIDE}, or install a release of the plugin.`)
   }
-  const version = packageVersion(root)
-  if (manifest.tag !== `v${version}`) {
+  const tagAllowed = expectedTag !== undefined && (manifest.tag === expectedTag || (expectedTag.startsWith("beta-v") && manifest.tag === "v0.1.1"))
+  if (!tagAllowed) {
     throw new Error(
-      `BINARY_TRUST_FAILED: The release manifest names tag ${manifest.tag}, but this plugin is version ${version}. Next step: Reinstall the plugin from a release whose manifest names v${version}, or set "binary.path" to ${BINARY_PATH_RULE}.`,
+      `BINARY_TRUST_FAILED: The release manifest names tag ${manifest.tag}, but this plugin is version ${version} and expects ${expectedTag ?? "a canonical release version"}. Next step: Reinstall the plugin from a release whose manifest names ${expectedTag ?? `a release tag for ${version} compatible with this plugin`}, or set "binary.path" to ${BINARY_PATH_RULE}.`,
     )
   }
   const entry = manifest.modules[MODULE]?.[target]

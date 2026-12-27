@@ -20,6 +20,10 @@
     {
       "includes": ["assets/icon.svg"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      "includes": ["fixtures/presentation/*.html"],
+      "linter": { "rules": { "suspicious": { "noDuplicateProperties": "off" } } }
     }
   ]
 }

@@ -2,15 +2,16 @@ import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
 import { type AgendaEvent, AGENDA_MAX_EVENTS, dayEvents, iso, knownZone, todayBounds } from "../domain/calendar.js"
 import { recordOf, recordsOf } from "../domain/text.js"
+import { GwsError } from "../errors.js"
 import { type SnapshotData, fitPrefix, snapshotEnvelope } from "./budget.js"
 import { readData } from "./read.js"
 
 /**
- * `calendar_today`, the contract's agenda snapshot: today's events on the account's calendars, in the calendar's own
- * time zone.
+ * `calendar_today`, the contract's agenda snapshot: today's events on one calendar, primary by default, in the
+ * calendar's own time zone.
  *
- * - The day is the primary calendar's day: its `list_calendars` answer names the time zone, and the bounds are that
- *   zone's midnight to midnight, so a clock change never shortens or lengthens the answer.
+ * - The day is the selected calendar's day: the account's `list_calendars` answer names the time zone, and the bounds
+ *   are that zone's midnight to midnight, so a clock change never shortens or lengthens the answer.
  * - The window read is the day's bounds; an event is listed when it overlaps the day and is not cancelled, not declined
  *   and not a working-location marker. Earliest first, at most 50.
  * - The answer is bounded by the `agenda` output's own maxima (a 120-character title and location, a 60-character
@@ -18,11 +19,8 @@ import { readData } from "./read.js"
  *   an agenda never carries one.
  */
 
-/** At most this many calendars one agenda reads. */
-const MAX_CALENDARS = 5
-
 /** The agenda answer: its declared `data`, and when it was read. */
-export interface AgendaAnswer {
+interface AgendaAnswer {
   readonly at: string
   readonly data: SnapshotData
 }
@@ -36,14 +34,35 @@ function zoneOf(calendars: unknown): string {
   return "UTC"
 }
 
-/** The calendars an agenda reads: the primary one, and up to four more the account lists first. */
-function calendarsOf(value: unknown): string[] {
-  const named = recordsOf(value).flatMap((calendar) => {
-    const id = calendar["id"]
-    return typeof id === "string" && id !== "" ? [id] : []
+/**
+ * The one calendar an agenda call names, checked. Omitted means `primary`; `primary` stays as it is, and a literal
+ * `mailto:` URL is reduced to the address Google Calendar accepts. `$me` is not resolved here: on a host-authorised
+ * `contractRead`, the grant must name the exact calendar selector; ordinary direct calls check only this input.
+ */
+export function normalizeCalendarId(value: unknown): string {
+  if (value === undefined) return "primary"
+  if (typeof value !== "string") {
+    throw new GwsError("INPUT_INVALID", "calendarId must be a calendar id, email address or primary", {
+      next: 'Pass one calendar id such as "primary" or an email address, or leave calendarId out for primary.',
+    })
+  }
+  let id = value.trim()
+  if (/^mailto:/i.test(id)) id = id.slice("mailto:".length)
+  const hasControl = [...id].some((character) => {
+    const code = character.codePointAt(0) ?? 0
+    return code < 32 || code === 127
   })
-  const unique = [...new Set(["primary", ...named])]
-  return unique.slice(0, MAX_CALENDARS)
+  if (id === "$me") {
+    throw new GwsError("INPUT_INVALID", "calendarId must name one exact calendar, not $me", {
+      next: "Pass one exact calendar id or email address, or leave calendarId out for primary.",
+    })
+  }
+  if (id === "" || id.length > 200 || /\s/u.test(id) || hasControl) {
+    throw new GwsError("INPUT_INVALID", "calendarId must be one non-empty calendar id or email address of at most 200 characters", {
+      next: "Pass one calendar id such as primary, or an email address, and try again.",
+    })
+  }
+  return id
 }
 
 /** One agenda event as the `agenda` output carries it. */
@@ -63,15 +82,17 @@ function itemOf(event: AgendaEvent): Record<string, unknown> {
 
 /** `calendar_today` over `runtime`, as the module says. */
 export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
-  return async (account: string, ctx: CallContext): Promise<AgendaAnswer> => {
+  return async (account: string, ctx: CallContext, calendarId?: string): Promise<AgendaAnswer> => {
     const instant = now()
+    const selected = normalizeCalendarId(calendarId)
     const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
       readData({ runtime, account, operation, input, ctx })
     const calendars = await read("calendar.list_calendars", { pageSize: 50 })
-    const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars)
+    const listed = calendars["calendars"] ?? calendars["items"] ?? calendars
+    const zone = zoneOf(listed)
     const bounds = todayBounds(instant, zone)
     const events: AgendaEvent[] = []
-    for (const calendar of calendarsOf(calendars["calendars"] ?? calendars["items"] ?? calendars)) {
+    for (const calendar of [selected]) {
       const answer = await read("calendar.list_events", {
         calendarId: calendar,
         startTime: iso(bounds.start),
@@ -93,4 +114,4 @@ export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
 }
 
 /** The source's own envelope ceiling: the `gws.calendar.today` declaration's `maxBytes`. */
-export const AGENDA_MAX_BYTES = 65_536
+const AGENDA_MAX_BYTES = 65_536

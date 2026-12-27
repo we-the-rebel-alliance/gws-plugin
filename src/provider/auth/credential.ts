@@ -31,7 +31,7 @@ const SignInRenew = SignInRead.extend({
 /** What every call reads of a stored sign-in. */
 export type SignIn = z.output<typeof SignInRead>
 /** A stored sign-in that can be renewed: it carries the client it used, secret included. */
-export type RenewableSignIn = z.output<typeof SignInRenew>
+type RenewableSignIn = z.output<typeof SignInRenew>
 
 export function signInMetadata(input: {
   client: ClientChoice

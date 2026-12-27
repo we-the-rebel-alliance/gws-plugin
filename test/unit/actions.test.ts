@@ -14,7 +14,7 @@ const fake = installFakeGwscli()
 function options(access: "all" | "ask-changes" | "read-only" = "all") {
   return {
     access,
-    accounts: { work: { mode: "access_token", enabledServices: ["gmail", "calendar", "chat", "drive", "tasks"], tokenEnv: "GWS_ACTION_VALUE" } },
+    accounts: { work: { mode: "access_token", enabledServices: ["gmail", "calendar", "chat", "drive", "tasks"], tokenEnv: "HOME" } },
     audit: { enabled: false },
     binary: { path: fake.binary },
   }
@@ -73,8 +73,7 @@ describe("the manifest's actions", () => {
 
 describe("preview-then-commit", () => {
   it("writes nothing on a preview and needs the exact planId on a commit", async () => {
-    process.env["GWS_ACTION_VALUE"] = "synthetic"
-    const run = await createHost({ directory: root, version: "2.6.4", pluginId: "gws", options: options("all") })
+    const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("all") })
     try {
       expect(run.failure).toBeUndefined()
       const sessionID = await run.session(ALLOW)
@@ -100,8 +99,7 @@ describe("preview-then-commit", () => {
   })
 
   it("refuses a typed action's preview with an input its schema does not describe", async () => {
-    process.env["GWS_ACTION_VALUE"] = "synthetic"
-    const run = await createHost({ directory: root, version: "2.6.4", pluginId: "gws", options: options("all") })
+    const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("all") })
     try {
       const bad = await run.call("plan_chat_send", { account: "work", conversationId: "spaces/AAAA" }, { rules: ALLOW })
       expect(bad.ok).toBe(false)
@@ -112,8 +110,7 @@ describe("preview-then-commit", () => {
   })
 
   it("refuses a change when the access is read-only, through the agent's own generated rules", async () => {
-    process.env["GWS_ACTION_VALUE"] = "synthetic"
-    const run = await createHost({ directory: root, version: "2.6.4", pluginId: "gws", options: options("read-only") })
+    const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("read-only") })
     try {
       // No session rules: the agent's generated rules decide, and at read-only a write is denied.
       const planned = await run.call("plan_write", { account: "work", operation: "drive.create_file", input: { title: "Example" } })
@@ -127,8 +124,7 @@ describe("preview-then-commit", () => {
   })
 
   it("refuses a non-read method over RPC without an answered ask or a grant", async () => {
-    process.env["GWS_ACTION_VALUE"] = "synthetic"
-    const run = await createHost({ directory: root, version: "2.6.4", pluginId: "gws", options: options("all") })
+    const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("all") })
     try {
       const sessionID = await run.session(ALLOW)
       const planned = await run.call("plan_write", { account: "work", operation: "drive.create_file", input: { title: "Example" } }, { sessionID, rules: ALLOW })
@@ -146,8 +142,7 @@ describe("preview-then-commit", () => {
 
 describe("the action door", () => {
   it("previews through a tool call and commits only with the planId the preview answered", async () => {
-    process.env["GWS_ACTION_VALUE"] = "synthetic"
-    const run = await createHost({ directory: root, version: "2.6.4", pluginId: "gws", options: options("all") })
+    const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("all") })
     try {
       const sessionID = await run.session(ALLOW)
       const previewed = await run.invokeTool("gws.plan_write", { account: "work", operation: "drive.create_file", input: { title: "Through the door" } }, { sessionID, codemode: true })

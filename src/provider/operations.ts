@@ -5,13 +5,27 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import type { Accounts, CallContext, RuntimeOptions } from "./accounts.js"
 import type { Audit } from "./audit.js"
 import { commandOf, effectiveCategory, type CommandEntry, type FlagSpec } from "./catalogue.js"
+import { calendarUpdateDetails } from "./domain/calendar.js"
+import {
+  CHANGE_MAX,
+  MAX_CHANGES,
+  MAX_REACHES,
+  REACH_ID_MAX,
+  docsUpdateDetails,
+  driveShareDescription,
+  hasControlChar,
+  hasRecipientValue,
+  labeledMailReaches,
+  recipientGroupLines,
+  textPreviewLines,
+} from "./domain/text.js"
 import type { AccountProfile, CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
 import { GwsError, throwIfCancelled } from "./errors.js"
 import { evaluatePolicy, extractRecipients, localPaths, policyError } from "./policy.js"
 import { probeEnv } from "./process/env.js"
 import { runProcess } from "./process/run.js"
 
-export interface Target {
+interface Target {
   readonly account: string
   readonly operation: string
   readonly service: string
@@ -58,7 +72,7 @@ interface PrivatePlan {
   readonly destinationPath?: string
 }
 
-const SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary)$/u
+const SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary|subject|title|location|values|requests|recurrenceData|responseComment|writeControl)$/u
 const INLINE_FLAG_REDACTED = "[redacted]"
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -93,7 +107,7 @@ function normalizeFlagValue(name: string, spec: FlagSpec, value: unknown): unkno
 }
 
 /** Turn validated input flags into an argv array with shell-free --flag=value entries. */
-export function buildArgv(command: CommandEntry, input: Readonly<Record<string, unknown>>): string[] {
+function buildArgv(command: CommandEntry, input: Readonly<Record<string, unknown>>): string[] {
   const argv = [command.service, command.tool]
   for (const [name, value] of Object.entries(input)) {
     if (value === undefined) continue
@@ -121,7 +135,7 @@ export function previewArgv(command: CommandEntry, input: Readonly<Record<string
       continue
     }
     if (typeof value === "boolean") {
-      if (value) args.push(flag)
+      args.push(value ? flag : `${flag}=false`)
       continue
     }
     if (Array.isArray(value)) {
@@ -143,14 +157,6 @@ function parseOutput(stdout: Buffer): unknown {
   }
 }
 
-/** A string cut to `max` UTF-16 units without splitting a character, with an ellipsis when it was cut. */
-function cutTo(value: string, max: number): string {
-  const text = value.replace(/\s+/gu, " ").trim()
-  if (text.length <= max) return text
-  const kept = [...text].reduce((soFar, character) => (soFar.length + character.length > max - 1 ? soFar : soFar + character), "")
-  return `${kept}…`
-}
-
 function serializedSize(value: unknown): number {
   try {
     return Buffer.byteLength(JSON.stringify(value) ?? "null")
@@ -165,7 +171,7 @@ function serializedSize(value: unknown): number {
  * ceiling is refused as an input the person can act on, never as a crash inside `planStore.record`. 60,000 leaves more
  * than 5 KB of headroom under 65,536 for the register's own envelope.
  */
-export const PLAN_BUDGET_BYTES = 60_000
+const PLAN_BUDGET_BYTES = 60_000
 
 /**
  * Refuse a preview whose serialised plan is over `PLAN_BUDGET_BYTES`, which keeps the register's stored copy under
@@ -237,6 +243,16 @@ export class Operations {
         })
       }
     }
+    if (typeof normalized["subject"] === "string" && hasControlChar(normalized["subject"])) {
+      throw new GwsError("INPUT_INVALID", "subject must not contain control characters or line breaks", {
+        next: "Remove line breaks and control characters from subject, then retry.",
+      })
+    }
+    if (command.id === "gmail.reply" && !hasRecipientValue(normalized["to"])) {
+      throw new GwsError("INPUT_INVALID", "gmail.reply without 'to' sends to the original message's sender, whom the preview cannot verify", {
+        next: "Use plan_reply_mail to preview and send a reply to the original sender, or pass 'to' explicitly.",
+      })
+    }
     const category = effectiveCategory(command, normalized)
     if (input.overwrite !== undefined && category !== "export") {
       throw new GwsError("GWS_VALIDATION_ERROR", "overwrite is only valid for a persistent export", { next: "Remove overwrite from this request." })
@@ -284,7 +300,7 @@ export class Operations {
 
   private async runResolved(resolved: Resolved, ctx: CallContext, argv: string[]): Promise<{ stdout: Buffer; durationMs: number; exitCode: number | null }> {
     const started = Date.now()
-    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx)
+    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx, { retryable: resolved.category === "read" })
     return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode }
   }
 
@@ -450,14 +466,79 @@ export class Operations {
       const preview = previewArgv(resolved.command, resolved.input)
       const recipients = extractRecipients(resolved.operation, resolved.input)
       // The contract bounds a preview's parties and sentences: at most 20 each, an id of at most 320 characters and a
-      // sentence of at most 500.
-      const reaches = recipients.known.slice(0, 20).map((email) => ({ id: cutTo(email, 320) }))
-      const changes = [
-        cutTo(`${category} ${resolved.operation} on ${account}`, 500),
-        ...(prepared.destinationPath === undefined ? [] : [cutTo(`Write ${prepared.destinationPath}`, 500)]),
+      // sentence of at most 500. A preview that cannot show every party or change exactly is refused, never cut short.
+      const shareInfo = resolved.operation === "drive.share_file" ? driveShareDescription(resolved.input) : undefined
+      const isMailOp = resolved.operation === "gmail.send_message" || resolved.operation === "gmail.forward" || resolved.operation === "gmail.reply"
+      const rawReaches: { id: string; label?: string }[] = shareInfo
+        ? shareInfo.reaches
+        : isMailOp
+          ? labeledMailReaches(resolved.input)
+          : recipients.known.map((email) => ({ id: email }))
+      const seenReaches = new Set<string>()
+      const reaches: { id: string; label?: string }[] = []
+      for (const entry of rawReaches) {
+        if (entry.id.trim() === "" || seenReaches.has(entry.id)) continue
+        seenReaches.add(entry.id)
+        reaches.push(entry)
+      }
+      if (reaches.length > MAX_REACHES || reaches.some((entry) => entry.id.length > REACH_ID_MAX)) {
+        throw new GwsError("INPUT_INVALID", `the preview cannot list every recipient exactly (at most ${MAX_REACHES} recipients of ${REACH_ID_MAX} characters each)`, {
+          next: "Send to fewer recipients or split the change, then plan again.",
+        })
+      }
+      const notificationLevel = typeof resolved.input["notificationLevel"] === "string" ? resolved.input["notificationLevel"] : "ALL"
+      const extraDetails: string[] = []
+      if (shareInfo !== undefined) extraDetails.push(shareInfo.summary)
+      if (resolved.operation === "calendar.update_event") {
+        extraDetails.push(...calendarUpdateDetails(resolved.input))
+        if (notificationLevel.toUpperCase() === "NONE") extraDetails.push("No guests will be mailed (notificationLevel NONE).")
+        else extraDetails.push(resolved.input["notificationLevel"] === undefined ? "Google's default mails all event guests (notificationLevel ALL)." : `Google mails guests by notificationLevel ${notificationLevel}.`)
+      }
+      if (resolved.operation === "calendar.delete_event") {
+        if (notificationLevel.toUpperCase() === "NONE") extraDetails.push("No guests will be mailed (notificationLevel NONE).")
+        else extraDetails.push(resolved.input["notificationLevel"] === undefined ? "Google's default mails all event guests (notificationLevel ALL)." : `Google mails guests by notificationLevel ${notificationLevel}.`)
+      }
+      if (isMailOp) extraDetails.push(...recipientGroupLines(resolved.input))
+      if (isMailOp) {
+        extraDetails.push(...textPreviewLines("Body", resolved.input["body"]))
+        extraDetails.push(...textPreviewLines("Forward note", resolved.input["forwardText"]))
+        extraDetails.push(...textPreviewLines("HTML body", resolved.input["htmlBody"]))
+      }
+      if (resolved.operation === "drive.update_file" && category === "share") {
+        const { fileId, parentId, writersCanShare, inheritedPermissionsDisabled } = resolved.input
+        if (parentId !== undefined) extraDetails.push(`Move the Drive file ${String(fileId)} to the folder ${String(parentId)}; people with access to that folder can get access to it.`)
+        if (writersCanShare !== undefined) extraDetails.push(`Editors ${writersCanShare === true ? "can" : "cannot"} share the Drive file ${String(fileId)} and change who has access.`)
+        if (inheritedPermissionsDisabled !== undefined) extraDetails.push(`Turn inherited access ${inheritedPermissionsDisabled === true ? "off" : "on"} for the Drive folder ${String(fileId)}.`)
+      }
+      if (resolved.operation === "chat.create_conversation") {
+        extraDetails.push(`Create a Chat conversation with ${recipients.known.length} other member(s)${resolved.input["externalUserAllowed"] === true ? "; people outside the organisation can join" : ""}.`)
+      }
+      if (resolved.operation === "gmail.apply_sensitive_message_label" || resolved.operation === "gmail.apply_sensitive_thread_label") {
+        extraDetails.push(`Move the Gmail ${resolved.input["threadId"] === undefined ? "message" : "thread"} ${String(resolved.input["threadId"] ?? resolved.input["messageId"])} to ${String(resolved.input["labelOption"])}.`)
+      }
+      if (resolved.operation === "drive.add_comment_reply") {
+        extraDetails.push(...textPreviewLines("Comment", resolved.input["replyContent"]))
+      }
+      if (resolved.operation === "docs.update_doc") {
+        extraDetails.push(...docsUpdateDetails(resolved.input["requests"]))
+      }
+      if (resolved.operation === "tasks.delete_task" && resolved.input["deleteSeries"] === true) {
+        extraDetails.push("Google cannot restore a deleted recurring series.")
+      }
+      const headline = shareInfo !== undefined ? shareInfo.summary : `${category} ${resolved.operation} on ${account}`
+      const changeCandidates = [
+        headline,
+        ...extraDetails.filter((line) => line !== headline),
+        ...(prepared.destinationPath === undefined ? [] : [`Write ${prepared.destinationPath}`]),
         ...(prepared.files.length === 0 ? [] : [`Read ${prepared.files.length} local file${prepared.files.length === 1 ? "" : "s"}`]),
-        ...(recipients.unknown === undefined ? [] : [cutTo(`Recipients unknown: ${recipients.unknown}`, 500)]),
-      ].slice(0, 20)
+        ...(recipients.unknown === undefined ? [] : [`Recipients unknown: ${recipients.unknown}`]),
+      ]
+      if (changeCandidates.length > MAX_CHANGES || changeCandidates.some((sentence) => sentence.length > CHANGE_MAX)) {
+        throw new GwsError("INPUT_INVALID", `the preview cannot show every change exactly (at most ${MAX_CHANGES} sentences of ${CHANGE_MAX} characters each)`, {
+          next: "Shorten the destination path or request, then plan again.",
+        })
+      }
+      const changes = changeCandidates
       const answer = {
         method: `commit_${category}`,
         output: {
@@ -468,7 +549,7 @@ export class Operations {
             command: `gwscli ${resolved.command.service} ${resolved.command.tool}`,
             args: preview,
             ...(prepared.destinationPath === undefined ? {} : { destinationPath: prepared.destinationPath }),
-            ...(recipients.known.length === 0 ? {} : { reaches: reaches.map((entry) => entry.id) }),
+            ...(reaches.length === 0 ? {} : { reaches: reaches.map((entry) => entry.id) }),
             ...(recipients.unknown === undefined ? {} : { recipientsUnknown: recipients.unknown }),
           },
         },

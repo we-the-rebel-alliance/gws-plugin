@@ -5,7 +5,7 @@ import { operationWords } from "../domain/words.js"
 import { offersWrite, signInScopes } from "./form.js"
 
 /** What an account lacks for a method, and what would allow it (contract §12). */
-export function shortfallFor(operation: string, profile: AccountProfile, grantedScopes: readonly string[]): Shortfall | undefined {
+function shortfallFor(operation: string, profile: AccountProfile, grantedScopes: readonly string[]): Shortfall | undefined {
   const accepted = acceptedScopes(operation)
   if (grants(accepted, grantedScopes)) return undefined
   const what = operationWords(operation)

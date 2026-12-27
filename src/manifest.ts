@@ -11,7 +11,7 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
   capabilities: unknown
 }
 
-export function assertManifest(value: unknown): Manifest {
+function assertManifest(value: unknown): Manifest {
   const checked = checkManifest(value)
   if (!checked.ok) {
     throw new GwsError("OPTIONS_INVALID", `package.json capabilities: ${checked.problems.join("; ")}`, {

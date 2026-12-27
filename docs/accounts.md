@@ -60,9 +60,16 @@ scope shortfalls for interactive accounts. `probe` returns the account owner ema
 
 Read `./package.json`, `./presentation.v1.json` and the exported icons from the installed package without loading the
 plugin server. Check `schemaVersion` and match `provider.id` and `provider.label` to the manifest. Use the signed-in
-account's granted scopes to pick descriptions from `connection.scopeDescriptions`; show a raw scope ID when a custom
-scope has no description. The setup hint is for administrators who configure the OAuth client and the Google Cloud
-project.
+account's granted scopes to pick descriptions from `connection.scopeDescriptions`; every scope the nine services request,
+plus the identity scopes, has a specific description (38 entries, no generic placeholder), and a custom scope shows its
+raw ID. The setup hint is for administrators who configure the OAuth client and the Google Cloud project.
+
+Render the neutral and deployment-branded connection screens with the host's own branding. A callback means the
+connection is still being verified; only a fresh matching host, subject, workspace, provider, alias and attempt shows
+connected. A mismatched verified subject, an expired attempt, reduced scopes or a revoked grant fails closed and asks
+the person to start again. The synthetic fixtures in `fixtures/presentation/` cover a neutral host, two alternate
+brands and a wrong-account callback. Requested scopes are shown at review and verified granted scopes after connection;
+missing scopes are reported as limited access.
 
 ```js
 const { readFileSync } = require("node:fs")

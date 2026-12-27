@@ -2,10 +2,10 @@ import { catalogue, commandOf } from "../catalogue.js"
 import type { AccessLevel } from "./types.js"
 
 /** Requested by every sign-in, so the signed-in identity is known. */
-export const SCOPE_PREFIX = "https://www.googleapis.com/auth/"
+const SCOPE_PREFIX = "https://www.googleapis.com/auth/"
 export const IDENTITY_SCOPES: readonly string[] = ["openid", `${SCOPE_PREFIX}userinfo.email`, `${SCOPE_PREFIX}userinfo.profile`]
 
-export interface ServiceScopes {
+interface ServiceScopes {
   readonly read: readonly string[]
   readonly write: readonly string[]
 }
@@ -33,7 +33,7 @@ function build(): Readonly<Record<string, ServiceScopes>> {
 }
 
 /** The scopes the pinned gwscli recommends for each service and access level. */
-export function ACCESS_SCOPES(): Readonly<Record<string, ServiceScopes>> {
+function ACCESS_SCOPES(): Readonly<Record<string, ServiceScopes>> {
   table ??= build()
   return table
 }
@@ -61,7 +61,7 @@ export function accessFor(access: AccessLevel | Readonly<Record<string, AccessLe
 }
 
 /** Google accepts at most this many scopes in one authorization request. */
-export const MAX_SCOPES = 64
+const MAX_SCOPES = 64
 
 /** The scopes one sign-in requests: each service's set for its access, the account's extra scopes, and identity scopes. */
 export function requestedScopes(

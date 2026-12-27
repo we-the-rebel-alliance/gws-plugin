@@ -51,6 +51,12 @@ log({
   home: process.env.HOME,
 })
 
+// A synthetic uncertain outcome: the provider operation was dispatched and its response was lost or failed.
+if (process.env.FAKE_GWSCLI_FAIL_OPERATION === `${service}.${tool}`) {
+  process.stderr.write("Error: synthetic failure after dispatch\n")
+  process.exit(1)
+}
+
 if (args.includes("--help")) {
   out(
     [
@@ -190,6 +196,27 @@ const HANDLERS = {
           organizer: { email: "ana.silva@example.test", displayName: "Ana Silva" },
           attendees: [{ email: "ana.silva@example.test", displayName: "Ana Silva", self: true, responseStatus: "accepted" }, { email: "sam.okafor@example.test", responseStatus: "needsAction" }],
         },
+      ],
+    }
+  },
+  "calendar.get_event": () => {
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date())
+    const start = new Date(`${day}T12:00:00Z`)
+    const end = new Date(`${day}T13:00:00Z`)
+    return {
+      id: option("eventId") ?? "evt-7f3c9a",
+      status: "confirmed",
+      summary: "Quarterly review",
+      description: "Review the plan and the budget.",
+      start: { dateTime: start.toISOString() },
+      end: { dateTime: end.toISOString() },
+      location: "Room 4",
+      htmlLink: "https://www.google.com/calendar/event?eid=evt-7f3c9a",
+      hangoutLink: "https://meet.google.com/abc-defg-hij",
+      organizer: { email: "ana.silva@example.test", displayName: "Ana Silva" },
+      attendees: [
+        { email: "ana.silva@example.test", displayName: "Ana Silva", self: true, responseStatus: "accepted" },
+        { email: "sam.okafor@example.test", responseStatus: "needsAction" },
       ],
     }
   },

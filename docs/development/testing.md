@@ -22,10 +22,10 @@ Google Workspace AI Tools Addendum forbids using Workspace data to build evaluat
 - Unit tests cover flag validation and argv building, category mapping, plan previews and redaction, policy recipient
   and path checks, service-account JWT minting with a fake token endpoint, audit retention and per-account purge, HITL
   prompt parsing, process approval handling with a synthetic script, and handler error mapping.
-- Host tests load `dist/index.js` in OpenCode 2.6.4 through the contract harness and prove the method table, two-account
+- Host tests load `dist/index.js` in OpenCode 2.6.7 through the contract harness and prove the method table, two-account
   refusals, status shape, and a synthetic fake-gwscli read/plan/commit with a session approval form.
-- Pack smoke packs the tarball, installs it and loads it at the range floor, checking tool count, status and release
-  manifest version consistency.
+- Pack smoke packs the tarball, installs it and loads it on the supported 2.6.7 host, checking tool count, status and
+  release manifest version consistency.
 
 ## Fake gwscli
 
@@ -36,8 +36,9 @@ implements only the commands the test calls. No test needs Google credentials or
 
 ## Fixtures
 
-`fixtures/conformance.json` is synthetic evidence for the conformance kit; it contains no real Workspace data or provider credential. Run `npx plugin-kit record --check` to check its redaction and replay it with `plugin-kit check`.
+`fixtures/conformance.json` is synthetic evidence for the conformance kit; it contains no real Workspace data or
+provider credential. Run `npx plugin-kit record --check` to check its redaction and replay it with `plugin-kit check`.
 
 ## The contract pin
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.

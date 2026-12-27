@@ -18,7 +18,7 @@ export const PAGE_MAX_BYTES = 262_144
 export const CURSOR_BUDGET = "x".repeat(EVENT_LIMITS.cursor)
 
 /** Where one provider page left off: the events a page carried, and how the next call continues the walk. */
-export interface PageStep<T> {
+interface PageStep<T> {
   /** The events this answer carries, oldest first. */
   readonly page: T[]
   /** How many events of the provider page a following call must skip; 0 when the page was delivered whole. */

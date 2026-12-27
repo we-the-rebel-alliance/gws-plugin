@@ -1,7 +1,7 @@
 # Contributing
 
 The plugin follows [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
-on plugin-contract v0. Read `AGENTS.md` first for the layout, rules and contract wiring.
+on plugin-contract v2 (manifest version 2). Read `AGENTS.md` first for the layout, rules and contract wiring.
 
 ## Change a capability
 
@@ -18,7 +18,7 @@ on plugin-contract v0. Read `AGENTS.md` first for the layout, rules and contract
 | `npm run check` | fetch gwscli, lint, typecheck, bundle, unit tests, plugin-kit check, host tests, pack smoke, docs drift |
 | `npx plugin-kit check` | manifest, methods, accounts, bus, status, T0 and T1 |
 | `npx plugin-kit docs --check` | generated sections are current |
-| `npm run test:host` | built bundle in the real OpenCode 2.6.4 host |
+| `npm run test:host` | built bundle in the real OpenCode 2.6.7 host |
 | `npm run test:pack` | packed tarball installs and loads |
 | `.venv/bin/mkdocs build --strict` | docs site builds strictly |
 

@@ -7,7 +7,7 @@ import { SCHEMA_INPUT, SCHEMA_OUTPUT } from "./schemas.js"
 export function schemaHandler(runtime: Runtime): MethodHandler {
   return {
     description:
-      "Inspect one gwscli operation at runtime: its flags and types, required flags, scopes, --help text and --schema output. Call this before read or plan when unsure of a flag.",
+      "Inspect one Google Workspace command's live gwscli flags, types, required flags, scopes, help text and output schema. Inputs: operation; optional account. Call before read or plan; not for Slack, Notion, Telegram or local PDFs.",
     input: SCHEMA_INPUT,
     output: SCHEMA_OUTPUT,
     async run(input, call) {

@@ -5,7 +5,8 @@ import { EMPTY_INPUT, REVOKE_COMMIT_OUTPUT, REVOKE_PLAN_OUTPUT } from "./schemas
 /** Preview revoking one account's local sign-in state and deleting its local audit metadata. */
 export function planRevokeHandler(): MethodHandler {
   return {
-    description: "Preview revoking one Google Workspace account alias's local sign-in state and deleting its local audit metadata.",
+    description:
+      "Preview revoking one Google Workspace account alias's local sign-in state and deleting its local audit metadata. Inputs: none; optional account. Show preview, then commit_revoke with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     input: EMPTY_INPUT,
     output: REVOKE_PLAN_OUTPUT,
     async run(_input, call) {
@@ -26,7 +27,8 @@ export function planRevokeHandler(): MethodHandler {
  */
 export function revokeHandler(revokeAccount?: (alias: string, signal?: AbortSignal) => Promise<void>): MethodHandler {
   return {
-    description: "Revoke the Google Workspace sign-in state for one account alias after preview confirmation, and purge its local audit metadata.",
+    description:
+      "Commit a plan_revoke plan: revoke that Google Workspace alias's local sign-in state and purge its local audit metadata. Inputs: planId only; account comes from the plan. Not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT,
     output: REVOKE_COMMIT_OUTPUT,
     async run(_input, call) {

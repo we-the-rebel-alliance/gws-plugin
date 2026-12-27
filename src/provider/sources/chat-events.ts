@@ -28,10 +28,13 @@ import { readData, sourceOwner } from "./read.js"
  *   consumer follows one conversation without the message ids it has not read.
  * - `since` bounds the listing on the messages' own send time; a message older than it is left out here, because Chat
  *   answers a window rather than a search.
- * - The cursor is the contract's version 2, bound to (gws, chat, account). It names the conversation page it reached,
- *   the conversation inside that page, that conversation's own message page token and the offset answered inside it,
- *   so a trimmed page continues where it stopped and a conversation's token is never replayed against another; a
- *   cursor from another account is refused with CURSOR_INVALID.
+ * - The cursor is the contract's version 2, bound to (gws, chat, account). It names the membership digest of every
+ *   covered conversation page from page one through the current page, the verified conversation inside the current
+ *   page, that conversation's own message page token and the offset answered inside it, so a trimmed page continues
+ *   where it stopped, a conversation's token is never replayed against another, and a reordered list on the same page
+ *   still resumes the right conversation by its id digest. Every covered page is re-verified on resume; a changed page,
+ *   a repeated or cycling page token, a no-progress page or a covered prefix too large to bound refuses explicitly
+ *   rather than skipping a conversation. A cursor from another account is refused with CURSOR_INVALID.
  * - A message holding a secret is refused for good (`refused[]`, reason `secret`). A conversation the account cannot
  *   read fails the whole call: Chat answers one conversation per read, and a partial feed would hide a real gap.
  */
@@ -45,6 +48,18 @@ const CONVERSATION_PAGE = 50
 const MESSAGE_PAGE = 50
 /** The most bytes of one message's text an event carries. */
 const TEXT_MAX = 2_000
+/** Length of one frontier digest in the cursor, so a full page's frontier stays inside the cursor's byte budget. */
+const FRONTIER_DIGEST_CHARS = 8
+/** The most conversations one bounded cursor may hold on one page. */
+const MAX_PAGE_CONVERSATIONS = CONVERSATION_PAGE
+/** The longest frontier a bounded cursor may carry after the current conversation. */
+const MAX_FRONTIER_CHARS = (MAX_PAGE_CONVERSATIONS - 1) * FRONTIER_DIGEST_CHARS
+/** Length of one covered-page digest in the cursor. */
+const PAGE_DIGEST_CHARS = 16
+/** The most conversation pages whose covered prefix one bounded cursor may verify. */
+const MAX_COVERED_PAGES = 16
+/** The longest covered-page prefix a bounded cursor may carry. */
+const MAX_PREFIX_CHARS = MAX_COVERED_PAGES * PAGE_DIGEST_CHARS
 
 /** A Chat message's send time in epoch milliseconds. */
 function messageTime(message: Record<string, unknown>): number | undefined {
@@ -73,6 +88,8 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
   // truncated secret reaches an event.
   const refused = secretRefusal(id, title, text)
   if (refused !== undefined) return refused
+  const messageThread = recordOf(message["thread"])
+  const threadName = typeof messageThread["name"] === "string" && messageThread["name"] !== "" ? messageThread["name"] : typeof message["threadId"] === "string" && message["threadId"] !== "" ? message["threadId"] : conversation
   return {
     event: makeEvent({
       source: CHAT_SOURCE,
@@ -86,6 +103,7 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
       text: clip(text, TEXT_MAX) ?? "",
       url: null,
       labels: typeof message["thread"] === "object" && message["thread"] !== null && (message["thread"] as Record<string, unknown>)["name"] !== undefined ? ["thread"] : [],
+      ids: { space: conversation, thread: threadName },
     }),
   }
 }
@@ -94,10 +112,12 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
 interface ChatState extends Record<string, unknown> {
   /** When the last listing ran, in epoch milliseconds. */
   readonly a: number
-  /** gwscli's next conversation page token, absent once every conversation is read. */
-  readonly t?: string
-  /** The conversation inside the fetched conversation page the walk reached. */
-  readonly i?: number
+  /** The membership digests of every covered conversation page through the current page; absent for a fresh cycle. */
+  readonly p?: string
+  /** The digest of the conversation this cursor resumes or continues at, verified against the fetched page. */
+  readonly d?: string
+  /** Every conversation after `d` on the current conversation page, as concatenated frontier digests. */
+  readonly f?: string
   /** That conversation's own message page token, absent once its walk is drained. */
   readonly m?: string
   /** How many events of that message page the cursor answered. */
@@ -115,32 +135,139 @@ function cursorRefusal(account: string): GwsError {
 }
 
 /** The state a cursor holds, when this account's Chat read issued it. */
-export function chatStateOf(cursor: string, account: string): ChatState {
+function chatStateOf(cursor: string, account: string): ChatState {
   const decoded = decodeBoundCursor(binding(account), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
+  const allowedKeys = new Set(["a", "p", "d", "f", "m", "o"])
+  if (Object.keys(state).some((key) => !allowedKeys.has(key))) throw cursorRefusal(account)
   const a = state["a"]
-  const t = state["t"]
-  const i = state["i"]
+  const p = state["p"]
+  const d = state["d"]
+  const f = state["f"]
   const m = state["m"]
   const o = state["o"]
   if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
-  if (t !== undefined && typeof t !== "string") throw cursorRefusal(account)
-  if (i !== undefined && (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0)) throw cursorRefusal(account)
-  if (m !== undefined && typeof m !== "string") throw cursorRefusal(account)
+  if (p !== undefined && (typeof p !== "string" || p.length < PAGE_DIGEST_CHARS || p.length > MAX_PREFIX_CHARS || p.length % PAGE_DIGEST_CHARS !== 0 || !/^[0-9a-f]+$/u.test(p))) {
+    throw cursorRefusal(account)
+  }
+  if (d !== undefined && (typeof d !== "string" || !/^[0-9a-f]{16}$/u.test(d))) throw cursorRefusal(account)
+  if (f !== undefined && (typeof f !== "string" || f.length > MAX_FRONTIER_CHARS || !/^[0-9a-f]*$/u.test(f) || f.length % FRONTIER_DIGEST_CHARS !== 0)) throw cursorRefusal(account)
+  if (m !== undefined && (typeof m !== "string" || m.length === 0)) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  // A positional cursor without the covered-page prefix cannot prove which conversation a message token belongs to or
+  // that the seen pages are unchanged: fail closed instead of skipping or replaying a conversation.
+  if (p === undefined) {
+    if (d !== undefined || f !== undefined || m !== undefined || o !== undefined) throw cursorRefusal(account)
+    return { a }
+  }
+  const hashes = decodePrefix(p)
+  if (new Set(hashes).size !== hashes.length) throw cursorRefusal(account)
+  if (d === undefined && (f !== undefined || m !== undefined || o !== undefined)) throw cursorRefusal(account)
   return {
     a,
-    ...(typeof t === "string" ? { t } : {}),
-    ...(typeof i === "number" ? { i } : {}),
+    p,
+    ...(typeof d === "string" ? { d } : {}),
+    ...(typeof f === "string" ? { f } : {}),
     ...(typeof m === "string" ? { m } : {}),
     ...(typeof o === "number" ? { o } : {}),
   }
 }
 
+/** A conversation's stable id from a Chat space record. */
+function conversationIdOf(space: Record<string, unknown>): string {
+  const name = space["name"]
+  if (typeof name === "string" && name !== "") return name
+  const id = space["id"]
+  return typeof id === "string" ? id : ""
+}
+
 /** The digest of a conversation id, so a page token never carries a provider id on its own. */
 export function conversationDigest(conversation: string): string {
   return createHash("sha256").update(conversation).digest("hex").slice(0, 16)
+}
+
+/** A shorter digest for the frontier list, so a full page of remaining conversations fits in one cursor. */
+function frontierDigest(conversation: string): string {
+  return createHash("sha256").update(conversation).digest("hex").slice(0, FRONTIER_DIGEST_CHARS)
+}
+
+function encodeFrontier(conversations: readonly string[]): string {
+  return conversations.map(frontierDigest).join("")
+}
+
+function decodeFrontier(encoded: string): string[] {
+  const digests: string[] = []
+  for (let index = 0; index < encoded.length; index += FRONTIER_DIGEST_CHARS) digests.push(encoded.slice(index, index + FRONTIER_DIGEST_CHARS))
+  return digests
+}
+
+function frontierRefusal(account: string): GwsError {
+  return new GwsError("CURSOR_INVALID", `the cursor's Chat conversation frontier no longer matches the page read for account '${account}'`, {
+    next: "Call events_list without a cursor to read the conversations again, or pass a cursor from this account that has not lost a conversation.",
+  })
+}
+
+function pageChangedRefusal(account: string): GwsError {
+  return new GwsError("CURSOR_INVALID", `the Chat conversation page changed for account '${account}', so completeness cannot be proved`, {
+    next: "Call events_list without a cursor to read the conversations again; do not reuse this cursor.",
+  })
+}
+
+function pageBoundRefusal(account: string): GwsError {
+  return new GwsError("UNAVAILABLE", `the Chat conversation page for account '${account}' cannot be bounded in one cursor without skipping a conversation`, {
+    next: "Retry once; if it keeps failing, call events_list without a cursor to read the conversations again.",
+  })
+}
+
+function pageTokenRefusal(account: string): GwsError {
+  return new GwsError("CURSOR_INVALID", `the Chat conversation page token repeated or made no progress for account '${account}'`, {
+    next: "Call events_list without a cursor to read the conversations again; do not reuse this cursor.",
+  })
+}
+
+/** A stable membership digest of one conversation page, independent of the provider's order inside that page. */
+function chatPageDigest(ids: readonly string[]): string {
+  return createHash("sha256").update([...new Set(ids)].sort().join("\0")).digest("hex").slice(0, PAGE_DIGEST_CHARS)
+}
+
+function encodePrefix(hashes: readonly string[]): string {
+  return hashes.join("")
+}
+
+function decodePrefix(encoded: string): string[] {
+  const hashes: string[] = []
+  for (let index = 0; index < encoded.length; index += PAGE_DIGEST_CHARS) hashes.push(encoded.slice(index, index + PAGE_DIGEST_CHARS))
+  return hashes
+}
+
+function encodeChatCursor(account: string, state: ChatState): string {
+  try {
+    return encodeBoundCursor(binding(account), state)
+  } catch {
+    throw pageBoundRefusal(account)
+  }
+}
+
+interface ConversationPage {
+  readonly ids: readonly string[]
+  readonly next?: string
+}
+
+async function conversationPage(
+  read: (operation: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  token: string | undefined,
+  account: string,
+): Promise<ConversationPage> {
+  const answer = await read("chat.search_conversations", {
+    pageSize: CONVERSATION_PAGE,
+    ...(token === undefined ? {} : { pageToken: token }),
+  })
+  const spaces = recordsOf(answer["spaces"] ?? answer["conversations"])
+  const ids = [...new Set(spaces.map(conversationIdOf).filter((id) => id !== ""))]
+  if (ids.length > MAX_PAGE_CONVERSATIONS) throw pageBoundRefusal(account)
+  const next = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
+  return { ids, ...(next === undefined ? {} : { next }) }
 }
 
 function iso(instant: number): string {
@@ -165,16 +292,73 @@ export async function chatEvents(
   const asOf = new Date(now).toISOString()
   const since = startTime(request, now)
 
-  const conversations = await read("chat.search_conversations", {
-    pageSize: CONVERSATION_PAGE,
-    ...(started?.t === undefined ? {} : { pageToken: started.t }),
-  })
-  const spaces = recordsOf(conversations["spaces"] ?? conversations["conversations"])
-  const nextConversations = typeof conversations["nextPageToken"] === "string" && conversations["nextPageToken"] !== "" ? conversations["nextPageToken"] : undefined
+  const loadPage = (token: string | undefined): Promise<ConversationPage> => conversationPage(read, token, account)
+  const startedPrefix = started?.p === undefined ? undefined : decodePrefix(started.p)
+  let covered: string[] = []
+  const visitedTokens = new Set<string>()
+  let currentPageRef: string | undefined
+  let page: ConversationPage
+  let pageHash: string
+  let current: string | undefined
+  let frontier: string[] = []
+  let resume: string | undefined
+  let resumeOffset = 0
 
-  const conversationIndex = Math.min(started?.i ?? 0, spaces.length)
-  const space = spaces[conversationIndex]
-  const conversation = space === undefined ? "" : typeof space["name"] === "string" && space["name"] !== "" ? space["name"] : typeof space["id"] === "string" ? space["id"] : ""
+  if (started !== undefined && startedPrefix !== undefined) {
+    // Re-read every covered page from page one through the current page. A change to any covered page, including a
+    // swap across page boundaries, refuses before an unread conversation can be skipped. Same-page order may change.
+    let observed = await loadPage(undefined)
+    if (chatPageDigest(observed.ids) !== startedPrefix[0]) throw pageChangedRefusal(account)
+    currentPageRef = undefined
+    for (let index = 0; index < startedPrefix.length - 1; index += 1) {
+      const nextToken = observed.next
+      if (nextToken === undefined || visitedTokens.has(nextToken) || nextToken === currentPageRef) throw pageTokenRefusal(account)
+      visitedTokens.add(nextToken)
+      currentPageRef = nextToken
+      observed = await loadPage(nextToken)
+      if (chatPageDigest(observed.ids) !== startedPrefix[index + 1]) throw pageChangedRefusal(account)
+    }
+    covered = [...startedPrefix]
+    if (started.d !== undefined) {
+      page = observed
+      pageHash = covered[covered.length - 1]!
+      const matches = observed.ids.filter((id) => conversationDigest(id) === started.d)
+      if (matches.length !== 1) throw frontierRefusal(account)
+      current = matches[0]!
+      for (const digest of decodeFrontier(started.f ?? "")) {
+        const candidates = observed.ids.filter((id) => frontierDigest(id) === digest)
+        if (candidates.length !== 1) throw frontierRefusal(account)
+        const next = candidates[0]!
+        if (next === current || frontier.includes(next)) throw frontierRefusal(account)
+        frontier.push(next)
+      }
+      resume = started.m
+      resumeOffset = started.o ?? 0
+    } else {
+      const nextToken = observed.next
+      if (nextToken === undefined || visitedTokens.has(nextToken) || nextToken === currentPageRef) throw pageTokenRefusal(account)
+      if (covered.length >= MAX_COVERED_PAGES) throw pageBoundRefusal(account)
+      visitedTokens.add(nextToken)
+      currentPageRef = nextToken
+      page = await loadPage(nextToken)
+      pageHash = chatPageDigest(page.ids)
+      if (covered.includes(pageHash)) throw pageTokenRefusal(account)
+      covered = [...covered, pageHash]
+    }
+  } else {
+    currentPageRef = undefined
+    page = await loadPage(undefined)
+    pageHash = chatPageDigest(page.ids)
+    covered = [pageHash]
+  }
+  if (page.next !== undefined && (page.next === currentPageRef || visitedTokens.has(page.next))) throw pageTokenRefusal(account)
+  if (current === undefined) {
+    current = page.ids[0] ?? ""
+    frontier = page.ids.slice(1)
+    resume = undefined
+    resumeOffset = 0
+  }
+  const conversation = current
 
   const collected: EventItem[] = []
   let messageToken: string | undefined
@@ -183,7 +367,7 @@ export async function chatEvents(
       conversationId: conversation,
       pageSize: MESSAGE_PAGE,
       startTime: iso(since),
-      ...(started?.m === undefined ? {} : { pageToken: started.m }),
+      ...(resume === undefined ? {} : { pageToken: resume }),
     })
     for (const message of recordsOf(answer["messages"])) {
       const event = chatEvent(message, conversation, account)
@@ -201,34 +385,45 @@ export async function chatEvents(
       asOf,
       ...(refused.length === 0 ? {} : { refused }),
     })
-  const step = pageStep({ events: oldestFirst(events), offset: started?.o ?? 0, limit: request.limit, ...(started?.m === undefined ? {} : { token: started?.m }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
+  const step = pageStep({ events: oldestFirst(events), offset: resumeOffset, limit: request.limit, ...(resume === undefined ? {} : { token: resume }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
 
   const last = step.page.at(-1)
-  // A trimmed page keeps its conversation and its offset; a drained page moves the walk on, and a drained last
-  // conversation moves it to the next conversation page.
+  // A trimmed or still-paged conversation keeps its id, token, offset and remaining frontier; a drained page moves
+  // to the first preserved frontier conversation, which need not sit at the same index after a provider reorder.
   const drained = step.offset === 0 && step.token === undefined
-  const nextIndex = conversationIndex + 1
-  const state: ChatState = drained
-    ? nextIndex < spaces.length
-      ? {
-          a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
-          // The same conversation page is read again, so its own token is kept while the walk moves inside it.
-          ...(started?.t === undefined ? {} : { t: started.t }),
-          i: nextIndex,
-        }
-      : {
-          a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
-          ...(nextConversations === undefined ? {} : { t: nextConversations }),
-        }
-    : {
-        a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
-        ...(started?.t === undefined ? {} : { t: started.t }),
-        i: conversationIndex,
-        ...(step.token === undefined ? {} : { m: step.token }),
-        ...(step.offset === 0 ? {} : { o: step.offset }),
-      }
-  const more = step.more || (drained && nextIndex < spaces.length) || nextConversations !== undefined
-  return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account), state), more, {
+  const currentDigest = conversation === "" ? undefined : conversationDigest(conversation)
+  const shared = {
+    a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+    p: encodePrefix(covered),
+  }
+  let state: ChatState
+  let more: boolean
+  if (!drained) {
+    state = {
+      ...shared,
+      ...(currentDigest === undefined ? {} : { d: currentDigest }),
+      ...(frontier.length === 0 ? {} : { f: encodeFrontier(frontier) }),
+      ...(step.token === undefined ? {} : { m: step.token }),
+      ...(step.offset === 0 ? {} : { o: step.offset }),
+    }
+    more = step.more
+  } else if (frontier.length > 0) {
+    const [next, ...rest] = frontier
+    state = {
+      ...shared,
+      d: conversationDigest(next!),
+      ...(rest.length === 0 ? {} : { f: encodeFrontier(rest) }),
+    }
+    more = true
+  } else if (page.next !== undefined) {
+    // Keep this page's snapshot so the next call verifies its membership before trusting the next page token.
+    state = shared
+    more = true
+  } else {
+    state = { a: shared.a }
+    more = false
+  }
+  return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeChatCursor(account, state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(refused.length === 0 ? {} : { refused }),

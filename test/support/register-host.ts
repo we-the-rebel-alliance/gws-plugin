@@ -13,48 +13,67 @@ export interface RegisteredHost {
   readonly tools: Map<string, { execute(input: unknown, context: unknown): Promise<{ output: unknown; content: string }> }>
   /** The plugin's RPC handlers, by method name, which verify a commit's grant as the register does. */
   readonly rpc: Map<string, (raw: Record<string, unknown>, call: unknown) => Promise<unknown>>
-  /** Every permission action the register asserted, in order. */
-  readonly requested: { action: string; resources: readonly string[] }[]
+  /** Every permission action the register asserted, in order, with the ask's metadata and save. */
+  readonly requested: { action: string; resources: readonly string[]; metadata?: unknown; save?: readonly string[] }[]
+  /** Every bus nudge the register emitted, in order. */
+  readonly emitted: { event: string; data: unknown }[]
   readonly context: RegisterContext
   /** One RPC call's answer, as a host's `call` gives it: the handler's answer, or a rejection carrying the refusal. */
   call(method: string, raw: Record<string, unknown>, options?: { sessionID?: string }): Promise<unknown>
 }
 
 /** A fresh host context, with a fresh tool map, RPC map and permission log. */
-export function registerHost(options: { sessionID?: string; agent?: string } = {}): RegisteredHost {
+export function registerHost(options: { sessionID?: string; agent?: string; permissions?: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }[]; permissionAssert?: (input: unknown) => Promise<void> | void } = {}): RegisteredHost {
   const tools: RegisteredHost["tools"] = new Map()
   const rpc = new Map<string, (raw: Record<string, unknown>, call: unknown) => Promise<unknown>>()
   const requested: RegisteredHost["requested"] = []
+  const emitted: RegisteredHost["emitted"] = []
   const agent = options.agent ?? "build"
+  const permissions = options.permissions ?? []
   const context = {
     options: { access: "ask-changes", accounts: { work: {}, personal: {} } },
     agent: {
       transform: async () => ({ dispose: async () => undefined }),
-      list: async () => ({ data: [{ id: agent, permissions: [] }] }),
-      get: async () => ({ data: { permissions: [] } }),
+      list: async () => ({ data: [{ id: agent, permissions }] }),
+      get: async () => ({ data: { permissions } }),
     },
     tool: {
       transform: async (callback: (editor: unknown) => void) => {
         callback({
           namespace: () => undefined,
           add: (tool: { name: string } & { execute(input: unknown, context: unknown): Promise<{ output: unknown; content: string }> }) => void tools.set(tool.name, tool),
+          list: () => [],
+          update: () => undefined,
         })
         return { dispose: async () => undefined }
       },
     },
     session: {
-      get: async () => ({ agent, permissions: [] }),
+      get: async () => ({ agent, permissions }),
     },
     permission: {
-      assert: async (input: { readonly action: string; readonly resources: readonly string[] }) => {
-        requested.push({ action: input.action, resources: input.resources })
+      assert: async (input: { readonly action: string; readonly resources: readonly string[]; readonly metadata?: unknown; readonly save?: readonly string[] }) => {
+        requested.push({
+          action: input.action,
+          resources: input.resources,
+          ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+          ...(input.save === undefined ? {} : { save: input.save }),
+        })
+        await options.permissionAssert?.(input)
       },
       hook: async () => ({ dispose: async () => undefined }),
     },
     rpc: {
       register: async (_definition: unknown, handlers: Record<string, (raw: Record<string, unknown>, call: unknown) => Promise<unknown>>) => {
         for (const [name, handler] of Object.entries(handlers)) rpc.set(name, handler)
-        return { events: { emit: async () => undefined }, dispose: async () => undefined }
+        return {
+          events: {
+            emit: async (event: string, data: unknown) => {
+              emitted.push({ event, data })
+            },
+          },
+          dispose: async () => undefined,
+        }
       },
     },
   } as unknown as RegisterContext
@@ -73,7 +92,7 @@ export function registerHost(options: { sessionID?: string; agent?: string } = {
     return answered
   }
 
-  return { tools, rpc, requested, context, call }
+  return { tools, rpc, requested, emitted, context, call }
 }
 
 /** The call context a tool executor takes, as OpenCode builds it. `account` is what a handler reads from its call. */

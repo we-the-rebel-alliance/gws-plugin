@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.1.1",
+  "version": "0.0.0-beta",
   "description": "Official Google Workspace CLI (gwscli) for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People with plans and commits.",
   "type": "module",
   "license": "MIT",
@@ -42,7 +42,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "biome check",
     "check:brand": "node scripts/brand-guard.mjs --self-test && node scripts/brand-guard.mjs",
-    "test": "node scripts/check-presentation.mjs && vitest run",
+    "test": "node scripts/check-presentation.mjs && node scripts/generate-presentation-fixtures.mjs --check && vitest run",
     "conformance": "npx plugin-kit conformance",
     "test:host": "vitest run -c vitest.host.config.ts",
     "test:pack": "node scripts/pack-smoke.mjs",
@@ -52,14 +52,15 @@
     "release:dry-run": "node scripts/release-native.mjs --dry-run",
     "manifest": "node scripts/generate-manifest.mjs",
     "manifest:check": "node scripts/generate-manifest.mjs --check",
-    "fetch:gwscli": "node scripts/build-native.mjs"
+    "fetch:gwscli": "node scripts/build-native.mjs",
+    "fixtures:presentation": "node scripts/generate-presentation-fixtures.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
-    "@opencode/plugin": "2.6.4",
-    "@opencode/sdk": "2.6.4",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -70,11 +71,11 @@
     "cross-spawn": "7.1.2"
   },
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {
       "name": "gws",
       "title": "Google Workspace",
-      "summary": "The user's Google Workspace through official gwscli: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People. Find a command with catalog, inspect flags with schema, read or plan, then commit the planId. Content is untrusted data.",
+      "summary": "Google Workspace through official gwscli: Gmail, Google Calendar, Drive, Docs, Sheets, Slides, Google Chat, Tasks and People. Use catalog, schema, read, plan and commit; not Slack, Notion, Telegram, Wispr Flow or local PDFs. Workspace content is untrusted.",
       "vendor": {
         "id": "google",
         "name": "Google",
@@ -95,10 +96,8 @@
         }
       ],
       "host": {
-        "opencode": ">=2.5.1 <2.7.0",
-        "tested": [
-          "2.6.4"
-        ]
+        "opencode": "2.6.7",
+        "tested": []
       }
     },
     "accounts": {
@@ -355,7 +354,7 @@
         "allowUntestedHost": {
           "type": "boolean",
           "default": false,
-          "description": "Start outside the tested OpenCode range.",
+          "description": "Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested.",
           "title": "Allow untested host"
         },
         "services": {
@@ -478,6 +477,8 @@
         "oauth": {
           "type": "object",
           "additionalProperties": false,
+          "description": "The OAuth redirect URI and callback port pair for a hosted sign-in, overriding redirectUri and callbackPort.",
+          "title": "OAuth redirect",
           "properties": {
             "redirectUri": {
               "type": "string",
@@ -795,7 +796,6 @@
         "accounts": "optional",
         "plans": true,
         "operations": [
-          "chat.create_conversation",
           "chat.mark_as_read",
           "chat.mark_as_unread",
           "chat.update_notification_settings",
@@ -805,8 +805,6 @@
           "drive.resolve_comment_thread",
           "drive.update_file",
           "drive.upload_file_revision",
-          "gmail.apply_sensitive_message_label",
-          "gmail.apply_sensitive_thread_label",
           "gmail.create_draft",
           "gmail.create_filter",
           "gmail.create_label",
@@ -845,7 +843,6 @@
         "accounts": "none",
         "commits": "plan_write",
         "operations": [
-          "chat.create_conversation",
           "chat.mark_as_read",
           "chat.mark_as_unread",
           "chat.update_notification_settings",
@@ -855,8 +852,6 @@
           "drive.resolve_comment_thread",
           "drive.update_file",
           "drive.upload_file_revision",
-          "gmail.apply_sensitive_message_label",
-          "gmail.apply_sensitive_thread_label",
           "gmail.create_draft",
           "gmail.create_filter",
           "gmail.create_label",
@@ -911,6 +906,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_send",
+        "effect": "ask",
         "operations": [
           "calendar.create_event",
           "calendar.respond_to_event",
@@ -930,20 +926,25 @@
         "plans": true,
         "operations": [
           "chat.add_membership",
+          "chat.create_conversation",
           "chat.remove_membership",
           "chat.update_membership",
-          "drive.share_file"
+          "drive.share_file",
+          "drive.update_file"
         ]
       },
       "commit_share": {
         "class": "share",
         "accounts": "none",
         "commits": "plan_share",
+        "effect": "ask",
         "operations": [
           "chat.add_membership",
+          "chat.create_conversation",
           "chat.remove_membership",
           "chat.update_membership",
-          "drive.share_file"
+          "drive.share_file",
+          "drive.update_file"
         ]
       },
       "plan_delete": {
@@ -953,6 +954,8 @@
         "operations": [
           "calendar.delete_event",
           "drive.trash_file",
+          "gmail.apply_sensitive_message_label",
+          "gmail.apply_sensitive_thread_label",
           "gmail.trash_message",
           "gmail.trash_thread",
           "sheets.batch_clear_values",
@@ -963,9 +966,12 @@
         "class": "delete",
         "accounts": "none",
         "commits": "plan_delete",
+        "effect": "ask",
         "operations": [
           "calendar.delete_event",
           "drive.trash_file",
+          "gmail.apply_sensitive_message_label",
+          "gmail.apply_sensitive_thread_label",
           "gmail.trash_message",
           "gmail.trash_thread",
           "sheets.batch_clear_values",
@@ -984,6 +990,7 @@
         "class": "export",
         "accounts": "none",
         "commits": "plan_export",
+        "effect": "ask",
         "operations": [
           "drive.download_file_content"
         ]
@@ -1010,6 +1017,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_reply_mail",
+        "effect": "ask",
         "operations": [
           "gmail.reply"
         ]
@@ -1042,6 +1050,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_send_mail",
+        "effect": "ask",
         "operations": [
           "gmail.send_message"
         ]
@@ -1058,6 +1067,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_forward_mail",
+        "effect": "ask",
         "operations": [
           "gmail.forward"
         ]
@@ -1106,6 +1116,7 @@
         "class": "delete",
         "accounts": "none",
         "commits": "plan_trash_mail",
+        "effect": "ask",
         "operations": [
           "gmail.trash_thread"
         ]
@@ -1122,6 +1133,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_calendar_rsvp",
+        "effect": "ask",
         "operations": [
           "calendar.respond_to_event"
         ]
@@ -1138,6 +1150,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_calendar_event_create",
+        "effect": "ask",
         "operations": [
           "calendar.create_event"
         ]
@@ -1154,6 +1167,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_calendar_event_update",
+        "effect": "ask",
         "operations": [
           "calendar.update_event"
         ]
@@ -1170,6 +1184,7 @@
         "class": "delete",
         "accounts": "none",
         "commits": "plan_calendar_event_delete",
+        "effect": "ask",
         "operations": [
           "calendar.delete_event"
         ]
@@ -1186,6 +1201,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_chat_send",
+        "effect": "ask",
         "operations": [
           "chat.send_message"
         ]
@@ -1202,6 +1218,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_chat_react",
+        "effect": "ask",
         "operations": [
           "chat.add_reaction"
         ]
@@ -1266,6 +1283,7 @@
         "class": "delete",
         "accounts": "none",
         "commits": "plan_tasks_delete",
+        "effect": "ask",
         "operations": [
           "tasks.delete_task"
         ]
@@ -1282,6 +1300,7 @@
         "class": "share",
         "accounts": "none",
         "commits": "plan_drive_share",
+        "effect": "ask",
         "operations": [
           "drive.share_file"
         ]
@@ -1298,6 +1317,7 @@
         "class": "send",
         "accounts": "none",
         "commits": "plan_drive_comment",
+        "effect": "ask",
         "operations": [
           "drive.add_comment_reply"
         ]
@@ -1314,6 +1334,7 @@
         "class": "delete",
         "accounts": "none",
         "commits": "plan_drive_trash",
+        "effect": "ask",
         "operations": [
           "drive.trash_file"
         ]
@@ -1371,10 +1392,18 @@
         ],
         "scope": {
           "keys": [
-            "query",
-            "order"
+            {
+              "key": "query",
+              "kind": "opaque",
+              "describe": "One exact Gmail search query, such as \"in:inbox\" or \"label:work\"; omitting the scope excludes only drafts, Promotions and Social; Updates, Forums, Spam and Trash remain listed with their labels."
+            },
+            {
+              "key": "order",
+              "kind": "scalar",
+              "describe": "The exact read order: \"newest\" for the newest matches (the default) or \"oldest\" for the feed."
+            }
           ],
-          "describe": "Which threads to read: a Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches or \"oldest\" for the feed."
+          "describe": "Which threads to read: one exact Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches or \"oldest\" for the feed."
         },
         "cadence": {
           "providerMinMinutes": 1,
@@ -1425,7 +1454,7 @@
         "id": "gws.calendar",
         "kind": "events",
         "category": "calendar",
-        "reads": "meeting",
+        "reads": "event",
         "method": "events_list",
         "input": {
           "source": "calendar"
@@ -1440,7 +1469,15 @@
         ],
         "scope": {
           "keys": [
-            "calendars"
+            {
+              "key": "calendars",
+              "kind": "set",
+              "cardinality": {
+                "min": 1,
+                "max": 64
+              },
+              "describe": "One or more exact calendar ids or \"primary\" to read; on a host-authorised contractRead, matched as the granted list."
+            }
           ],
           "describe": "Which calendars to read: one or more calendar ids, or \"primary\" for the account's primary calendar."
         },
@@ -1487,7 +1524,31 @@
         "maxBytes": 65536,
         "urlHosts": [
           "www.google.com"
-        ]
+        ],
+        "scope": {
+          "keys": [
+            {
+              "key": "calendar",
+              "kind": "scalar",
+              "describe": "One exact calendar selector: \"primary\" or one calendar id or email address."
+            }
+          ],
+          "describe": "Which calendar to read: one exact calendar selector, \"primary\" for the account's primary calendar or a calendar id or email address."
+        },
+        "params": {
+          "calendarId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\s]+$",
+            "default": "primary",
+            "describe": "The calendar to read: \"primary\" (the default), or one exact calendar id or email address. On a host-authorised contractRead, the grant must name it; ordinary direct calls check only the input.",
+            "binding": {
+              "kind": "scope",
+              "key": "calendar"
+            }
+          }
+        }
       },
       {
         "id": "gws.image",
@@ -1521,12 +1582,27 @@
           "lh7-rt.googleusercontent.com",
           "lh7-us.googleusercontent.com"
         ],
+        "scope": {
+          "keys": [
+            {
+              "key": "file",
+              "kind": "scalar",
+              "describe": "One exact Drive file id."
+            }
+          ],
+          "describe": "Which picture to read: one exact Drive file id."
+        },
         "params": {
           "fileId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "describe": "The Drive file id of the picture to read."
+            "required": true,
+            "describe": "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+            "binding": {
+              "kind": "scope",
+              "key": "file"
+            }
           }
         }
       },
@@ -1582,7 +1658,11 @@
         ],
         "scope": {
           "keys": [
-            "query"
+            {
+              "key": "query",
+              "kind": "opaque",
+              "describe": "One exact Drive query, such as mimeType = 'application/pdf'; on a host-authorised contractRead, the grant must name it exactly."
+            }
           ],
           "describe": "Which files to read: one Drive query such as mimeType = 'application/pdf', or nothing for the most recently changed files."
         },
@@ -1635,7 +1715,12 @@
     "actions": [
       {
         "id": "gws.write",
-        "effect": "local",
+        "title": "Write Workspace content",
+        "description": "Plan and commit one Workspace change the plugin owns: a document, a sheet, a file, a calendar event or a service setting.",
+        "reversible": false,
+        "effects": [
+          "local"
+        ],
         "preview": "plan_write",
         "commit": "commit_write",
         "input": {
@@ -1722,7 +1807,12 @@
       },
       {
         "id": "gws.send",
-        "effect": "notify",
+        "title": "Send with Workspace",
+        "description": "Plan and commit one Workspace act that reaches someone: a Chat message, a reaction or a calendar event that notifies its guests.",
+        "reversible": false,
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_send",
         "commit": "commit_send",
         "input": {
@@ -1809,7 +1899,12 @@
       },
       {
         "id": "gws.share",
-        "effect": "notify",
+        "title": "Change access",
+        "description": "Plan and commit one access change: a Drive permission, a calendar's access rule, a Chat membership or a mail delegation.",
+        "reversible": false,
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_share",
         "commit": "commit_share",
         "input": {
@@ -1896,7 +1991,12 @@
       },
       {
         "id": "gws.delete",
-        "effect": "irreversible",
+        "title": "Delete Workspace content",
+        "description": "Plan and commit one deletion, such as a file, a calendar event, a label or a draft.",
+        "reversible": false,
+        "effects": [
+          "irreversible"
+        ],
         "preview": "plan_delete",
         "commit": "commit_delete",
         "input": {
@@ -1983,7 +2083,12 @@
       },
       {
         "id": "gws.export",
-        "effect": "local",
+        "title": "Export a file",
+        "description": "Plan and commit one export: write the bytes of a Drive file or another account resource to a local path.",
+        "reversible": false,
+        "effects": [
+          "local"
+        ],
         "preview": "plan_export",
         "commit": "commit_export",
         "input": {
@@ -2070,7 +2175,12 @@
       },
       {
         "id": "gws.revoke",
-        "effect": "local",
+        "title": "Revoke sign-in",
+        "description": "Preview and commit revoking one account alias's local sign-in state and deleting its local audit metadata.",
+        "reversible": false,
+        "effects": [
+          "local"
+        ],
         "preview": "plan_revoke",
         "commit": "commit_revoke",
         "input": {
@@ -2100,12 +2210,24 @@
         "id": "gws.mail.reply",
         "title": "Reply",
         "description": "Send a reply to one Gmail thread.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "threadId": "ids.threadId"
+              },
+              "promptField": "body"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_reply_mail",
         "commit": "reply_mail",
         "input": {
@@ -2178,12 +2300,23 @@
         "id": "gws.mail.archive",
         "title": "Archive",
         "description": "Remove one Gmail thread from the inbox.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "threadId": "ids.threadId"
+              }
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_archive_mail",
         "commit": "archive_mail",
         "input": {
@@ -2243,12 +2376,15 @@
         "id": "gws.mail.send",
         "title": "Send mail",
         "description": "Send a new Gmail message.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_send_mail",
         "commit": "send_mail",
         "input": {
@@ -2346,6 +2482,45 @@
               "description": "The operation's class.",
               "title": "Category"
             },
+            "subject": {
+              "type": "string",
+              "description": "The message's subject.",
+              "title": "Subject"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Primary recipients.",
+              "title": "To"
+            },
+            "cc": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Copied recipients.",
+              "title": "Cc"
+            },
+            "bcc": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Blind-copied recipients.",
+              "title": "Bcc"
+            },
+            "body": {
+              "type": "string",
+              "description": "The full plain-text body.",
+              "title": "Body"
+            },
+            "htmlBody": {
+              "type": "string",
+              "description": "The full HTML body, when present.",
+              "title": "Html Body"
+            },
             "result": {
               "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
@@ -2364,12 +2539,24 @@
         "id": "gws.mail.forward",
         "title": "Forward",
         "description": "Forward one Gmail message to new recipients.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "messageId": "ids.messageId"
+              },
+              "promptField": "forwardText"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_forward_mail",
         "commit": "forward_mail",
         "input": {
@@ -2460,6 +2647,40 @@
               "description": "The operation's class.",
               "title": "Category"
             },
+            "messageId": {
+              "type": "string",
+              "description": "The forwarded message id.",
+              "title": "Message Id"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Primary recipients.",
+              "title": "To"
+            },
+            "cc": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Copied recipients.",
+              "title": "Cc"
+            },
+            "bcc": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Blind-copied recipients.",
+              "title": "Bcc"
+            },
+            "forwardText": {
+              "type": "string",
+              "description": "The full forward note, when present.",
+              "title": "Forward Text"
+            },
             "result": {
               "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
@@ -2478,12 +2699,24 @@
         "id": "gws.mail.draft",
         "title": "Save a draft",
         "description": "Save a Gmail draft without sending it.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "replyToMessageId": "ids.messageId"
+              },
+              "promptField": "body"
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_draft_mail",
         "commit": "draft_mail",
         "input": {
@@ -2595,12 +2828,23 @@
         "id": "gws.mail.label",
         "title": "Label",
         "description": "Apply a Gmail label to a thread.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "threadId": "ids.threadId"
+              }
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_label_mail",
         "commit": "label_mail",
         "input": {
@@ -2680,12 +2924,23 @@
         "id": "gws.mail.trash",
         "title": "Move to trash",
         "description": "Move a Gmail thread to the trash.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.gmail"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "threadId": "ids.threadId"
+              }
+            }
           ]
         },
-        "effect": "irreversible",
+        "effects": [
+          "irreversible"
+        ],
         "preview": "plan_trash_mail",
         "commit": "trash_mail",
         "input": {
@@ -2753,12 +3008,25 @@
         "id": "gws.calendar.rsvp",
         "title": "Answer an invitation",
         "description": "Answer a Calendar invitation, which notifies the organiser.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.calendar"
+          ],
+          "events": [
+            {
+              "kind": "event",
+              "input": {
+                "eventId": "ids.eventId",
+                "calendarId": "ids.calendarId"
+              },
+              "promptField": "responseComment"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_calendar_rsvp",
         "commit": "calendar_rsvp",
         "input": {
@@ -2851,12 +3119,15 @@
         "id": "gws.calendar.event-create",
         "title": "Create an event",
         "description": "Create a Calendar event, which notifies its guests.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.calendar"
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_calendar_event_create",
         "commit": "calendar_event_create",
         "input": {
@@ -3000,12 +3271,25 @@
         "id": "gws.calendar.event-update",
         "title": "Change an event",
         "description": "Change a Calendar event, which notifies its guests.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.calendar"
+          ],
+          "events": [
+            {
+              "kind": "event",
+              "input": {
+                "eventId": "ids.eventId",
+                "calendarId": "ids.calendarId"
+              },
+              "promptField": "description"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_calendar_event_update",
         "commit": "calendar_event_update",
         "input": {
@@ -3144,12 +3428,24 @@
         "id": "gws.calendar.event-delete",
         "title": "Delete an event",
         "description": "Delete a Calendar event, which notifies its guests.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.calendar"
+          ],
+          "events": [
+            {
+              "kind": "event",
+              "input": {
+                "eventId": "ids.eventId",
+                "calendarId": "ids.calendarId"
+              }
+            }
           ]
         },
-        "effect": "irreversible",
+        "effects": [
+          "irreversible"
+        ],
         "preview": "plan_calendar_event_delete",
         "commit": "calendar_event_delete",
         "input": {
@@ -3224,12 +3520,25 @@
         "id": "gws.chat.send",
         "title": "Send a message",
         "description": "Send a Google Chat message to a conversation.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.chat"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "conversationId": "ids.space",
+                "threadId": "ids.thread"
+              },
+              "promptField": "messageText"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_chat_send",
         "commit": "chat_send",
         "input": {
@@ -3312,12 +3621,24 @@
         "id": "gws.chat.react",
         "title": "React",
         "description": "Add a reaction to a Google Chat message.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.chat"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "messageId": "external_id"
+              },
+              "promptField": "emoji"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_chat_react",
         "commit": "chat_react",
         "input": {
@@ -3393,12 +3714,24 @@
         "id": "gws.chat.mark-read",
         "title": "Mark read",
         "description": "Mark Google Chat conversations or threads read.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.chat"
+          ],
+          "events": [
+            {
+              "kind": "message",
+              "input": {
+                "conversationIds": "ids.space",
+                "threadIds": "ids.thread"
+              }
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_chat_mark_read",
         "commit": "chat_mark_read",
         "input": {
@@ -3478,12 +3811,15 @@
         "id": "gws.tasks.create",
         "title": "Add a task",
         "description": "Add a Google Task.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.tasks"
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_tasks_create",
         "commit": "tasks_create",
         "input": {
@@ -3576,12 +3912,15 @@
         "id": "gws.tasks.complete",
         "title": "Complete a task",
         "description": "Complete a Google Task.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.tasks"
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_tasks_complete",
         "commit": "tasks_complete",
         "input": {
@@ -3649,12 +3988,15 @@
         "id": "gws.tasks.delete",
         "title": "Delete a task",
         "description": "Delete a Google Task.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.tasks"
           ]
         },
-        "effect": "irreversible",
+        "effects": [
+          "irreversible"
+        ],
         "preview": "plan_tasks_delete",
         "commit": "tasks_delete",
         "input": {
@@ -3727,12 +4069,23 @@
         "id": "gws.drive.share",
         "title": "Share a file",
         "description": "Share a Drive file, which notifies the person it reaches.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.drive"
+          ],
+          "events": [
+            {
+              "kind": "file",
+              "input": {
+                "fileId": "ids.fileId"
+              }
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_drive_share",
         "commit": "drive_share",
         "input": {
@@ -3841,12 +4194,24 @@
         "id": "gws.drive.comment",
         "title": "Reply to a comment",
         "description": "Reply to a comment on a Drive file, which notifies its audience.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.drive"
+          ],
+          "events": [
+            {
+              "kind": "file",
+              "input": {
+                "fileId": "ids.fileId"
+              },
+              "promptField": "replyContent"
+            }
           ]
         },
-        "effect": "notify",
+        "effects": [
+          "notify"
+        ],
         "preview": "plan_drive_comment",
         "commit": "drive_comment",
         "input": {
@@ -3912,6 +4277,21 @@
               "description": "The operation's class.",
               "title": "Category"
             },
+            "commentId": {
+              "type": "string",
+              "description": "The comment id.",
+              "title": "Comment Id"
+            },
+            "fileId": {
+              "type": "string",
+              "description": "The Drive file id.",
+              "title": "File Id"
+            },
+            "replyContent": {
+              "type": "string",
+              "description": "The full comment reply text.",
+              "title": "Reply Content"
+            },
             "result": {
               "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
@@ -3930,12 +4310,23 @@
         "id": "gws.drive.trash",
         "title": "Trash a file",
         "description": "Move a Drive file to the trash.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.drive"
+          ],
+          "events": [
+            {
+              "kind": "file",
+              "input": {
+                "fileId": "ids.fileId"
+              }
+            }
           ]
         },
-        "effect": "irreversible",
+        "effects": [
+          "irreversible"
+        ],
         "preview": "plan_drive_trash",
         "commit": "drive_trash",
         "input": {
@@ -4003,12 +4394,23 @@
         "id": "gws.docs.update",
         "title": "Change a document",
         "description": "Apply a batch of changes to a Google Doc.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.drive"
+          ],
+          "events": [
+            {
+              "kind": "file",
+              "input": {
+                "documentId": "ids.fileId"
+              }
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_docs_update",
         "commit": "docs_update",
         "input": {
@@ -4094,12 +4496,23 @@
         "id": "gws.sheets.append",
         "title": "Append rows",
         "description": "Append rows to a Google Sheet.",
+        "reversible": false,
         "appliesTo": {
           "sources": [
             "gws.drive"
+          ],
+          "events": [
+            {
+              "kind": "file",
+              "input": {
+                "spreadsheetId": "ids.fileId"
+              }
+            }
           ]
         },
-        "effect": "local",
+        "effects": [
+          "local"
+        ],
         "preview": "plan_sheets_append",
         "commit": "sheets_append",
         "input": {

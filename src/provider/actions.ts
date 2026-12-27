@@ -2,7 +2,20 @@ import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
 import type { CommitCategory } from "./domain/types.js"
 import { GwsError } from "./errors.js"
-import { MAX_CHANGES, changeOf, reachesOf, recordOf } from "./domain/text.js"
+import { calendarUpdateDetails } from "./domain/calendar.js"
+import {
+  CHANGE_MAX,
+  MAX_CHANGES,
+  MAX_REACHES,
+  REACH_ID_MAX,
+  docsUpdateDetails,
+  driveShareDescription,
+  labeledMailReaches,
+  parseMailboxes,
+  recipientGroupLines,
+  recordOf,
+  textPreviewLines,
+} from "./domain/text.js"
 import { assertPlanBudget } from "./operations.js"
 
 /**
@@ -16,6 +29,13 @@ import { assertPlanBudget } from "./operations.js"
  * preview stored, never from the commit's own input, so a plan cannot be widened after a person confirmed it.
  */
 
+/** One preview enrichment returned by reading the target resource before confirming. */
+interface PreparedPreview {
+  readonly changes?: string[]
+  readonly reaches?: { id: string; label?: string }[]
+  readonly output?: Record<string, unknown>
+}
+
 /** One typed action: its operation, the class it runs as, and the preview and commit methods it belongs to. */
 export interface TypedAction {
   readonly id: string
@@ -23,33 +43,88 @@ export interface TypedAction {
   readonly category: CommitCategory
   /** The words a person reads on the confirm, built from the input. */
   describe(input: Readonly<Record<string, unknown>>): string
+  /** Optional extra preview sentences (such as recipient groups, text snippets or request summaries). */
+  extraChanges?(input: Readonly<Record<string, unknown>>): string[]
+  /** Optional extra fields carried in `output` (such as full mail or comment text). */
+  extraOutput?(input: Readonly<Record<string, unknown>>): Record<string, unknown>
+  /** Optional read-only step to inspect target state (such as Calendar guests) before showing the preview. */
+  prepare?(runtime: Pick<Runtime, "read">, account: string, flags: Readonly<Record<string, unknown>>, ctx: CallContext): Promise<PreparedPreview>
   /** The flags the preview passes through, checked as gwscli flags by the runtime. */
   flags(input: Readonly<Record<string, unknown>>): Record<string, unknown>
   /** The recipients or people a preview names, when the action reaches someone. */
-  reaches?(input: Readonly<Record<string, unknown>>): { id: string }[]
+  reaches?(input: Readonly<Record<string, unknown>>): { id: string; label?: string }[]
 }
 
 /** What one typed action's preview and commit answer inside `output`. */
-export interface TypedOutput {
+interface TypedOutput {
   readonly account: string
   readonly action: string
   readonly operation: string
   readonly category: CommitCategory
+  readonly [key: string]: unknown
 }
 
 /** One action's preview answer: the contract's plan fields, and the private action its commit re-plans. */
-export interface TypedPreview {
+interface TypedPreview {
   readonly method: string
   readonly output: TypedOutput
-  readonly reaches?: { id: string }[]
+  readonly reaches?: { id: string; label?: string }[]
   readonly changes: string[]
   readonly cost: string
   readonly trust: "untrusted"
   readonly action: { readonly id: string; readonly operation: string; readonly category: CommitCategory; readonly account: string; readonly flags: Record<string, unknown> }
 }
 
+/** Read a Calendar event's non-self guest emails so update/delete previews disclose whom Google mails. */
+async function readCalendarGuests(
+  runtime: Pick<Runtime, "read">,
+  account: string,
+  flags: Readonly<Record<string, unknown>>,
+  ctx: CallContext,
+  mode: "update" | "delete",
+): Promise<PreparedPreview> {
+  const eventId = typeof flags["eventId"] === "string" ? flags["eventId"] : ""
+  const calendarId = typeof flags["calendarId"] === "string" ? flags["calendarId"] : undefined
+  const level = typeof flags["notificationLevel"] === "string" ? flags["notificationLevel"] : "ALL"
+  if (level.toUpperCase() === "NONE") {
+    return { changes: ["No guests will be mailed (notificationLevel NONE)."] }
+  }
+  if (eventId === "") {
+    return { changes: [`Google's default mails all event guests (notificationLevel ${level}); event id is missing.`] }
+  }
+  try {
+    const answer = await runtime.read(
+      account,
+      { operation: "calendar.get_event", input: { eventId, ...(calendarId === undefined ? {} : { calendarId }) } },
+      ctx,
+    )
+    const event = recordOf(answer.data)
+    if (typeof event["id"] !== "string") throw new Error("no readable event")
+    const attendees = Array.isArray(event["attendees"]) ? event["attendees"] : []
+    const guests: string[] = []
+    for (const entry of attendees) {
+      const attendee = recordOf(entry)
+      if (attendee["self"] === true) continue
+      const email = typeof attendee["email"] === "string" ? attendee["email"].trim() : ""
+      if (email !== "" && !guests.includes(email)) guests.push(email)
+    }
+    if (guests.length === 0) {
+      return { changes: ["No other guests are on this event."] }
+    }
+    const label = mode === "update" ? "existing guest(s)" : "guest(s)"
+    const room = Math.max(0, MAX_REACHES - recipientsOf(flags["addedAttendeeEmails"]).length)
+    const overflow = guests.length > room ? `; first ${room} listed in reaches` : ""
+    return {
+      changes: [`Google will mail ${guests.length} ${label} (notificationLevel ${level})${overflow}.`],
+      reaches: guests.slice(0, room).map((id) => ({ id, label: "guest" })),
+    }
+  } catch {
+    return { changes: [`Google's default mails all event guests (notificationLevel ${level}); existing guests could not be read.`] }
+  }
+}
+
 /** A stored plan's private data, checked. */
-export function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; account: string; flags: Record<string, unknown> } {
+function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; account: string; flags: Record<string, unknown> } {
   const stored = recordOf(plan)
   if (stored["method"] !== method) {
     throw new GwsError("PLAN_INVALID", `the stored plan is not the preview ${method} answered`, {
@@ -111,7 +186,7 @@ export const CALENDAR_EVENT_UPDATE: TypedAction = {
   id: "gws.calendar.event-update",
   operation: "calendar.update_event",
   category: "send",
-  describe: (input) => `Change the event ${String(input["eventId"] ?? "")}${input["summary"] === undefined ? "" : `, now "${String(input["summary"])}"`}.`,
+  describe: (input) => calendarUpdateDetails(input).join(" "),
   flags: (input) => ({
     eventId: input["eventId"],
     ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
@@ -125,6 +200,7 @@ export const CALENDAR_EVENT_UPDATE: TypedAction = {
     ...(input["timeZone"] === undefined ? {} : { timeZone: input["timeZone"] }),
   }),
   reaches: (input) => recipientsOf(input["addedAttendeeEmails"]),
+  prepare: (runtime, account, flags, ctx) => readCalendarGuests(runtime, account, flags, ctx, "update"),
 }
 
 /** `gws.calendar.event-delete`: delete an event, which notifies its guests. */
@@ -137,6 +213,7 @@ export const CALENDAR_EVENT_DELETE: TypedAction = {
     eventId: input["eventId"],
     ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
   }),
+  prepare: (runtime, account, flags, ctx) => readCalendarGuests(runtime, account, flags, ctx, "delete"),
 }
 
 /** `gws.chat.send`: send a Chat message. */
@@ -144,13 +221,16 @@ export const CHAT_SEND: TypedAction = {
   id: "gws.chat.send",
   operation: "chat.send_message",
   category: "send",
-  describe: (input) => `Send a message to the Chat conversation ${String(input["conversationId"] ?? "")}.`,
+  describe: (input) =>
+    `Send the Chat message "${String(input["messageText"] ?? "")}" to the Chat conversation ${String(input["conversationId"] ?? "")}${
+      input["threadId"] === undefined ? "" : ` in thread ${String(input["threadId"])}`
+    }.`,
   flags: (input) => ({
     conversationId: input["conversationId"],
     messageText: input["messageText"],
     ...(input["threadId"] === undefined ? {} : { threadId: input["threadId"] }),
   }),
-  reaches: () => [{ id: "the Chat conversation" }],
+  reaches: (input) => [{ id: String(input["conversationId"] ?? "") }],
 }
 
 /** `gws.chat.react`: add a reaction to a Chat message. */
@@ -160,7 +240,7 @@ export const CHAT_REACT: TypedAction = {
   category: "send",
   describe: (input) => `React to the Chat message ${String(input["messageId"] ?? "")} with ${String(input["emoji"] ?? "")}.`,
   flags: (input) => ({ messageId: input["messageId"], emoji: input["emoji"] }),
-  reaches: () => [{ id: "the Chat conversation" }],
+  reaches: (input) => [{ id: String(input["messageId"] ?? "") }],
 }
 
 /** `gws.chat.mark-read`: mark conversations or threads read. */
@@ -204,7 +284,8 @@ export const TASKS_DELETE: TypedAction = {
   id: "gws.tasks.delete",
   operation: "tasks.delete_task",
   category: "delete",
-  describe: (input) => `Delete the task ${String(input["taskId"] ?? "")}.`,
+  describe: (input) =>
+    `Delete the task ${String(input["taskId"] ?? "")}${input["deleteSeries"] === true ? " and the whole recurring series (Google cannot restore a deleted series)" : ""}.`,
   flags: (input) => ({
     taskId: input["taskId"],
     ...(input["deleteSeries"] === undefined ? {} : { deleteSeries: input["deleteSeries"] }),
@@ -217,6 +298,15 @@ export const MAIL_SEND: TypedAction = {
   operation: "gmail.send_message",
   category: "send",
   describe: (input) => `Send "${String(input["subject"] ?? "(no subject)")}" to ${countOf(input["to"])} recipient(s).`,
+  extraChanges: (input) => [...recipientGroupLines(input), ...textPreviewLines("Body", input["body"]), ...textPreviewLines("HTML body", input["htmlBody"])],
+  extraOutput: (input) => ({
+    ...(input["subject"] === undefined ? {} : { subject: input["subject"] }),
+    ...(input["to"] === undefined ? {} : { to: input["to"] }),
+    ...(input["cc"] === undefined ? {} : { cc: input["cc"] }),
+    ...(input["bcc"] === undefined ? {} : { bcc: input["bcc"] }),
+    ...(input["body"] === undefined ? {} : { body: input["body"] }),
+    ...(input["htmlBody"] === undefined ? {} : { htmlBody: input["htmlBody"] }),
+  }),
   flags: (input) => ({
     to: input["to"],
     subject: input["subject"],
@@ -225,7 +315,7 @@ export const MAIL_SEND: TypedAction = {
     ...(input["bcc"] === undefined ? {} : { bcc: input["bcc"] }),
     ...(input["htmlBody"] === undefined ? {} : { htmlBody: input["htmlBody"] }),
   }),
-  reaches: (input) => [...recipientsOf(input["to"]), ...recipientsOf(input["cc"]), ...recipientsOf(input["bcc"])],
+  reaches: (input) => labeledMailReaches(input),
 }
 
 /** `gws.mail.forward`: forward one message. */
@@ -234,6 +324,14 @@ export const MAIL_FORWARD: TypedAction = {
   operation: "gmail.forward",
   category: "send",
   describe: (input) => `Forward the message ${String(input["messageId"] ?? "")} to ${countOf(input["to"])} recipient(s).`,
+  extraChanges: (input) => [...recipientGroupLines(input), ...textPreviewLines("Forward note", input["forwardText"])],
+  extraOutput: (input) => ({
+    ...(input["messageId"] === undefined ? {} : { messageId: input["messageId"] }),
+    ...(input["to"] === undefined ? {} : { to: input["to"] }),
+    ...(input["cc"] === undefined ? {} : { cc: input["cc"] }),
+    ...(input["bcc"] === undefined ? {} : { bcc: input["bcc"] }),
+    ...(input["forwardText"] === undefined ? {} : { forwardText: input["forwardText"] }),
+  }),
   flags: (input) => ({
     messageId: input["messageId"],
     to: input["to"],
@@ -241,7 +339,7 @@ export const MAIL_FORWARD: TypedAction = {
     ...(input["bcc"] === undefined ? {} : { bcc: input["bcc"] }),
     ...(input["forwardText"] === undefined ? {} : { forwardText: input["forwardText"] }),
   }),
-  reaches: (input) => [...recipientsOf(input["to"]), ...recipientsOf(input["cc"]), ...recipientsOf(input["bcc"])],
+  reaches: (input) => labeledMailReaches(input),
 }
 
 /** `gws.mail.draft`: save a draft. */
@@ -279,12 +377,12 @@ export const MAIL_TRASH: TypedAction = {
   flags: (input) => ({ threadId: input["threadId"] }),
 }
 
-/** `gws.drive.share`: share a Drive file with a person. */
+/** `gws.drive.share`: share a Drive file with a person, link or Chat space. */
 export const DRIVE_SHARE: TypedAction = {
   id: "gws.drive.share",
   operation: "drive.share_file",
   category: "share",
-  describe: (input) => `Share the Drive file ${String(input["fileId"] ?? "")} with ${String(input["emailAddress"] ?? "a link")} as ${String(input["role"] ?? "")}.`,
+  describe: (input) => driveShareDescription(input).summary,
   flags: (input) => ({
     fileId: input["fileId"],
     role: input["role"],
@@ -293,7 +391,7 @@ export const DRIVE_SHARE: TypedAction = {
     ...(input["chatSpaceId"] === undefined ? {} : { chatSpaceId: input["chatSpaceId"] }),
     ...(input["expirationTime"] === undefined ? {} : { expirationTime: input["expirationTime"] }),
   }),
-  reaches: (input) => recipientsOf(input["emailAddress"]),
+  reaches: (input) => driveShareDescription(input).reaches,
 }
 
 /** `gws.drive.comment`: reply to a Drive comment. */
@@ -302,6 +400,12 @@ export const DRIVE_COMMENT: TypedAction = {
   operation: "drive.add_comment_reply",
   category: "send",
   describe: (input) => `Reply to the comment ${String(input["commentId"] ?? "")} on the Drive file ${String(input["fileId"] ?? "")}.`,
+  extraChanges: (input) => textPreviewLines("Comment", input["replyContent"]),
+  extraOutput: (input) => ({
+    commentId: input["commentId"],
+    fileId: input["fileId"],
+    replyContent: input["replyContent"],
+  }),
   flags: (input) => ({ commentId: input["commentId"], fileId: input["fileId"], replyContent: input["replyContent"] }),
   reaches: () => [{ id: "the comment's audience" }],
 }
@@ -321,6 +425,7 @@ export const DOCS_UPDATE: TypedAction = {
   operation: "docs.update_doc",
   category: "write",
   describe: (input) => `Apply ${countOf(input["requests"])} change(s) to the Google Doc ${String(input["documentId"] ?? "")}.`,
+  extraChanges: (input) => docsUpdateDetails(input["requests"]),
   flags: (input) => ({
     documentId: input["documentId"],
     ...(input["requests"] === undefined ? {} : { requests: input["requests"] }),
@@ -333,8 +438,46 @@ export const SHEETS_APPEND: TypedAction = {
   id: "gws.sheets.append",
   operation: "sheets.append_values",
   category: "write",
-  describe: (input) => `Append ${countOf(input["values"])} row(s) to ${String(input["spreadsheetId"] ?? "")} at ${String(input["range"] ?? "")}.`,
+  describe: (input) =>
+    `Append ${countOf(input["values"])} row(s) to ${String(input["spreadsheetId"] ?? "")} at ${String(input["range"] ?? "")}: ${JSON.stringify(input["values"])}.`,
   flags: (input) => ({ spreadsheetId: input["spreadsheetId"], range: input["range"], values: input["values"] }),
+}
+
+/** A refusal to show one preview because the contract's single confirm screen cannot carry it exactly. */
+function previewTooLarge(method: string, what: string): GwsError {
+  return new GwsError("INPUT_INVALID", `${method} cannot show ${what} exactly on one confirm screen`, {
+    next: "Shorten the text or list, then preview again.",
+  })
+}
+
+/** The changes inside the contract's bounds without cutting, dropping or repeating any of them. */
+function exactChanges(method: string, sentences: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const kept: string[] = []
+  for (const sentence of sentences) {
+    if (sentence.trim() === "") continue
+    if (seen.has(sentence)) continue
+    if (sentence.length > CHANGE_MAX) throw previewTooLarge(method, "every change")
+    if (kept.length >= MAX_CHANGES) throw previewTooLarge(method, "every change")
+    seen.add(sentence)
+    kept.push(sentence)
+  }
+  return kept
+}
+
+/** The parties inside the contract's bounds without cutting or dropping any of them, preserving the first label for each id. */
+function exactReaches(method: string, ...groups: readonly { id: string; label?: string }[][]): { id: string; label?: string }[] {
+  const seen = new Set<string>()
+  const kept: { id: string; label?: string }[] = []
+  for (const party of groups.flat()) {
+    if (party.id.trim() === "") continue
+    if (party.id.length > REACH_ID_MAX) throw previewTooLarge(method, "every recipient or target")
+    if (seen.has(party.id)) continue
+    if (kept.length >= MAX_REACHES) throw previewTooLarge(method, "every recipient or target")
+    seen.add(party.id)
+    kept.push(party.label === undefined ? { id: party.id } : { id: party.id, label: party.label })
+  }
+  return kept
 }
 
 /**
@@ -343,21 +486,41 @@ export const SHEETS_APPEND: TypedAction = {
  * asked to confirm, and the confirm sentence and parties are the plan's plus the action's own.
  */
 export class TypedRunner {
-  constructor(private readonly runtime: Pick<Runtime, "plan" | "commit">) {}
+  constructor(private readonly runtime: Pick<Runtime, "read" | "plan" | "commit">) {}
 
   async preview(action: TypedAction, method: string, input: Readonly<Record<string, unknown>>, account: string, ctx: CallContext): Promise<TypedPreview> {
     const flags = action.flags(input)
     const planned = await this.runtime.plan(account, action.category, { operation: action.operation, input: flags }, ctx)
-    const changes = [changeOf(action.describe(input)), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES)
-    const reaches = reachesOf(planned.reaches ?? [], action.reaches?.(input) ?? [])
+    // Describe and list only the normalized flags the runtime accepted and stored for the commit, never raw input.
+    const privatePlan = recordOf((planned as { private?: unknown }).private)
+    const normalized = privatePlan["input"] !== undefined ? recordOf(privatePlan["input"]) : flags
+    const prepared = action.prepare ? await action.prepare(this.runtime, account, normalized, ctx) : undefined
+    const preparedActive = (prepared?.changes?.length ?? 0) > 0
+    const plannedChanges = preparedActive
+      ? planned.changes.filter((line) => !line.startsWith("Google's default mails all event guests") && !line.startsWith("No guests will be mailed"))
+      : planned.changes
+    const changes = exactChanges(method, [
+      action.describe(normalized),
+      ...(action.extraChanges?.(normalized) ?? []),
+      ...(prepared?.changes ?? []),
+      ...plannedChanges,
+    ])
+    const reaches = exactReaches(method, action.reaches?.(normalized) ?? [], prepared?.reaches ?? [], planned.reaches ?? [])
     const answer: TypedPreview = {
       method,
-      output: { account, action: action.id, operation: action.operation, category: action.category },
+      output: {
+        account,
+        action: action.id,
+        operation: action.operation,
+        category: action.category,
+        ...(action.extraOutput?.(normalized) ?? {}),
+        ...(prepared?.output ?? {}),
+      },
       ...(reaches.length === 0 ? {} : { reaches }),
       changes,
       cost: planned.cost,
       trust: "untrusted",
-      action: { id: action.id, operation: action.operation, category: action.category, account, flags },
+      action: { id: action.id, operation: action.operation, category: action.category, account, flags: normalized },
     }
     // The action's own flags travel inside the plan, so a large multi-byte input is refused here rather than crashing
     // the register's plan store after a person has already been shown a confirm.
@@ -393,12 +556,16 @@ export class TypedRunner {
   }
 }
 
-/** The recipients in one recipient flag: an address, or a list of them. */
+/** The recipients in one recipient flag, parsed as whole mailboxes; ambiguous input refuses rather than clipping. */
 export function recipientsOf(value: unknown): { id: string }[] {
-  const items = typeof value === "string" ? [value] : Array.isArray(value) ? value : []
-  return items
-    .filter((item): item is string => typeof item === "string")
-    .flatMap((item) => [...item.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu)].map((match) => ({ id: match[0].toLowerCase() })))
+  if (value === undefined || value === null) return []
+  const parsed = parseMailboxes(value)
+  if (parsed.unresolved) {
+    throw new GwsError("INPUT_INVALID", "a recipient flag names a mailbox that could not be parsed exactly", {
+      next: "Pass each recipient as one unambiguous mailbox, including quoted local parts in full, then preview again.",
+    })
+  }
+  return parsed.mailboxes.map((mailbox) => ({ id: mailbox.address }))
 }
 
 /** How many items one flag names, for a person-facing sentence. */

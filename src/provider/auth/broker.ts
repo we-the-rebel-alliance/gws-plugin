@@ -1,5 +1,4 @@
 import {
-  CONNECTOR_TOKEN_AUTH_ENV,
   CONNECTOR_TOKEN_URL_ENV,
   connectorToken,
   DEFAULT_CONNECTOR_TOKEN_SYMBOL,
@@ -18,20 +17,17 @@ import { signInScopes } from "./form.js"
  * the host connector bridge is absent. Cached only in memory until `expiresAtMs - 30s` and never persisted to disk.
  */
 
-export const CONNECTOR_TOKEN_SYMBOL = DEFAULT_CONNECTOR_TOKEN_SYMBOL
-export { CONNECTOR_TOKEN_AUTH_ENV, CONNECTOR_TOKEN_URL_ENV }
-
 const REFRESH_MARGIN_MS = 30_000
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
-export interface BrokerCredential extends AccountCredential {
+interface BrokerCredential extends AccountCredential {
   readonly email?: string
   readonly domain?: string
   readonly expiresAtMs?: number
 }
 
-export interface BrokerResolveOptions {
+interface BrokerResolveOptions {
   readonly kind?: string
   readonly orgId?: string
   readonly sessionID?: string
@@ -81,7 +77,7 @@ export function hasHostBroker(endpoint: string | undefined, env: Readonly<Record
 }
 
 /** Resolve one short-lived Google Workspace credential from `plugin-contract`'s `connectorToken`. */
-export async function resolveBrokerCredential(
+async function resolveBrokerCredential(
   alias: string,
   profile: AccountProfile,
   options: BrokerResolveOptions = {},
@@ -135,7 +131,7 @@ export async function resolveBrokerCredential(
   }
 }
 
-export interface BrokerCredentialCache {
+interface BrokerCredentialCache {
   (
     alias: string,
     profile: AccountProfile,

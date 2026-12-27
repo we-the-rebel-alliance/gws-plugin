@@ -39,7 +39,7 @@ const NEXT: Readonly<Record<string, string>> = {
   PERMISSION_DENIED: "Do not work around it; ask the person to change the policy or access level.",
   RATE_LIMITED: "Wait for the quota window to reset, or review the project's Workspace quota tier, then retry.",
   TOO_LARGE: "Narrow the request, or export a Drive download to a file.",
-  HOST_UNTESTED: "Upgrade or downgrade OpenCode to the plugin's supported range, or set allowUntestedHost.",
+  HOST_UNTESTED: "OpenCode 2.6.7 is the target release; other releases start and report untested status.",
   OPTIONS_INVALID: "Fix the plugin options in opencode.json, then reload.",
   UNAVAILABLE: "Try again; if it keeps failing, read status.",
 }

@@ -39,15 +39,3 @@ export function sortedItems(items: readonly EventItem[]): { events: SourceEvent[
   }
   return { events, refused }
 }
-
-/** Two `refused[]` lists as one, keeping the first entry for each external id. */
-export function mergeRefused(first: readonly RefusedEvent[], second: readonly RefusedEvent[]): RefusedEvent[] {
-  const seen = new Set<string>()
-  const merged: RefusedEvent[] = []
-  for (const entry of [...first, ...second]) {
-    if (seen.has(entry.external_id)) continue
-    seen.add(entry.external_id)
-    merged.push(entry)
-  }
-  return merged
-}

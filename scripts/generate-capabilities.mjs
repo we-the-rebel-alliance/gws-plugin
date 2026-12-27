@@ -25,7 +25,7 @@ const entry = join(staging, "entry.ts")
 writeFileSync(
   entry,
   [
-    'export * as schemas from "' + join(ROOT, "src/handlers/schemas.ts") + '"',
+    `export * as schemas from "${join(ROOT, "src/handlers/schemas.ts")}"`,
   ].join("\n"),
 )
 const bundled = join(staging, "entry.mjs")
@@ -48,12 +48,12 @@ function operationsFor(category) {
 
 /** Every class action: its plan and commit names, its class, its effect and its one description. */
 const CLASS_ACTIONS = [
-  { class: "write", effect: "local", preview: "plan_write", commit: "commit_write", description: "Plan and commit one Workspace change the plugin owns: a document, a sheet, a file, a calendar event or a service setting." },
-  { class: "send", effect: "notify", preview: "plan_send", commit: "commit_send", description: "Plan and commit one Workspace act that reaches someone: a Chat message, a reaction or a calendar event that notifies its guests." },
-  { class: "share", effect: "notify", preview: "plan_share", commit: "commit_share", description: "Plan and commit one access change: a Drive permission, a calendar's access rule, a Chat membership or a mail delegation." },
-  { class: "delete", effect: "irreversible", preview: "plan_delete", commit: "commit_delete", description: "Plan and commit one deletion, such as a file, a calendar event, a label or a draft." },
-  { class: "export", effect: "local", preview: "plan_export", commit: "commit_export", description: "Plan and commit one export: write the bytes of a Drive file or another account resource to a local path." },
-  { class: "revoke", effect: "local", preview: "plan_revoke", commit: "commit_revoke", description: "Preview and commit revoking one account alias's local sign-in state and deleting its local audit metadata." },
+  { class: "write", effects: ["local"], title: "Write Workspace content", preview: "plan_write", commit: "commit_write", description: "Plan and commit one Workspace change the plugin owns: a document, a sheet, a file, a calendar event or a service setting." },
+  { class: "send", effects: ["notify"], title: "Send with Workspace", preview: "plan_send", commit: "commit_send", description: "Plan and commit one Workspace act that reaches someone: a Chat message, a reaction or a calendar event that notifies its guests." },
+  { class: "share", effects: ["notify"], title: "Change access", preview: "plan_share", commit: "commit_share", description: "Plan and commit one access change: a Drive permission, a calendar's access rule, a Chat membership or a mail delegation." },
+  { class: "delete", effects: ["irreversible"], title: "Delete Workspace content", preview: "plan_delete", commit: "commit_delete", description: "Plan and commit one deletion, such as a file, a calendar event, a label or a draft." },
+  { class: "export", effects: ["local"], title: "Export a file", preview: "plan_export", commit: "commit_export", description: "Plan and commit one export: write the bytes of a Drive file or another account resource to a local path." },
+  { class: "revoke", effects: ["local"], title: "Revoke sign-in", preview: "plan_revoke", commit: "commit_revoke", description: "Preview and commit revoking one account alias's local sign-in state and deleting its local audit metadata." },
 ]
 
 /** The six generic classes the catalogue serves, each with its plan and commit methods. */
@@ -84,16 +84,30 @@ const methodTable = () => {
     images_read: { class: "read", accounts: "optional", operations: ["drive.download_file_content", "drive.get_file_metadata"] },
     tasks_list: { class: "read", accounts: "optional", operations: ["tasks.list_task_lists", "tasks.list_tasks"] },
   }
+  const ASK_COMMITS = new Set(["send", "share", "delete", "export"])
   for (const category of ["write", "send", "share", "delete", "export"]) {
     methods[`plan_${category}`] = { class: "read", accounts: "optional", plans: true, operations: operationsFor(category) }
-    methods[`commit_${category}`] = { class: category, accounts: "none", commits: `plan_${category}`, operations: operationsFor(category) }
+    methods[`commit_${category}`] = {
+      class: category,
+      accounts: "none",
+      commits: `plan_${category}`,
+      ...(ASK_COMMITS.has(category) ? { effect: "ask" } : {}),
+      operations: operationsFor(category),
+    }
   }
   methods.plan_revoke = { class: "read", accounts: "optional", plans: true }
   methods.commit_revoke = { class: "write", accounts: "none", commits: "plan_revoke" }
   for (const [preview, commit, action] of TYPED) {
     const category = TYPED_CLASS[action]
+    const effects = TYPED_EFFECTS[action]
     methods[preview] = { class: "read", accounts: "optional", plans: true, operations: [TYPED_OPERATION[action]] }
-    methods[commit] = { class: category, accounts: "none", commits: preview, operations: [TYPED_OPERATION[action]] }
+    methods[commit] = {
+      class: category,
+      accounts: "none",
+      commits: preview,
+      ...(effects.some((effect) => effect !== "local") ? { effect: "ask" } : {}),
+      operations: [TYPED_OPERATION[action]],
+    }
   }
   return methods
 }
@@ -150,30 +164,30 @@ const TYPED_CLASS = {
   "gws.sheets.append": "write",
 }
 
-/** The effect each typed action declares. */
-const TYPED_EFFECT = {
-  "gws.mail.reply": "notify",
-  "gws.mail.archive": "local",
-  "gws.mail.send": "notify",
-  "gws.mail.forward": "notify",
-  "gws.mail.draft": "local",
-  "gws.mail.label": "local",
-  "gws.mail.trash": "irreversible",
-  "gws.calendar.rsvp": "notify",
-  "gws.calendar.event-create": "notify",
-  "gws.calendar.event-update": "notify",
-  "gws.calendar.event-delete": "irreversible",
-  "gws.chat.send": "notify",
-  "gws.chat.react": "notify",
-  "gws.chat.mark-read": "local",
-  "gws.tasks.create": "local",
-  "gws.tasks.complete": "local",
-  "gws.tasks.delete": "irreversible",
-  "gws.drive.share": "notify",
-  "gws.drive.comment": "notify",
-  "gws.drive.trash": "irreversible",
-  "gws.docs.update": "local",
-  "gws.sheets.append": "local",
+/** The effects each typed action declares: a non-local consequence requires explicit confirmation. */
+const TYPED_EFFECTS = {
+  "gws.mail.reply": ["notify"],
+  "gws.mail.archive": ["local"],
+  "gws.mail.send": ["notify"],
+  "gws.mail.forward": ["notify"],
+  "gws.mail.draft": ["local"],
+  "gws.mail.label": ["local"],
+  "gws.mail.trash": ["irreversible"],
+  "gws.calendar.rsvp": ["notify"],
+  "gws.calendar.event-create": ["notify"],
+  "gws.calendar.event-update": ["notify"],
+  "gws.calendar.event-delete": ["irreversible"],
+  "gws.chat.send": ["notify"],
+  "gws.chat.react": ["notify"],
+  "gws.chat.mark-read": ["local"],
+  "gws.tasks.create": ["local"],
+  "gws.tasks.complete": ["local"],
+  "gws.tasks.delete": ["irreversible"],
+  "gws.drive.share": ["notify"],
+  "gws.drive.comment": ["notify"],
+  "gws.drive.trash": ["irreversible"],
+  "gws.docs.update": ["local"],
+  "gws.sheets.append": ["local"],
 }
 
 /** The gwscli operation each typed action's commit asserts. */
@@ -200,6 +214,27 @@ const TYPED_OPERATION = {
   "gws.drive.trash": "drive.trash_file",
   "gws.docs.update": "docs.update_doc",
   "gws.sheets.append": "sheets.append_values",
+}
+
+/** How each typed action binds a source event item to its input, when a person can take it on one. */
+const TYPED_EVENTS = {
+  "gws.mail.reply": { kind: "message", input: { threadId: "ids.threadId" }, promptField: "body" },
+  "gws.mail.archive": { kind: "message", input: { threadId: "ids.threadId" } },
+  "gws.mail.forward": { kind: "message", input: { messageId: "ids.messageId" }, promptField: "forwardText" },
+  "gws.mail.draft": { kind: "message", input: { replyToMessageId: "ids.messageId" }, promptField: "body" },
+  "gws.mail.label": { kind: "message", input: { threadId: "ids.threadId" } },
+  "gws.mail.trash": { kind: "message", input: { threadId: "ids.threadId" } },
+  "gws.calendar.rsvp": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "responseComment" },
+  "gws.calendar.event-update": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "description" },
+  "gws.calendar.event-delete": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" } },
+  "gws.chat.send": { kind: "message", input: { conversationId: "ids.space", threadId: "ids.thread" }, promptField: "messageText" },
+  "gws.chat.react": { kind: "message", input: { messageId: "external_id" }, promptField: "emoji" },
+  "gws.chat.mark-read": { kind: "message", input: { conversationIds: "ids.space", threadIds: "ids.thread" } },
+  "gws.drive.share": { kind: "file", input: { fileId: "ids.fileId" } },
+  "gws.drive.comment": { kind: "file", input: { fileId: "ids.fileId" }, promptField: "replyContent" },
+  "gws.drive.trash": { kind: "file", input: { fileId: "ids.fileId" } },
+  "gws.docs.update": { kind: "file", input: { documentId: "ids.fileId" } },
+  "gws.sheets.append": { kind: "file", input: { spreadsheetId: "ids.fileId" } },
 }
 
 /** The source prefixes each typed action applies to. */
@@ -304,8 +339,19 @@ function sources() {
       service: { id: "gws.gmail", label: "Gmail" },
       operations: ["gmail.get_thread", "gmail.search_threads"],
       scope: {
-        keys: ["query", "order"],
-        describe: "Which threads to read: a Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches or \"oldest\" for the feed.",
+        keys: [
+          {
+            key: "query",
+            kind: "opaque",
+            describe: "One exact Gmail search query, such as \"in:inbox\" or \"label:work\"; omitting the scope excludes only drafts, Promotions and Social; Updates, Forums, Spam and Trash remain listed with their labels.",
+          },
+          {
+            key: "order",
+            kind: "scalar",
+            describe: "The exact read order: \"newest\" for the newest matches (the default) or \"oldest\" for the feed.",
+          },
+        ],
+        describe: "Which threads to read: one exact Gmail search such as \"in:inbox\" or \"label:work\", and the order, \"newest\" for the newest matches or \"oldest\" for the feed.",
       },
       cadence: { providerMinMinutes: 1, suggestMinutes: 2 },
       signals: ["bus"],
@@ -333,13 +379,20 @@ function sources() {
       id: "gws.calendar",
       kind: "events",
       category: "calendar",
-      reads: "meeting",
+      reads: "event",
       method: "events_list",
       input: { source: "calendar" },
       service: { id: "gws.calendar", label: "Calendar" },
       operations: ["calendar.list_calendars", "calendar.list_events"],
       scope: {
-        keys: ["calendars"],
+        keys: [
+          {
+            key: "calendars",
+            kind: "set",
+            cardinality: { min: 1, max: 64 },
+            describe: "One or more exact calendar ids or \"primary\" to read; on a host-authorised contractRead, matched as the granted list.",
+          },
+        ],
         describe: "Which calendars to read: one or more calendar ids, or \"primary\" for the account's primary calendar.",
       },
       cadence: { providerMinMinutes: 1, suggestMinutes: 10 },
@@ -363,6 +416,27 @@ function sources() {
       cost: { class: "free" },
       maxBytes: 65_536,
       urlHosts: ["www.google.com"],
+      scope: {
+        keys: [
+          {
+            key: "calendar",
+            kind: "scalar",
+            describe: "One exact calendar selector: \"primary\" or one calendar id or email address.",
+          },
+        ],
+        describe: "Which calendar to read: one exact calendar selector, \"primary\" for the account's primary calendar or a calendar id or email address.",
+      },
+      params: {
+        calendarId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 200,
+          pattern: "^[^\\s]+$",
+          default: "primary",
+          describe: "The calendar to read: \"primary\" (the default), or one exact calendar id or email address. On a host-authorised contractRead, the grant must name it; ordinary direct calls check only the input.",
+          binding: { kind: "scope", key: "calendar" },
+        },
+      },
     },
     {
       id: "gws.image",
@@ -377,8 +451,25 @@ function sources() {
       cost: { class: "free" },
       maxBytes: 1_048_576,
       urlHosts: ["drive.google.com", "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com", "lh6.googleusercontent.com", "lh7.googleusercontent.com", "lh7-rt.googleusercontent.com", "lh7-us.googleusercontent.com"],
+      scope: {
+        keys: [
+          {
+            key: "file",
+            kind: "scalar",
+            describe: "One exact Drive file id.",
+          },
+        ],
+        describe: "Which picture to read: one exact Drive file id.",
+      },
       params: {
-        fileId: { type: "string", minLength: 1, maxLength: 200, describe: "The Drive file id of the picture to read." },
+        fileId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 200,
+          required: true,
+          describe: "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+          binding: { kind: "scope", key: "file" },
+        },
       },
     },
     {
@@ -407,7 +498,13 @@ function sources() {
       service: { id: "gws.drive", label: "Drive" },
       operations: ["drive.list_recent_files", "drive.search_files"],
       scope: {
-        keys: ["query"],
+        keys: [
+          {
+            key: "query",
+            kind: "opaque",
+            describe: "One exact Drive query, such as mimeType = 'application/pdf'; on a host-authorised contractRead, the grant must name it exactly.",
+          },
+        ],
         describe: "Which files to read: one Drive query such as mimeType = 'application/pdf', or nothing for the most recently changed files.",
       },
       cadence: { providerMinMinutes: 1, suggestMinutes: 15 },
@@ -440,7 +537,10 @@ function actions() {
   for (const action of CLASS_ACTIONS) {
     entries.push({
       id: `gws.${action.class === "revoke" ? "revoke" : action.class}`,
-      effect: action.effect,
+      title: action.title,
+      description: action.description,
+      reversible: false,
+      effects: action.effects,
       preview: action.preview,
       commit: action.commit,
       input: action.class === "revoke" ? { type: "object", properties: {}, additionalProperties: false } : schemas.ACTION_INPUT,
@@ -453,8 +553,9 @@ function actions() {
       id,
       title: TYPED_TITLE[id],
       description: TYPED_DESCRIPTION[id],
-      appliesTo: { sources: TYPED_SOURCES[id] },
-      effect: TYPED_EFFECT[id],
+      reversible: false,
+      appliesTo: { sources: TYPED_SOURCES[id], ...(TYPED_EVENTS[id] === undefined ? {} : { events: [TYPED_EVENTS[id]] }) },
+      effects: TYPED_EFFECTS[id],
       preview,
       commit,
       input: shape.input,

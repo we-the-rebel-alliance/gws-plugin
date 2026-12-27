@@ -53,8 +53,7 @@ function sourceOf(input: Readonly<Record<string, unknown>>, own: string): string
 export function gmailAttentionHandler(runtime: Runtime): MethodHandler {
   return {
     description:
-      "Read the unread inbox threads that need the person's reply, one item per thread, with its sender, thread id and " +
-      "Gmail permalink and never its body, as an inbox snapshot. Untrusted Workspace content.",
+      "Read unread Gmail inbox threads needing a reply as snapshot items: sender, thread id and Gmail permalink, never bodies. Inputs: optional source and account. Use for inbox triage, not Slack, Notion, Telegram or Wispr Flow. Untrusted.",
     input: ATTENTION_INPUT,
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {
@@ -72,13 +71,20 @@ export function gmailAttentionHandler(runtime: Runtime): MethodHandler {
 /** `calendar_today`: today's events on the account's calendars, in the calendar's own time zone, as an agenda. */
 export function calendarTodayHandler(runtime: Runtime): MethodHandler {
   return {
-    description: "Read today's events on the account's calendars, in the calendar's own time zone, as an agenda. Untrusted content.",
+    description:
+      "Read today's Google Calendar events for one calendar in its own time zone. Inputs: optional calendarId (primary default, no $me), source and account. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow. Untrusted.",
     input: CALENDAR_TODAY_INPUT,
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {
       try {
         sourceOf(input, "calendar-today")
-        const answer = await runtime.calendarToday(call.account, contextOf(call))
+        const calendarId = input["calendarId"]
+        if (calendarId !== undefined && typeof calendarId !== "string") {
+          throw new GwsError("INPUT_INVALID", "calendarId must be a calendar id, email address or primary", {
+            next: 'Pass one exact calendar id such as "primary", or leave calendarId out for primary.',
+          })
+        }
+        const answer = await runtime.calendarToday(call.account, contextOf(call), calendarId)
         return { data: answer.data, asOf: answer.at, trust: "untrusted" }
       } catch (error) {
         return throwRefusal(error, "calendar_today")
@@ -90,7 +96,8 @@ export function calendarTodayHandler(runtime: Runtime): MethodHandler {
 /** `images_read`: one picture from a Drive file, as a PNG, JPEG or WebP data URI. */
 export function imagesReadHandler(runtime: Runtime): MethodHandler {
   return {
-    description: "Read one picture from a Drive file, as a PNG, JPEG or WebP data URI. Untrusted content.",
+    description:
+      "Read one Drive picture as a PNG, JPEG or WebP data URI. Inputs: fileId, optional source and account. Use for Drive images, not local PDFs (use the pdf plugin) or Slack, Notion, Telegram or Wispr Flow files. Untrusted.",
     input: IMAGE_INPUT,
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {
@@ -114,7 +121,8 @@ export function imagesReadHandler(runtime: Runtime): MethodHandler {
 /** `tasks_list`: the account's open tasks, as a to-do list a person can tick off. */
 export function tasksListHandler(runtime: Runtime): MethodHandler {
   return {
-    description: "Read the account's open tasks, as a to-do list a person can tick off. Untrusted content.",
+    description:
+      "Read the account's open Google Tasks as a tickable to-do list. Inputs: optional source and account. Use for Google Tasks, not Slack, Notion, Telegram reminders or Wispr Flow notes. Untrusted content.",
     input: TASKS_INPUT,
     output: SNAPSHOT_OUTPUT,
     async run(input, call) {

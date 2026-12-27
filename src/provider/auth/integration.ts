@@ -10,7 +10,7 @@ import type { AccountProfile, OAuthClient, RedirectConfig } from "../domain/type
  * and the token refresh. `registerAccounts` passes the integration id the alias gets; this module only builds the
  * method, so it needs no host.
  */
-export interface GoogleIntegrationOptions {
+interface GoogleIntegrationOptions {
   pluginClient?: OAuthClient
   redirect?: RedirectConfig
   /** The client of the account's current sign-in, so a re-sign-in can reuse a pasted one. */

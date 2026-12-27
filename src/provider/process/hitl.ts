@@ -8,7 +8,7 @@ export interface ApprovalChoice {
   readonly label: string
 }
 
-export interface ParsedApprovalPrompt {
+interface ParsedApprovalPrompt {
   /** Plain text shown before the option list, with control characters removed. */
   readonly text: string
   readonly choices: readonly ApprovalChoice[]
@@ -16,7 +16,7 @@ export interface ParsedApprovalPrompt {
 
 const CHOICE_LABELS: Readonly<Record<string, string>> = {
   ALLOW_ONCE: "Allow once",
-  DENY_ONCE: "Don't allow",
+  DENY_ONCE: "Do not allow",
   ALLOW_TOOL_ALWAYS: "Always allow this tool",
   ALLOW_AUDIENCE_ALWAYS: "Always allow this audience",
   ALLOW_RESOURCE_ALWAYS: "Always allow this resource",
@@ -91,9 +91,4 @@ export function parseApprovalPrompt(buffer: string): ParsedApprovalPrompt | unde
     text: clean(beforeOptions),
     choices: ordered.map((value) => ({ value, label: labelOf(value) })),
   }
-}
-
-/** A stable identifier for a parsed prompt, so an unchanged partial prompt is not handled twice. */
-export function promptKey(prompt: ParsedApprovalPrompt): string {
-  return `${prompt.choices.map((choice) => choice.value).join(",")}\0${prompt.text}`
 }

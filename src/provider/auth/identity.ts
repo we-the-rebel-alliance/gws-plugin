@@ -48,10 +48,17 @@ export function idTokenIdentity(token: unknown, expected: IdTokenExpectation): S
   if (typeof claims !== "object" || claims === null || Array.isArray(claims)) return undefined
   const record = claims as Record<string, unknown>
   if (!issuedFor(record, expected)) return undefined
-  const email = record["email_verified"] === true && typeof record["email"] === "string" && EMAIL.test(record["email"]) ? record["email"].toLowerCase() : undefined
+  const rawEmail = record["email_verified"] === true && typeof record["email"] === "string" && EMAIL.test(record["email"]) ? record["email"] : undefined
+  const email = rawEmail === undefined ? undefined : preserveLocal(rawEmail)
   const domain = typeof record["hd"] === "string" && DOMAIN.test(record["hd"]) ? record["hd"].toLowerCase() : undefined
   if (email === undefined && domain === undefined) return undefined
   return { ...(email === undefined ? {} : { email }), ...(domain === undefined ? {} : { domain }) }
+}
+
+/** Keep the exact local part of a verified email and normalise only the domain case. */
+function preserveLocal(email: string): string {
+  const at = email.lastIndexOf("@")
+  return at <= 0 ? email : `${email.slice(0, at)}@${email.slice(at + 1).toLowerCase()}`
 }
 
 /** OpenID Connect Core 3.1.3.7, steps 2, 3 and 9: Google issued it, for this client, and it has not expired. */

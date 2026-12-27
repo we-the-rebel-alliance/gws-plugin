@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/status.js"
 import { createBrokerCredentialCache, hasHostBroker } from "./auth/broker.js"
 import { integrationNames } from "./auth/google.js"
-import { shortfallFor, statusShortfalls } from "./auth/shortfall.js"
+import { statusShortfalls } from "./auth/shortfall.js"
 import type { Audit } from "./audit.js"
 import type { AuthState } from "./domain/auth-state.js"
 import { requestedScopes } from "./domain/scopes.js"
@@ -399,7 +399,7 @@ export class Accounts {
     return { access: cred.access, grantedScopes: cred.grantedScopes }
   }
 
-  async run(argv: string[], account: string, operation: string, ctx: CallContext, options: { cwd?: string } = {}): Promise<ProcessResult> {
+  async run(argv: string[], account: string, operation: string, ctx: CallContext, options: { cwd?: string; retryable?: boolean } = {}): Promise<ProcessResult> {
     const profile = this.runtime.config.accounts[account]
     if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
     throwIfCancelled(ctx.signal)
@@ -440,7 +440,8 @@ export class Accounts {
     }
     let result = await runOnce(credential.access)
     let failure = this.failureOf(result, operation)
-    if (profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") {
+    if (options.retryable !== true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") this.broker.invalidate(account)
+    if (options.retryable === true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") {
       credential = await this.credential(account, profile, ctx, true)
       this.runtime.assertActive(ctx.signal)
       result = await runOnce(credential.access)
@@ -495,7 +496,7 @@ function syncAgenticClientHint(profile: AccountProfile, nextStep: string | undef
 }
 
 /** Map gwscli's stderr to the plugin's error codes. Only safe, bounded text is kept. */
-export function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {
+function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {
   const clean = stripAnsi(text).replace(/\s+/gu, " ").trim()
   const short = clean.slice(0, 300)
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean)) {
@@ -508,7 +509,7 @@ export function classifyFailure(text: string, _operation: string, result?: Pick<
       next: "Do not work around it; tell the person which administrator policy blocked the action.",
     })
   }
-  if (/no valid cached token|failed to obtain token|invalid authentication|401|UNAUTHORIZED|invalid_token|auth login/i.test(clean)) {
+  if (/no valid cached token|failed to obtain token|invalid authentication|\b401\b|UNAUTHORIZED|invalid_token|auth login/i.test(clean)) {
     return new GwsError("AUTH_REQUIRED", "Google rejected the access token for this account", {
       next: "Refresh or sign in again so the token is valid and includes the required scopes, then retry.",
     })
@@ -547,5 +548,3 @@ export function classifyFailure(text: string, _operation: string, result?: Pick<
     next: "Retry once; if it fails again, tell the person the command Google's gwscli reported failed.",
   })
 }
-
-export { shortfallFor }

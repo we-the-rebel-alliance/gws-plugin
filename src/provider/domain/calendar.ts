@@ -1,4 +1,4 @@
-import { clip, secretKindsOf } from "./text.js"
+import { clip, secretKindsOf, stringsOf } from "./text.js"
 import { instantOfDateTime } from "./instant.js"
 
 /**
@@ -15,7 +15,7 @@ const LOCATION_MAX = 120
 const CALENDAR_MAX = 60
 const URL_MAX = 2048
 /** What a calendar shows for an event without a title. */
-export const UNTITLED = "(No title)"
+const UNTITLED = "(No title)"
 
 export interface AgendaEvent {
   id: string
@@ -30,6 +30,47 @@ export interface AgendaEvent {
 }
 
 type Day = { year: number; month: number; day: number }
+
+/** Exact sentences disclosing what a Calendar event update changes, with no field or value omitted or clipped. */
+export function calendarUpdateDetails(input: Readonly<Record<string, unknown>>): string[] {
+  const details: string[] = []
+  const text = (key: string): string | undefined => (typeof input[key] === "string" ? (input[key] as string) : undefined)
+  const eventId = text("eventId")
+  const calendarId = text("calendarId")
+  if (eventId !== undefined) details.push(`Change the event ${eventId}${calendarId === undefined ? "" : ` on calendar ${calendarId}`}.`)
+  const summary = text("summary")
+  if (summary !== undefined) details.push(`Set the event title to "${summary}".`)
+  const startTime = text("startTime")
+  if (startTime !== undefined) details.push(`Set the event start to ${startTime}.`)
+  const endTime = text("endTime")
+  if (endTime !== undefined) details.push(`Set the event end to ${endTime}.`)
+  const timeZone = text("timeZone")
+  if (timeZone !== undefined) details.push(`Set the event time zone to ${timeZone}.`)
+  const location = text("location")
+  if (location !== undefined) details.push(`Set the event location to "${location}".`)
+  const description = text("description")
+  if (description !== undefined) details.push(`Set the event description to "${description}".`)
+  const addedAttendeeEmails = stringsOf(input["addedAttendeeEmails"])
+  if (addedAttendeeEmails.length > 0) details.push(`Invite attendee(s) ${addedAttendeeEmails.join(", ")} to the event.`)
+  const addedAttendees = stringsOf(input["addedAttendees"])
+  if (addedAttendees.length > 0) details.push(`Add attendee(s) ${addedAttendees.join(", ")} to the event.`)
+  const removedAttendeeEmails = stringsOf(input["removedAttendeeEmails"])
+  if (removedAttendeeEmails.length > 0) details.push(`Remove attendee(s) ${removedAttendeeEmails.join(", ")} from the event; they will be removed from its guest list.`)
+  for (const key of ["visibility", "colorId", "availability", "guestPermissions", "notificationLevel", "googleMeetUrl"] as const) {
+    const value = text(key)
+    if (value !== undefined) details.push(`Set the event ${key} to ${value}.`)
+  }
+  for (const key of ["allDay", "useDefaultReminders", "addGoogleMeetUrl"] as const) {
+    if (typeof input[key] === "boolean") details.push(`Set the event ${key} to ${String(input[key])}.`)
+  }
+  const addedAttachments = stringsOf(input["addedAttachments"])
+  if (addedAttachments.length > 0) details.push(`Add attachment(s) ${addedAttachments.join(", ")} to the event.`)
+  const removedAttachments = stringsOf(input["removedAttachmentFileUrls"])
+  if (removedAttachments.length > 0) details.push(`Remove attachment(s) ${removedAttachments.join(", ")} from the event.`)
+  const overrideReminders = stringsOf(input["overrideReminders"])
+  if (overrideReminders.length > 0) details.push(`Set reminder overrides to ${overrideReminders.join(", ")}.`)
+  return details
+}
 
 /** Whether `zone` is a time zone this runtime knows. */
 export function knownZone(zone: unknown): zone is string {
@@ -64,12 +105,6 @@ function offset(instant: number, zone: string): number {
 }
 
 const sameDay = (a: Day, b: Day) => a.year === b.year && a.month === b.month && a.day === b.day
-
-/** The calendar day at `instant` in `zone`, as YYYY-MM-DD. */
-export function dayKey(instant: number, zone: string): string {
-  const { year, month, day } = wallClock(instant, zone)
-  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
-}
 
 /**
  * The first instant of a calendar day in `zone`. Where a clock change skips midnight, the day starts at the first

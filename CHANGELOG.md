@@ -3,12 +3,34 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.0.0-beta (2026-12-27)
 
-- **Contract pin:** `@we-the-rebel-alliance/plugin-contract` moves to the prerelease tag `v0.0.0-beta`, which names
-  commit `06404083bb6a9f201e05c95410afefcbee0ca570`. `package.json` and `package-lock.json` carry the same tag, and the
-  plugin version stays `0.1.1`. The pin moves only the dependency; the plugin declares the same accounts, methods,
-  sources and actions. `NOTICE`, `README.md` and `docs/reference/contract.md` name the new tag and commit.
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.1, commit `db6f0b6c3d407022e0ec8527df9063589a33fc10`.
+
+`v0.0.0-beta` is a beta release for OpenCode 2.6.7.
+
+- **Manifest v2 and OpenCode 2.6.7:** declares `capabilities.version: 2`, targets OpenCode `2.6.7`, and pins
+  `@opencode/plugin` and `@opencode/sdk` to `2.6.7`. Preserves 67
+  methods, 8 personal sources and 28 actions. Every action carries a title, description, `reversible` boolean and v2
+  `effects` list; destructive, share, delete, export and send commits narrow to `effect: "ask"`. `gws.calendar.today`
+  declares the optional `calendarId` snapshot param bound to the exact `calendar` selector with `primary` by default,
+  and `gws.image` requires `fileId` bound to the exact `file` selector. Descriptions state that omitting the Gmail
+  query scope excludes only drafts, Promotions and Social, while Updates, Forums, Spam and Trash remain listed with
+  their labels, and distinguish host-authorised `contractRead` scope policy from ordinary direct `tools.gws.*` calls.
+  The presentation sidecar replaces the seven generic scope descriptions with specific copy and covers all 38 requested
+  scopes; synthetic neutral, two-brand and wrong-account connection fixtures are shipped. Tests and fixtures prove valid
+  synthetic plans, refusal and approved execution for `archive_mail`, `commit_export` and `reply_mail`, including the
+  native approval form, duplicate protection and generic/specialised parity. Skills, generated docs and the README
+  describe the v2 flow.
+- **Release readiness:** removes dead helpers, dead exports and unreachable branches; shortens every tool description to
+  one line of at most 300 characters with exact inputs and routing boundaries against competing chat, notes, meeting
+  and PDF plugins; sharpens both skills and corrects the Gmail attention cursor claim; and aligns generated docs,
+  fixtures and the bundle with the manifest.
+- **Native binary resolution for beta:** `manifest/native.json` points to the four pinned `gwscli` release assets from
+  `v0.1.1` (matching `native/pins.json`). Normal installs download and verify both the gzip asset and the decompressed
+  executable against the pinned SHA-256 digests and byte sizes, and re-verify cached copies on every use. `binary.path`
+  remains available for explicit overrides. The release workflow skips rebuilding and attaching native files for beta
+  tags that reuse `v0.1.1`.
 
 ## 0.1.1 (2026-12-21)
 

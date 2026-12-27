@@ -19,7 +19,7 @@ function titleOf(name: string): string {
  * existing title is kept; a property without one takes its name. A title is not a description: the descriptions the
  * schemas already carry stay as they are.
  */
-export function withTitles(schema: JsonSchema): JsonSchema {
+function withTitles(schema: JsonSchema): JsonSchema {
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(visit)
     if (typeof value !== "object" || value === null) return value
@@ -178,7 +178,7 @@ export const EVENTS_INPUT: JsonSchema = withTitles({
     cursor: { type: "string", description: "The cursor a previous page answered; absent for the first page." },
     since: { type: "string", description: "Read events at or after this time: an ISO date-time, or an offset such as -7d." },
     limit: { type: "integer", minimum: 1, maximum: 500, description: "The most events one page carries; 100 by default." },
-    scope: { type: "object", description: "The scope the source declares, such as a Gmail query or a list of calendars." },
+    scope: { type: "object", description: "The exact scope the source declares: a Gmail query and order, a list of calendars, or a Drive query." },
   },
   additionalProperties: false,
 })
@@ -254,21 +254,56 @@ export const EMPTY_INPUT: JsonSchema = { type: "object", properties: {}, additio
  * One snapshot source's input: an optional `source`, which must be the handler's own, and, for the picture snapshot only,
  * the Drive file id it reads. A snapshot that reads no file has no `fileId` field at all.
  */
-export function snapshotInput(options: { source: string; fileId: boolean }): JsonSchema {
+function snapshotInput(options: { source: string; fileId: boolean; calendarId?: boolean }): JsonSchema {
+  const scopeKey = options.calendarId ? "calendar" : options.fileId ? "file" : undefined
+  const idSchema =
+    scopeKey === "calendar"
+      ? { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\s]+$" }
+      : { type: "string", minLength: 1, maxLength: 200 }
   return withTitles({
     type: "object",
     properties: {
       source: { const: options.source, description: `The snapshot source this method reads, "${options.source}". Leave it out to read the same source.` },
-      ...(options.fileId ? { fileId: { type: "string", minLength: 1, maxLength: 200, description: "The Drive file id of the picture to read." } } : {}),
+      ...(options.fileId
+        ? {
+            fileId: {
+              ...idSchema,
+              description:
+                "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+            },
+          }
+        : {}),
+      ...(options.calendarId
+        ? {
+            calendarId: {
+              ...idSchema,
+              default: "primary",
+              description:
+                "The calendar to read: primary by default, or one exact calendar id or email address. On a host-authorised contractRead, the grant must name it; ordinary direct calls check only the input.",
+            },
+          }
+        : {}),
+      ...(scopeKey === undefined
+        ? {}
+        : {
+            scope: {
+              type: "object",
+              properties: { [scopeKey]: idSchema },
+              required: [scopeKey],
+              additionalProperties: false,
+              description: `On a host-authorised contractRead, the exact restricted scope selection the host granted for ${scopeKey}.`,
+            },
+          }),
     },
+    ...(options.fileId ? { required: ["fileId"] } : {}),
     additionalProperties: false,
   })
 }
 
 /** The inbox snapshot's input. */
 export const ATTENTION_INPUT: JsonSchema = snapshotInput({ source: "gmail-attention", fileId: false })
-/** The agenda snapshot's input. */
-export const CALENDAR_TODAY_INPUT: JsonSchema = snapshotInput({ source: "calendar-today", fileId: false })
+/** The agenda snapshot's input: primary by default, or one exact calendar. On a host-authorised contractRead, the grant must name it. */
+export const CALENDAR_TODAY_INPUT: JsonSchema = snapshotInput({ source: "calendar-today", fileId: false, calendarId: true })
 /** The picture snapshot's input: the only snapshot that takes a file id. */
 export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: true })
 /** The list snapshot's input. */
@@ -607,6 +642,31 @@ export function typedActionInput(action: string): JsonSchema {
  * one schema, so `result` is optional and its absence is what marks a preview.
  */
 export function typedActionOutput(action: string): JsonSchema {
+  const extra: Record<string, JsonSchema> =
+    action === "gws.mail.send"
+      ? {
+          subject: { type: "string", description: "The message's subject." },
+          to: { type: "array", items: { type: "string" }, description: "Primary recipients." },
+          cc: { type: "array", items: { type: "string" }, description: "Copied recipients." },
+          bcc: { type: "array", items: { type: "string" }, description: "Blind-copied recipients." },
+          body: { type: "string", description: "The full plain-text body." },
+          htmlBody: { type: "string", description: "The full HTML body, when present." },
+        }
+      : action === "gws.mail.forward"
+        ? {
+            messageId: { type: "string", description: "The forwarded message id." },
+            to: { type: "array", items: { type: "string" }, description: "Primary recipients." },
+            cc: { type: "array", items: { type: "string" }, description: "Copied recipients." },
+            bcc: { type: "array", items: { type: "string" }, description: "Blind-copied recipients." },
+            forwardText: { type: "string", description: "The full forward note, when present." },
+          }
+        : action === "gws.drive.comment"
+          ? {
+              commentId: { type: "string", description: "The comment id." },
+              fileId: { type: "string", description: "The Drive file id." },
+              replyContent: { type: "string", description: "The full comment reply text." },
+            }
+          : {}
   return withTitles({
     type: "object",
     properties: {
@@ -614,11 +674,10 @@ export function typedActionOutput(action: string): JsonSchema {
       action: { const: action },
       operation: { type: "string", minLength: 1, description: "The gwscli operation the preview will run or the commit ran." },
       category: { type: "string", enum: [...COMMIT_CATEGORIES], description: "The operation's class." },
+      ...extra,
       result: { description: "gwscli's answer to the commit; absent from a preview, which writes nothing." },
     },
     required: ["account", "action", "operation", "category"],
     additionalProperties: false,
   })
 }
-
-export { COMMIT_CATEGORIES }

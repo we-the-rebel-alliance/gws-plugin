@@ -58,16 +58,140 @@ const CAPABILITIES: Readonly<Record<string, string>> = {
   "gws.sheets.append": "gws.drive",
 }
 
+/** One typed action's preview and commit descriptions, with exact inputs and routing boundaries. */
+const DESCRIPTIONS: Readonly<Record<string, { readonly preview: string; readonly commit: string }>> = {
+  plan_send_mail: {
+    preview:
+      "Preview sending a new Gmail message; writes nothing. Inputs: to, subject, optional body, cc, bcc, htmlBody; optional account. Show preview, then send_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a send_mail plan: send the Gmail message exactly as previewed. Inputs: planId only; account comes from the plan. Use for new Gmail messages, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_forward_mail: {
+    preview:
+      "Preview forwarding one Gmail message; writes nothing. Inputs: messageId, to, optional cc, bcc, forwardText; optional account. Show preview, then forward_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a forward_mail plan: forward the Gmail message exactly as previewed. Inputs: planId only; account comes from the plan. Use for Gmail forwarding, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_draft_mail: {
+    preview:
+      "Preview saving a Gmail draft without sending; writes nothing. Inputs: optional to, subject, body, cc, bcc, replyToMessageId; optional account. Show preview, then draft_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a draft_mail plan: save the Gmail draft exactly as previewed without sending it. Inputs: planId only; account comes from the plan. Use for Gmail drafts, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_label_mail: {
+    preview:
+      "Preview applying Gmail labels to one thread; writes nothing. Inputs: threadId, labelIds; optional account. Show preview, then label_mail with planId. Use for Gmail labels, not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a label_mail plan: apply the Gmail labels exactly as previewed. Inputs: planId only; account comes from the plan. Use for Gmail labels, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_trash_mail: {
+    preview:
+      "Preview moving one Gmail thread to the trash; writes nothing. Inputs: threadId; optional account. Show preview, then trash_mail with planId. Use for Gmail trash, not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a trash_mail plan: move the Gmail thread exactly as previewed to the trash. Inputs: planId only; account comes from the plan. Use for Gmail trash, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_calendar_rsvp: {
+    preview:
+      "Preview answering one Google Calendar invitation; writes nothing. Inputs: eventId, responseStatus (accepted, declined, tentative), optional calendarId and responseComment; optional account. Show preview, then calendar_rsvp with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a calendar_rsvp plan: answer the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_calendar_event_create: {
+    preview:
+      "Preview creating a Google Calendar event. Inputs: summary, startTime, endTime; optional calendarId, location, description, attendeeEmails, attendees, timeZone, addGoogleMeetUrl, allDay, account. Show preview, then calendar_event_create with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a calendar_event_create plan: create the Google Calendar event exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_calendar_event_update: {
+    preview:
+      "Preview changing a Google Calendar event. Inputs: eventId; optional calendarId, summary, startTime, endTime, location, description, addedAttendeeEmails, removedAttendeeEmails, timeZone, account. Show preview, then calendar_event_update with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a calendar_event_update plan: change the Google Calendar event exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_calendar_event_delete: {
+    preview:
+      "Preview deleting a Google Calendar event. Inputs: eventId, optional calendarId and account. Show preview, then calendar_event_delete with planId. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a calendar_event_delete plan: delete the Google Calendar event exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_chat_send: {
+    preview:
+      "Preview sending a Google Chat message; writes nothing. Inputs: conversationId, messageText, optional threadId and account. Show preview with exact text and target, then chat_send with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a chat_send plan: send the Google Chat message exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Chat, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_chat_react: {
+    preview:
+      "Preview adding a reaction to a Google Chat message; writes nothing. Inputs: messageId, emoji; optional account. Show preview naming the message, then chat_react with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a chat_react plan: add the Google Chat reaction exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Chat, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_chat_mark_read: {
+    preview:
+      "Preview marking Google Chat conversations or threads read; writes nothing. Inputs: optional conversationIds and threadIds; optional account. Show preview, then chat_mark_read with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a chat_mark_read plan: mark the Google Chat conversations or threads read exactly as previewed. Inputs: planId only; account comes from the plan. Not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_tasks_create: {
+    preview:
+      "Preview adding a Google Task; writes nothing. Inputs: optional title, description, taskListId, deadlineDate, scheduledDate; optional account. Show preview, then tasks_create with planId. Not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+    commit:
+      "Commit a tasks_create plan: add the Google Task exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Tasks, not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+  },
+  plan_tasks_complete: {
+    preview:
+      "Preview completing a Google Task; writes nothing. Inputs: taskId; optional account. Show preview, then tasks_complete with planId. Use for Google Tasks, not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+    commit:
+      "Commit a tasks_complete plan: complete the Google Task exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Tasks, not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+  },
+  plan_tasks_delete: {
+    preview:
+      "Preview deleting a Google Task; writes nothing. Inputs: taskId, optional deleteSeries and account. Show preview naming a whole recurring series when set, then tasks_delete with planId. Not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+    commit:
+      "Commit a tasks_delete plan: delete the Google Task exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Tasks, not Slack, Notion, Telegram reminders or Wispr Flow notes.",
+  },
+  plan_drive_share: {
+    preview:
+      "Preview sharing a Google Drive file; writes nothing. Inputs: fileId, role; optional emailAddress, permissionId, chatSpaceId, expirationTime, account. Show preview, then drive_share with planId. Not Slack, Notion or Telegram sharing, or local PDFs.",
+    commit:
+      "Commit a drive_share plan: share the Google Drive file exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Drive, not Slack, Notion, Telegram sharing or local PDFs.",
+  },
+  plan_drive_comment: {
+    preview:
+      "Preview replying to a Google Drive comment; writes nothing. Inputs: commentId, fileId, replyContent; optional account. Show preview, then drive_comment with planId. Use for Google Drive, not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a drive_comment plan: reply to the Google Drive comment exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Drive, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_drive_trash: {
+    preview:
+      "Preview moving a Google Drive file to the trash; writes nothing. Inputs: fileId; optional account. Show preview, then drive_trash with planId. Use for Google Drive, not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a drive_trash plan: move the Google Drive file exactly as previewed to the trash. Inputs: planId only; account comes from the plan. Use for Google Drive, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_docs_update: {
+    preview:
+      "Preview applying batch changes to a Google Doc; writes nothing. Inputs: documentId, optional requests and writeControl; optional account. Show preview, then docs_update with planId. Use for Google Docs, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a docs_update plan: apply the Google Docs batch changes exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Docs, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_sheets_append: {
+    preview:
+      "Preview appending rows to a Google Sheet; writes nothing. Inputs: spreadsheetId, range, values; optional account. Show preview with the exact rows, then sheets_append with planId. Use for Google Sheets, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a sheets_append plan: append rows to the Google Sheet exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Sheets, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+  },
+}
+
 /** Nudge every declared source a commit changed. */
 async function emitChanged(call: MethodCall, capabilities: readonly string[]): Promise<void> {
   for (const capability of capabilities) await call.bus.emit("changed", { capability, account: call.account, reason: "write" })
 }
 
 /** One action's preview handler: the typed action, its method name, and the confirm sentence builder. */
-function previewHandler(runtime: Runtime, action: TypedAction, method: string, commit: string): MethodHandler {
+function previewHandler(runtime: Runtime, action: TypedAction, method: string, commit: string, description: string): MethodHandler {
   const runner = new TypedRunner(runtime)
   return {
-    description: `Preview ${action.id}: ${action.operation}, with what the person confirms. It writes nothing. The commit takes only the planId.`,
+    description,
     input: typedActionInput(action.id),
     output: PLAN_OUTPUT,
     async run(input, call) {
@@ -81,10 +205,10 @@ function previewHandler(runtime: Runtime, action: TypedAction, method: string, c
 }
 
 /** One action's commit handler: run exactly the plan its preview stored. */
-function commitHandler(runtime: Runtime, action: TypedAction, method: string): MethodHandler {
+function commitHandler(runtime: Runtime, action: TypedAction, method: string, description: string): MethodHandler {
   const runner = new TypedRunner(runtime)
   return {
-    description: `Commit a ${action.id} plan: run exactly what its preview showed. Pass only the planId.`,
+    description,
     input: COMMIT_INPUT,
     output: actionCommitOutput(typedActionOutput(action.id)),
     async run(_input, call) {
@@ -101,10 +225,14 @@ function commitHandler(runtime: Runtime, action: TypedAction, method: string): M
 
 /** Every typed action's preview and commit handler, by the method the manifest declares. */
 export function typedActionHandlers(runtime: Runtime): Record<string, MethodHandler> {
-  const entry = (action: TypedAction, preview: string, commit: string): Record<string, MethodHandler> => ({
-    [preview]: previewHandler(runtime, action, preview, commit),
-    [commit]: commitHandler(runtime, action, commit),
-  })
+  const entry = (action: TypedAction, preview: string, commit: string): Record<string, MethodHandler> => {
+    const text = DESCRIPTIONS[preview]
+    if (text === undefined) throw new Error(`descriptions: ${preview} has no description`)
+    return {
+      [preview]: previewHandler(runtime, action, preview, commit, text.preview),
+      [commit]: commitHandler(runtime, action, commit, text.commit),
+    }
+  }
   return {
     ...entry(MAIL_SEND, "plan_send_mail", "send_mail"),
     ...entry(MAIL_FORWARD, "plan_forward_mail", "forward_mail"),

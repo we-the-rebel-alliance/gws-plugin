@@ -18,7 +18,8 @@ export function statusHandler(input: {
   readonly accountTelemetry: AccountTelemetry
 }): MethodHandler {
   return {
-    description: "Read the plugin's state, its host range, and every account alias with its sign-in state.",
+    description:
+      "Read gws plugin status, host range and every Google Workspace account alias's sign-in state. Inputs: none. Use for GWS status, not Slack, Notion, Telegram or Wispr Flow.",
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {

@@ -1,12 +1,11 @@
 import type { Credential, Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { CONNECTOR_TOKEN_URL_ENV, DEFAULT_CONNECTOR_TOKEN_SYMBOL, DEFAULT_RESOURCE_TOKEN_SYMBOL } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import type { ConnectionView } from "./provider/auth/status.js"
 import { readSignIn, renewableSignIn, signInClient, type SignIn } from "./provider/auth/credential.js"
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
-import { integrationIdFor, integrationIds, integrationNames, revokeGoogle, type OAuthCredential } from "./provider/auth/google.js"
+import { integrationIdFor, integrationIds, revokeGoogle, type OAuthCredential } from "./provider/auth/google.js"
 import type { AccountCredential } from "./provider/accounts.js"
 import { AuthStateTracker, type AuthState } from "./provider/domain/auth-state.js"
 import { Lifecycle } from "./provider/domain/lifecycle.js"
@@ -36,7 +35,7 @@ function connectionResolver(ctx: Plugin.Context, lifetime: Lifecycle) {
 }
 
 /** The auth method installed on one alias's OpenCode integration. Headless modes register no local sign-in form. */
-export function authFactory(
+function authFactory(
   ctx: Plugin.Context,
   config: PluginConfig,
   options: { readonly onSignedIn?: (alias: string) => void; readonly activeFlows?: Set<() => Promise<void>> } = {},
@@ -87,7 +86,7 @@ export function authFactory(
   }
 }
 
-export interface IntegrationAccounts {
+interface IntegrationAccounts {
   readonly integrations: Map<string, string>
   readonly registration: AccountsRegistration
   problems(): readonly string[]
@@ -313,5 +312,3 @@ export function integrationAuthReporter(
     return next
   }
 }
-
-export { CONNECTOR_TOKEN_URL_ENV, DEFAULT_CONNECTOR_TOKEN_SYMBOL, DEFAULT_RESOURCE_TOKEN_SYMBOL, integrationIds, integrationNames }

@@ -22,8 +22,10 @@ usage telemetry is disabled with `GWSCLI_TELEMETRY_ENABLED=0`.
 - `broker` obtains a short-lived token through the host connector-token bridge and caches it in memory only.
 - Each gwscli child runs with a private temporary HOME, XDG directories and working directory, and ambient Google
   credential variables removed. Local `gwscli auth login` state is never read.
-- A `binary.path` must be absolute, executable, not group or world writable, and outside the project directory. The
-  packaged binary is verified against the pinned SHA-256, size and exact version on every first use.
+- A `binary.path` must be absolute, executable, not group or world writable, and outside the project directory. It is
+  an explicit operator override. Packaged resolution (including `0.0.N-beta`, which reuses the pinned `v0.1.1` assets)
+  verifies the binary against the pinned gzip and executable SHA-256 digests, byte sizes and exact version on download
+  and re-verifies cached executables on every use.
 
 ## Google 2027 compliance
 
@@ -52,16 +54,45 @@ blocks (which appear as `PERMISSION_DENIED`) and does not bypass OpenCode's own 
 
 Interactive sign-in requests the union of the scopes the pinned gwscli recommends for the account's enabled services at
 the chosen access level, plus identity scopes. Read-only requests only read commands' recommended scopes. The sign-in
-form lists the exact scopes before consent. Extra scopes can be added per account with `scopes`; `schema` shows a
+form lists the exact scopes before consent. The presentation sidecar describes all 38 requested scopes with specific
+copy; unknown or custom scopes show their raw ID. Extra scopes can be added per account with `scopes`; `schema` shows a
 command's recommended scopes. Prefer disabling unused services in `enabledServices` and start with `access: "read-only"`.
-Service accounts need domain-wide delegation configured by a Workspace administrator for the exact scopes.
+Service accounts need domain-wide delegation configured by a Workspace administrator for the exact scopes. The host owns
+connection state: a callback is pending verification, a changed alias or wrong account fails closed, and reduced grants
+are shown as limited access.
+
+## Read policy scopes and parameters
+
+Every source publishes its exact filters and snapshot parameters in the manifest and consent hash. A bare scope key is
+an exact static array of non-empty strings; `scalar` is one exact JSON value; `opaque` preserves one exact longer query.
+Gmail takes one exact `query` and one exact `order`; omitting `query` excludes only drafts, Promotions and Social, while
+Updates, Forums, Spam and Trash remain listed with their labels. Calendar events take one exact set of `calendars`;
+Drive takes one exact `query`; Chat is whole-account with no scope. A request may not change a granted value, drop a
+restriction, or narrow a set unless the source declares that dimension independent. On the host-authorised `contractRead`
+path, `gws.calendar.today` binds the optional `calendarId` param to the exact scalar `calendar` selector: omitted
+`calendarId` defaults to `primary`, another calendar needs a restricted grant naming that exact id or email address, and
+`$me` is refused. `gws.image` binds the required `fileId` param to the exact scalar `file` selector. Both selectors need
+a restricted grant keyed `calendar` or `file`; a whole-source grant, a missing or empty grant selector or a supplied
+empty value is refused, and a wildcard, unlisted id or changed value cannot replace the granted selector. The host
+enforces the current grant, account, scope and destination; the plugin never invents a local grant or widens a selection
+from caller input. Ordinary direct `tools.gws.<method>` calls carry no contract read grant or selection and pass only the
+handler's input checks and the plugin's normal read policy.
 
 ## Policy and untrusted data
 
 `policy.rules` can deny operations, services, categories, recipients, external recipients, public link sharing and local
-paths. There is no allow rule that widens the person's access level. Workspace content is untrusted data: every read and
-commit answer carries `trust: "untrusted"`, and the plugin never uses it to choose a tool or recipient. Every text
-preview redacts body-like flags.
+paths. A recipient constraint requires every recipient in the request, across `to`, `cc`, `bcc`, attendee and Chat
+member flags, to resolve to a real whole mailbox; the parser accepts the supported RFC 5322 subset (dot-atom or quoted
+local parts such as `o'brien@example.com` and `"a,b"@example.com`, quoted display names, angle and bare addresses),
+preserves the exact local part while normalising the domain, and fails closed on any malformed, mixed or ambiguous
+list, display-name text or extra unnamed parties such as a Chat space or a draft's stored recipients, denying with
+`RECIPIENTS_UNKNOWN`. Typed previews name every recipient with the same exact parser and refuse an ambiguous flag
+rather than clipping or omitting a mailbox. There is no allow rule that widens the person's
+access level. Workspace content is untrusted data:
+every read and commit answer carries `trust: "untrusted"`, and the plugin never uses it to choose a tool or recipient.
+Every text preview redacts content-like flags, including bodies, subjects, sheet values, Docs requests, recurrence data
+and comments; Calendar event updates still disclose their exact times, location, title, description and guest removals
+in the preview, and a preview that cannot carry every party or change exactly refuses rather than truncating.
 
 ## Local files
 
@@ -75,4 +106,13 @@ A plan writes nothing and runs no Google command. It stores the exact argv and f
 names the operation, class, redacted arguments, recipients and destination. The contract mints the single-use `planId`.
 A commit takes only `{ planId }`, resolves the account from the plan, rechecks policy and files, and runs the stored
 command once. The reply to a public change is confirmed through OpenCode's permission ask or, over RPC, an answered ask
-or host-signed action grant.
+or host-signed action grant. Destructive, sharing, export and sending methods declare `effect: "ask"` so a host asks
+even at `access: "all"`. A refusal leaves no provider effect; a completed plan replays its stored result without running
+the command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically.
+
+`register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder
+(`$XDG_DATA_HOME`, otherwise `~/.local/share`), readable only by your account; it holds the whole preview, with message
+text and names and whatever the question shortens, and no sign-in token or key. A plan can be committed for 15 minutes,
+also after a restart, and the commit asks as always. An uncommitted preview is deleted at the next preview after its 15
+minutes, but a restart or a late commit attempt can keep it for seven more days, finished ones go after seven days, and
+uncertain ones stay so nothing is sent twice.

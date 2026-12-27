@@ -21,7 +21,7 @@ import { readData } from "./read.js"
  */
 
 /** The search the feed reads: unread inbox mail that asks the person, without the automated categories. */
-export const GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates"
+const GMAIL_ATTENTION_QUERY = "in:inbox is:unread -in:drafts -category:promotions -category:social -category:updates"
 
 /** At most this many threads in one answer: the inbox output's own practical limit. */
 const MAX_ITEMS = 30
@@ -32,7 +32,7 @@ const TITLE_MAX = 120
 const FROM_MAX = 60
 
 /** One item of the inbox snapshot. */
-export interface AttentionItem {
+interface AttentionItem {
   /** The Gmail thread id. */
   readonly id: string
   /** The Gmail permalink that opens the thread. */
@@ -44,13 +44,13 @@ export interface AttentionItem {
 }
 
 /** The inbox snapshot's data. */
-export interface AttentionData {
+interface AttentionData {
   readonly unread: null
   readonly items: AttentionItem[]
 }
 
 /** The snapshot answer: its data and when it was read. */
-export interface AttentionAnswer {
+interface AttentionAnswer {
   readonly at: string
   readonly data: AttentionData
 }
@@ -70,7 +70,7 @@ function timeOf(value: unknown): number | undefined {
 }
 
 /** One thread's newest message, as an item; undefined without a thread id or a readable time. */
-export function attentionItemOf(value: unknown): AttentionItem | undefined {
+function attentionItemOf(value: unknown): AttentionItem | undefined {
   const thread = recordOf(value)
   const id = typeof thread["id"] === "string" ? thread["id"].trim() : typeof thread["threadId"] === "string" ? (thread["threadId"] as string).trim() : ""
   const messages = recordsOf(thread["messages"])
@@ -129,4 +129,4 @@ export function gmailAttention(runtime: Pick<Runtime, "read">, now = Date.now) {
 }
 
 /** The source's own envelope ceiling: the `gws.gmail.attention` declaration's `maxBytes`. */
-export const ATTENTION_MAX_BYTES = 65_536
+const ATTENTION_MAX_BYTES = 65_536

@@ -18,27 +18,27 @@ import { readData } from "./read.js"
  */
 
 /** The picture types the source draws, by the media type it answers: exactly the `image` output's own three. */
-export const IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"] as const
-export type ImageMime = (typeof IMAGE_MIMES)[number]
+const IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"] as const
+type ImageMime = (typeof IMAGE_MIMES)[number]
 
 /** The most bytes one picture may take: the contract's data-URI ceiling leaves room for the rest of the answer. */
-export const IMAGE_MAX_BYTES = 700 * 1024
+const IMAGE_MAX_BYTES = 700 * 1024
 
 /** One read picture: its media type and its bytes, base64 encoded. */
-export interface ImageAnswer {
+interface ImageAnswer {
   readonly mime: ImageMime
   readonly base64: string
 }
 
 /** A MIME type this source draws, or undefined for a type it does not. */
-export function imageMime(value: unknown): ImageMime | undefined {
+function imageMime(value: unknown): ImageMime | undefined {
   if (typeof value !== "string") return undefined
   const mime = value.trim().toLowerCase()
   return (IMAGE_MIMES as readonly string[]).includes(mime) ? (mime as ImageMime) : undefined
 }
 
 /** The media type the bytes themselves name, by their first bytes. */
-export function sniffMime(bytes: Uint8Array): ImageMime | undefined {
+function sniffMime(bytes: Uint8Array): ImageMime | undefined {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png"
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
   if (

@@ -26,7 +26,7 @@ const NOTE_MAX = 200
 const ID_MAX = 128
 
 /** One item of the list snapshot. */
-export interface TaskItem {
+interface TaskItem {
   readonly id: string
   readonly text: string
   readonly note?: string
@@ -34,7 +34,7 @@ export interface TaskItem {
 }
 
 /** The snapshot answer: its data and when it was read. */
-export interface TaskAnswer {
+interface TaskAnswer {
   readonly at: string
   readonly data: SnapshotData
 }
@@ -51,7 +51,7 @@ function dueOf(value: unknown): string | undefined {
 }
 
 /** One task as an item; undefined without an id or a title, or when it is already complete. */
-export function taskItemOf(value: unknown): TaskItem | undefined {
+function taskItemOf(value: unknown): TaskItem | undefined {
   const task = recordOf(value)
   const done = task["status"] === "completed" || task["completed"] === true || typeof task["completed"] === "string" || task["deleted"] === true
   if (done) return undefined
@@ -99,4 +99,4 @@ export function tasksList(runtime: Pick<Runtime, "read">, now = Date.now) {
 }
 
 /** The source's own envelope ceiling: the `gws.tasks` declaration's `maxBytes`. */
-export const TASKS_MAX_BYTES = 65_536
+const TASKS_MAX_BYTES = 65_536
