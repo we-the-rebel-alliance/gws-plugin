@@ -64,7 +64,7 @@ function stripNegatedGroups(query: string): string {
   while (index < query.length) {
     const ch = query[index]
     const next = query[index + 1]
-    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({]/u.test(query[index - 1] ?? ""))) {
+    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({|]/u.test(query[index - 1] ?? ""))) {
       const open = next
       const close = open === "(" ? ")" : "}"
       let depth = 0

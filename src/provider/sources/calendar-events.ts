@@ -279,9 +279,10 @@ export async function calendarEvents(
 
   const calendars = await read("calendar.list_calendars", { pageSize: 50 })
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars)
-  const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? now - FIRST_RUN_MS : startTime(request, now))
-  const chunkStart = started !== undefined ? started.w : walkStart < now - DAY_MS ? Math.max(walkStart, now - DAY_MS) : walkStart
-  const chunkEnd = started !== undefined ? (started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS)) : Math.min(MAX_DATE_MS, Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS)
+  const safeNow = clampTimestamp(now)
+  const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow))
+  const chunkStart = started !== undefined ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart
+  const chunkEnd = started !== undefined ? (started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS)) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS)
   const timeMin = iso(chunkStart)
   const timeMax = iso(chunkEnd)
 

@@ -146,7 +146,8 @@ Every method and bus event the manifest declares.
   declared independent, or unknown key is refused, and a whole grant does not add a scope. A cursor another account or
   scope issued is refused with `CURSOR_INVALID`; a thread holding a secret is refused for good in `refused[]`; a thread
   Google failed this time is `failed[]` and the page holds the caller's cursor back, on the first page and on a
-  trimmed page too, so the next call reads it again. Gmail adds a server-side `after:` lower bound, keeps its window across
+  trimmed page too, so the next call reads it again. Gmail adds a server-side `after:` lower bound (wrapping `OR` and `|`
+  queries so precedence stays intact), keeps its window across
   pages and retries, passes `includeTrash: true` for explicit positive, unquoted, non-negated `in:trash` or `in:anywhere`
   queries, and advances to `Math.max(since, walkStartedAt - 60s)` once drained; Calendar reads `[now - 1d, now + 7d]`
   first when `since` precedes `now - 1d`, then walks backwards in seven-day chunks down to `since` (delivering

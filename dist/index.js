@@ -40333,9 +40333,10 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const asOf = new Date(now).toISOString();
   const calendars = await read("calendar.list_calendars", { pageSize: 50 });
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars);
-  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? now - FIRST_RUN_MS : startTime(request, now));
-  const chunkStart = started !== void 0 ? started.w : walkStart < now - DAY_MS ? Math.max(walkStart, now - DAY_MS) : walkStart;
-  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(now, walkStart) + AHEAD_DAYS * DAY_MS);
+  const safeNow = clampTimestamp(now);
+  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow));
+  const chunkStart = started !== void 0 ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart;
+  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS);
   const timeMin = iso(chunkStart);
   const timeMax = iso(chunkEnd);
   const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
@@ -40963,7 +40964,7 @@ function stripNegatedGroups(query) {
   while (index < query.length) {
     const ch = query[index];
     const next = query[index + 1];
-    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({]/u.test(query[index - 1] ?? ""))) {
+    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({|]/u.test(query[index - 1] ?? ""))) {
       const open4 = next;
       const close = open4 === "(" ? ")" : "}";
       let depth = 0;
