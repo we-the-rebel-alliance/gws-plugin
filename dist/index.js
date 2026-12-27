@@ -38151,7 +38151,7 @@ function todayBounds(now, zone) {
   return { start: startOf(today, zone), end: startOf(nextDay(today), zone) };
 }
 function iso(instant) {
-  return `${new Date(instant).toISOString().slice(0, 19)}Z`;
+  return new Date(instant).toISOString().replace(/\.\d{3}Z$/u, "Z");
 }
 var isRecord6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function httpsLink(value) {
@@ -40174,7 +40174,20 @@ function sourceOwner(account) {
 
 // src/provider/sources/calendar-events.ts
 var CALENDAR_SCOPE_KEY_LIST = CALENDAR_SCOPE_KEYS;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var MAX_DATE_MS = 864e13;
+function isTimestamp(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS;
+}
+function clampTimestamp(value) {
+  return Math.min(MAX_DATE_MS, Math.max(0, Math.floor(value)));
+}
+function floorSeconds(value) {
+  return Math.floor(value / 1e3);
+}
 var AHEAD_DAYS = 7;
+var CHUNK_DAYS = 7;
+var FIRST_RUN_MS = FIRST_RUN_HOURS * 60 * 60 * 1e3;
 var PAGE_SIZE = 100;
 var TEXT_MAX = 2e3;
 function calendarScope(request) {
@@ -40266,21 +40279,42 @@ function cursorRefusal(account) {
     next: "Call events_list without a cursor to start a new window, or pass the cursor this account and scope last answered."
   });
 }
+var CALENDAR_STATE_KEYS = /* @__PURE__ */ new Set(["c", "w", "e", "l", "i", "t", "o", "d"]);
 function calendarStateOf(cursor, account, scope3, calendars) {
   const decoded = decodeBoundCursor(binding(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal(account);
   const state = decoded.state;
+  for (const key of Object.keys(state)) {
+    if (!CALENDAR_STATE_KEYS.has(key)) throw cursorRefusal(account);
+  }
   const c = state["c"];
   const w = state["w"];
+  const e = state["e"];
+  const l = state["l"];
   const i = state["i"];
   const t = state["t"];
   const o = state["o"];
+  const d = state["d"];
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account);
-  if (typeof w !== "number" || !Number.isSafeInteger(w) || w < 0) throw cursorRefusal(account);
+  if (!isTimestamp(w)) throw cursorRefusal(account);
+  if (e !== void 0 && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account);
+  if (l !== void 0 && (!isTimestamp(l) || l > w)) throw cursorRefusal(account);
   if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account);
-  if (t !== void 0 && typeof t !== "string") throw cursorRefusal(account);
+  if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account);
-  return { c, w, i, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {} };
+  if (d !== void 0 && d !== true) throw cursorRefusal(account);
+  if (d === true && (i !== calendars.length || t !== void 0 || o !== void 0)) throw cursorRefusal(account);
+  if (i === calendars.length && (t !== void 0 || o !== void 0)) throw cursorRefusal(account);
+  return {
+    c,
+    w,
+    ...typeof e === "number" ? { e } : {},
+    ...typeof l === "number" ? { l } : {},
+    i,
+    ...typeof t === "string" ? { t } : {},
+    ...typeof o === "number" ? { o } : {},
+    ...d === true ? { d: true } : {}
+  };
 }
 function zoneOf(calendars) {
   for (const calendar of recordsOf(calendars)) {
@@ -40294,13 +40328,17 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = sourceOwner(account);
   const decoded = request.cursor === void 0 ? void 0 : calendarStateOf(request.cursor, account, request.scope, scope3.calendars);
-  const started = decoded !== void 0 && decoded.i >= scope3.calendars.length ? void 0 : decoded;
+  const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= scope3.calendars.length);
+  const started = isPoll ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
   const calendars = await read("calendar.list_calendars", { pageSize: 50 });
   const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars);
-  const windowStart = started?.w ?? startTime(request, now);
-  const timeMin = iso(windowStart);
-  const timeMax = iso(windowStart + AHEAD_DAYS * 24 * 60 * 60 * 1e3);
+  const safeNow = clampTimestamp(now);
+  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow));
+  const chunkStart = started !== void 0 ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart;
+  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS);
+  const timeMin = iso(chunkStart);
+  const timeMax = iso(chunkEnd);
   const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
   const calendar = scope3.calendars[startIndex];
   if (calendar === void 0) {
@@ -40330,15 +40368,37 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     ...request.scope === void 0 ? {} : { scope: request.scope },
     ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
-  const state = step.offset === 0 && step.token === void 0 ? { c: scopeDigest(scope3.calendars), w: windowStart, i: Math.min(startIndex + 1, scope3.calendars.length) } : {
+  const startOffset = started?.o ?? 0;
+  const rawStep = pageStep({ events: oldestFirst(events2), offset: startOffset, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const stalled = rawStep.page.length === 0 && !rawStep.more && events2.length > startOffset;
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Calendar event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Calendar scope or retry with fewer refusals on the page."
+    });
+  }
+  const token = started?.t;
+  const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
+  const chunkDone = !step.more && step.offset === 0 && step.token === void 0;
+  const nextCalendar = startIndex + 1;
+  const moreCalendars = nextCalendar < scope3.calendars.length;
+  const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart);
+  const endProp = chunkEnd > chunkStart ? { e: chunkEnd } : {};
+  const state = !chunkDone ? {
     c: scopeDigest(scope3.calendars),
-    w: windowStart,
+    w: chunkStart,
+    ...endProp,
+    l: walkStart,
     i: startIndex,
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset }
-  };
-  const more = step.more || state.i < scope3.calendars.length;
+  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar } : moreChunks ? {
+    c: scopeDigest(scope3.calendars),
+    w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
+    e: chunkStart,
+    l: walkStart,
+    i: 0
+  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope3.calendars.length, d: true };
+  const more = step.more || !chunkDone || moreCalendars || moreChunks;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
@@ -40892,7 +40952,58 @@ async function each(items, limit, work) {
 }
 
 // src/provider/sources/gmail-events.ts
-var GMAIL_DEFAULT_QUERY = "in:anywhere -in:drafts -category:promotions -category:social";
+var GMAIL_DEFAULT_QUERY = "-in:spam -in:trash -in:drafts -category:promotions -category:social";
+var MAX_DATE_MS2 = 864e13;
+var DRAIN_OVERLAP_MS = 6e4;
+function isTimestamp2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS2;
+}
+function stripNegatedGroups(query) {
+  let out = "";
+  let index = 0;
+  while (index < query.length) {
+    const ch = query[index];
+    const next = query[index + 1];
+    if (ch === "-" && (next === "(" || next === "{") && (index === 0 || /[\s({|]/u.test(query[index - 1] ?? ""))) {
+      const open4 = next;
+      const close = open4 === "(" ? ")" : "}";
+      let depth = 0;
+      let cursor = index + 1;
+      while (cursor < query.length) {
+        if (query[cursor] === open4) depth += 1;
+        else if (query[cursor] === close) {
+          depth -= 1;
+          if (depth === 0) {
+            cursor += 1;
+            break;
+          }
+        }
+        cursor += 1;
+      }
+      out += " ";
+      index = cursor;
+      continue;
+    }
+    out += ch;
+    index += 1;
+  }
+  return out;
+}
+function queryNeedsTrash(query) {
+  const unquoted = query.replace(/"(?:\\.|[^"\\])*"/gu, " ");
+  const cleaned = stripNegatedGroups(unquoted);
+  return /(?:^|[\s({|])in:(?:trash|anywhere)(?=$|[\s)}|])/iu.test(cleaned);
+}
+function clampTimestamp2(value) {
+  return Math.min(MAX_DATE_MS2, Math.max(0, Math.floor(value)));
+}
+function afterBoundSeconds(sinceMs) {
+  return Math.max(0, Math.floor(sinceMs / 1e3) - 1);
+}
+function gmailQueryWithAfter(query, sinceMs) {
+  const afterSeconds = afterBoundSeconds(sinceMs);
+  return /(?:\bOR\b|\|)/u.test(query) ? `(${query}) after:${afterSeconds}` : `${query} after:${afterSeconds}`;
+}
 var PAGE_SIZE3 = 50;
 var FETCHES = 4;
 var SNIPPET_MAX = 600;
@@ -40981,19 +41092,35 @@ function cursorRefusal4(account) {
     next: "Call events_list without a cursor to start again, or pass the cursor this account and scope last answered."
   });
 }
+var GMAIL_STATE_KEYS = /* @__PURE__ */ new Set(["q", "t", "o", "a", "w", "d"]);
 function gmailStateOf(cursor, account, scope3, query) {
   const decoded = decodeBoundCursor(binding4(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal4(account);
   const state = decoded.state;
+  for (const key of Object.keys(state)) {
+    if (!GMAIL_STATE_KEYS.has(key)) throw cursorRefusal4(account);
+  }
   const q = state["q"];
   const t = state["t"];
   const o = state["o"];
   const a = state["a"];
+  const w = state["w"];
+  const d = state["d"];
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal4(account);
-  if (t !== void 0 && typeof t !== "string") throw cursorRefusal4(account);
+  if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal4(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal4(account);
-  if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal4(account);
-  return { q, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {}, a };
+  if (!isTimestamp2(a)) throw cursorRefusal4(account);
+  if (w !== void 0 && !isTimestamp2(w)) throw cursorRefusal4(account);
+  if (d !== void 0 && d !== true) throw cursorRefusal4(account);
+  if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal4(account);
+  return {
+    q,
+    ...typeof t === "string" ? { t } : {},
+    ...typeof o === "number" ? { o } : {},
+    a,
+    ...typeof w === "number" ? { w } : {},
+    ...d === true ? { d: true } : {}
+  };
 }
 function retryable(error3) {
   const code = GwsError.from(error3)?.code;
@@ -41005,11 +41132,15 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = gmailScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = sourceOwner(account);
-  const started = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
+  const decoded = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
+  const started = decoded?.d === true ? void 0 : decoded;
+  const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
+  const walkStartedAt = started?.w ?? clampTimestamp2(now);
   const asOf = new Date(now).toISOString();
   const listed = await read("gmail.search_threads", {
-    query: scope3.query,
+    query: gmailQueryWithAfter(scope3.query, since),
     pageSize: PAGE_SIZE3,
+    ...queryNeedsTrash(scope3.query) ? { includeTrash: true } : {},
     ...started?.t === void 0 ? {} : { pageToken: started.t }
   });
   const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]);
@@ -41044,12 +41175,14 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   });
   const { events: fromProvider, refused: fromScreening } = sortedItems(fetched);
   const ordered = oldestFirst(scope3.order === "newest" ? fromProvider : [...fromProvider].reverse());
-  const since = started?.a ?? startTime(request, now);
   const bounded = ordered.filter((event) => Date.parse(event.occurred_at) >= since);
   const refused = fromScreening;
   const refusedIds = new Set(refused.map((entry) => entry.external_id));
   const keptIds = new Set(bounded.map((event) => event.external_id));
   const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id));
+  const lowerBoundMs = afterBoundSeconds(since) * 1e3;
+  const pastWindow = scope3.order === "newest" && entries.length > 0 && fromProvider.length === entries.length && bounded.length === 0 && pageFailed.length === 0 && refused.length === 0 && fromProvider.every((event) => Date.parse(event.occurred_at) < lowerBoundMs);
+  const nextPage = pastWindow ? void 0 : morePage;
   const build2 = (page) => eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
@@ -41057,14 +41190,37 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     ...refused.length === 0 ? {} : { refused },
     ...pageFailed.length === 0 ? {} : { failed: pageFailed }
   });
-  const step = pageStep({ events: bounded, offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
-  const state = {
+  const startOffset = started?.o ?? 0;
+  const rawStep = pageStep({
+    events: bounded,
+    offset: startOffset,
+    limit: request.limit,
+    ...started?.t === void 0 ? {} : { token: started?.t },
+    ...nextPage === void 0 ? {} : { next: nextPage },
+    build: build2,
+    maxBytes: PAGE_MAX_BYTES
+  });
+  const stalled = rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset;
+  if (stalled && request.limit > 0) {
+    throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Gmail event within its ${PAGE_MAX_BYTES}-byte limit`, {
+      next: "Narrow the Gmail query or retry with fewer refusals or failures on the page."
+    });
+  }
+  const token = started?.t;
+  const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
+  const drained = !step.more && pageFailed.length === 0;
+  const state = drained ? {
+    q: searchDigest(scope3.query),
+    a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS),
+    d: true
+  } : {
     q: searchDigest(scope3.query),
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset },
-    a: since
+    a: since,
+    w: walkStartedAt
   };
-  const cursor = pageFailed.length === 0 ? encodeBoundCursor(binding4(account, request.scope), state) : request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since });
+  const cursor = pageFailed.length === 0 ? encodeBoundCursor(binding4(account, request.scope), state) : request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since, w: walkStartedAt });
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
@@ -42825,8 +42981,8 @@ import { tmpdir } from "node:os";
 import { join as join9 } from "node:path";
 var PREFIX = "gws-";
 var OWNER = "owner.pid";
-var DAY_MS = 24 * 60 * 60 * 1e3;
-var UNOWNED_MS = 7 * DAY_MS;
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var UNOWNED_MS = 7 * DAY_MS2;
 function createWorkDir(root = tmpdir()) {
   const dir = mkdtempSync(join9(root, PREFIX));
   writeFileSync2(join9(dir, ".env"), "");
@@ -42858,7 +43014,7 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
       const stat3 = lstatSync2(dir);
       if (!stat3.isDirectory() || uid !== void 0 && stat3.uid !== uid) continue;
       const age = now - stat3.mtimeMs;
-      if (age < DAY_MS) continue;
+      if (age < DAY_MS2) continue;
       let owner;
       try {
         owner = Number.parseInt(readFileSync9(join9(dir, OWNER), "utf8"), 10);

@@ -61,12 +61,12 @@ describe("read-policy declarations", () => {
         key: "query",
         kind: "opaque",
         describe:
-          'One exact Gmail search query, such as "in:inbox" or "label:work"; omitting the scope excludes only drafts, Promotions and Social; Updates, Forums, Spam and Trash remain listed with their labels.',
+          'One exact Gmail search query, such as "in:inbox" or "label:work"; omitting the scope excludes spam, trash, drafts, Promotions and Social; Updates and Forums remain listed with their labels.',
       }),
       expect.objectContaining({ key: "order", kind: "scalar" }),
     ])
     expect(gmail.scope?.keys[0]?.describe ?? "").not.toContain("similar noise")
-    expect(GMAIL_DEFAULT_QUERY).toBe("in:anywhere -in:drafts -category:promotions -category:social")
+    expect(GMAIL_DEFAULT_QUERY).toBe("-in:spam -in:trash -in:drafts -category:promotions -category:social")
     expect(gmail.scope?.keys.every((key) => key.independent !== true)).toBe(true)
 
     const calendar = compiled("gws.calendar")
@@ -159,8 +159,8 @@ describe("read-policy declarations", () => {
     expect(properties(IMAGE_INPUT)["scope"]?.description).toContain("host-authorised contractRead")
 
     const gmailDescription = compiled("gws.gmail").scope?.keys.find((key) => key.key === "query")?.describe ?? ""
-    expect(gmailDescription).toContain("omitting the scope excludes only drafts, Promotions and Social")
-    expect(gmailDescription).toContain("Updates, Forums, Spam and Trash remain listed with their labels")
+    expect(gmailDescription).toContain("omitting the scope excludes spam, trash, drafts, Promotions and Social")
+    expect(gmailDescription).toContain("Updates and Forums remain listed with their labels")
     expect(gmailDescription).not.toContain("similar noise")
   })
 })

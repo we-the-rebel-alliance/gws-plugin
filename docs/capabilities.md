@@ -140,14 +140,19 @@ Every method and bus event the manifest declares.
 - `events_list` lists one events source as contract events, oldest first, through a cursor bound to the plugin, source,
   account and exact scope. A call names a `source` (`gmail`, `calendar`, `chat` or `drive`), and optionally a `cursor`,
   a `since`, a `limit` and the source's `scope`. Gmail's scope is one exact opaque search `query` and one exact scalar
-  `order` (`newest` or `oldest`); omitting the Gmail `query` excludes only drafts, Promotions and Social, while Updates,
-  Forums, Spam and Trash remain listed with their labels. Drive's is one exact opaque `query`; Calendar's is an exact
+  `order` (`newest` or `oldest`); omitting the Gmail `query` excludes spam, trash, drafts, Promotions and Social, while
+  Updates and Forums remain listed with their labels. Drive's is one exact opaque `query`; Calendar's is an exact
   non-empty set of `calendars`; Chat reads the whole account and declares no scope. A changed value, narrower set unless
   declared independent, or unknown key is refused, and a whole grant does not add a scope. A cursor another account or
   scope issued is refused with `CURSOR_INVALID`; a thread holding a secret is refused for good in `refused[]`; a thread
   Google failed this time is `failed[]` and the page holds the caller's cursor back, on the first page and on a
-  trimmed page too, so the next call reads it again. A resumed Gmail cursor keeps the first call's `since` window,
-  Calendar restarts a fresh window from a drained cursor, and Chat preserves the full remaining conversation frontier
+  trimmed page too, so the next call reads it again. Gmail adds a server-side `after:` lower bound (wrapping `OR` and `|`
+  queries so precedence stays intact), keeps its window across
+  pages and retries, passes `includeTrash: true` for explicit positive, unquoted, non-negated `in:trash` or `in:anywhere`
+  queries, and advances to `Math.max(since, walkStartedAt - 60s)` once drained; Calendar reads `[now - 1d, now + 7d]`
+  first when `since` precedes `now - 1d`, then walks backwards in seven-day chunks down to `since` (delivering
+  boundary-spanning events in both adjacent chunks) before restarting a fresh window from a drained cursor; and Chat
+  preserves the full remaining conversation frontier
   and a bounded membership digest of every covered conversation page through the current page, so a reordered list on
   the same page neither skips a conversation nor replays a message token against another. On resume it re-verifies the
   whole covered prefix and refuses a changed covered page, a repeated, cycling or no-progress page token, an oversized

@@ -139,7 +139,7 @@ export function todayBounds(now: number, zone: string): { start: number; end: nu
 
 /** An instant as an agenda carries one: ISO 8601 in UTC, to the second. */
 export function iso(instant: number): string {
-  return `${new Date(instant).toISOString().slice(0, 19)}Z`
+  return new Date(instant).toISOString().replace(/\.\d{3}Z$/u, "Z")
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
