@@ -1,7 +1,7 @@
 # Release
 
 Releases are GitHub tags and Releases, never npm. Beta releases use the `v0.0.N-beta` tag line with package version
-`0.0.N-beta`. A beta release reuses the four pinned `gwscli` files from release `v0.1.1` (whose digests and sizes live
+`0.0.N-beta`, then `v0.0.N-beta.1` with `0.0.N-beta.1`, and so on. A beta release reuses the four pinned `gwscli` files from release `v0.1.1` (whose digests and sizes live
 in `native/pins.json` and `manifest/native.json`), so a normal install downloads and verifies them directly.
 
 ## Prepare a release
@@ -11,7 +11,8 @@ in `native/pins.json` and `manifest/native.json`), so a normal install downloads
 2. When the linked `gwscli` pin changes for a new stable release, run `npm run fetch:gwscli`, update
    `native/provenance.json`, `native/pins.json`, `backend.ts` digests and `scripts/verify-native.mjs` together, and
    verify with `node scripts/verify-native.mjs`. The version grammar in `process/install.ts` and `release-native.mjs`
-   accepts canonical `X.Y.Z` stable versions and the exact `0.0.N-beta` line; malformed prereleases are refused.
+   accepts canonical `X.Y.Z` stable versions and the `0.0.N-beta` line with its numbered betas; malformed prereleases are
+   refused.
 3. For a beta release whose `manifest/native.json` names `v0.1.1`, the `native` job in `.github/workflows/release.yml`
    skips rebuilding and uploading native assets so the Release succeeds without attaching duplicate files. For a stable
    release, the `native` job rebuilds the pinned gzips, checks that they match `manifest/native.json`, and attaches them.

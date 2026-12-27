@@ -74,7 +74,7 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 ## Contract
 
 - **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
-  the plugin declares accounts, 67 methods, 8 sources and 28 actions through `plugin-contract` v0.0.0-beta.1 using
+  the plugin declares accounts, 67 methods, 8 sources and 28 actions through `plugin-contract` v0.0.0-beta.2 using
   capabilities manifest version 2.
 - **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
 - **Publishes:** GitHub Releases, never npm. Each stable release carries the packed package, the
@@ -83,7 +83,7 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   `native-provenance.json`. The beta release reuses the four pinned `gwscli` files from release `v0.1.1`, listed in
   `manifest/native.json` and `native/pins.json`, and checks both the compressed download and the decompressed
   executable against those SHA-256 digests and byte sizes (including on cache reads). `binary.path` remains supported.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta.1`, the exact OpenCode `2.6.7` host through
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.0.0-beta.2`, the exact OpenCode `2.6.7` host through
   `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.
@@ -109,7 +109,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.1
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +117,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta
 opencode
 ```
 
-`v0.0.0-beta` is a beta release for OpenCode 2.6.7.
+`v0.0.0-beta.1` is a beta release for OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run

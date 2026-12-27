@@ -80,14 +80,14 @@ export interface NativeOptions {
 const HEX64 = /^[a-f0-9]{64}$/
 const HEX40 = /^[a-f0-9]{40}$/
 const STABLE_VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/
-const BETA_VERSION = /^(0\.0\.(?:0|[1-9][0-9]*))-beta$/
+const BETA_VERSION = /^(0\.0\.(?:0|[1-9][0-9]*))-beta(\.[1-9][0-9]*)?$/
 const DEFAULT_STALL_MS = 120_000
 
-/** The release tag for a canonical package version: beta-v0.0.N for 0.0.N-beta, v<version> for X.Y.Z. */
+/** The release tag for a canonical package version: beta-v0.0.N for 0.0.N-beta, beta-v0.0.N.M for 0.0.N-beta.M, v<version> for X.Y.Z. */
 export function releaseTagForVersion(version: string): string | undefined {
   if (typeof version !== "string" || version === "") return undefined
   const beta = BETA_VERSION.exec(version)
-  if (beta !== null) return `beta-v${beta[1]}`
+  if (beta !== null) return `beta-v${beta[1]}${beta[2] ?? ""}`
   if (!STABLE_VERSION.test(version)) return undefined
   return `v${version}`
 }

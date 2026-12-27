@@ -29,8 +29,8 @@ const HEX64 = /^[0-9a-f]{64}$/
 const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/
 const STABLE_VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/
-const BETA_VERSION = /^(0\.0\.(?:0|[1-9][0-9]*))-beta$/
-const BETA_TAG = /^beta-v0\.0\.(?:0|[1-9][0-9]*)$/
+const BETA_VERSION = /^(0\.0\.(?:0|[1-9][0-9]*))-beta(\.[1-9][0-9]*)?$/
+const BETA_TAG = /^beta-v0\.0\.(?:0|[1-9][0-9]*)(?:\.[1-9][0-9]*)?$/
 const TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64-gnu", "linux-x64-gnu"]
 const NATIVE_WORKFLOW = ".github/workflows/native.yml"
 const NATIVE_REF = "refs/heads/master"
@@ -71,12 +71,12 @@ function expectPositiveInteger(value, label) {
   return value
 }
 
-/** The release tag for a package version: beta-v0.0.N for 0.0.N-beta, v<version> for canonical X.Y.Z. */
+/** The release tag for a package version: beta-v0.0.N for 0.0.N-beta, beta-v0.0.N.M for 0.0.N-beta.M, v<version> for canonical X.Y.Z. */
 export function releaseTag(version) {
   if (typeof version !== "string" || version === "") fail("package version is empty")
   const beta = BETA_VERSION.exec(version)
-  if (beta !== null) return `beta-v${beta[1]}`
-  if (!STABLE_VERSION.test(version)) fail(`version ${JSON.stringify(version)} is not canonical X.Y.Z or 0.0.N-beta`)
+  if (beta !== null) return `beta-v${beta[1]}${beta[2] ?? ""}`
+  if (!STABLE_VERSION.test(version)) fail(`version ${JSON.stringify(version)} is not canonical X.Y.Z, 0.0.N-beta or 0.0.N-beta.M`)
   return `v${version}`
 }
 
@@ -287,7 +287,7 @@ export function prepareBetaEngineering({ manifest, pins, version, tag, repositor
   if (!isRecord(pins)) fail("native pins are not an object")
   if (!isRecord(staging)) fail("the staging record is not an object")
   const expected = releaseTag(version)
-  if (!BETA_VERSION.test(version) || !expected.startsWith("beta-v")) fail("beta engineering preparation needs a canonical 0.0.N-beta version")
+  if (!BETA_VERSION.test(version) || !expected.startsWith("beta-v")) fail("beta engineering preparation needs a canonical 0.0.N-beta or 0.0.N-beta.M version")
   if (typeof tag !== "string" || !BETA_TAG.test(tag) || tag !== expected) fail(`beta engineering preparation tag must be ${expected}`)
   if (repository !== undefined && repository !== manifest.repository) fail("the release repository does not match the manifest")
   if (pins.repository !== manifest.repository) fail("native pins repository does not match the manifest")

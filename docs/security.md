@@ -23,7 +23,7 @@ usage telemetry is disabled with `GWSCLI_TELEMETRY_ENABLED=0`.
 - Each gwscli child runs with a private temporary HOME, XDG directories and working directory, and ambient Google
   credential variables removed. Local `gwscli auth login` state is never read.
 - A `binary.path` must be absolute, executable, not group or world writable, and outside the project directory. It is
-  an explicit operator override. Packaged resolution (including `0.0.N-beta`, which reuses the pinned `v0.1.1` assets)
+  an explicit operator override. Packaged resolution (including the `0.0.N-beta` line, which reuses the pinned `v0.1.1` assets)
   verifies the binary against the pinned gzip and executable SHA-256 digests, byte sizes and exact version on download
   and re-verifies cached executables on every use.
 
@@ -113,6 +113,7 @@ the command again, and an ambiguous provider outcome is reported as uncertain ra
 `register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder
 (`$XDG_DATA_HOME`, otherwise `~/.local/share`), readable only by your account; it holds the whole preview, with message
 text and names and whatever the question shortens, and no sign-in token or key. A plan can be committed for 15 minutes,
-also after a restart, and the commit asks as always. An uncommitted preview is deleted at the next preview after its 15
-minutes, but a restart or a late commit attempt can keep it for seven more days, finished ones go after seven days, and
-uncertain ones stay so nothing is sent twice.
+also after a restart, and the commit asks as always. A preview's content is deleted when its commit ends, or at the next
+preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay
+for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent
+twice.
