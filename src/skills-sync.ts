@@ -3,25 +3,42 @@ import type { AuthState } from "./provider/domain/auth-state.js"
 
 type AccountStatusState = { readonly state: "ready" | "needs_sign_in" | "error" }
 
+export interface SyncToken {
+  /** Trigger the status refresh if this transition is still the latest for its alias. */
+  commit(): void
+  /** Roll back this transition's latch when the host status report was aborted before completing. */
+  cancel(): void
+}
+
 export interface SkillsSync {
-  /** Trigger a status refresh unconditionally (e.g. after explicit sign-in or revoke). */
+  /** Trigger a status refresh unconditionally (e.g. after explicit revoke). */
   sync(): void
-  /** Trigger a status refresh only when an account's auth state transitions across connected/disconnected. */
-  onAuthState(alias: string, state: AuthState): void
-  /** Record explicit sign-in completion and refresh registered skills. */
-  onSignedIn(alias: string): void
-  /** Record explicit account revocation and refresh registered skills. */
+  /**
+   * Synchronously record an auth observation for `alias`. Returns a `SyncToken` to commit after host status has been
+   * updated, or `undefined` when no transition occurred (so duplicate steady-state calls do not probe or supersede an
+   * in-flight transition for the same alias).
+   */
+  observeAuthState(alias: string, state: AuthState): SyncToken | undefined
+  /**
+   * Synchronously record explicit sign-in completion for `alias`. Returns a `SyncToken` to commit after host status
+   * has been cleared so concurrent `observeAuthState` or `onRevoked` calls cannot be overwritten by a late sign-in.
+   */
+  observeSignedIn(alias: string): SyncToken
+  /** Record explicit account revocation, supersede prior observations for `alias`, and refresh immediately. */
   onRevoked(alias: string): void
-  /** Ignore any in-flight status refreshes after plugin teardown. */
+  /** Ignore any in-flight status refreshes and tokens after plugin teardown. */
   dispose(): void
 }
 
 /**
  * Coordinates quiet-surface skill registration with account status transitions.
  *
- * - Ignores repeated steady-state `ok` or `needs_auth` observations so normal calls do not probe `runtime.status()`.
+ * - Separates synchronous per-alias transition recording (with monotonic epochs) from post-IPC status refreshes so
+ *   `runtime.status()` observes updated host connection state without allowing stale callbacks to overwrite newer state.
+ * - Ignores duplicate steady-state `ok` or `needs_auth` observations unless a previous refresh or `setConnected()` failed.
  * - Guards concurrent status refreshes with a monotonic generation counter so stale responses cannot overwrite newer state.
- * - Preserves the current skill-surface state when a refresh returns `undefined` (transient error) instead of tearing down skills.
+ * - Awaits `setConnected()` so rejections are caught, leaves `lastConnected` untouched on failure, and retries on the
+ *   next observation.
  */
 export function createSkillsSync(input: {
   readonly initialConnected: boolean
@@ -31,7 +48,9 @@ export function createSkillsSync(input: {
   let generation = 0
   let disposed = false
   let lastConnected = input.initialConnected
+  let pendingRetry = false
   const lastAuthStatus = new Map<string, AuthState["status"]>()
+  const epochs = new Map<string, number>()
 
   const sync = (): void => {
     if (disposed) return
@@ -39,35 +58,63 @@ export function createSkillsSync(input: {
     void input
       .fetchStatuses()
       .then(async (statuses) => {
-        if (disposed || seq !== generation || statuses === undefined) return
+        if (disposed || seq !== generation) return
+        if (statuses === undefined) {
+          pendingRetry = true
+          return
+        }
         const nextConnected = hasConnectedAccount(statuses)
         await Promise.resolve(input.setConnected(nextConnected))
         if (disposed || seq !== generation) return
         lastConnected = nextConnected
+        pendingRetry = false
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!disposed && seq === generation) pendingRetry = true
+      })
+  }
+
+  const issueToken = (alias: string, previous: AuthState["status"] | undefined, next: AuthState["status"]): SyncToken => {
+    const epoch = (epochs.get(alias) ?? 0) + 1
+    epochs.set(alias, epoch)
+    lastAuthStatus.set(alias, next)
+    let settled = false
+    return {
+      commit() {
+        if (settled || disposed || epochs.get(alias) !== epoch) return
+        settled = true
+        sync()
+      },
+      cancel() {
+        if (settled || disposed || epochs.get(alias) !== epoch) return
+        settled = true
+        if (previous === undefined) lastAuthStatus.delete(alias)
+        else lastAuthStatus.set(alias, previous)
+      },
+    }
   }
 
   return {
     sync,
-    onAuthState(alias, state) {
-      if (disposed) return
+    observeAuthState(alias, state) {
+      if (disposed) return undefined
       const previous = lastAuthStatus.get(alias)
-      lastAuthStatus.set(alias, state.status)
-      if (state.status === "needs_auth") {
-        if (previous !== "needs_auth") sync()
-        return
-      }
-      if (previous === "needs_auth" || !lastConnected) sync()
+      const shouldSync =
+        state.status === "needs_auth"
+          ? previous !== "needs_auth" || pendingRetry
+          : previous === "needs_auth" || !lastConnected || pendingRetry
+      if (!shouldSync) return undefined
+      return issueToken(alias, previous, state.status)
     },
-    onSignedIn(alias) {
-      if (disposed) return
-      lastAuthStatus.set(alias, "ok")
-      sync()
+    observeSignedIn(alias) {
+      if (disposed) return { commit() {}, cancel() {} }
+      const previous = lastAuthStatus.get(alias)
+      return issueToken(alias, previous, "ok")
     },
     onRevoked(alias) {
       if (disposed) return
-      lastAuthStatus.set(alias, "needs_auth")
+      const previous = lastAuthStatus.get(alias)
+      issueToken(alias, previous, "needs_auth")
       sync()
     },
     dispose() {

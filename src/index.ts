@@ -44,8 +44,14 @@ export default Plugin.define({
       tokenProvider: integrationTokenProvider(ctx, config, integrations),
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias, next, signal) => {
-        skillsSync?.onAuthState(alias, next)
+        if (signal?.aborted) return
+        const token = skillsSync?.observeAuthState(alias, next)
         await reportAuthState(alias, next, signal)
+        if (signal?.aborted) {
+          token?.cancel()
+          return
+        }
+        token?.commit()
       },
       approval: sessionApproval(ctx),
     })
@@ -76,9 +82,10 @@ export default Plugin.define({
         manifest,
         config,
         onSignedIn: (alias) => {
+          const token = skillsSync?.observeSignedIn(alias)
           void reportAuthState(alias, { status: "ok" })
             .catch(() => undefined)
-            .finally(() => skillsSync?.onSignedIn(alias))
+            .finally(() => token?.commit())
         },
       })
       const state: StatusState = {

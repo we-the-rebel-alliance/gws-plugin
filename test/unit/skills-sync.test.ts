@@ -12,9 +12,7 @@ function deferred<T>() {
 }
 
 const flush = async (): Promise<void> => {
-  await Promise.resolve()
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
 type StatusItem = { readonly state: "ready" | "needs_sign_in" | "error" }
@@ -25,49 +23,104 @@ describe("createSkillsSync", () => {
     const setConnected = vi.fn()
     const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
 
-    sync.onAuthState("work", { status: "ok" })
-    sync.onAuthState("work", { status: "ok" })
+    expect(sync.observeAuthState("work", { status: "ok" })).toBeUndefined()
+    expect(sync.observeAuthState("work", { status: "ok" })).toBeUndefined()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(0)
     expect(setConnected).toHaveBeenCalledTimes(0)
 
     fetchStatuses.mockResolvedValueOnce([{ state: "needs_sign_in" }])
-    sync.onAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "sign in" })
+    const disconnect = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "sign in" })
+    expect(disconnect).toBeDefined()
+    // A duplicate observation while the first report is in flight does not supersede its token.
+    expect(sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "sign in again" })).toBeUndefined()
+    // Refresh has not fired yet until commit() runs after host status finishes updating.
+    expect(fetchStatuses).toHaveBeenCalledTimes(0)
+    disconnect?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
     expect(setConnected).toHaveBeenLastCalledWith(false)
 
-    sync.onAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "sign in again" })
+    expect(sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "still out" })).toBeUndefined()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
 
     fetchStatuses.mockResolvedValueOnce([{ state: "ready" }])
-    sync.onAuthState("work", { status: "ok" })
+    sync.observeAuthState("work", { status: "ok" })?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(2)
     expect(setConnected).toHaveBeenLastCalledWith(true)
   })
 
   it("refreshes once on ok when initial status failed and the surface started disconnected", async () => {
-    const fetchStatuses = vi.fn(async () => [{ state: "ready" as const }])
+    const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "ready" }])
     const setConnected = vi.fn()
     const sync = createSkillsSync({ initialConnected: false, fetchStatuses, setConnected })
 
-    sync.onAuthState("work", { status: "ok" })
+    sync.observeAuthState("work", { status: "ok" })?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
     expect(setConnected).toHaveBeenLastCalledWith(true)
 
-    sync.onAuthState("work", { status: "ok" })
+    expect(sync.observeAuthState("work", { status: "ok" })).toBeUndefined()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
   })
 
+  it("discards stale transitions across observeAuthState, observeSignedIn, and onRevoked", async () => {
+    const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "ready" }])
+    const setConnected = vi.fn()
+    const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
+
+    const staleDisconnect = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })
+    const signIn = sync.observeSignedIn("work")
+    staleDisconnect?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(0)
+
+    const newerRevoke = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "revoked" })
+    signIn.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(0)
+
+    fetchStatuses.mockResolvedValueOnce([{ state: "needs_sign_in" }])
+    newerRevoke?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
+
+    // A late sign-in token cannot overwrite an explicit revoke.
+    const lateSignIn = sync.observeSignedIn("work")
+    fetchStatuses.mockResolvedValueOnce([{ state: "needs_sign_in" }])
+    sync.onRevoked("work")
+    lateSignIn.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(2)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
+  })
+
+  it("rolls back latch when a transition token is cancelled after abort", async () => {
+    const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "needs_sign_in" }])
+    const setConnected = vi.fn()
+    const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
+
+    const aborted = sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "aborted" })
+    aborted?.cancel()
+    aborted?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(0)
+
+    sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "real" })?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
+  })
+
   it("discards stale out-of-order status responses and ignores transient errors", async () => {
-    const first = deferred<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined>()
-    const second = deferred<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined>()
+    const first = deferred<readonly StatusItem[] | undefined>()
+    const second = deferred<readonly StatusItem[] | undefined>()
     const fetchStatuses = vi
-      .fn()
+      .fn<() => Promise<readonly StatusItem[] | undefined>>()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
       .mockResolvedValueOnce(undefined)
@@ -76,7 +129,7 @@ describe("createSkillsSync", () => {
     const sync = createSkillsSync({ initialConnected: false, fetchStatuses, setConnected })
 
     sync.onRevoked("work")
-    sync.onSignedIn("work")
+    sync.observeSignedIn("work").commit()
 
     second.resolve([{ state: "ready" }])
     await flush()
@@ -94,20 +147,36 @@ describe("createSkillsSync", () => {
     expect(setConnected).toHaveBeenCalledTimes(1)
   })
 
-  it("catches rejected setConnected promises and retries on the next ok observation", async () => {
+  it("catches rejected setConnected(true) and setConnected(false) and retries on the next observation", async () => {
     const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "ready" }])
-    const setConnected = vi.fn<(connected: boolean) => Promise<void>>().mockRejectedValueOnce(new Error("register failed")).mockResolvedValueOnce(undefined)
+    const setConnected = vi
+      .fn<(connected: boolean) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("register failed"))
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("unregister failed"))
+      .mockResolvedValueOnce(undefined)
     const sync = createSkillsSync({ initialConnected: false, fetchStatuses, setConnected })
 
-    sync.onAuthState("work", { status: "ok" })
+    sync.observeAuthState("work", { status: "ok" })?.commit()
     await flush()
     expect(setConnected).toHaveBeenCalledTimes(1)
 
-    sync.onAuthState("work", { status: "ok" })
+    sync.observeAuthState("work", { status: "ok" })?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(2)
     expect(setConnected).toHaveBeenCalledTimes(2)
     expect(setConnected).toHaveBeenLastCalledWith(true)
+
+    fetchStatuses.mockResolvedValue([{ state: "needs_sign_in" }])
+    sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })?.commit()
+    await flush()
+    expect(setConnected).toHaveBeenCalledTimes(3)
+
+    sync.observeAuthState("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })?.commit()
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(4)
+    expect(setConnected).toHaveBeenCalledTimes(4)
+    expect(setConnected).toHaveBeenLastCalledWith(false)
   })
 
   it("keeps skills registered when one account disconnects while another remains ready", async () => {
@@ -115,29 +184,31 @@ describe("createSkillsSync", () => {
     const setConnected = vi.fn()
     const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
 
-    sync.onAuthState("personal", { status: "ok" })
-    sync.onAuthState("work", { status: "ok" })
+    expect(sync.observeAuthState("personal", { status: "ok" })).toBeUndefined()
+    expect(sync.observeAuthState("work", { status: "ok" })).toBeUndefined()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(0)
 
-    sync.onAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })
+    sync.observeAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })?.commit()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    expect(setConnected).toHaveBeenCalledTimes(1)
     expect(setConnected).toHaveBeenLastCalledWith(true)
 
-    sync.onAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })
-    sync.onAuthState("work", { status: "ok" })
+    expect(sync.observeAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })).toBeUndefined()
+    expect(sync.observeAuthState("work", { status: "ok" })).toBeUndefined()
     await flush()
     expect(fetchStatuses).toHaveBeenCalledTimes(1)
   })
 
-  it("ignores in-flight refreshes after dispose", async () => {
-    const pending = deferred<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined>()
+  it("ignores in-flight refreshes and pending tokens after dispose", async () => {
+    const pending = deferred<readonly StatusItem[] | undefined>()
     const setConnected = vi.fn()
     const sync = createSkillsSync({ initialConnected: false, fetchStatuses: () => pending.promise, setConnected })
 
-    sync.onSignedIn("work")
+    const signIn = sync.observeSignedIn("work")
     sync.dispose()
+    signIn.commit()
     pending.resolve([{ state: "ready" }])
     await flush()
     expect(setConnected).toHaveBeenCalledTimes(0)

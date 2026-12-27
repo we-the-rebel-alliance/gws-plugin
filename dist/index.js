@@ -44472,38 +44472,66 @@ function createSkillsSync(input) {
   let generation = 0;
   let disposed = false;
   let lastConnected = input.initialConnected;
+  let pendingRetry = false;
   const lastAuthStatus = /* @__PURE__ */ new Map();
+  const epochs = /* @__PURE__ */ new Map();
   const sync = () => {
     if (disposed) return;
     const seq = ++generation;
     void input.fetchStatuses().then(async (statuses) => {
-      if (disposed || seq !== generation || statuses === void 0) return;
+      if (disposed || seq !== generation) return;
+      if (statuses === void 0) {
+        pendingRetry = true;
+        return;
+      }
       const nextConnected = hasConnectedAccount(statuses);
       await Promise.resolve(input.setConnected(nextConnected));
       if (disposed || seq !== generation) return;
       lastConnected = nextConnected;
-    }).catch(() => void 0);
+      pendingRetry = false;
+    }).catch(() => {
+      if (!disposed && seq === generation) pendingRetry = true;
+    });
+  };
+  const issueToken = (alias2, previous, next) => {
+    const epoch = (epochs.get(alias2) ?? 0) + 1;
+    epochs.set(alias2, epoch);
+    lastAuthStatus.set(alias2, next);
+    let settled = false;
+    return {
+      commit() {
+        if (settled || disposed || epochs.get(alias2) !== epoch) return;
+        settled = true;
+        sync();
+      },
+      cancel() {
+        if (settled || disposed || epochs.get(alias2) !== epoch) return;
+        settled = true;
+        if (previous === void 0) lastAuthStatus.delete(alias2);
+        else lastAuthStatus.set(alias2, previous);
+      }
+    };
   };
   return {
     sync,
-    onAuthState(alias2, state) {
-      if (disposed) return;
+    observeAuthState(alias2, state) {
+      if (disposed) return void 0;
       const previous = lastAuthStatus.get(alias2);
-      lastAuthStatus.set(alias2, state.status);
-      if (state.status === "needs_auth") {
-        if (previous !== "needs_auth") sync();
-        return;
-      }
-      if (previous === "needs_auth" || !lastConnected) sync();
+      const shouldSync = state.status === "needs_auth" ? previous !== "needs_auth" || pendingRetry : previous === "needs_auth" || !lastConnected || pendingRetry;
+      if (!shouldSync) return void 0;
+      return issueToken(alias2, previous, state.status);
     },
-    onSignedIn(alias2) {
-      if (disposed) return;
-      lastAuthStatus.set(alias2, "ok");
-      sync();
+    observeSignedIn(alias2) {
+      if (disposed) return { commit() {
+      }, cancel() {
+      } };
+      const previous = lastAuthStatus.get(alias2);
+      return issueToken(alias2, previous, "ok");
     },
     onRevoked(alias2) {
       if (disposed) return;
-      lastAuthStatus.set(alias2, "needs_auth");
+      const previous = lastAuthStatus.get(alias2);
+      issueToken(alias2, previous, "needs_auth");
       sync();
     },
     dispose() {
@@ -44542,8 +44570,14 @@ var index_default = Plugin.define({
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias2, next, signal) => {
-        skillsSync?.onAuthState(alias2, next);
+        if (signal?.aborted) return;
+        const token = skillsSync?.observeAuthState(alias2, next);
         await reportAuthState(alias2, next, signal);
+        if (signal?.aborted) {
+          token?.cancel();
+          return;
+        }
+        token?.commit();
       },
       approval: sessionApproval(ctx)
     });
@@ -44572,7 +44606,8 @@ var index_default = Plugin.define({
         manifest,
         config: config3,
         onSignedIn: (alias2) => {
-          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => skillsSync?.onSignedIn(alias2));
+          const token = skillsSync?.observeSignedIn(alias2);
+          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => token?.commit());
         }
       });
       const state = {
