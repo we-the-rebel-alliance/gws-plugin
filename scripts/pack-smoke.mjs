@@ -84,9 +84,9 @@ function checkTarball(tarball, version) {
       check(entry?.url === undefined, `engineering-only manifest URL for ${target} is present`)
     }
   } else {
-    const beta = /^(0\.0\.(?:0|[1-9][0-9]*))-beta$/.exec(version)
+    const beta = /^(0\.0\.(?:0|[1-9][0-9]*))-beta(\.[1-9][0-9]*)?$/.exec(version)
     const stable = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version)
-    const expectedTag = beta === null ? (stable ? `v${version}` : undefined) : `beta-v${beta[1]}`
+    const expectedTag = beta === null ? (stable ? `v${version}` : undefined) : `beta-v${beta[1]}${beta[2] ?? ""}`
     check(expectedTag !== undefined, `package version ${version} has no canonical release tag`)
     const manifestTag = nativeManifest.tag
     const tagAllowed = manifestTag === expectedTag || (beta !== null && manifestTag === "v0.1.1")

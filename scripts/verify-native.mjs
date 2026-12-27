@@ -124,7 +124,7 @@ const TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64-gnu", "linux-x64-gnu
 const HEX40 = /^[0-9a-f]{40}$/
 const HEX64 = /^[0-9a-f]{64}$/
 const STABLE_TAG = /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/
-const BETA_TAG = /^beta-v0\.0\.(?:0|[1-9][0-9]*)$/
+const BETA_TAG = /^beta-v0\.0\.(?:0|[1-9][0-9]*)(?:\.[1-9][0-9]*)?$/
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/
 

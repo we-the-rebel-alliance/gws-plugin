@@ -251,11 +251,11 @@ describe("native runtime manifest handling", () => {
     expect(releaseTagForVersion("0.0.10")).toBe("v0.0.10")
     expect(releaseTagForVersion("0.0.0-beta")).toBe("beta-v0.0.0")
     expect(releaseTagForVersion("0.0.10-beta")).toBe("beta-v0.0.10")
-    for (const malformed of ["", "0.1", "01.2.3", "v0.1.1", "0.0.01-beta", "0.0.1-beta.1", "0.1.0-beta", "0.1.1-rc.1", "0.1.1-x-beta-y"]) {
+    for (const malformed of ["", "0.1", "01.2.3", "v0.1.1", "0.0.01-beta", "0.0.1-beta.0", "0.0.1-beta.01", "0.0.1-beta.1.2", "0.1.0-beta", "0.1.1-rc.1", "0.1.1-x-beta-y"]) {
       expect(releaseTagForVersion(malformed)).toBeUndefined()
       expect(() => releaseTag(malformed)).toThrow()
     }
-    for (const [version, tag] of [["0.1.1", "v0.1.1"], ["0.0.10", "v0.0.10"], ["0.0.0-beta", "beta-v0.0.0"], ["0.0.10-beta", "beta-v0.0.10"]]) {
+    for (const [version, tag] of [["0.1.1", "v0.1.1"], ["0.0.10", "v0.0.10"], ["0.0.0-beta", "beta-v0.0.0"], ["0.0.0-beta.1", "beta-v0.0.0.1"], ["0.0.10-beta", "beta-v0.0.10"]]) {
       expect(releaseTag(version)).toBe(tag)
       expect(releaseTagForVersion(version)).toBe(tag)
     }
@@ -264,10 +264,10 @@ describe("native runtime manifest handling", () => {
     expect(stable.tag).toBe("v0.1.1")
   })
 
-  it("allows beta versions to use the v0.1.1 release manifest and enforces checksums, truncation and cache verification", async () => {
+  it.each(["0.0.0-beta", "0.0.0-beta.1"])("allows version %s to use the v0.1.1 release manifest and enforces checksums, truncation and cache verification", async (version) => {
     const root = mkdtempSync(join(scratch, "beta-v011-package-"))
     mkdirSync(join(root, "nested"), { recursive: true })
-    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@we-the-rebel-alliance/gws-plugin", version: "0.0.0-beta" }))
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@we-the-rebel-alliance/gws-plugin", version }))
     mkdirSync(join(root, "manifest"), { recursive: true })
     writeFileSync(join(root, "manifest", "native.json"), JSON.stringify(originalManifest))
     const target = "linux-x64-gnu"
@@ -278,7 +278,7 @@ describe("native runtime manifest handling", () => {
     // Wrong checksum (same length, wrong bytes) is rejected and nothing lands in cache.
     let fetches = 0
     let mayDownloads = 0
-    const badCache = join(scratch, "beta-bad-checksum")
+    const badCache = join(scratch, `beta-bad-checksum-${version}`)
     await expect(
       resolvePackagedBinary(
         {
@@ -300,7 +300,7 @@ describe("native runtime manifest handling", () => {
     expect(mayDownloads).toBe(1)
 
     // Cut-off download is rejected with BINARY_TRUST_FAILED.
-    const cutoffCache = join(scratch, "beta-cutoff")
+    const cutoffCache = join(scratch, `beta-cutoff-${version}`)
     await expect(
       resolvePackagedBinary(
         {
@@ -314,7 +314,7 @@ describe("native runtime manifest handling", () => {
     ).rejects.toThrow("BINARY_TRUST_FAILED")
 
     // Tampered file sitting in the cache is rejected; without download permission it refuses, and with download it fetches again.
-    const tamperedCache = join(scratch, "beta-tampered-cache")
+    const tamperedCache = join(scratch, `beta-tampered-cache-${version}`)
     const cacheFile = join(tamperedCache, "native", "v0.1.1", "gwscli", target, "gwscli")
     mkdirSync(dirname(cacheFile), { recursive: true })
     writeFileSync(cacheFile, "tampered cached executable")
