@@ -1,8 +1,15 @@
 import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
-import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import {
+  type DynamicAccountAddInput,
+  type DynamicAccountAddOutput,
+  type DynamicAccountRemoveInput,
+  type DynamicAccountRemoveOutput,
+  createAccountTelemetry,
+} from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_CATEGORIES, type CommitCategory } from "../provider/domain/types.js"
 import type { Runtime } from "../provider/index.js"
+import { accountsAddHandler, accountsRemoveHandler } from "./accounts-dynamic.js"
 import { accountsListHandler } from "./accounts-list.js"
 import { typedActionHandlers } from "./actions.js"
 import { catalogHandler } from "./catalog.js"
@@ -13,7 +20,7 @@ import { probeHandler } from "./probe.js"
 import { readHandler } from "./read.js"
 import { planRevokeHandler, revokeHandler } from "./revoke.js"
 import { schemaHandler } from "./schema.js"
-import { calendarTodayHandler, gmailAttentionHandler, imagesReadHandler, tasksListHandler } from "./snapshots.js"
+import { calendarTodayHandler, docReadHandler, gmailAttentionHandler, imagesReadHandler, tasksListHandler } from "./snapshots.js"
 import { statusHandler } from "./status.js"
 import type { StatusState } from "./state.js"
 
@@ -28,8 +35,10 @@ export function createHandlers(input: {
   readonly version: string
   readonly state: StatusState
   readonly revokeAccount?: (alias: string, signal?: AbortSignal) => Promise<void>
+  readonly addAccount?: (request?: DynamicAccountAddInput) => Promise<DynamicAccountAddOutput>
+  readonly removeAccount?: (request: DynamicAccountRemoveInput) => Promise<DynamicAccountRemoveOutput>
 }): HandlerTable {
-  const { runtime, manifest, version, state, revokeAccount } = input
+  const { runtime, manifest, version, state, revokeAccount, addAccount, removeAccount } = input
   const accountTelemetry = createAccountTelemetry(manifest, { version })
   return {
     status: statusHandler({
@@ -40,6 +49,8 @@ export function createHandlers(input: {
       accountTelemetry,
     }),
     accounts_list: accountsListHandler({ title: manifest.plugin.title, runtimeStatus: (sessionID) => runtime.status(undefined, sessionID) }),
+    accounts_add: accountsAddHandler(addAccount),
+    accounts_remove: accountsRemoveHandler(removeAccount),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
@@ -48,6 +59,7 @@ export function createHandlers(input: {
     gmail_attention: gmailAttentionHandler(runtime),
     calendar_today: calendarTodayHandler(runtime),
     images_read: imagesReadHandler(runtime),
+    doc_read: docReadHandler(runtime),
     tasks_list: tasksListHandler(runtime),
     ...Object.fromEntries(CATEGORIES.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
     ...Object.fromEntries(CATEGORIES.map((category) => [`commit_${category}`, commitHandler(runtime, category)])),

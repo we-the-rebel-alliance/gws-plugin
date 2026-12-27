@@ -61,6 +61,8 @@ const methodTable = () => {
   const methods = {
     status: { class: "read", accounts: "none" },
     accounts_list: { class: "read", accounts: "none" },
+    accounts_add: { class: "admin", effect: "ask", accounts: "none" },
+    accounts_remove: { class: "admin", effect: "ask", accounts: "none" },
     catalog: { class: "read", accounts: "optional" },
     schema: { class: "read", accounts: "optional" },
     read: { class: "read", accounts: "optional", operations: operationsFor("read") },
@@ -73,7 +75,6 @@ const methodTable = () => {
         "chat.search_conversations",
         "calendar.list_calendars",
         "calendar.list_events",
-        "drive.list_recent_files",
         "drive.search_files",
         "gmail.get_thread",
         "gmail.search_threads",
@@ -82,6 +83,7 @@ const methodTable = () => {
     gmail_attention: { class: "read", accounts: "optional", operations: ["gmail.get_thread", "gmail.search_threads"] },
     calendar_today: { class: "read", accounts: "optional", operations: ["calendar.list_calendars", "calendar.list_events"] },
     images_read: { class: "read", accounts: "optional", operations: ["drive.download_file_content", "drive.get_file_metadata"] },
+    doc_read: { class: "read", accounts: "optional", operations: ["drive.read_file_content"] },
     tasks_list: { class: "read", accounts: "optional", operations: ["tasks.list_tasks"] },
   }
   const ASK_COMMITS = new Set(["send", "share", "delete", "export"])
@@ -481,6 +483,40 @@ function sources() {
       },
     },
     {
+      id: "gws.doc",
+      kind: "snapshot",
+      category: "document",
+      output: "note",
+      method: "doc_read",
+      input: { source: "doc" },
+      service: { id: "gws.docs", label: "Docs" },
+      operations: ["drive.read_file_content"],
+      private: true,
+      cost: { class: "free" },
+      maxBytes: 65_536,
+      urlHosts: ["docs.google.com", "drive.google.com"],
+      scope: {
+        keys: [
+          {
+            key: "file",
+            kind: "scalar",
+            describe: "One exact Drive file id.",
+          },
+        ],
+        describe: "Which document to read: one exact Drive file id.",
+      },
+      params: {
+        fileId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 200,
+          required: true,
+          describe: "The Drive file id of the Google Doc or readable document. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+          binding: { kind: "scope", key: "file" },
+        },
+      },
+    },
+    {
       id: "gws.chat",
       kind: "events",
       category: "chat",
@@ -504,7 +540,7 @@ function sources() {
       method: "events_list",
       input: { source: "drive" },
       service: { id: "gws.drive", label: "Drive" },
-      operations: ["drive.list_recent_files", "drive.search_files"],
+      operations: ["drive.search_files"],
       scope: {
         keys: [
           {

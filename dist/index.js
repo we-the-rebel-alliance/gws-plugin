@@ -21098,6 +21098,7 @@ var MANIFEST_SCHEMA = {
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var DEFAULT_ALIAS = "default";
 var ALIAS_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
 function isAlias(value) {
@@ -21107,6 +21108,16 @@ function aliasProblem(value, where = "the account alias") {
   if (typeof value !== "string") return `${where} must be a string`;
   if (!ALIAS_PATTERN.test(value)) return `${where} must match ${ALIAS_PATTERN.source}: one lowercase letter, then up to 31 lowercase letters or digits`;
   return void 0;
+}
+function generateAccountAlias(existing) {
+  const taken = existing === void 0 ? void 0 : Array.isArray(existing) ? new Set(existing) : existing;
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const candidate = `a${randomBytes2(6).toString("hex")}`;
+    if (candidate === DEFAULT_ALIAS) continue;
+    if (taken !== void 0 && taken.has(candidate)) continue;
+    return candidate;
+  }
+  throw new Error("accounts: could not generate a unique account alias");
 }
 function accountName(plugin2, alias2) {
   if (!isAlias(alias2)) throw new Error(`accounts: "${alias2}" is not an account alias`);
@@ -21950,6 +21961,9 @@ function profileProblems(schema, profile, alias2, prefix = `options.accounts.${a
     return [`${prefix}${issue3.path.length === 0 ? "" : `.${issue3.path.join(".")}`}: ${issue3.message}`];
   });
 }
+function validateAccountProfile(manifest2, profile, alias2, prefix) {
+  return profileProblems(profileSchema(manifest2), profile, alias2, prefix);
+}
 function accountsOf(manifest2, options = {}) {
   const declared = manifest2.accounts;
   if (declared === void 0) return { ok: true, value: { plugin: manifest2.plugin.name, mechanism: void 0, accounts: [] } };
@@ -22080,6 +22094,7 @@ async function registerAccounts(context2, request) {
   }
   return { mechanism, accounts: registered, problems };
 }
+var DYNAMIC_ACCOUNTS_STORAGE_KEY = "accounts.dynamic.v1";
 var ACCOUNTS_ADD_SCHEMA = {
   type: "object",
   properties: {
@@ -22120,6 +22135,565 @@ var ACCOUNTS_REMOVE_SCHEMA = {
   required: ["alias"],
   additionalProperties: false
 };
+var FORBIDDEN_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var RECORD_KEYS = /* @__PURE__ */ new Set(["alias", "profile", "label", "ownerId", "addedAt"]);
+var ADD_KEYS = /* @__PURE__ */ new Set(["alias", "profile", "label", "ownerId"]);
+var REMOVE_KEYS = /* @__PURE__ */ new Set(["alias"]);
+var LABEL_MAX = 160;
+var OWNER_ID_MAX = 320;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+function hasLoneSurrogate(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 55296 && code <= 56319) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 56320 || next > 57343) return true;
+      i += 1;
+    } else if (code >= 56320 && code <= 57343) {
+      return true;
+    }
+  }
+  return false;
+}
+var errorMessage = (error3) => error3 instanceof Error ? error3.message : String(error3);
+function isPlainObject3(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+function hasForbiddenKey(value, seen = /* @__PURE__ */ new Set()) {
+  if (typeof value !== "object" || value === null) return false;
+  if (seen.has(value)) return true;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item2 of value) {
+      if (hasForbiddenKey(item2, seen)) return true;
+    }
+    return false;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_KEYS.has(key)) return true;
+    if (hasForbiddenKey(value[key], seen)) return true;
+  }
+  return false;
+}
+function clonePlainJson(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item2) => clonePlainJson(item2));
+  const out = {};
+  const record4 = value;
+  for (const key of Object.keys(record4)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    out[key] = clonePlainJson(record4[key]);
+  }
+  return out;
+}
+function isIsoTime(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) && Number.isFinite(Date.parse(value));
+}
+function nonEmptyTextProblem(value, where, max) {
+  if (typeof value !== "string") return `${where} must be a string`;
+  if (value.trim().length === 0) return `${where} must not be empty`;
+  if (value.length > max) return `${where} must be at most ${max} characters`;
+  if (CONTROL_CHARS.test(value) || hasLoneSurrogate(value)) return `${where} must be a single line of valid text with no control characters`;
+  return void 0;
+}
+function aliasSetOf(input) {
+  if (input === void 0) return void 0;
+  return Array.isArray(input) ? new Set(input) : input;
+}
+function toProfiles(records) {
+  return records.map((record4) => ({
+    alias: record4.alias,
+    ...record4.profile === void 0 ? {} : { profile: record4.profile }
+  }));
+}
+function mergeProfiles(staticAccounts, dynamicRecords) {
+  const merged = [...staticAccounts];
+  const seen = new Set(staticAccounts.map((account) => account.alias));
+  for (const record4 of dynamicRecords) {
+    if (seen.has(record4.alias)) continue;
+    seen.add(record4.alias);
+    merged.push({
+      alias: record4.alias,
+      ...record4.profile === void 0 ? {} : { profile: record4.profile }
+    });
+  }
+  return merged;
+}
+function timestampOf(now) {
+  const raw = now === void 0 ? /* @__PURE__ */ new Date() : now();
+  if (raw instanceof Date) return raw.toISOString();
+  if (typeof raw === "string" && isIsoTime(raw)) return raw;
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+async function loadDynamicAccounts(storage, manifest2, options = {}) {
+  const key = options.key ?? DYNAMIC_ACCOUNTS_STORAGE_KEY;
+  let raw;
+  try {
+    raw = await storage.get(key);
+  } catch (error3) {
+    return { records: [], problems: [`${key}: could not read stored dynamic accounts: ${errorMessage(error3)}`], unreadable: true };
+  }
+  if (raw === void 0 || raw === null) return { records: [], problems: [] };
+  if (!Array.isArray(raw)) {
+    return { records: [], problems: [`${key}: stored dynamic accounts must be an array`], unreadable: true };
+  }
+  const staticAliases = aliasSetOf(options.staticAliases);
+  const seen = /* @__PURE__ */ new Set();
+  const records = [];
+  const problems = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    const where = `${key}[${index}]`;
+    if (!isPlainObject3(entry)) {
+      problems.push(`${where}: record must be a plain object`);
+      continue;
+    }
+    if (hasForbiddenKey(entry)) {
+      problems.push(`${where}: record contains a reserved prototype key`);
+      continue;
+    }
+    let badKey = false;
+    for (const field2 of Object.keys(entry)) {
+      if (!RECORD_KEYS.has(field2)) {
+        problems.push(`${where}.${field2}: is not a dynamic account record field`);
+        badKey = true;
+      }
+    }
+    if (badKey) continue;
+    if (!Object.hasOwn(entry, "alias")) {
+      problems.push(`${where}.alias: is required`);
+      continue;
+    }
+    const alias2 = entry["alias"];
+    const aliasIssue = aliasProblem(alias2, `${where}.alias`);
+    if (aliasIssue !== void 0) {
+      problems.push(aliasIssue);
+      continue;
+    }
+    if (typeof alias2 !== "string" || !isAlias(alias2)) {
+      problems.push(`${where}.alias: must be a valid alias`);
+      continue;
+    }
+    if (FORBIDDEN_KEYS.has(alias2)) {
+      problems.push(`${where}.alias: "${alias2}" is a reserved key and cannot be an account alias`);
+      continue;
+    }
+    if (alias2 === DEFAULT_ALIAS) {
+      problems.push(`${where}.alias: "${DEFAULT_ALIAS}" is reserved for the default account`);
+      continue;
+    }
+    if (staticAliases !== void 0 && staticAliases.has(alias2)) {
+      problems.push(`${where}.alias: "${alias2}" duplicates a configured static account`);
+      continue;
+    }
+    if (seen.has(alias2)) {
+      problems.push(`${where}.alias: "${alias2}" is stored more than once`);
+      continue;
+    }
+    if (!Object.hasOwn(entry, "addedAt") || !isIsoTime(entry["addedAt"])) {
+      problems.push(`${where}.addedAt: must be an ISO 8601 date-time string`);
+      continue;
+    }
+    const addedAt = entry["addedAt"];
+    let label;
+    if (Object.hasOwn(entry, "label") && entry["label"] !== void 0) {
+      const issue3 = nonEmptyTextProblem(entry["label"], `${where}.label`, LABEL_MAX);
+      if (issue3 !== void 0) {
+        problems.push(issue3);
+        continue;
+      }
+      label = entry["label"];
+    }
+    let ownerId;
+    if (Object.hasOwn(entry, "ownerId") && entry["ownerId"] !== void 0) {
+      const issue3 = nonEmptyTextProblem(entry["ownerId"], `${where}.ownerId`, OWNER_ID_MAX);
+      if (issue3 !== void 0) {
+        problems.push(issue3);
+        continue;
+      }
+      ownerId = entry["ownerId"];
+    }
+    let profile;
+    if (Object.hasOwn(entry, "profile") && entry["profile"] !== void 0) {
+      const rawProfile = entry["profile"];
+      if (!isPlainObject3(rawProfile)) {
+        problems.push(`${where}.profile: must be a plain object`);
+        continue;
+      }
+      if (hasForbiddenKey(rawProfile)) {
+        problems.push(`${where}.profile: contains a reserved prototype key`);
+        continue;
+      }
+      const profileIssues = validateAccountProfile(manifest2, rawProfile, alias2, `${where}.profile`);
+      if (profileIssues.length > 0) {
+        problems.push(...profileIssues);
+        continue;
+      }
+      profile = clonePlainJson(rawProfile);
+    }
+    seen.add(alias2);
+    records.push({
+      alias: alias2,
+      ...profile === void 0 ? {} : { profile },
+      ...label === void 0 ? {} : { label },
+      ...ownerId === void 0 ? {} : { ownerId },
+      addedAt
+    });
+  }
+  return { records, problems };
+}
+function createDynamicAccountsManager(context2, request) {
+  const key = request.key ?? DYNAMIC_ACCOUNTS_STORAGE_KEY;
+  const removed = /* @__PURE__ */ new Set();
+  const activeDynamic = /* @__PURE__ */ new Set();
+  let liveProfiles = (() => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    return plan.ok ? plan.value.accounts : [];
+  })();
+  let queue = Promise.resolve();
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.then(
+      () => void 0,
+      () => void 0
+    );
+    return next;
+  };
+  const registerRequest = (records) => ({
+    manifest: request.manifest,
+    ...request.options === void 0 ? {} : { options: request.options },
+    ...request.auth === void 0 ? {} : { auth: request.auth },
+    ...request.server === void 0 ? {} : { server: request.server },
+    dynamic: toProfiles(records),
+    ...removed.size === 0 ? {} : { removed: [...removed] }
+  });
+  const reloadHost = async (mechanism, problems) => {
+    if (mechanism === "integration") {
+      try {
+        await context2.integration.reload?.();
+      } catch (error3) {
+        problems.push(`accounts: integration reload failed: ${errorMessage(error3)}`);
+      }
+    } else if (mechanism === "mcp") {
+      try {
+        await context2.mcp.reload?.();
+      } catch (error3) {
+        problems.push(`accounts: MCP reload failed: ${errorMessage(error3)}`);
+      }
+    }
+  };
+  const runAdd = async (input) => {
+    const checked = checkManifest(request.manifest);
+    if (!checked.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: checked.problems.join("; "), next: "Fix the plugin manifest before adding accounts." };
+    }
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: plan.problems.join("; "), next: "Fix options.accounts before adding dynamic accounts." };
+    }
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    if (mechanism === "local") {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "a local plugin uses the machine's single identity and cannot add dynamic accounts",
+        next: "Use the default account."
+      };
+    }
+    if (mechanism === void 0) {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "this plugin declares no accounts and cannot add dynamic accounts",
+        next: "Declare accounts in the plugin manifest before adding accounts."
+      };
+    }
+    const raw = input === void 0 ? {} : input;
+    if (!isPlainObject3(raw)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input must be an object", next: "Pass { alias?, profile?, label?, ownerId? }." };
+    }
+    if (hasForbiddenKey(raw)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input contains a reserved prototype key", next: "Remove reserved keys and try again." };
+    }
+    for (const field2 of Object.keys(raw)) {
+      if (!ADD_KEYS.has(field2)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts.add input`, next: "Pass only alias, profile, label and ownerId." };
+      }
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context2.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        ok: false,
+        code: "ACCOUNT_INVALID",
+        what: loaded.problems.join("; "),
+        next: "Repair or restore dynamic account storage before adding accounts."
+      };
+    }
+    const existing = /* @__PURE__ */ new Set([...staticAliases, ...loaded.records.map((record22) => record22.alias)]);
+    let alias2;
+    if (Object.hasOwn(raw, "alias") && raw["alias"] !== void 0) {
+      const candidate = raw["alias"];
+      const issue3 = aliasProblem(candidate, "alias");
+      if (issue3 !== void 0 || typeof candidate !== "string") {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: issue3 ?? "alias must be a valid account alias",
+          next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
+        };
+      }
+      if (FORBIDDEN_KEYS.has(candidate)) {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: `"${candidate}" is a reserved key and cannot be used as an account alias`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      if (candidate === DEFAULT_ALIAS) {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: `"${DEFAULT_ALIAS}" is reserved for the default account`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      if (existing.has(candidate)) {
+        return {
+          ok: false,
+          code: "ACCOUNT_DUPLICATE",
+          what: `account "${candidate}" already exists`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      alias2 = candidate;
+    } else {
+      alias2 = generateAccountAlias(existing);
+    }
+    let label;
+    if (Object.hasOwn(raw, "label") && raw["label"] !== void 0) {
+      const issue3 = nonEmptyTextProblem(raw["label"], "label", LABEL_MAX);
+      if (issue3 !== void 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: issue3, next: `Pass a non-empty label of at most ${LABEL_MAX} characters.` };
+      }
+      label = raw["label"];
+    }
+    let ownerId;
+    if (Object.hasOwn(raw, "ownerId") && raw["ownerId"] !== void 0) {
+      const issue3 = nonEmptyTextProblem(raw["ownerId"], "ownerId", OWNER_ID_MAX);
+      if (issue3 !== void 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: issue3, next: `Pass a non-empty ownerId of at most ${OWNER_ID_MAX} characters.` };
+      }
+      ownerId = raw["ownerId"];
+    }
+    let profile;
+    if (Object.hasOwn(raw, "profile") && raw["profile"] !== void 0) {
+      const rawProfile = raw["profile"];
+      if (!isPlainObject3(rawProfile)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: "profile must be an object", next: "Pass a profile matching the manifest's profile schema." };
+      }
+      if (hasForbiddenKey(rawProfile)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: "profile contains a reserved prototype key", next: "Remove reserved keys and try again." };
+      }
+      const profileIssues = validateAccountProfile(request.manifest, rawProfile, alias2, `accounts.${alias2}.profile`);
+      if (profileIssues.length > 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: profileIssues.join("; "), next: "Fix the profile to match the manifest's profile schema." };
+      }
+      profile = clonePlainJson(rawProfile);
+    }
+    const addedAt = timestampOf(request.now);
+    const record4 = {
+      alias: alias2,
+      ...profile === void 0 ? {} : { profile },
+      ...label === void 0 ? {} : { label },
+      ...ownerId === void 0 ? {} : { ownerId },
+      addedAt
+    };
+    const nextRecords = [...loaded.records, record4];
+    await context2.storage.set(key, nextRecords);
+    removed.delete(alias2);
+    activeDynamic.add(alias2);
+    liveProfiles = mergeProfiles(staticAccounts, nextRecords);
+    const registration = await registerAccounts(context2, registerRequest(nextRecords));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(mechanism, problems);
+    const name2 = accountName(plugin2, alias2);
+    return {
+      ok: true,
+      value: {
+        alias: alias2,
+        name: name2,
+        addedAt,
+        ...label === void 0 ? {} : { label },
+        ...ownerId === void 0 ? {} : { ownerId },
+        problems
+      }
+    };
+  };
+  const runRemove = async (input) => {
+    const checked = checkManifest(request.manifest);
+    if (!checked.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: checked.problems.join("; "), next: "Fix the plugin manifest before removing accounts." };
+    }
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: plan.problems.join("; "), next: "Fix options.accounts before removing dynamic accounts." };
+    }
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    if (mechanism === "local") {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "a local plugin uses the machine's single identity and cannot remove dynamic accounts",
+        next: "Use the default account."
+      };
+    }
+    if (mechanism === void 0) {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "this plugin declares no accounts and cannot remove dynamic accounts",
+        next: "Declare accounts in the plugin manifest."
+      };
+    }
+    if (!isPlainObject3(input)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input must be an object", next: "Pass { alias }." };
+    }
+    if (hasForbiddenKey(input)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input contains a reserved prototype key", next: "Remove reserved keys and try again." };
+    }
+    for (const field2 of Object.keys(input)) {
+      if (!REMOVE_KEYS.has(field2)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts.remove input`, next: "Pass only alias." };
+      }
+    }
+    if (!Object.hasOwn(input, "alias")) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "alias is required", next: "Pass the alias of the dynamic account to remove." };
+    }
+    const alias2 = input["alias"];
+    const aliasIssue = aliasProblem(alias2, "alias");
+    if (aliasIssue !== void 0 || typeof alias2 !== "string" || FORBIDDEN_KEYS.has(alias2)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: aliasIssue ?? "alias is not valid", next: "Pass a valid dynamic account alias." };
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    if (staticAliases.has(alias2)) {
+      return {
+        ok: false,
+        code: "ACCOUNT_STATIC",
+        what: `account "${alias2}" is configured in options.accounts and cannot be removed dynamically`,
+        next: "Remove it from plugin configuration (options.accounts) instead."
+      };
+    }
+    const loaded = await loadDynamicAccounts(context2.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        ok: false,
+        code: "ACCOUNT_INVALID",
+        what: loaded.problems.join("; "),
+        next: "Repair or restore dynamic account storage before removing accounts."
+      };
+    }
+    if (!loaded.records.some((record4) => record4.alias === alias2)) {
+      return {
+        ok: false,
+        code: "ACCOUNT_UNKNOWN",
+        what: `this plugin has no dynamic account "${alias2}"`,
+        next: loaded.records.length === 0 ? "Add a dynamic account first." : `Pass one of: ${loaded.records.map((record4) => record4.alias).join(", ")}.`
+      };
+    }
+    const nextRecords = loaded.records.filter((record4) => record4.alias !== alias2);
+    await context2.storage.set(key, nextRecords);
+    activeDynamic.delete(alias2);
+    removed.add(alias2);
+    liveProfiles = mergeProfiles(staticAccounts, nextRecords);
+    const registration = await registerAccounts(context2, registerRequest(nextRecords));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(mechanism, problems);
+    return {
+      ok: true,
+      value: {
+        alias: alias2,
+        name: accountName(plugin2, alias2),
+        removed: true,
+        problems
+      }
+    };
+  };
+  const runList = async () => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok || plan.value.mechanism === void 0) return [];
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    const staticEntries = staticAccounts.map((account) => ({
+      source: "static",
+      alias: account.alias,
+      name: accountName(plugin2, account.alias)
+    }));
+    if (mechanism === "local") return staticEntries;
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context2.storage, request.manifest, { key, staticAliases });
+    const dynamicEntries = loaded.records.map((record4) => ({
+      source: "dynamic",
+      alias: record4.alias,
+      name: accountName(plugin2, record4.alias),
+      ...record4.label === void 0 ? {} : { label: record4.label },
+      ...record4.ownerId === void 0 ? {} : { ownerId: record4.ownerId }
+    }));
+    return [...staticEntries, ...dynamicEntries];
+  };
+  const runSync = async () => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems };
+    }
+    const { mechanism, accounts: staticAccounts } = plan.value;
+    if (mechanism === void 0 || mechanism === "local") {
+      liveProfiles = [...staticAccounts];
+      return registerAccounts(context2, {
+        manifest: request.manifest,
+        ...request.options === void 0 ? {} : { options: request.options },
+        ...request.auth === void 0 ? {} : { auth: request.auth },
+        ...request.server === void 0 ? {} : { server: request.server }
+      });
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context2.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        mechanism,
+        accounts: liveProfiles.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) })),
+        problems: [...loaded.problems]
+      };
+    }
+    const currentDynamic = new Set(loaded.records.map((record4) => record4.alias));
+    for (const previous of activeDynamic) {
+      if (!currentDynamic.has(previous) && !staticAliases.has(previous)) removed.add(previous);
+    }
+    activeDynamic.clear();
+    for (const alias2 of currentDynamic) {
+      activeDynamic.add(alias2);
+      removed.delete(alias2);
+    }
+    liveProfiles = mergeProfiles(staticAccounts, loaded.records);
+    const registration = await registerAccounts(context2, registerRequest(loaded.records));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(registration.mechanism, problems);
+    return {
+      mechanism: registration.mechanism,
+      accounts: registration.accounts,
+      problems
+    };
+  };
+  return {
+    add: (input) => enqueue(() => runAdd(input)),
+    remove: (input) => enqueue(() => runRemove(input)),
+    list: () => enqueue(() => runList()),
+    profiles: () => liveProfiles,
+    sync: () => enqueue(() => runSync())
+  };
+}
 function resolveAccount(accounts, input = {}) {
   const aliases = accounts.map((account) => account.alias);
   const named = input.account;
@@ -23467,7 +24041,7 @@ async function verify(request, requireStore) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BQB2HXSX.js
-import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes3, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23692,7 +24266,7 @@ function previewDigestOf(answer) {
   return digestValue(publicView);
 }
 function mintPlanId() {
-  return randomBytes2(PLAN_ID_BYTES).toString("base64url");
+  return randomBytes3(PLAN_ID_BYTES).toString("base64url");
 }
 function inputDigestOf(value) {
   try {
@@ -24327,7 +24901,7 @@ function openExecutionJournal(options) {
   const now = options.now ?? Date.now;
   const workerId = options.workerId ?? randomUUID3();
   const journalInstance = randomUUID3();
-  const writeOnlyKey = randomBytes2(32);
+  const writeOnlyKey = randomBytes3(32);
   const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS);
   const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1048576);
   const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0);
@@ -29088,7 +29662,7 @@ __export(util_exports2, {
   hide: () => hide2,
   installLazyProp: () => installLazyProp2,
   isObject: () => isObject2,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject4,
   issue: () => issue2,
   joinValues: () => joinValues2,
   jsonStringifyReplacer: () => jsonStringifyReplacer2,
@@ -29330,7 +29904,7 @@ var allowsEval2 = /* @__PURE__ */ cached3(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject4(o) {
   if (isObject2(o) === false)
     return false;
   const ctor = o.constructor;
@@ -29347,7 +29921,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone2(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject4(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -29536,7 +30110,7 @@ function omit2(schema, mask) {
   return clone2(schema, mergeDefs2(currDef, { shape: newShape, checks: [] }));
 }
 function extend2(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject4(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -29558,7 +30132,7 @@ function extended2(schema, shape) {
   return newShape;
 }
 function safeExtend2(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject4(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone2(schema, mergeDefs2(schema._zod.def, { shape: extended2(schema, shape) }));
@@ -31804,7 +32378,7 @@ function mergeValues2(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject4(a) && isPlainObject4(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -31902,7 +32476,7 @@ var $ZodRecord2 = /* @__PURE__ */ $constructor2("$ZodRecord", (inst, def) => {
   memo3?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject4(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -35688,6 +36262,29 @@ function profileFrom(raw, aliasName, topRedirect, topBrokerEndpoint) {
     ...raw.broker?.connectorKind === void 0 ? {} : { brokerConnectorKind: raw.broker.connectorKind }
   };
 }
+function resolveDynamicProfile(aliasName, rawProfile, config3) {
+  const checkedAlias = alias.safeParse(aliasName);
+  if (!checkedAlias.success) {
+    throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.error.issues[0]?.message ?? "invalid alias"}`, {
+      next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
+    });
+  }
+  const parsed = accountProfile.safeParse(rawProfile ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "profile"}: ${issue3.message}`).join("; ");
+    throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
+      next: "Fix the account profile and call accounts_add again."
+    });
+  }
+  try {
+    return profileFrom(parsed.data, aliasName, config3.redirect, config3.connectorTokenEndpoint);
+  } catch (error3) {
+    if (error3 instanceof GwsError && error3.code === "OPTIONS_INVALID") {
+      throw new GwsError("ACCOUNT_INVALID", error3.detail, { next: error3.next });
+    }
+    throw error3;
+  }
+}
 function loadConfig(raw, env = process.env) {
   const result = configSchema.safeParse(raw ?? {});
   if (!result.success) {
@@ -36222,7 +36819,7 @@ function resolveClient(candidates) {
 }
 
 // src/provider/auth/google.ts
-import { createHash as createHash7, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
+import { createHash as createHash7, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
 // src/callback-page.ts
@@ -36498,14 +37095,14 @@ var GOOGLE_METHOD_ID = "google";
 var DEFAULT_AUTH_TIMEOUT_MS = 10 * 60 * 1e3;
 var TOKEN_REQUEST_TIMEOUT_MS = 2e4;
 function createPkce() {
-  const verifier = randomBytes3(32).toString("base64url");
+  const verifier = randomBytes4(32).toString("base64url");
   return {
     verifier,
     challenge: createHash7("sha256").update(verifier).digest("base64url")
   };
 }
 function createOAuthState() {
-  return randomBytes3(32).toString("base64url");
+  return randomBytes4(32).toString("base64url");
 }
 var PLUGIN = "gws";
 function integrationIdFor(alias2) {
@@ -37057,7 +37654,14 @@ function authFactory(ctx, config3, options = {}) {
   const lifetime = new Lifecycle();
   const resolve6 = connectionResolver(ctx, lifetime);
   return (account, integrationID) => {
-    const profile = config3.accounts[account.alias];
+    let profile = config3.accounts[account.alias];
+    if (profile === void 0 && account.profile !== void 0) {
+      try {
+        profile = resolveDynamicProfile(account.alias, account.profile, config3);
+      } catch {
+        return [];
+      }
+    }
     if (profile === void 0 || profile.mode !== "interactive") return [];
     const definition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config3.oauthClient,
@@ -37098,22 +37702,140 @@ function authFactory(ctx, config3, options = {}) {
     ];
   };
 }
-async function registerIntegrationAccounts(ctx, request) {
-  const integrations = integrationIds(request.config.accounts);
-  const activeFlows = /* @__PURE__ */ new Set();
-  const registration = await registerAccounts(ctx, {
-    manifest: request.manifest,
-    options: ctx.options,
-    auth: authFactory(ctx, request.config, {
-      ...request.onSignedIn === void 0 ? {} : { onSignedIn: request.onSignedIn },
-      activeFlows
-    })
-  });
-  const problems = [...registration.problems];
+function hostStorageOf(ctx) {
+  const candidate = ctx.storage;
+  if (typeof candidate !== "object" || candidate === null) return void 0;
+  const record4 = candidate;
+  if (typeof record4.get !== "function" || typeof record4.set !== "function") return void 0;
+  return candidate;
+}
+function strictAddOutput(value) {
   return {
-    integrations,
-    registration,
-    problems: () => problems,
+    alias: value.alias,
+    name: value.name,
+    addedAt: value.addedAt,
+    ...value.label === void 0 ? {} : { label: value.label },
+    ...value.ownerId === void 0 ? {} : { ownerId: value.ownerId },
+    problems: [...value.problems]
+  };
+}
+function strictRemoveOutput(value) {
+  return {
+    alias: value.alias,
+    name: value.name,
+    removed: true,
+    problems: [...value.problems]
+  };
+}
+function applyProfilesToLiveState(profiles, staticAccounts, config3, integrations, onSync) {
+  const nextAccounts = {};
+  const problems = [];
+  for (const entry of profiles) {
+    const staticProfile = staticAccounts[entry.alias];
+    if (staticProfile !== void 0) {
+      nextAccounts[entry.alias] = staticProfile;
+      continue;
+    }
+    try {
+      nextAccounts[entry.alias] = resolveDynamicProfile(entry.alias, entry.profile, config3);
+    } catch (error3) {
+      problems.push(`accounts: dynamic account '${entry.alias}' skipped: ${error3 instanceof Error ? error3.message : String(error3)}`);
+    }
+  }
+  const nextIds = integrationIds(nextAccounts);
+  integrations.clear();
+  for (const [alias2, id2] of nextIds) integrations.set(alias2, id2);
+  config3.accounts = nextAccounts;
+  onSync?.(nextAccounts, integrations);
+  return problems;
+}
+function createIntegrationAccounts(ctx, request) {
+  const staticAccounts = { ...request.config.accounts };
+  const activeFlows = /* @__PURE__ */ new Set();
+  const storage = hostStorageOf(ctx);
+  const auth = authFactory(ctx, request.config, {
+    ...request.onSignedIn === void 0 ? {} : { onSignedIn: request.onSignedIn },
+    activeFlows
+  });
+  const manager = storage === void 0 ? void 0 : createDynamicAccountsManager(
+    {
+      integration: ctx.integration,
+      mcp: ctx.mcp,
+      storage
+    },
+    {
+      manifest: request.manifest,
+      options: ctx.options,
+      auth
+    }
+  );
+  let lastRegistration;
+  let lastProblems = [];
+  const staticProfiles = () => Object.keys(staticAccounts).map((alias2) => ({ alias: alias2, profile: {} }));
+  const syncLive = (reg) => {
+    lastRegistration = reg;
+    const profileProblems2 = manager === void 0 ? [] : applyProfilesToLiveState(manager.profiles(), staticAccounts, request.config, request.integrations, request.onSyncAccounts);
+    lastProblems = [...reg.problems, ...profileProblems2];
+    return { ...reg, problems: [...lastProblems] };
+  };
+  return {
+    integrations: request.integrations,
+    registration: () => lastRegistration,
+    profiles: () => manager === void 0 ? staticProfiles() : manager.profiles(),
+    problems: () => lastProblems,
+    async sync() {
+      const reg = manager !== void 0 ? await manager.sync() : await registerAccounts(ctx, {
+        manifest: request.manifest,
+        options: ctx.options,
+        auth
+      });
+      return syncLive(reg);
+    },
+    async add(input) {
+      if (manager === void 0) {
+        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+          next: "Configure accounts under options.accounts in opencode.json and reload."
+        });
+      }
+      if (input?.profile !== void 0) {
+        const probeAlias = input.alias !== void 0 && input.alias !== "default" ? input.alias : "a000000000000";
+        resolveDynamicProfile(probeAlias, input.profile, request.config);
+      }
+      const result = await manager.add(input);
+      if (!result.ok) {
+        throw new GwsError(result.code, result.what, { next: result.next });
+      }
+      const profileProblems2 = applyProfilesToLiveState(
+        manager.profiles(),
+        staticAccounts,
+        request.config,
+        request.integrations,
+        request.onSyncAccounts
+      );
+      lastProblems = [...result.value.problems, ...profileProblems2];
+      return strictAddOutput({ ...result.value, problems: lastProblems });
+    },
+    async remove(input) {
+      if (manager === void 0) {
+        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+          next: "Remove static accounts from options.accounts in opencode.json and reload."
+        });
+      }
+      const result = await manager.remove(input);
+      if (!result.ok) {
+        throw new GwsError(result.code, result.what, { next: result.next });
+      }
+      const profileProblems2 = applyProfilesToLiveState(
+        manager.profiles(),
+        staticAccounts,
+        request.config,
+        request.integrations,
+        request.onSyncAccounts
+      );
+      lastProblems = [...result.value.problems, ...profileProblems2];
+      request.onAccountRemoved?.(result.value.alias);
+      return strictRemoveOutput({ ...result.value, problems: lastProblems });
+    },
     async dispose() {
       await Promise.allSettled([...activeFlows].map((cancel) => cancel()));
       activeFlows.clear();
@@ -37239,7 +37961,7 @@ function integrationAuthReporter(ctx, config3, ids) {
   const tracker = new AuthStateTracker();
   const lifetime = new Lifecycle();
   const queues = /* @__PURE__ */ new Map();
-  return (account, state, signal) => {
+  const reportState = (account, state, signal) => {
     if (signal?.aborted) return Promise.resolve();
     const integrationID = ids.get(account);
     if (!integrationID || config3.accounts[account]?.mode !== "interactive" || !tracker.update(account, state)) return Promise.resolve();
@@ -37268,6 +37990,12 @@ function integrationAuthReporter(ctx, config3, ids) {
     queues.set(account, next);
     return next;
   };
+  return Object.assign(reportState, {
+    forget(account) {
+      tracker.forget(account);
+      queues.delete(account);
+    }
+  });
 }
 
 // src/approval.ts
@@ -37359,6 +38087,72 @@ async function registerCommands(ctx, runtime) {
 
 // src/provider/domain/types.ts
 var COMMIT_CATEGORIES = ["write", "send", "share", "delete", "export"];
+
+// src/handlers/errors.ts
+var CODES = {
+  ACCOUNT_REQUIRED: "ACCOUNT_REQUIRED",
+  ACCOUNT_UNKNOWN: "ACCOUNT_UNKNOWN",
+  ACCOUNT_MISMATCH: "ACCOUNT_MISMATCH",
+  ACCOUNT_INVALID: "INPUT_INVALID",
+  ACCOUNT_DUPLICATE: "INPUT_INVALID",
+  ACCOUNT_STATIC: "PERMISSION_DENIED",
+  UNSUPPORTED: "INPUT_INVALID",
+  CURSOR_INVALID: "CURSOR_INVALID",
+  AUTH_REQUIRED: "NEEDS_SIGN_IN",
+  AUTH_SCOPE_MISSING: "SCOPE_MISSING",
+  GWS_VALIDATION_ERROR: "INPUT_INVALID",
+  INPUT_INVALID: "INPUT_INVALID",
+  OPERATION_UNKNOWN: "INPUT_INVALID",
+  SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
+  UPLOAD_INVALID: "INPUT_INVALID",
+  UPLOAD_LIMIT: "INPUT_INVALID",
+  DOWNLOAD_EXISTS: "INPUT_INVALID",
+  DOWNLOAD_INVALID: "INPUT_INVALID",
+  UPLOAD_CHANGED: "PLAN_INVALID",
+  PLAN_INVALID: "PLAN_INVALID",
+  CATEGORY_MISMATCH: "PLAN_INVALID",
+  POLICY_DENIED: "PERMISSION_DENIED",
+  PERMISSION_DENIED: "PERMISSION_DENIED",
+  RECIPIENTS_UNKNOWN: "PERMISSION_DENIED",
+  ACCOUNT_DOMAIN_UNKNOWN: "PERMISSION_DENIED",
+  APPROVAL_DENIED: "PERMISSION_DENIED",
+  RATE_LIMITED: "RATE_LIMITED",
+  TOO_LARGE: "TOO_LARGE",
+  OUTPUT_LIMIT: "TOO_LARGE",
+  HOST_UNTESTED: "HOST_UNTESTED",
+  OPTIONS_INVALID: "OPTIONS_INVALID"
+};
+var NEXT = {
+  SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
+  CURSOR_INVALID: "Call events_list without a cursor to start a fresh read for this account and scope.",
+  ACCOUNT_MISMATCH: "Restart the read or plan under the currently signed-in account owner.",
+  NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
+  SCOPE_MISSING: "Grant the missing Google scope to the account or token, then retry.",
+  INPUT_INVALID: "Fix the input as the message says, then call again.",
+  PLAN_INVALID: "Plan the change again, then commit the new planId.",
+  PERMISSION_DENIED: "Do not work around it; ask the person to change the policy or access level.",
+  RATE_LIMITED: "Wait for the quota window to reset, or review the project's Workspace quota tier, then retry.",
+  TOO_LARGE: "Narrow the request, or export a Drive download to a file.",
+  HOST_UNTESTED: "OpenCode 2.6.7 is the target release; other releases start and report untested status.",
+  OPTIONS_INVALID: "Fix the plugin options in opencode.json, then reload.",
+  UNAVAILABLE: "Try again; if it keeps failing, read status."
+};
+function throwRefusal(error3, action2, next) {
+  const known = GwsError.from(error3);
+  if (known === void 0) throw error3;
+  const code = CODES[known.code] ?? "UNAVAILABLE";
+  if (code === "PERMISSION_DENIED" && known.code === "APPROVAL_DENIED") {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `${action2}: ${known.detail}`, DECLINED_NEXT_STEP));
+  }
+  const mapped = code;
+  const step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE);
+  throw new RegisterError(
+    refusal(mapped, `${action2}: ${known.detail}`, step, {
+      ...known.account === void 0 ? {} : { account: known.account },
+      ...known.shortfall === void 0 ? {} : { shortfall: known.shortfall }
+    })
+  );
+}
 
 // src/handlers/schemas.ts
 var CATEGORIES = ["read", "write", "send", "share", "delete", "export"];
@@ -37552,6 +38346,30 @@ var REVOKE_OUTPUT = {
   additionalProperties: false
 };
 var REVOKE_COMMIT_OUTPUT = actionCommitOutput(REVOKE_OUTPUT);
+var ACCOUNTS_ADD_OUTPUT = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    addedAt: { type: "string", minLength: 1 },
+    label: { type: "string", minLength: 1 },
+    ownerId: { type: "string", minLength: 1 },
+    problems: { type: "array", items: { type: "string" } }
+  },
+  required: ["alias", "name", "addedAt", "problems"],
+  additionalProperties: false
+};
+var ACCOUNTS_REMOVE_OUTPUT = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    removed: { const: true },
+    problems: { type: "array", items: { type: "string" } }
+  },
+  required: ["alias", "name", "removed", "problems"],
+  additionalProperties: false
+};
 var ACCOUNTS_LIST_OUTPUT = {
   type: "object",
   properties: {
@@ -37613,6 +38431,7 @@ function snapshotInput(options) {
 var ATTENTION_INPUT = snapshotInput({ source: "gmail-attention", fileId: false });
 var CALENDAR_TODAY_INPUT = snapshotInput({ source: "calendar-today", fileId: false, calendarId: true });
 var IMAGE_INPUT = snapshotInput({ source: "image", fileId: true });
+var DOC_INPUT = snapshotInput({ source: "doc", fileId: true });
 var TASKS_INPUT = snapshotInput({ source: "tasks", fileId: false });
 var SNAPSHOT_OUTPUT = {
   type: "object",
@@ -37967,6 +38786,42 @@ function typedActionOutput(action2) {
     required: ["account", "action", "operation", "category"],
     additionalProperties: false
   });
+}
+
+// src/handlers/accounts-dynamic.ts
+function accountsAddHandler(add) {
+  return {
+    description: "Add a Google Workspace account alias dynamically without restarting OpenCode. Inputs: optional alias (never default), profile, label and ownerId. Always asks for confirmation. Not Slack, Notion, Telegram or Wispr Flow.",
+    input: ACCOUNTS_ADD_SCHEMA,
+    output: ACCOUNTS_ADD_OUTPUT,
+    async run(input) {
+      try {
+        if (add === void 0) {
+          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Configure accounts under options.accounts in opencode.json and reload.");
+        }
+        return await add(input);
+      } catch (error3) {
+        return throwRefusal(error3, "accounts_add");
+      }
+    }
+  };
+}
+function accountsRemoveHandler(remove) {
+  return {
+    description: "Remove one dynamically added Google Workspace account alias without affecting sibling accounts. Inputs: alias. Always asks for confirmation. Not Slack, Notion, Telegram or Wispr Flow.",
+    input: ACCOUNTS_REMOVE_SCHEMA,
+    output: ACCOUNTS_REMOVE_OUTPUT,
+    async run(input) {
+      try {
+        if (remove === void 0) {
+          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Remove static accounts from options.accounts in opencode.json and reload.");
+        }
+        return await remove(input);
+      } catch (error3) {
+        return throwRefusal(error3, "accounts_remove");
+      }
+    }
+  };
 }
 
 // src/handlers/accounts-list.ts
@@ -39519,6 +40374,8 @@ var Operations = class {
           next: "Shorten the destination path or request, then plan again."
         });
       }
+      const owner = await this.runtime.accounts.ownerOf(account, ctx);
+      const ownerId = owner?.id.startsWith("mailto:") ? owner.id : void 0;
       const changes = changeCandidates;
       const answer = {
         method: `commit_${category}`,
@@ -39547,7 +40404,8 @@ var Operations = class {
           overwrite: prepared.overwrite,
           files: prepared.files,
           // The commit re-validates the destination it planned, so it never writes where the preview did not name.
-          ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath }
+          ...prepared.destinationPath === void 0 ? {} : { destinationPath: prepared.destinationPath },
+          ...ownerId === void 0 ? {} : { ownerId }
         }
       };
       this.auditCall("operation.plan", resolved, "success", started, ctx);
@@ -39571,6 +40429,15 @@ var Operations = class {
       const plannedFiles = Array.isArray(privatePlan["files"]) ? privatePlan["files"] : [];
       if (privatePlan["category"] !== category || privatePlan["account"] !== account) {
         throw new GwsError("PLAN_INVALID", "the stored plan does not match this commit method or account", { next: "Plan the change again, then commit the new planId." });
+      }
+      const plannedOwnerId = typeof privatePlan["ownerId"] === "string" && privatePlan["ownerId"] !== "" ? privatePlan["ownerId"] : void 0;
+      if (plannedOwnerId !== void 0) {
+        const currentOwner = await this.runtime.accounts.ownerOf(account, ctx);
+        if (currentOwner?.id !== plannedOwnerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the change again for the currently signed-in account."
+          });
+        }
       }
       resolved = this.resolve(account, { operation, input, ...category === "export" ? { overwrite } : {} });
       if (resolved.category !== category) {
@@ -40274,64 +41141,6 @@ function context(call) {
   };
 }
 
-// src/handlers/errors.ts
-var CODES = {
-  ACCOUNT_REQUIRED: "ACCOUNT_REQUIRED",
-  ACCOUNT_UNKNOWN: "ACCOUNT_UNKNOWN",
-  AUTH_REQUIRED: "NEEDS_SIGN_IN",
-  AUTH_SCOPE_MISSING: "SCOPE_MISSING",
-  GWS_VALIDATION_ERROR: "INPUT_INVALID",
-  INPUT_INVALID: "INPUT_INVALID",
-  OPERATION_UNKNOWN: "INPUT_INVALID",
-  SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
-  UPLOAD_INVALID: "INPUT_INVALID",
-  UPLOAD_LIMIT: "INPUT_INVALID",
-  DOWNLOAD_EXISTS: "INPUT_INVALID",
-  DOWNLOAD_INVALID: "INPUT_INVALID",
-  UPLOAD_CHANGED: "PLAN_INVALID",
-  PLAN_INVALID: "PLAN_INVALID",
-  CATEGORY_MISMATCH: "PLAN_INVALID",
-  POLICY_DENIED: "PERMISSION_DENIED",
-  PERMISSION_DENIED: "PERMISSION_DENIED",
-  RECIPIENTS_UNKNOWN: "PERMISSION_DENIED",
-  ACCOUNT_DOMAIN_UNKNOWN: "PERMISSION_DENIED",
-  APPROVAL_DENIED: "PERMISSION_DENIED",
-  RATE_LIMITED: "RATE_LIMITED",
-  TOO_LARGE: "TOO_LARGE",
-  OUTPUT_LIMIT: "TOO_LARGE",
-  HOST_UNTESTED: "HOST_UNTESTED",
-  OPTIONS_INVALID: "OPTIONS_INVALID"
-};
-var NEXT = {
-  SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
-  NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
-  SCOPE_MISSING: "Grant the missing Google scope to the account or token, then retry.",
-  INPUT_INVALID: "Fix the input as the message says, then call again.",
-  PLAN_INVALID: "Plan the change again, then commit the new planId.",
-  PERMISSION_DENIED: "Do not work around it; ask the person to change the policy or access level.",
-  RATE_LIMITED: "Wait for the quota window to reset, or review the project's Workspace quota tier, then retry.",
-  TOO_LARGE: "Narrow the request, or export a Drive download to a file.",
-  HOST_UNTESTED: "OpenCode 2.6.7 is the target release; other releases start and report untested status.",
-  OPTIONS_INVALID: "Fix the plugin options in opencode.json, then reload.",
-  UNAVAILABLE: "Try again; if it keeps failing, read status."
-};
-function throwRefusal(error3, action2, next) {
-  const known = GwsError.from(error3);
-  if (known === void 0) throw error3;
-  const code = CODES[known.code] ?? "UNAVAILABLE";
-  if (code === "PERMISSION_DENIED" && known.code === "APPROVAL_DENIED") {
-    throw new RegisterError(refusal("PERMISSION_DENIED", `${action2}: ${known.detail}`, DECLINED_NEXT_STEP));
-  }
-  const mapped = code;
-  const step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE);
-  throw new RegisterError(
-    refusal(mapped, `${action2}: ${known.detail}`, step, {
-      ...known.account === void 0 ? {} : { account: known.account },
-      ...known.shortfall === void 0 ? {} : { shortfall: known.shortfall }
-    })
-  );
-}
-
 // src/handlers/actions.ts
 var CAPABILITIES = {
   "gws.mail.reply": "gws.gmail",
@@ -40622,7 +41431,7 @@ function requestOf(input) {
 }
 
 // src/provider/sources/calendar-events.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // src/provider/sources/event-item.ts
 function secretRefusal(externalId, ...values) {
@@ -40711,6 +41520,7 @@ var DRIVE_SOURCE = "drive";
 var DRIVE_SCOPE_KEYS = ["query"];
 
 // src/provider/sources/read.ts
+import { createHash as createHash9 } from "node:crypto";
 async function readData(read) {
   const answer = await read.runtime.read(read.account, { operation: read.operation, input: read.input }, read.ctx);
   const data = answer.data;
@@ -40718,6 +41528,33 @@ async function readData(read) {
 }
 function sourceOwner(account) {
   return { id: `gws:${account}`, label: `Google Workspace ${account}` };
+}
+async function resolveOwner(runtime, account, ctx) {
+  if (runtime.ownerOf === void 0) return sourceOwner(account);
+  const resolved = await runtime.ownerOf(account, ctx);
+  return resolved ?? sourceOwner(account);
+}
+function ownerHash(ownerId) {
+  return createHash9("sha256").update(ownerId).digest("hex").slice(0, 16);
+}
+function isOwnerHash(value) {
+  return typeof value === "string" && /^[0-9a-f]{16}$/u.test(value);
+}
+function assertCursorOwner(cursorHash, owner, account) {
+  const expected = ownerHash(owner.id);
+  if (cursorHash !== void 0) {
+    if (cursorHash !== expected) {
+      throw new GwsError("CURSOR_INVALID", `the cursor belongs to a different account owner for '${account}'`, {
+        next: "Call events_list without a cursor to start a fresh read for the currently signed-in account."
+      });
+    }
+    return;
+  }
+  if (owner.id.startsWith("mailto:")) {
+    throw new GwsError("CURSOR_INVALID", `the cursor is not bound to the current owner of '${account}'`, {
+      next: "Call events_list without a cursor to start a fresh read for the currently signed-in account."
+    });
+  }
 }
 
 // src/provider/sources/calendar-events.ts
@@ -40820,14 +41657,14 @@ function binding(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: CALENDAR_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function scopeDigest(calendars) {
-  return createHash9("sha256").update([...calendars].sort().join("\0")).digest("hex").slice(0, 16);
+  return createHash10("sha256").update([...calendars].sort().join("\0")).digest("hex").slice(0, 16);
 }
 function cursorRefusal(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', these calendars and this window`, {
     next: "Call events_list without a cursor to start a new window, or pass the cursor this account and scope last answered."
   });
 }
-var CALENDAR_STATE_KEYS = /* @__PURE__ */ new Set(["c", "w", "e", "l", "i", "t", "o", "d"]);
+var CALENDAR_STATE_KEYS = /* @__PURE__ */ new Set(["c", "w", "e", "l", "i", "t", "o", "d", "h"]);
 function calendarStateOf(cursor, account, scope3, calendars) {
   const decoded = decodeBoundCursor(binding(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal(account);
@@ -40843,6 +41680,7 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   const t = state["t"];
   const o = state["o"];
   const d = state["d"];
+  const h = state["h"];
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account);
   if (!isTimestamp(w)) throw cursorRefusal(account);
   if (e !== void 0 && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account);
@@ -40853,6 +41691,7 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   if (d !== void 0 && d !== true) throw cursorRefusal(account);
   if (d === true && (i !== calendars.length || t !== void 0 || o !== void 0)) throw cursorRefusal(account);
   if (i === calendars.length && (t !== void 0 || o !== void 0)) throw cursorRefusal(account);
+  if (h !== void 0 && !isOwnerHash(h)) throw cursorRefusal(account);
   return {
     c,
     w,
@@ -40861,14 +41700,17 @@ function calendarStateOf(cursor, account, scope3, calendars) {
     i,
     ...typeof t === "string" ? { t } : {},
     ...typeof o === "number" ? { o } : {},
-    ...d === true ? { d: true } : {}
+    ...d === true ? { d: true } : {},
+    ...typeof h === "string" ? { h } : {}
   };
 }
 async function calendarEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = calendarScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-  const owner = sourceOwner(account);
+  const owner = await resolveOwner(runtime, account, ctx);
   const decoded = request.cursor === void 0 ? void 0 : calendarStateOf(request.cursor, account, request.scope, scope3.calendars);
+  if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
+  const h = ownerHash(owner.id);
   const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= scope3.calendars.length);
   const started = isPoll ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
@@ -40931,14 +41773,16 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     l: walkStart,
     i: startIndex,
     ...step.token === void 0 ? {} : { t: step.token },
-    ...step.offset === 0 ? {} : { o: step.offset }
-  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar } : moreChunks ? {
+    ...step.offset === 0 ? {} : { o: step.offset },
+    h
+  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h } : moreChunks ? {
     c: scopeDigest(scope3.calendars),
     w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
     e: chunkStart,
     l: walkStart,
-    i: 0
-  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope3.calendars.length, d: true };
+    i: 0,
+    h
+  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope3.calendars.length, d: true, h };
   const more = step.more || !chunkDone || moreCalendars || moreChunks;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,
@@ -40949,7 +41793,7 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
 }
 
 // src/provider/sources/chat-events.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 var CHAT_SCOPE_KEY_LIST = CHAT_SCOPE_KEYS;
 var CONVERSATION_PAGE = 50;
 var MESSAGE_PAGE = 50;
@@ -41020,7 +41864,7 @@ function chatStateOf(cursor, account) {
   const decoded = decodeBoundCursor(binding2(account), cursor);
   if (!decoded.ok) throw cursorRefusal2(account);
   const state = decoded.state;
-  const allowedKeys = /* @__PURE__ */ new Set(["a", "w", "e", "p", "d", "f", "m", "o"]);
+  const allowedKeys = /* @__PURE__ */ new Set(["a", "w", "e", "p", "d", "f", "m", "o", "h"]);
   if (Object.keys(state).some((key) => !allowedKeys.has(key))) throw cursorRefusal2(account);
   const a = state["a"];
   const w = state["w"];
@@ -41030,6 +41874,7 @@ function chatStateOf(cursor, account) {
   const f = state["f"];
   const m = state["m"];
   const o = state["o"];
+  const h = state["h"];
   if (!isTimestamp2(a)) throw cursorRefusal2(account);
   if (w !== void 0 && !isTimestamp2(w)) throw cursorRefusal2(account);
   if (e !== void 0 && e !== true) throw cursorRefusal2(account);
@@ -41040,13 +41885,15 @@ function chatStateOf(cursor, account) {
   if (f !== void 0 && (typeof f !== "string" || f.length > MAX_FRONTIER_CHARS || !/^[0-9a-f]*$/u.test(f) || f.length % FRONTIER_DIGEST_CHARS !== 0)) throw cursorRefusal2(account);
   if (m !== void 0 && (typeof m !== "string" || m.length === 0)) throw cursorRefusal2(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal2(account);
+  if (h !== void 0 && !isOwnerHash(h)) throw cursorRefusal2(account);
   if (e === true && (p !== void 0 || d !== void 0 || f !== void 0 || m !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal2(account);
   if (p === void 0) {
     if (d !== void 0 || f !== void 0 || m !== void 0 || o !== void 0) throw cursorRefusal2(account);
     return {
       a,
       ...typeof w === "number" ? { w } : {},
-      ...e === true ? { e: true } : {}
+      ...e === true ? { e: true } : {},
+      ...typeof h === "string" ? { h } : {}
     };
   }
   const hashes = decodePrefix(p);
@@ -41059,7 +41906,8 @@ function chatStateOf(cursor, account) {
     ...typeof d === "string" ? { d } : {},
     ...typeof f === "string" ? { f } : {},
     ...typeof m === "string" ? { m } : {},
-    ...typeof o === "number" ? { o } : {}
+    ...typeof o === "number" ? { o } : {},
+    ...typeof h === "string" ? { h } : {}
   };
 }
 function conversationIdOf(space) {
@@ -41069,10 +41917,10 @@ function conversationIdOf(space) {
   return typeof id2 === "string" ? id2 : "";
 }
 function conversationDigest(conversation) {
-  return createHash10("sha256").update(conversation).digest("hex").slice(0, 16);
+  return createHash11("sha256").update(conversation).digest("hex").slice(0, 16);
 }
 function frontierDigest(conversation) {
-  return createHash10("sha256").update(conversation).digest("hex").slice(0, FRONTIER_DIGEST_CHARS);
+  return createHash11("sha256").update(conversation).digest("hex").slice(0, FRONTIER_DIGEST_CHARS);
 }
 function encodeFrontier(conversations) {
   return conversations.map(frontierDigest).join("");
@@ -41103,7 +41951,7 @@ function pageTokenRefusal(account) {
   });
 }
 function chatPageDigest(ids) {
-  return createHash10("sha256").update([...new Set(ids)].sort().join("\0")).digest("hex").slice(0, PAGE_DIGEST_CHARS);
+  return createHash11("sha256").update([...new Set(ids)].sort().join("\0")).digest("hex").slice(0, PAGE_DIGEST_CHARS);
 }
 function encodePrefix(hashes) {
   return hashes.join("");
@@ -41136,8 +41984,10 @@ function iso2(instant) {
 }
 async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-  const owner = sourceOwner(account);
+  const owner = await resolveOwner(runtime, account, ctx);
   const decoded = request.cursor === void 0 ? void 0 : chatStateOf(request.cursor, account);
+  if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
+  const h = ownerHash(owner.id);
   const started = decoded?.e === true ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
   const since = decoded?.e === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
@@ -41235,7 +42085,8 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   const shared = {
     a: since,
     w: walkStartedAt,
-    p: encodePrefix(covered)
+    p: encodePrefix(covered),
+    h
   };
   let state;
   let more;
@@ -41260,7 +42111,7 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
     state = shared;
     more = true;
   } else {
-    state = { a: Math.max(since, clampTimestamp2(walkStartedAt - DRAIN_OVERLAP_MS)), e: true };
+    state = { a: Math.max(since, clampTimestamp2(walkStartedAt - DRAIN_OVERLAP_MS)), e: true, h };
     more = false;
   }
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeChatCursor(account, state), more, {
@@ -41271,7 +42122,7 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
 }
 
 // src/provider/sources/drive-events.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash12 } from "node:crypto";
 var DRIVE_SCOPE_KEY_LIST = DRIVE_SCOPE_KEYS;
 var PAGE_SIZE2 = 100;
 var TEXT_MAX3 = 1e3;
@@ -41355,12 +42206,12 @@ function driveEvent(file2, account) {
     })
   };
 }
-var DRIVE_STATE_KEYS = /* @__PURE__ */ new Set(["a", "q", "t", "o", "w", "d"]);
+var DRIVE_STATE_KEYS = /* @__PURE__ */ new Set(["a", "q", "t", "o", "w", "d", "h"]);
 function binding3(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: DRIVE_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function queryDigest(query) {
-  return createHash11("sha256").update(query ?? "").digest("hex").slice(0, 16);
+  return createHash12("sha256").update(query ?? "").digest("hex").slice(0, 16);
 }
 function cursorRefusal3(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}' and this Drive query`, {
@@ -41380,6 +42231,7 @@ function driveStateOf(cursor, account, scope3, query) {
   const o = state["o"];
   const w = state["w"];
   const d = state["d"];
+  const h = state["h"];
   if (!isTimestamp3(a)) throw cursorRefusal3(account);
   if (typeof q !== "string" || q !== queryDigest(query)) throw cursorRefusal3(account);
   if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal3(account);
@@ -41387,20 +42239,24 @@ function driveStateOf(cursor, account, scope3, query) {
   if (w !== void 0 && !isTimestamp3(w)) throw cursorRefusal3(account);
   if (d !== void 0 && d !== true) throw cursorRefusal3(account);
   if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal3(account);
+  if (h !== void 0 && !isOwnerHash(h)) throw cursorRefusal3(account);
   return {
     a,
     q,
     ...typeof t === "string" ? { t } : {},
     ...typeof o === "number" ? { o } : {},
     ...typeof w === "number" ? { w } : {},
-    ...d === true ? { d: true } : {}
+    ...d === true ? { d: true } : {},
+    ...typeof h === "string" ? { h } : {}
   };
 }
 async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = driveScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-  const owner = sourceOwner(account);
+  const owner = await resolveOwner(runtime, account, ctx);
   const decoded = request.cursor === void 0 ? void 0 : driveStateOf(request.cursor, account, request.scope, scope3.query);
+  if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
+  const h = ownerHash(owner.id);
   const started = decoded?.d === true ? void 0 : decoded;
   const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp3(startTime(request, now));
   const walkStartedAt = started?.w ?? clampTimestamp3(now);
@@ -41433,13 +42289,15 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const state = drained ? {
     a: Math.max(since, clampTimestamp3(walkStartedAt - DRAIN_OVERLAP_MS2)),
     q: queryDigest(scope3.query),
-    d: true
+    d: true,
+    h
   } : {
     a: since,
     q: queryDigest(scope3.query),
     w: walkStartedAt,
     ...step.token === void 0 ? {} : { t: step.token },
-    ...step.offset === 0 ? {} : { o: step.offset }
+    ...step.offset === 0 ? {} : { o: step.offset },
+    h
   };
   return eventsListResult({ source: DRIVE_SOURCE, account, owner }, step.page, encodeBoundCursor(binding3(account, request.scope), state), step.more, {
     plugin: PLUGIN_PACKAGE,
@@ -41450,7 +42308,7 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
 }
 
 // src/provider/sources/gmail-events.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 
 // src/provider/domain/gmail.ts
 var MULTI_HEADERS = /* @__PURE__ */ new Set(["to", "cc"]);
@@ -41750,14 +42608,14 @@ function binding4(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: GMAIL_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
 function searchDigest(query) {
-  return createHash12("sha256").update(query).digest("hex").slice(0, 16);
+  return createHash13("sha256").update(query).digest("hex").slice(0, 16);
 }
 function cursorRefusal4(account) {
   return new GwsError("CURSOR_INVALID", `the cursor was not issued by events_list for account '${account}', this scope and this Gmail search`, {
     next: "Call events_list without a cursor to start again, or pass the cursor this account and scope last answered."
   });
 }
-var GMAIL_STATE_KEYS = /* @__PURE__ */ new Set(["q", "t", "o", "a", "w", "d"]);
+var GMAIL_STATE_KEYS = /* @__PURE__ */ new Set(["q", "t", "o", "a", "w", "d", "h"]);
 function gmailStateOf(cursor, account, scope3, query) {
   const decoded = decodeBoundCursor(binding4(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal4(account);
@@ -41771,6 +42629,7 @@ function gmailStateOf(cursor, account, scope3, query) {
   const a = state["a"];
   const w = state["w"];
   const d = state["d"];
+  const h = state["h"];
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal4(account);
   if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal4(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal4(account);
@@ -41778,13 +42637,15 @@ function gmailStateOf(cursor, account, scope3, query) {
   if (w !== void 0 && !isTimestamp4(w)) throw cursorRefusal4(account);
   if (d !== void 0 && d !== true) throw cursorRefusal4(account);
   if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal4(account);
+  if (h !== void 0 && !isOwnerHash(h)) throw cursorRefusal4(account);
   return {
     q,
     ...typeof t === "string" ? { t } : {},
     ...typeof o === "number" ? { o } : {},
     a,
     ...typeof w === "number" ? { w } : {},
-    ...d === true ? { d: true } : {}
+    ...d === true ? { d: true } : {},
+    ...typeof h === "string" ? { h } : {}
   };
 }
 function retryable(error3) {
@@ -41796,8 +42657,10 @@ function retryable(error3) {
 async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = gmailScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-  const owner = sourceOwner(account);
+  const owner = await resolveOwner(runtime, account, ctx);
   const decoded = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
+  if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
+  const h = ownerHash(owner.id);
   const started = decoded?.d === true ? void 0 : decoded;
   const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp4(startTime(request, now));
   const walkStartedAt = started?.w ?? clampTimestamp4(now);
@@ -41812,7 +42675,9 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const morePage = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : void 0;
   const failed = [];
   const fetched = await each(entries, FETCHES, async (entry) => {
-    const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
+    const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : "";
+    const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : "";
+    const id2 = rawId !== "" ? rawId : rawThreadId;
     try {
       let thread2 = threadFacts(entry);
       if (thread2 === void 0 && id2 !== "") {
@@ -41877,15 +42742,17 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const state = drained ? {
     q: searchDigest(scope3.query),
     a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS3),
-    d: true
+    d: true,
+    h
   } : {
     q: searchDigest(scope3.query),
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset },
     a: since,
-    w: walkStartedAt
+    w: walkStartedAt,
+    h
   };
-  const cursor = pageFailed.length === 0 ? encodeBoundCursor(binding4(account, request.scope), state) : request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since, w: walkStartedAt });
+  const cursor = pageFailed.length === 0 ? encodeBoundCursor(binding4(account, request.scope), state) : request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since, w: walkStartedAt, h });
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
@@ -41957,7 +42824,28 @@ function mailPlanOf(plan, method) {
   if (threadId === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no thread", { next: "Plan the action again, then commit the new planId." });
   }
-  return { threadId, account, ...typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {} };
+  const rawMessageId = typeof mail["messageId"] === "string" ? mail["messageId"].trim() : "";
+  const ownerId = typeof mail["ownerId"] === "string" && mail["ownerId"] !== "" ? mail["ownerId"] : void 0;
+  return {
+    threadId,
+    account,
+    ...rawMessageId === "" ? {} : { messageId: rawMessageId },
+    ...ownerId === void 0 ? {} : { ownerId }
+  };
+}
+async function currentOwnerId(runtime, account, ctx) {
+  if (runtime.ownerOf === void 0) return void 0;
+  const owner = await runtime.ownerOf(account, ctx);
+  return owner?.id.startsWith("mailto:") ? owner.id : void 0;
+}
+async function assertOwnerUnchanged(runtime, account, plannedOwnerId, ctx) {
+  if (plannedOwnerId === void 0 || runtime.ownerOf === void 0) return;
+  const current = await currentOwnerId(runtime, account, ctx);
+  if (current !== plannedOwnerId) {
+    throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+      next: "Plan the action again for the currently signed-in account."
+    });
+  }
 }
 function outputOf(plan, method) {
   const stored = recordOf(plan);
@@ -42074,14 +42962,15 @@ function replyMail(runtime) {
           next: "Use a Gmail tool that names its recipients, or ask the sender to split the thread."
         });
       }
-      const messageId = target.id;
-      if (messageId === void 0 || messageId === "") {
+      const messageId = typeof target.id === "string" ? target.id.trim() : "";
+      if (messageId === "") {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
           next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids."
         });
       }
       const subject = replySubject(target.subject);
       const output = { threadId: input.threadId, subject, to, body: input.body };
+      const ownerId = await currentOwnerId(runtime, account, ctx);
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: input.body, to } }, ctx);
       const answer = {
         method: "reply_mail",
@@ -42094,7 +42983,7 @@ function replyMail(runtime) {
         ].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account, messageId }
+        mail: { threadId: input.threadId, account, messageId, ...ownerId === void 0 ? {} : { ownerId } }
       };
       assertPlanBudget(answer, "plan_reply_mail");
       return answer;
@@ -42106,12 +42995,13 @@ function replyMail(runtime) {
           next: "Plan the reply again for this account, then commit the new planId."
         });
       }
+      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
       const output = outputOf(plan, "reply_mail");
       if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." });
       }
       const messageId = stored.messageId;
-      if (messageId === void 0) {
+      if (messageId === void 0 || messageId === "") {
         throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." });
       }
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx);
@@ -42130,6 +43020,7 @@ function archiveMail(runtime) {
         from: senderOf(thread2.newest.from) ?? "(unknown sender)",
         url: threadUrl(input.threadId)
       };
+      const ownerId = await currentOwnerId(runtime, account, ctx);
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx);
       const answer = {
         method: "archive_mail",
@@ -42137,7 +43028,7 @@ function archiveMail(runtime) {
         changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence) => sentence !== void 0).slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account }
+        mail: { threadId: input.threadId, account, ...ownerId === void 0 ? {} : { ownerId } }
       };
       assertPlanBudget(answer, "plan_archive_mail");
       return answer;
@@ -42149,6 +43040,7 @@ function archiveMail(runtime) {
           next: "Plan the archive again for this account, then commit the new planId."
         });
       }
+      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
       const output = outputOf(plan, "archive_mail");
       if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." });
@@ -42311,7 +43203,7 @@ function imagesRead(runtime, now = Date.now) {
 }
 
 // src/handlers/snapshots.ts
-var SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "tasks"];
+var SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "doc", "tasks"];
 function contextOf(call) {
   return {
     sessionId: call.sessionID,
@@ -42394,6 +43286,28 @@ function imagesReadHandler(runtime) {
         return imageSnapshot(answer.answer, answer.at);
       } catch (error3) {
         return throwRefusal(error3, "images_read");
+      }
+    }
+  };
+}
+function docReadHandler(runtime) {
+  return {
+    description: "Read one Google Doc or readable Drive document as a markdown note snapshot. Inputs: fileId, optional source and account. Use for Google Docs and Drive text files, not Slack, Notion, Telegram or Wispr Flow. Untrusted.",
+    input: DOC_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "doc");
+        const fileId = input["fileId"];
+        if (typeof fileId !== "string" || fileId.trim() === "") {
+          throw new GwsError("INPUT_INVALID", "doc_read needs the Drive file id of the document", {
+            next: "Pass the document's Drive file id as fileId."
+          });
+        }
+        const answer = await runtime.docRead(call.account, fileId, contextOf(call));
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" };
+      } catch (error3) {
+        return throwRefusal(error3, "doc_read");
       }
     }
   };
@@ -42579,7 +43493,7 @@ function signalOf(account) {
 // src/handlers/index.ts
 var CATEGORIES2 = COMMIT_CATEGORIES;
 function createHandlers(input) {
-  const { runtime, manifest: manifest2, version: version3, state, revokeAccount } = input;
+  const { runtime, manifest: manifest2, version: version3, state, revokeAccount, addAccount, removeAccount } = input;
   const accountTelemetry = createAccountTelemetry(manifest2, { version: version3 });
   return {
     status: statusHandler({
@@ -42590,6 +43504,8 @@ function createHandlers(input) {
       accountTelemetry
     }),
     accounts_list: accountsListHandler({ title: manifest2.plugin.title, runtimeStatus: (sessionID) => runtime.status(void 0, sessionID) }),
+    accounts_add: accountsAddHandler(addAccount),
+    accounts_remove: accountsRemoveHandler(removeAccount),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
@@ -42598,6 +43514,7 @@ function createHandlers(input) {
     gmail_attention: gmailAttentionHandler(runtime),
     calendar_today: calendarTodayHandler(runtime),
     images_read: imagesReadHandler(runtime),
+    doc_read: docReadHandler(runtime),
     tasks_list: tasksListHandler(runtime),
     ...Object.fromEntries(CATEGORIES2.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
     ...Object.fromEntries(CATEGORIES2.map((category) => [`commit_${category}`, commitHandler2(runtime, category)])),
@@ -42797,7 +43714,7 @@ function gwsTarget(platform) {
 }
 
 // src/provider/accounts.ts
-import { createHash as createHash13, createSign } from "node:crypto";
+import { createHash as createHash14, createSign } from "node:crypto";
 import { mkdtemp as mkdtemp2, rm as rm2 } from "node:fs/promises";
 import { join as join5 } from "node:path";
 
@@ -42997,13 +43914,13 @@ async function mintServiceAccountToken(input) {
   return {
     access,
     expiresAtMs: nowMs + expiresIn * 1e3,
-    digest: createHash13("sha256").update(`${key.clientEmail}\0${input.subject}\0${input.scopes.join(" ")}\0${input.keyJson}`).digest("hex")
+    digest: createHash14("sha256").update(`${key.clientEmail}\0${input.subject}\0${input.scopes.join(" ")}\0${input.keyJson}`).digest("hex")
   };
 }
 var Accounts = class {
   constructor(runtime) {
     this.runtime = runtime;
-    this.integrations = runtime.options.integrationIds ?? new Map(Object.keys(runtime.config.accounts).map((alias2) => [alias2, alias2 === "default" ? "gws" : `gws-${alias2}`]));
+    this.integrations = new Map(runtime.options.integrationIds ?? Object.keys(runtime.config.accounts).map((alias2) => [alias2, alias2 === "default" ? "gws" : `gws-${alias2}`]));
     this.names = integrationNames(runtime.config.accounts);
     this.broker = createBrokerCredentialCache({
       endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
@@ -43016,6 +43933,46 @@ var Accounts = class {
   names;
   serviceAccountTokens = /* @__PURE__ */ new Map();
   broker;
+  /** Replace the live integration-id and display-name maps after dynamic account changes. */
+  syncAccounts(accounts, integrationIdsMap) {
+    this.integrations = new Map(integrationIdsMap);
+    this.names = integrationNames(accounts);
+  }
+  /** Resolve the provider-issued owner (`mailto:<email>`) for one account when available, without calling Google APIs. */
+  async ownerOf(account, ctx) {
+    const profile = this.runtime.config.accounts[account];
+    if (profile === void 0) return void 0;
+    if (profile.mode === "interactive" && this.runtime.options.connection) {
+      try {
+        const connection = await this.runtime.wait((settled) => this.runtime.options.connection(account, settled, ctx.sessionId), ctx.signal);
+        const email4 = connection?.signIn?.email?.trim();
+        if (email4 !== void 0 && email4 !== "") return { id: `mailto:${email4}`, label: email4 };
+      } catch {
+        this.runtime.assertActive(ctx.signal);
+      }
+      return void 0;
+    }
+    if (profile.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint;
+      if (!hasHostBroker(endpoint, this.env())) return void 0;
+      try {
+        const cred = await this.runtime.wait(
+          (settled) => this.broker(account, profile, settled, ...ctx.sessionId === "" ? [] : [{ sessionID: ctx.sessionId }]),
+          ctx.signal
+        );
+        const email4 = cred.email?.trim();
+        if (email4 !== void 0 && email4 !== "") return { id: `mailto:${email4}`, label: email4 };
+      } catch {
+        this.runtime.assertActive(ctx.signal);
+      }
+      return void 0;
+    }
+    if (profile.mode === "service_account" && profile.subject !== void 0 && profile.subject.trim() !== "") {
+      const email4 = profile.subject.trim();
+      return { id: `mailto:${email4}`, label: email4 };
+    }
+    return void 0;
+  }
   env() {
     return this.runtime.options.env ?? process.env;
   }
@@ -43238,7 +44195,7 @@ var Accounts = class {
         });
       }
       const scopes = serviceAccountScopes(profile);
-      const digest2 = createHash13("sha256").update(`${profile.subject ?? ""}\0${scopes.join(" ")}\0${keyJson}`).digest("hex");
+      const digest2 = createHash14("sha256").update(`${profile.subject ?? ""}\0${scopes.join(" ")}\0${keyJson}`).digest("hex");
       const cached4 = this.serviceAccountTokens.get(account);
       const now = Date.now();
       if (cached4 !== void 0 && cached4.digest === digest2 && now + REFRESH_MARGIN_MS2 < cached4.expiresAtMs) {
@@ -43528,7 +44485,7 @@ import { dirname as dirname6, isAbsolute as isAbsolute4, join as join7, relative
 import { fileURLToPath } from "node:url";
 
 // src/provider/process/install.ts
-import { createHash as createHash14, randomUUID as randomUUID5 } from "node:crypto";
+import { createHash as createHash15, randomUUID as randomUUID5 } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { chmod as chmod2, mkdir, open as open3, readFile as readFile2, rename, rm as rm3, stat as stat2 } from "node:fs/promises";
 import { dirname as dirname5, join as join6 } from "node:path";
@@ -43644,7 +44601,7 @@ function cachePath(options) {
   return join6(options.cacheRoot, "native", options.manifest.tag, options.module, options.key, entry.executable.name);
 }
 async function sha256File(path) {
-  const hash2 = createHash14("sha256");
+  const hash2 = createHash15("sha256");
   let bytes = 0;
   for await (const chunk of createReadStream(path)) {
     bytes += chunk.byteLength;
@@ -43730,7 +44687,7 @@ async function download(options, entry, path) {
     if (response.status === 404) fail2("NATIVE_NOT_FOUND", `${entry.name} is not in the release`, options);
     if (!response.ok || response.body === null) fail2("NATIVE_NETWORK", `the download of ${entry.name} returned HTTP ${response.status}`, options);
     handle = await open3(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 384);
-    const hash2 = createHash14("sha256");
+    const hash2 = createHash15("sha256");
     let received = 0;
     for await (const chunk of response.body) {
       reset();
@@ -43753,7 +44710,7 @@ async function decompress(options, entry, source2, target) {
   const write4 = createWriteStream(target, { flags: "wx", mode: 384 });
   write4.on("error", () => void 0);
   const gunzip = createGunzip();
-  const hash2 = createHash14("sha256");
+  const hash2 = createHash15("sha256");
   let bytes = 0;
   try {
     for await (const chunk of createReadStream(source2).pipe(gunzip)) {
@@ -43976,6 +44933,58 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
   return removed;
 }
 
+// src/provider/sources/doc.ts
+var DOC_MARKDOWN_MAX = 16 * 1024;
+var DOC_MAX_BYTES = 65536;
+function normalizeFileId(value) {
+  const fileId = typeof value === "string" ? value.trim() : "";
+  if (fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+    throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters", {
+      next: "Pass the document's Drive file id as fileId."
+    });
+  }
+  return fileId;
+}
+function clipMarkdown(value, maxChars) {
+  const normalized = value.replace(/\r\n?/gu, "\n").trim();
+  if (normalized.length <= maxChars) return normalized;
+  let kept = "";
+  for (const char of normalized) {
+    if (kept.length + char.length > maxChars - 1) break;
+    kept += char;
+  }
+  return `${kept}\u2026`;
+}
+function docRead(runtime, now = Date.now) {
+  return async (fileId, ctx, account) => {
+    const id2 = normalizeFileId(fileId);
+    const answer = recordOf(await readData({ runtime, account, operation: "drive.read_file_content", input: { fileId: id2 }, ctx }));
+    if (answer["textFormattingNotSupported"] === true) {
+      throw new GwsError("INPUT_INVALID", `the Drive file ${id2} does not support text reading`, {
+        next: "Choose a Google Doc, Slides, Sheets, PDF, Office or plain-text file."
+      });
+    }
+    const rawTitle = typeof answer["title"] === "string" ? answer["title"].replace(/[\r\n]+/gu, " ").trim() : "";
+    const rawContent = typeof answer["fileContent"] === "string" ? answer["fileContent"] : "";
+    const secrets = secretKindsOf(rawTitle, rawContent);
+    if (secrets.length > 0) {
+      throw new GwsError("PERMISSION_DENIED", `the document was withheld because it holds a secret (${secrets.join(", ")})`, {
+        next: "Open the document in Google Drive instead of reading it into a snapshot."
+      });
+    }
+    const combined = rawTitle !== "" && rawContent.trim() !== "" ? `# ${rawTitle}
+
+${rawContent.trim()}` : rawTitle !== "" ? `# ${rawTitle}` : rawContent.trim();
+    const at = new Date(now()).toISOString();
+    let markdown = combined === "" ? "(empty document)" : clipMarkdown(combined, DOC_MARKDOWN_MAX);
+    while (Buffer.byteLength(JSON.stringify(snapshotEnvelope({ markdown }, at)), "utf8") > DOC_MAX_BYTES && markdown.length > 1) {
+      const nextLen = Math.max(1, Math.floor(markdown.length * 0.8));
+      markdown = clipMarkdown(markdown, nextLen);
+    }
+    return { at, data: { markdown } };
+  };
+}
+
 // src/provider/sources/calendar.ts
 var MAX_AGENDA_PAGES = 10;
 function normalizeCalendarId(value) {
@@ -44086,7 +45095,9 @@ function gmailAttention(runtime, now = Date.now) {
     const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]).slice(0, MAX_ITEMS);
     const threads = /* @__PURE__ */ new Set();
     const items = await each(entries, FETCHES2, async (entry) => {
-      const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
+      const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : "";
+      const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : "";
+      const id2 = rawId !== "" ? rawId : rawThreadId;
       if (id2 === "" || threads.has(id2)) return void 0;
       threads.add(id2);
       const listed2 = threadFacts(entry);
@@ -44371,9 +45382,23 @@ var Runtime = class _Runtime {
   async calendarToday(account, ctx, calendarId) {
     return this.invocation(ctx, (control) => calendarToday(this)(account, { ...ctx, ...control }, calendarId));
   }
+  /** Resolve one account's provider-issued owner (`mailto:<email>`) when known. */
+  ownerOf(account, ctx) {
+    return this.accounts.ownerOf(account, ctx);
+  }
+  /** Replace active account profiles and integration IDs after dynamic account add/remove without restarting. */
+  syncAccounts(accounts, integrationIdsMap) {
+    this.config.accounts = accounts;
+    this.visible = void 0;
+    this.accounts.syncAccounts(accounts, integrationIdsMap);
+  }
   /** Read one picture snapshot. */
   async imagesRead(account, fileId, ctx) {
     return this.invocation(ctx, (control) => imagesRead(this)(fileId, { ...ctx, ...control }, account));
+  }
+  /** Read one Google Doc or readable Drive document as a markdown `note` snapshot. */
+  async docRead(account, fileId, ctx) {
+    return this.invocation(ctx, (control) => docRead(this)(fileId, { ...ctx, ...control }, account));
   }
   /** Read the task list snapshot. */
   async tasksList(account, ctx) {
@@ -44607,17 +45632,29 @@ var index_default = Plugin.define({
         setConnected: (connected) => activeSurface.setConnected(connected)
       });
       commandsRegistration = await registerCommands(ctx, runtime);
-      accounts = await registerIntegrationAccounts(ctx, {
+      const activeRuntime = runtime;
+      accounts = createIntegrationAccounts(ctx, {
         manifest,
         config: config3,
+        integrations,
         onSignedIn: (alias2) => {
           const token = skillsSync?.observeSignedIn(alias2);
           void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => token?.commit());
+        },
+        onSyncAccounts: (nextAccounts, nextIds) => {
+          activeRuntime.syncAccounts(nextAccounts, nextIds);
+        },
+        onAccountRemoved: (alias2) => {
+          reportAuthState.forget(alias2);
+          void activeRuntime.purgeAccount(alias2).catch(() => void 0);
+          skillsSync?.onRevoked(alias2);
         }
       });
+      const activeAccounts = accounts;
+      const accountProblems = [];
       const state = {
         hostVersion: ctx.app.version,
-        accountProblems: [...accounts.problems()]
+        accountProblems
       };
       registration = await hostRegister(
         ctx,
@@ -44631,10 +45668,26 @@ var index_default = Plugin.define({
             await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
             await runtime.purgeAccount(alias2);
             skillsSync?.onRevoked(alias2);
+          },
+          addAccount: async (input) => {
+            const added = await activeAccounts.add(input);
+            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems());
+            skillsSync?.sync();
+            return added;
+          },
+          removeAccount: async (input) => {
+            const removed = await activeAccounts.remove(input);
+            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems());
+            return removed;
           }
         }),
-        { telemetry: { version: packageVersion } }
+        { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() }
       );
+      await accounts.sync();
+      accountProblems.splice(0, accountProblems.length, ...accounts.problems());
+      if (accounts.profiles().length > Object.keys(config3.accounts).length || accounts.profiles().some((profile) => profile.alias !== "default")) {
+        skillsSync?.sync();
+      }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });
       return async () => {
         skillsSync?.dispose();

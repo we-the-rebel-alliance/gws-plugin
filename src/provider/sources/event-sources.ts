@@ -1,6 +1,6 @@
 import { type EventsListRequest, type EventsListResult, SOURCE_PATTERN, parseEventsListInput } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
-import type { Runtime } from "../index.js"
+import type { SourceRuntime } from "./read.js"
 import { GwsError } from "../errors.js"
 import { CALENDAR_SCOPE_KEY_LIST, calendarEvents } from "./calendar-events.js"
 import { CHAT_SCOPE_KEY_LIST, chatEvents } from "./chat-events.js"
@@ -21,7 +21,7 @@ interface EventSource {
   /** The scope keys it declares; none for a source that reads the whole account. */
   readonly scopeKeys: readonly string[]
   /** Lists the source for `account`, as the source contract describes. */
-  readonly run: (runtime: Pick<Runtime, "read">, account: string, request: EventsListRequest, ctx: CallContext, now?: number) => Promise<EventsListResult>
+  readonly run: (runtime: SourceRuntime, account: string, request: EventsListRequest, ctx: CallContext, now?: number) => Promise<EventsListResult>
 }
 
 const SOURCES: readonly EventSource[] = [

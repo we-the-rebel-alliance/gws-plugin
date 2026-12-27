@@ -12,7 +12,6 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
-import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { threadFacts, type ThreadFacts } from "../domain/gmail.js"
 import { threadUrl } from "../domain/mail.js"
@@ -20,7 +19,7 @@ import { sharedEmail, clip, recordOf, recordsOf } from "../domain/text.js"
 import { each } from "./each.js"
 import { type EventItem, refusedFor, sortedItems } from "./event-item.js"
 import { CURSOR_BUDGET, CURSOR_PLUGIN, GMAIL_SCOPE_KEYS, GMAIL_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
-import { readData, sourceOwner } from "./read.js"
+import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData, resolveOwner } from "./read.js"
 
 /**
  * events_list for Gmail, the source `gws.gmail`: the threads one Gmail search matches, as the contract's events, for an
@@ -229,6 +228,8 @@ interface GmailState extends Record<string, unknown> {
   readonly w?: number
   /** True once the walk drained; the next call polls from `a` instead of resuming a retry or an old page. */
   readonly d?: boolean
+  /** Digest of the account owner (`mailto:<email>`) that issued this cursor. */
+  readonly h?: string
 }
 
 /** The cursor's binding: the plugin, the source, the account and the scope the call named. */
@@ -247,7 +248,7 @@ function cursorRefusal(account: string): GwsError {
   })
 }
 
-const GMAIL_STATE_KEYS = new Set(["q", "t", "o", "a", "w", "d"])
+const GMAIL_STATE_KEYS = new Set(["q", "t", "o", "a", "w", "d", "h"])
 
 /** The state a cursor holds, when this account's search issued it. */
 function gmailStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], query: string): GmailState {
@@ -263,6 +264,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   const a = state["a"]
   const w = state["w"]
   const d = state["d"]
+  const h = state["h"]
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal(account)
   if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
@@ -270,6 +272,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
   if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (t !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
+  if (h !== undefined && !isOwnerHash(h)) throw cursorRefusal(account)
   return {
     q,
     ...(typeof t === "string" ? { t } : {}),
@@ -277,6 +280,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
     a,
     ...(typeof w === "number" ? { w } : {}),
     ...(d === true ? { d: true } : {}),
+    ...(typeof h === "string" ? { h } : {}),
   }
 }
 
@@ -293,7 +297,7 @@ function retryable(error: unknown): FailedEvent["code"] | undefined {
  * under the plugin's read policy; `ctx` cancels them.
  */
 export async function gmailEvents(
-  runtime: Pick<Runtime, "read">,
+  runtime: SourceRuntime,
   account: string,
   request: EventsListRequest,
   ctx: CallContext,
@@ -302,8 +306,10 @@ export async function gmailEvents(
   const scope = gmailScope(request)
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
-  const owner = sourceOwner(account)
+  const owner = await resolveOwner(runtime, account, ctx)
   const decoded = request.cursor === undefined ? undefined : gmailStateOf(request.cursor, account, request.scope, scope.query)
+  if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
+  const h = ownerHash(owner.id)
   // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk or retry cursor keeps its window.
   const started = decoded?.d === true ? undefined : decoded
   const since = decoded?.d === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
@@ -321,7 +327,9 @@ export async function gmailEvents(
 
   const failed: FailedEvent[] = []
   const fetched = await each(entries, FETCHES, async (entry): Promise<EventItem> => {
-    const id = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : ""
+    const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : ""
+    const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : ""
+    const id = rawId !== "" ? rawId : rawThreadId
     try {
       let thread = threadFacts(entry)
       if (thread === undefined && id !== "") {
@@ -406,6 +414,7 @@ export async function gmailEvents(
         q: searchDigest(scope.query),
         a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS),
         d: true,
+        h,
       }
     : {
         q: searchDigest(scope.query),
@@ -413,6 +422,7 @@ export async function gmailEvents(
         ...(step.offset === 0 ? {} : { o: step.offset }),
         a: since,
         w: walkStartedAt,
+        h,
       }
   // Any retryable failure holds the cursor back: an incoming cursor is returned unchanged, and a first call answers
   // a cursor for the start of its window so the next call reads the same provider page again.
@@ -421,7 +431,7 @@ export async function gmailEvents(
       ? encodeBoundCursor(binding(account, request.scope), state)
       : request.cursor !== undefined
         ? request.cursor
-        : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt })
+        : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt, h })
   return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
     plugin: PLUGIN_PACKAGE,
     asOf,

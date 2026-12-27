@@ -11,12 +11,11 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
-import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CHAT_SCOPE_KEYS, CHAT_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
-import { readData, sourceOwner } from "./read.js"
+import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData, resolveOwner } from "./read.js"
 
 /**
  * events_list for Chat, the source `gws.chat`: the messages of the account's Google Chat conversations, as the
@@ -139,6 +138,8 @@ interface ChatState extends Record<string, unknown> {
   readonly m?: string
   /** How many events of that message page the cursor answered. */
   readonly o?: number
+  /** Digest of the account owner (`mailto:<email>`) that issued this cursor. */
+  readonly h?: string
 }
 
 function binding(account: string): { plugin: string; source: string; account: string } {
@@ -156,7 +157,7 @@ function chatStateOf(cursor: string, account: string): ChatState {
   const decoded = decodeBoundCursor(binding(account), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
-  const allowedKeys = new Set(["a", "w", "e", "p", "d", "f", "m", "o"])
+  const allowedKeys = new Set(["a", "w", "e", "p", "d", "f", "m", "o", "h"])
   if (Object.keys(state).some((key) => !allowedKeys.has(key))) throw cursorRefusal(account)
   const a = state["a"]
   const w = state["w"]
@@ -166,6 +167,7 @@ function chatStateOf(cursor: string, account: string): ChatState {
   const f = state["f"]
   const m = state["m"]
   const o = state["o"]
+  const h = state["h"]
   if (!isTimestamp(a)) throw cursorRefusal(account)
   if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
   if (e !== undefined && e !== true) throw cursorRefusal(account)
@@ -176,6 +178,7 @@ function chatStateOf(cursor: string, account: string): ChatState {
   if (f !== undefined && (typeof f !== "string" || f.length > MAX_FRONTIER_CHARS || !/^[0-9a-f]*$/u.test(f) || f.length % FRONTIER_DIGEST_CHARS !== 0)) throw cursorRefusal(account)
   if (m !== undefined && (typeof m !== "string" || m.length === 0)) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  if (h !== undefined && !isOwnerHash(h)) throw cursorRefusal(account)
   if (e === true && (p !== undefined || d !== undefined || f !== undefined || m !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
   // A positional cursor without the covered-page prefix cannot prove which conversation a message token belongs to or
   // that the seen pages are unchanged: fail closed instead of skipping or replaying a conversation.
@@ -185,6 +188,7 @@ function chatStateOf(cursor: string, account: string): ChatState {
       a,
       ...(typeof w === "number" ? { w } : {}),
       ...(e === true ? { e: true } : {}),
+      ...(typeof h === "string" ? { h } : {}),
     }
   }
   const hashes = decodePrefix(p)
@@ -198,6 +202,7 @@ function chatStateOf(cursor: string, account: string): ChatState {
     ...(typeof f === "string" ? { f } : {}),
     ...(typeof m === "string" ? { m } : {}),
     ...(typeof o === "number" ? { o } : {}),
+    ...(typeof h === "string" ? { h } : {}),
   }
 }
 
@@ -306,7 +311,7 @@ function iso(instant: number): string {
  * under the plugin's read policy; `ctx` cancels them.
  */
 export async function chatEvents(
-  runtime: Pick<Runtime, "read">,
+  runtime: SourceRuntime,
   account: string,
   request: EventsListRequest,
   ctx: CallContext,
@@ -314,8 +319,10 @@ export async function chatEvents(
 ): Promise<EventsListResult> {
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
-  const owner = sourceOwner(account)
+  const owner = await resolveOwner(runtime, account, ctx)
   const decoded = request.cursor === undefined ? undefined : chatStateOf(request.cursor, account)
+  if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
+  const h = ownerHash(owner.id)
   // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk cursor keeps its pinned window.
   const started = decoded?.e === true ? undefined : decoded
   const asOf = new Date(now).toISOString()
@@ -427,6 +434,7 @@ export async function chatEvents(
     a: since,
     w: walkStartedAt,
     p: encodePrefix(covered),
+    h,
   }
   let state: ChatState
   let more: boolean
@@ -452,7 +460,7 @@ export async function chatEvents(
     state = shared
     more = true
   } else {
-    state = { a: Math.max(since, clampTimestamp(walkStartedAt - DRAIN_OVERLAP_MS)), e: true }
+    state = { a: Math.max(since, clampTimestamp(walkStartedAt - DRAIN_OVERLAP_MS)), e: true, h }
     more = false
   }
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeChatCursor(account, state), more, {

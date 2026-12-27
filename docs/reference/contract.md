@@ -8,8 +8,8 @@ imports only the contract's published modules.
 
 Google Workspace in OpenCode through the official Google Workspace CLI (`gwscli`): Gmail, Calendar, Drive, Docs,
 Sheets, Slides, Chat, Tasks and People. The plugin holds several account aliases through OpenCode integrations and makes
-every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 69 methods,
-8 personal sources, 29 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
+every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 72 methods,
+9 personal sources, 29 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
 
 ## Not for
 
@@ -23,7 +23,7 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.6
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.7
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target

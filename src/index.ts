@@ -1,7 +1,14 @@
 import { Plugin } from "@opencode/plugin"
 import { createQuietSurface, hasConnectedAccount, type QuietSurface } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { integrationAuthReporter, integrationConnection, integrationTokenProvider, registerIntegrationAccounts, revokeAccountConnection } from "./accounts.js"
+import {
+  createIntegrationAccounts,
+  integrationAuthReporter,
+  integrationConnection,
+  integrationTokenProvider,
+  revokeAccountConnection,
+  type IntegrationAccounts,
+} from "./accounts.js"
 import { sessionApproval } from "./approval.js"
 import { registerCommands } from "./commands.js"
 import { createHandlers, type StatusState } from "./handlers/index.js"
@@ -57,7 +64,7 @@ export default Plugin.define({
     })
 
     let commandsRegistration: Awaited<ReturnType<typeof registerCommands>> | undefined
-    let accounts: Awaited<ReturnType<typeof registerIntegrationAccounts>> | undefined
+    let accounts: IntegrationAccounts | undefined
     let registration: Awaited<ReturnType<typeof register>> | undefined
     try {
       // Validate packaged skill files eagerly, but keep them quiet until at least one account is connected.
@@ -78,20 +85,33 @@ export default Plugin.define({
         setConnected: (connected) => activeSurface.setConnected(connected),
       })
       commandsRegistration = await registerCommands(ctx, runtime)
-      accounts = await registerIntegrationAccounts(ctx, {
+      const activeRuntime = runtime
+      accounts = createIntegrationAccounts(ctx, {
         manifest,
         config,
+        integrations,
         onSignedIn: (alias) => {
           const token = skillsSync?.observeSignedIn(alias)
           void reportAuthState(alias, { status: "ok" })
             .catch(() => undefined)
             .finally(() => token?.commit())
         },
+        onSyncAccounts: (nextAccounts, nextIds) => {
+          activeRuntime.syncAccounts(nextAccounts, nextIds)
+        },
+        onAccountRemoved: (alias) => {
+          reportAuthState.forget(alias)
+          void activeRuntime.purgeAccount(alias).catch(() => undefined)
+          skillsSync?.onRevoked(alias)
+        },
       })
+      const activeAccounts = accounts
+      const accountProblems: string[] = []
       const state: StatusState = {
         hostVersion: ctx.app.version,
-        accountProblems: [...accounts.problems()],
+        accountProblems,
       }
+      // Register handlers and access rules with live getAccounts BEFORE syncing dynamic integrations.
       registration = await hostRegister(
         ctx,
         manifest,
@@ -105,9 +125,25 @@ export default Plugin.define({
             await runtime.purgeAccount(alias)
             skillsSync?.onRevoked(alias)
           },
+          addAccount: async (input) => {
+            const added = await activeAccounts.add(input)
+            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems())
+            skillsSync?.sync()
+            return added
+          },
+          removeAccount: async (input) => {
+            const removed = await activeAccounts.remove(input)
+            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems())
+            return removed
+          },
         }),
-        { telemetry: { version: packageVersion } },
+        { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() },
       )
+      await accounts.sync()
+      accountProblems.splice(0, accountProblems.length, ...accounts.problems())
+      if (accounts.profiles().length > Object.keys(config.accounts).length || accounts.profiles().some((profile) => profile.alias !== "default")) {
+        skillsSync?.sync()
+      }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })
       return async () => {
         skillsSync?.dispose()

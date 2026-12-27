@@ -224,6 +224,32 @@ export const REVOKE_OUTPUT: JsonSchema = {
 /** The revoke commit's answer: the account and the contract's untrusted mark. */
 export const REVOKE_COMMIT_OUTPUT: JsonSchema = actionCommitOutput(REVOKE_OUTPUT)
 
+export const ACCOUNTS_ADD_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    addedAt: { type: "string", minLength: 1 },
+    label: { type: "string", minLength: 1 },
+    ownerId: { type: "string", minLength: 1 },
+    problems: { type: "array", items: { type: "string" } },
+  },
+  required: ["alias", "name", "addedAt", "problems"],
+  additionalProperties: false,
+}
+
+export const ACCOUNTS_REMOVE_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    removed: { const: true },
+    problems: { type: "array", items: { type: "string" } },
+  },
+  required: ["alias", "name", "removed", "problems"],
+  additionalProperties: false,
+}
+
 export const ACCOUNTS_LIST_OUTPUT: JsonSchema = {
   type: "object",
   properties: {
@@ -306,6 +332,7 @@ export const ATTENTION_INPUT: JsonSchema = snapshotInput({ source: "gmail-attent
 export const CALENDAR_TODAY_INPUT: JsonSchema = snapshotInput({ source: "calendar-today", fileId: false, calendarId: true })
 /** The picture snapshot's input: the only snapshot that takes a file id. */
 export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: true })
+export const DOC_INPUT: JsonSchema = snapshotInput({ source: "doc", fileId: true })
 /** The list snapshot's input. */
 export const TASKS_INPUT: JsonSchema = snapshotInput({ source: "tasks", fileId: false })
 

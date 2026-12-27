@@ -13,6 +13,7 @@ import { probeEnv } from "./process/env.js"
 import { pluginPaths, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
 import { createWorkDir, removeStaleWorkDirs } from "./process/workdir.js"
+import { docRead } from "./sources/doc.js"
 import { eventsRequest } from "./sources/event-sources.js"
 import { calendarToday } from "./sources/calendar.js"
 import { gmailAttention } from "./sources/gmail-attention.js"
@@ -231,9 +232,26 @@ export class Runtime {
     return this.invocation(ctx, (control) => calendarToday(this)(account, { ...ctx, ...control }, calendarId))
   }
 
+  /** Resolve one account's provider-issued owner (`mailto:<email>`) when known. */
+  ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId">): Promise<{ id: string; label: string } | undefined> {
+    return this.accounts.ownerOf(account, ctx)
+  }
+
+  /** Replace active account profiles and integration IDs after dynamic account add/remove without restarting. */
+  syncAccounts(accounts: Record<string, PluginConfig["accounts"][string]>, integrationIdsMap: ReadonlyMap<string, string>): void {
+    this.config.accounts = accounts
+    this.visible = undefined
+    this.accounts.syncAccounts(accounts, integrationIdsMap)
+  }
+
   /** Read one picture snapshot. */
   async imagesRead(account: string, fileId: string, ctx: CallContext) {
     return this.invocation(ctx, (control) => imagesRead(this)(fileId, { ...ctx, ...control }, account))
+  }
+
+  /** Read one Google Doc or readable Drive document as a markdown `note` snapshot. */
+  async docRead(account: string, fileId: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => docRead(this)(fileId, { ...ctx, ...control }, account))
   }
 
   /** Read the task list snapshot. */

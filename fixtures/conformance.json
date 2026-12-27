@@ -24,7 +24,20 @@
         "other": "personal",
         "code": "CURSOR_INVALID"
       }
-    ]
+    ],
+    "isolation": {
+      "method": "events_list",
+      "first": "work",
+      "second": "personal",
+      "isolated": true
+    },
+    "ownerSwap": {
+      "method": "events_list",
+      "account": "work",
+      "previousOwner": "mailto:owner-prev",
+      "nextOwner": "mailto:owner-next",
+      "code": "CURSOR_INVALID"
+    }
   },
   "sources": {
     "gws.gmail": {
@@ -357,6 +370,38 @@
         }
       }
     },
+    "gws.doc": {
+      "probe": {
+        "answer": {
+          "source": "doc",
+          "account": "work",
+          "owner": {
+            "id": "mailto:<redacted:email>",
+            "label": "work"
+          },
+          "scopes": [
+            "https://www.googleapis.com/auth/drive.readonly"
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "input": {
+          "source": "doc",
+          "fileId": "doc-example",
+          "scope": {
+            "file": "doc-example"
+          }
+        },
+        "answer": {
+          "data": {
+            "markdown": "# Quarterly plan\n\nSummary for review."
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    },
     "gws.chat": {
       "cases": [
         {
@@ -580,7 +625,7 @@
     ],
     "status": {
       "name": "gws",
-      "version": "0.0.0-beta.6",
+      "version": "0.0.0-beta.7",
       "host": {
         "version": "2.6.7",
         "range": "2.6.7",

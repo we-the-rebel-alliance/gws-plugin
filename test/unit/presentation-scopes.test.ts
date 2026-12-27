@@ -142,15 +142,15 @@ describe("scopes and branded presentation", () => {
 })
 
 describe("source declarations and exact scope-bound selectors", () => {
-  it("keeps all eight sources personal, classified, free and scoped as declared", () => {
-    expect(manifest.sources).toHaveLength(8)
+  it("keeps all nine sources personal, classified, free and scoped as declared", () => {
+    expect(manifest.sources).toHaveLength(9)
     for (const source of manifest.sources) {
       expect(source.private).toBe(true)
       expect(source.category).toBeTruthy()
       expect(source.operations.length).toBeGreaterThan(0)
       expect(source.cost.class).toBe("free")
-      // Every advertised signal is a real changed-bus emitter; the picture snapshot advertises none.
-      if (source.id === "gws.image") expect(source.signals).toBeUndefined()
+      // Every advertised signal is a real changed-bus emitter; file snapshots advertise none.
+      if (source.id === "gws.image" || source.id === "gws.doc") expect(source.signals).toBeUndefined()
       else expect(source.signals).toEqual(["bus"])
       expect(manifest.methods[source.method]?.class).toBe("read")
     }
@@ -166,6 +166,12 @@ describe("source declarations and exact scope-bound selectors", () => {
     expect(image.scope?.keys).toEqual([expect.objectContaining({ key: "file", kind: "scalar" })])
     expect(image.params?.["fileId"]).toMatchObject({ type: "string", required: true, binding: { kind: "scope", key: "file" } })
     expect(image.params?.["fileId"]).not.toHaveProperty("me")
+    const doc = manifest.sources.find((source) => source.id === "gws.doc")
+    expect(doc?.kind).toBe("snapshot")
+    if (doc?.kind !== "snapshot") return
+    expect(doc.output).toBe("note")
+    expect(doc.scope?.keys).toEqual([expect.objectContaining({ key: "file", kind: "scalar" })])
+    expect(doc.params?.["fileId"]).toMatchObject({ type: "string", required: true, binding: { kind: "scope", key: "file" } })
   })
 
   it("reads primary by default through the installed manifest and refuses $me or a changed calendar", async () => {

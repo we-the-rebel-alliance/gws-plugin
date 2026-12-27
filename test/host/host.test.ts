@@ -22,7 +22,7 @@ describe("OpenCode 2.6.7 host", () => {
       expect(run.failure).toBeUndefined()
       expect(run.definition?.id).toBe("gws")
       expect(run.namespace?.description).toBe(pkg.capabilities.plugin.summary)
-      expect(run.tools).toHaveLength(69)
+      expect(run.tools).toHaveLength(72)
       expect(run.rpc?.id).toBe("gws")
       expect([...(run.rpc?.events ?? [])]).toEqual(["changed"])
       const status = await run.call("status", {})

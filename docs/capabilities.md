@@ -9,14 +9,17 @@ Every method and bus event the manifest declares.
 |---|---|---|---|
 | `status` | read | none | none |
 | `accounts_list` | read | none | none |
+| `accounts_add` | admin | none | none |
+| `accounts_remove` | admin | none | none |
 | `catalog` | read | optional | none |
 | `schema` | read | optional | none |
 | `read` | read | optional | `calendar.get_event`, `calendar.list_calendars`, `calendar.list_events`, `calendar.search_events`, `calendar.suggest_time`, `chat.get_notification_settings`, `chat.list_memberships`, `chat.list_messages`, `chat.search_conversations`, `chat.search_messages`, `docs.read_doc`, `drive.download_file_content`, `drive.get_file_metadata`, `drive.get_file_permissions`, `drive.get_shared_drive_metadata`, `drive.list_file_revisions`, `drive.list_recent_files`, `drive.list_shared_drives`, `drive.read_file_content`, `drive.search_files`, `gmail.get_draft`, `gmail.get_message`, `gmail.get_thread`, `gmail.list_drafts`, `gmail.list_filters`, `gmail.list_labels`, `gmail.search_threads`, `people.get_user_profile`, `people.search_contacts`, `people.search_directory_people`, `sheets.get_spreadsheet`, `sheets.get_values`, `slides.read_presentation`, `slides.read_slide_page`, `slides.read_slide_page_thumbnail`, `tasks.get_task`, `tasks.list_task_lists`, `tasks.list_tasks` |
 | `probe` | read | optional | `people.get_user_profile` |
-| `events_list` | read | optional | `chat.list_messages`, `chat.search_conversations`, `calendar.list_calendars`, `calendar.list_events`, `drive.list_recent_files`, `drive.search_files`, `gmail.get_thread`, `gmail.search_threads` |
+| `events_list` | read | optional | `chat.list_messages`, `chat.search_conversations`, `calendar.list_calendars`, `calendar.list_events`, `drive.search_files`, `gmail.get_thread`, `gmail.search_threads` |
 | `gmail_attention` | read | optional | `gmail.get_thread`, `gmail.search_threads` |
 | `calendar_today` | read | optional | `calendar.list_calendars`, `calendar.list_events` |
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
+| `doc_read` | read | optional | `drive.read_file_content` |
 | `tasks_list` | read | optional | `tasks.list_tasks` |
 | `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
@@ -86,8 +89,9 @@ Every method and bus event the manifest declares.
 | `gws.calendar` | events | `event` | `events_list` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
 | `gws.calendar.today` | snapshot | `agenda` | `calendar_today` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
 | `gws.image` | snapshot | `image` | `images_read` | file | true | `drive.download_file_content`, `drive.get_file_metadata` | free |
+| `gws.doc` | snapshot | `note` | `doc_read` | document | true | `drive.read_file_content` | free |
 | `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
-| `gws.drive` | events | `file` | `events_list` | file | true | `drive.list_recent_files`, `drive.search_files` | free |
+| `gws.drive` | events | `file` | `events_list` | file | true | `drive.search_files` | free |
 | `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_tasks` | free |
 
 ### Actions

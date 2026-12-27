@@ -201,19 +201,61 @@ export async function mintServiceAccountToken(input: {
 }
 
 export class Accounts {
-  private readonly integrations: ReadonlyMap<string, string>
-  private readonly names: Map<string, string>
+  private integrations: Map<string, string>
+  private names: Map<string, string>
   private readonly serviceAccountTokens = new Map<string, ServiceAccountToken>()
   private readonly broker: ReturnType<typeof createBrokerCredentialCache>
 
   constructor(private readonly runtime: AccountsContext) {
-    this.integrations = runtime.options.integrationIds ?? new Map(Object.keys(runtime.config.accounts).map((alias) => [alias, alias === "default" ? "gws" : `gws-${alias}`]))
+    this.integrations = new Map(runtime.options.integrationIds ?? Object.keys(runtime.config.accounts).map((alias) => [alias, alias === "default" ? "gws" : `gws-${alias}`]))
     this.names = integrationNames(runtime.config.accounts)
     this.broker = createBrokerCredentialCache({
       endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
       ...(runtime.options.env === undefined ? {} : { env: runtime.options.env }),
       ...(runtime.options.fetchImpl === undefined ? {} : { fetch: runtime.options.fetchImpl }),
     })
+  }
+
+  /** Replace the live integration-id and display-name maps after dynamic account changes. */
+  syncAccounts(accounts: Readonly<Record<string, AccountProfile>>, integrationIdsMap: ReadonlyMap<string, string>): void {
+    this.integrations = new Map(integrationIdsMap)
+    this.names = integrationNames(accounts)
+  }
+
+  /** Resolve the provider-issued owner (`mailto:<email>`) for one account when available, without calling Google APIs. */
+  async ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId">): Promise<{ id: string; label: string } | undefined> {
+    const profile = this.runtime.config.accounts[account]
+    if (profile === undefined) return undefined
+    if (profile.mode === "interactive" && this.runtime.options.connection) {
+      try {
+        const connection = await this.runtime.wait((settled) => this.runtime.options.connection!(account, settled, ctx.sessionId), ctx.signal)
+        const email = connection?.signIn?.email?.trim()
+        if (email !== undefined && email !== "") return { id: `mailto:${email}`, label: email }
+      } catch {
+        this.runtime.assertActive(ctx.signal)
+      }
+      return undefined
+    }
+    if (profile.mode === "broker") {
+      const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint
+      if (!hasHostBroker(endpoint, this.env())) return undefined
+      try {
+        const cred = await this.runtime.wait(
+          (settled) => this.broker(account, profile, settled, ...(ctx.sessionId === "" ? [] : [{ sessionID: ctx.sessionId }])),
+          ctx.signal,
+        )
+        const email = cred.email?.trim()
+        if (email !== undefined && email !== "") return { id: `mailto:${email}`, label: email }
+      } catch {
+        this.runtime.assertActive(ctx.signal)
+      }
+      return undefined
+    }
+    if (profile.mode === "service_account" && profile.subject !== undefined && profile.subject.trim() !== "") {
+      const email = profile.subject.trim()
+      return { id: `mailto:${email}`, label: email }
+    }
+    return undefined
   }
 
   private env(): Readonly<Record<string, string | undefined>> {
