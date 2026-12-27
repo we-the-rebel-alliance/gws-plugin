@@ -92,6 +92,11 @@ describe("automatic host connector-token mode", () => {
       expect(loadedUndefined.accounts.work?.mode).toBe("broker")
       expect(loadedUndefined.accounts.work?.autoBroker).toBe(true)
 
+      // Empty oauth: {} has no redirect configured, matching resolveDynamicProfile().
+      const loadedEmptyOauth = loadConfig({ oauth: {} }, {})
+      expect(loadedEmptyOauth.accounts.default?.mode).toBe("broker")
+      expect(loadedEmptyOauth.accounts.default?.autoBroker).toBe(true)
+
       // Own "__proto__" keys from JSON.parse stay own properties and are rejected by strictObject.
       const protoPayload = JSON.parse('{"__proto__": {"polluted": true}}') as Record<string, unknown>
       expect(() => loadConfig({ accounts: { work: protoPayload } }, {})).toThrow()
@@ -248,7 +253,8 @@ describe("auto-broker status reporting", () => {
     expect(errOut.state).toBe("error")
     expect(errOut.nextStep).not.toContain("Connect Google Workspace")
 
-    // Whitespace-only broker nextStep falls back to statusAnswer's default nextStep, and throwing observers do not fail status.
+    // Whitespace-only broker nextStep falls through to a later waiting account's valid nextStep,
+    // and throwing observers do not fail status.
     const blankHandler = statusHandler({
       manifest,
       version: packageVersion,
@@ -260,13 +266,22 @@ describe("auto-broker status reporting", () => {
         services: ["gmail"],
         accounts: [
           {
-            alias: "default",
+            alias: "first",
             mode: "broker",
             services: ["gmail"],
             connected: false,
             needsAuth: true,
             nextStep: "   ",
-            integrationID: "gws",
+            integrationID: "gws-first",
+          },
+          {
+            alias: "second",
+            mode: "broker",
+            services: ["gmail"],
+            connected: false,
+            needsAuth: true,
+            nextStep: "Connect Google Workspace in Settings.",
+            integrationID: "gws-second",
           },
         ],
       }),
@@ -281,10 +296,10 @@ describe("auto-broker status reporting", () => {
       unguardedAgents: async () => ({ ok: true as const, agents: [] }),
     } as unknown as Parameters<typeof blankHandler.run>[1])) as { state: string; nextStep: string | null }
     expect(blankOut.state).toBe("needs_sign_in")
-    expect(blankOut.nextStep).not.toBe("No reason was given.")
+    expect(blankOut.nextStep).toBe("Connect Google Workspace in Settings.")
   })
 
-  it("awaits async onAccountStates before returning from status", async () => {
+  it("awaits async onAccountStates with sessionID before returning from status", async () => {
     const events: string[] = []
     const handler = statusHandler({
       manifest,
@@ -307,9 +322,9 @@ describe("auto-broker status reporting", () => {
         ],
       }),
       accountTelemetry: createAccountTelemetry(manifest, { version: packageVersion }),
-      onAccountStates: async () => {
+      onAccountStates: async (_states, sessionID) => {
         await Promise.resolve()
-        events.push("applied")
+        events.push(`applied:${sessionID ?? "none"}`)
       },
     })
     await handler.run({}, {
@@ -318,7 +333,7 @@ describe("auto-broker status reporting", () => {
       unguardedAgents: async () => ({ ok: true as const, agents: [] }),
     } as unknown as Parameters<typeof handler.run>[1])
     events.push("returned")
-    expect(events).toEqual(["applied", "returned"])
+    expect(events).toEqual(["applied:s-session-scoped", "returned"])
   })
 
   it("applies status snapshots without re-probing and preserves surfaces across broker errors", async () => {
@@ -364,6 +379,43 @@ describe("auto-broker status reporting", () => {
     // Explicit disconnect tears down immediately.
     await sync.applyStatuses([{ state: "needs_sign_in" }])
     expect(calls).toEqual([true, true, false])
+    sync.dispose()
+  })
+
+  it("does not desync when a superseding applyStatuses matches old lastConnected while setConnected is in flight, and retries rejections", async () => {
+    const calls: boolean[] = []
+    let releaseFirst!: () => void
+    let failNext = false
+    const sync = createSkillsSync({
+      initialConnected: false,
+      fetchStatuses: async () => [{ state: "ready" }],
+      setConnected: async (connected) => {
+        calls.push(connected)
+        if (calls.length === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve
+          })
+          return
+        }
+        if (failNext) {
+          failNext = false
+          throw new Error("transient setConnected failure")
+        }
+      },
+    })
+
+    // Start connecting (setConnected(true) still in flight), then immediately observe disconnected.
+    const first = sync.applyStatuses([{ state: "ready" }])
+    const second = sync.applyStatuses([{ state: "needs_sign_in" }])
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(calls).toEqual([true, false])
+
+    // A rejected transition sets pendingRetry so the next identical snapshot retries.
+    failNext = true
+    await sync.applyStatuses([{ state: "ready" }])
+    await sync.applyStatuses([{ state: "ready" }])
+    expect(calls).toEqual([true, false, true, true])
     sync.dispose()
   })
 })

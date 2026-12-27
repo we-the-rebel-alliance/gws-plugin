@@ -54,6 +54,7 @@ export function createSkillsSync(input: {
   let generation = 0
   let disposed = false
   let lastConnected = input.initialConnected
+  let targetConnected = input.initialConnected
   let pendingRetry = false
   const lastAuthStatus = new Map<string, AuthState["status"]>()
   const inFlight = new Map<string, AuthState["status"]>()
@@ -71,6 +72,7 @@ export function createSkillsSync(input: {
           return
         }
         const nextConnected = hasConnectedAccount(statuses)
+        targetConnected = nextConnected
         await Promise.resolve(input.setConnected(nextConnected))
         if (disposed || seq !== generation) return
         lastConnected = nextConnected
@@ -108,13 +110,16 @@ export function createSkillsSync(input: {
 
   const applyStatuses = async (statuses: readonly AccountStatusState[]): Promise<void> => {
     if (disposed) return
-    const seq = ++generation
     if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
+      generation += 1
       pendingRetry = true
       return
     }
     const nextConnected = hasConnectedAccount(statuses)
-    if (nextConnected === lastConnected && !pendingRetry) return
+    // Only skip when both settled state and any in-flight target already agree with this observation.
+    if (nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return
+    const seq = ++generation
+    targetConnected = nextConnected
     try {
       await Promise.resolve(input.setConnected(nextConnected))
       if (disposed || seq !== generation) return

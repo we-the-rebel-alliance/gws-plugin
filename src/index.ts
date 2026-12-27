@@ -92,9 +92,18 @@ export default Plugin.define({
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
       let gateChangeSeq = 0
+      let toolsActivationPending = false
       let pendingToolsActivate: Promise<void> | undefined
+      const connectedSessions = new Set<string>()
       const activateToolsNow = (): Promise<void> => {
-        const activation = Promise.resolve(registration?.setConnected?.(true)).catch(() => undefined)
+        toolsActivationPending = true
+        const activation = Promise.resolve(registration?.setConnected?.(true))
+          .then(() => {
+            toolsActivationPending = false
+          })
+          .catch(() => {
+            toolsActivationPending = true
+          })
         pendingToolsActivate = activation
         return activation
       }
@@ -137,6 +146,7 @@ export default Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems)
         },
         onAccountRemoved: async (alias) => {
+          connectedSessions.clear()
           reportAuthState.forget(alias)
           tokenProvider.invalidate(alias)
           await activeRuntime.purgeAccount(alias).catch(() => undefined)
@@ -159,6 +169,7 @@ export default Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias, signal) => {
+            connectedSessions.clear()
             reportAuthState.forget(alias)
             try {
               await revokeAccountConnection(ctx, config, integrations, alias, signal)
@@ -182,8 +193,24 @@ export default Plugin.define({
             return added
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: (states) => {
-            if (allAutoBroker) return skillsSync?.applyStatuses(states)
+          onAccountStates: (states, sessionID) => {
+            if (!allAutoBroker) {
+              if (toolsActivationPending) return activateToolsNow()
+              return
+            }
+            if (hasConnectedAccount(states)) {
+              if (sessionID !== undefined) connectedSessions.add(sessionID)
+              return skillsSync?.applyStatuses(states)
+            }
+            if (states.some((entry) => entry.state === "error")) {
+              return skillsSync?.applyStatuses(states)
+            }
+            if (sessionID !== undefined) {
+              connectedSessions.delete(sessionID)
+              // Do not let a disconnected session tear down globally active tools/skills for another connected session.
+              if (connectedSessions.size > 0) return
+            }
+            return skillsSync?.applyStatuses(states)
           },
         }),
         {

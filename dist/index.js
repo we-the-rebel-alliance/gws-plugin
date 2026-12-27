@@ -36442,7 +36442,7 @@ function loadConfig(raw, env = process.env) {
     env
   );
   const hostHasBroker = hasHostBroker(parsed.connectorTokenEndpoint, env);
-  const pluginHasInteractiveConfig = parsed.oauthClient !== void 0 || topRedirect.redirectUri !== void 0 || topRedirect.callbackPort !== void 0 || parsed.oauth !== void 0;
+  const pluginHasInteractiveConfig = parsed.oauthClient !== void 0 || topRedirect.redirectUri !== void 0 || topRedirect.callbackPort !== void 0;
   const rawAccountsObj = raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof raw["accounts"] === "object" && raw["accounts"] !== null && !Array.isArray(raw["accounts"]) ? raw["accounts"] : void 0;
   const accounts = {};
   if (parsed.accounts === void 0) {
@@ -43705,7 +43705,7 @@ function statusHandler(input) {
       const accounts = accountStatuses(aliases, signals);
       if (input.onAccountStates !== void 0) {
         try {
-          await input.onAccountStates(accounts);
+          await input.onAccountStates(accounts, call.sessionID);
         } catch {
         }
       }
@@ -43722,8 +43722,10 @@ function statusHandler(input) {
         unguardedAgents: await call.unguardedAgents()
       });
       const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker");
-      const brokerNextStep = status.accounts.find((account) => !account.connected && account.brokerError !== true && account.nextStep !== void 0)?.nextStep;
-      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0 && brokerNextStep.trim() !== "") {
+      const brokerNextStep = status.accounts.find(
+        (account) => !account.connected && account.brokerError !== true && account.nextStep !== void 0 && account.nextStep.trim() !== ""
+      )?.nextStep;
+      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0) {
         return { ...answer, nextStep: redactReason(brokerNextStep) };
       }
       return answer;
@@ -45780,6 +45782,7 @@ function createSkillsSync(input) {
   let generation = 0;
   let disposed = false;
   let lastConnected = input.initialConnected;
+  let targetConnected = input.initialConnected;
   let pendingRetry = false;
   const lastAuthStatus = /* @__PURE__ */ new Map();
   const inFlight = /* @__PURE__ */ new Map();
@@ -45794,6 +45797,7 @@ function createSkillsSync(input) {
         return;
       }
       const nextConnected = hasConnectedAccount(statuses);
+      targetConnected = nextConnected;
       await Promise.resolve(input.setConnected(nextConnected));
       if (disposed || seq !== generation) return;
       lastConnected = nextConnected;
@@ -45827,13 +45831,15 @@ function createSkillsSync(input) {
   };
   const applyStatuses = async (statuses) => {
     if (disposed) return;
-    const seq = ++generation;
     if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
+      generation += 1;
       pendingRetry = true;
       return;
     }
     const nextConnected = hasConnectedAccount(statuses);
-    if (nextConnected === lastConnected && !pendingRetry) return;
+    if (nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return;
+    const seq = ++generation;
+    targetConnected = nextConnected;
     try {
       await Promise.resolve(input.setConnected(nextConnected));
       if (disposed || seq !== generation) return;
@@ -45937,9 +45943,16 @@ var index_default = Plugin.define({
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
       let gateChangeSeq = 0;
+      let toolsActivationPending = false;
       let pendingToolsActivate;
+      const connectedSessions = /* @__PURE__ */ new Set();
       const activateToolsNow = () => {
-        const activation = Promise.resolve(registration?.setConnected?.(true)).catch(() => void 0);
+        toolsActivationPending = true;
+        const activation = Promise.resolve(registration?.setConnected?.(true)).then(() => {
+          toolsActivationPending = false;
+        }).catch(() => {
+          toolsActivationPending = true;
+        });
         pendingToolsActivate = activation;
         return activation;
       };
@@ -45979,6 +45992,7 @@ var index_default = Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems);
         },
         onAccountRemoved: async (alias2) => {
+          connectedSessions.clear();
           reportAuthState.forget(alias2);
           tokenProvider.invalidate(alias2);
           await activeRuntime.purgeAccount(alias2).catch(() => void 0);
@@ -45999,6 +46013,7 @@ var index_default = Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias2, signal) => {
+            connectedSessions.clear();
             reportAuthState.forget(alias2);
             try {
               await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
@@ -46022,8 +46037,23 @@ var index_default = Plugin.define({
             return added;
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: (states) => {
-            if (allAutoBroker) return skillsSync?.applyStatuses(states);
+          onAccountStates: (states, sessionID) => {
+            if (!allAutoBroker) {
+              if (toolsActivationPending) return activateToolsNow();
+              return;
+            }
+            if (hasConnectedAccount(states)) {
+              if (sessionID !== void 0) connectedSessions.add(sessionID);
+              return skillsSync?.applyStatuses(states);
+            }
+            if (states.some((entry) => entry.state === "error")) {
+              return skillsSync?.applyStatuses(states);
+            }
+            if (sessionID !== void 0) {
+              connectedSessions.delete(sessionID);
+              if (connectedSessions.size > 0) return;
+            }
+            return skillsSync?.applyStatuses(states);
           }
         }),
         {

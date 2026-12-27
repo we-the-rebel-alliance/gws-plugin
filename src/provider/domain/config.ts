@@ -419,8 +419,7 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
   const pluginHasInteractiveConfig =
     parsed.oauthClient !== undefined ||
     topRedirect.redirectUri !== undefined ||
-    topRedirect.callbackPort !== undefined ||
-    parsed.oauth !== undefined
+    topRedirect.callbackPort !== undefined
   const rawAccountsObj =
     raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof (raw as Record<string, unknown>)["accounts"] === "object" && (raw as Record<string, unknown>)["accounts"] !== null && !Array.isArray((raw as Record<string, unknown>)["accounts"])
       ? ((raw as Record<string, unknown>)["accounts"] as Record<string, unknown>)
