@@ -109,7 +109,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.4
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.5
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +117,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.4
 opencode
 ```
 
-`v0.0.0-beta.4` is a beta release for OpenCode 2.6.7.
+`v0.0.0-beta.5` is a beta release for OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
@@ -182,6 +182,8 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `trash_mail` | delete | none | `gmail.trash_thread` |
 | `plan_calendar_rsvp` | read | optional | `calendar.respond_to_event` |
 | `calendar_rsvp` | send | none | `calendar.respond_to_event` |
+| `plan_calendar_propose_time` | read | optional | `calendar.respond_to_event` |
+| `calendar_propose_time` | send | none | `calendar.respond_to_event` |
 | `plan_calendar_event_create` | read | optional | `calendar.create_event` |
 | `calendar_event_create` | send | none | `calendar.create_event` |
 | `plan_calendar_event_update` | read | optional | `calendar.update_event` |
@@ -242,6 +244,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `gws.mail.label` | local | `plan_label_mail` | `label_mail` |
 | `gws.mail.trash` | irreversible | `plan_trash_mail` | `trash_mail` |
 | `gws.calendar.rsvp` | notify | `plan_calendar_rsvp` | `calendar_rsvp` |
+| `gws.calendar.propose-time` | notify | `plan_calendar_propose_time` | `calendar_propose_time` |
 | `gws.calendar.event-create` | notify | `plan_calendar_event_create` | `calendar_event_create` |
 | `gws.calendar.event-update` | notify | `plan_calendar_event_update` | `calendar_event_update` |
 | `gws.calendar.event-delete` | irreversible | `plan_calendar_event_delete` | `calendar_event_delete` |

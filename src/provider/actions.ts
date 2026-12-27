@@ -143,19 +143,98 @@ function typedPlanOf(plan: unknown, method: string): { id: string; operation: st
   return { id, operation, category, account, flags }
 }
 
+/** Read a Calendar event's organiser email so RSVP and propose-time previews disclose whom Google notifies. */
+async function readCalendarOrganizer(
+  runtime: Pick<Runtime, "read">,
+  account: string,
+  flags: Readonly<Record<string, unknown>>,
+  ctx: CallContext,
+): Promise<PreparedPreview> {
+  const eventId = typeof flags["eventId"] === "string" ? flags["eventId"] : ""
+  const calendarId = typeof flags["calendarId"] === "string" ? flags["calendarId"] : undefined
+  if (eventId === "") {
+    return {
+      changes: ["Google will notify the event organiser; event id is missing."],
+      reaches: [{ id: "the organiser" }],
+    }
+  }
+  try {
+    const answer = await runtime.read(
+      account,
+      { operation: "calendar.get_event", input: { eventId, ...(calendarId === undefined ? {} : { calendarId }) } },
+      ctx,
+    )
+    const event = recordOf(answer.data)
+    const organizer = recordOf(event["organizer"])
+    const email = typeof organizer["email"] === "string" ? organizer["email"].trim() : ""
+    if (email !== "") {
+      return {
+        changes: [`Google will notify the organiser (${email}).`],
+        reaches: [{ id: email, label: "organiser" }],
+      }
+    }
+  } catch {
+    // Fall back to the generic organiser label when the event cannot be read beforehand.
+  }
+  return {
+    changes: ["Google will notify the event organiser; organiser email could not be read."],
+    reaches: [{ id: "the organiser" }],
+  }
+}
+
+/** Compose the comment string for a comment-based Calendar time proposal without silently truncating. */
+function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
+  const startTime = typeof input["startTime"] === "string" ? input["startTime"].trim() : ""
+  const endTime = typeof input["endTime"] === "string" ? input["endTime"].trim() : ""
+  const timeZone = typeof input["timeZone"] === "string" ? input["timeZone"].trim() : ""
+  const note = typeof input["note"] === "string" ? input["note"].trim() : ""
+  const zonePart = timeZone === "" ? "" : ` (${timeZone})`
+  const notePart = note === "" ? "" : `. ${note}`
+  const comment = `Proposed new time: ${startTime} to ${endTime}${zonePart}${notePart}`
+  if (comment.length > 1_000) {
+    throw new GwsError("INPUT_INVALID", "proposed time comment exceeds 1,000 characters", {
+      next: "Shorten the note, then preview again.",
+    })
+  }
+  return comment
+}
+
 /** `gws.calendar.rsvp`: answer an invitation, which notifies the organiser. */
 export const CALENDAR_RSVP: TypedAction = {
   id: "gws.calendar.rsvp",
   operation: "calendar.respond_to_event",
   category: "send",
   describe: (input) => `Answer the invitation ${String(input["eventId"] ?? "")} with "${String(input["responseStatus"] ?? "")}".`,
+  extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
+  extraOutput: (input) => (input["responseComment"] === undefined ? {} : { responseComment: input["responseComment"] }),
   flags: (input) => ({
     eventId: input["eventId"],
     responseStatus: input["responseStatus"],
     ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
     ...(input["responseComment"] === undefined ? {} : { responseComment: input["responseComment"] }),
   }),
-  reaches: () => [{ id: "the organiser" }],
+  prepare: (runtime, account, flags, ctx) => readCalendarOrganizer(runtime, account, flags, ctx),
+}
+
+/** `gws.calendar.propose-time`: answer an invitation with a proposed-time comment sent to the organiser. */
+export const CALENDAR_PROPOSE_TIME: TypedAction = {
+  id: "gws.calendar.propose-time",
+  operation: "calendar.respond_to_event",
+  category: "send",
+  describe: (input) =>
+    `Propose another time for invitation ${String(input["eventId"] ?? "")} by answering "${String(input["responseStatus"] ?? "tentative")}" with a comment (this does not move the event).`,
+  extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
+  extraOutput: (input) => ({
+    ...(input["responseStatus"] === undefined ? {} : { responseStatus: input["responseStatus"] }),
+    ...(input["responseComment"] === undefined ? {} : { responseComment: input["responseComment"] }),
+  }),
+  flags: (input) => ({
+    eventId: input["eventId"],
+    responseStatus: input["responseStatus"] === "declined" ? "declined" : "tentative",
+    ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
+    responseComment: proposedTimeComment(input),
+  }),
+  prepare: (runtime, account, flags, ctx) => readCalendarOrganizer(runtime, account, flags, ctx),
 }
 
 /** `gws.calendar.event-create`: create an event on a calendar. */

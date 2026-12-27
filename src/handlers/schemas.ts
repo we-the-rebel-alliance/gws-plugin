@@ -362,6 +362,7 @@ export const MAIL_REPLY_INPUT: JsonSchema = withTitles({
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
     body: { type: "string", minLength: 1, maxLength: 20_000, description: "The reply's plain text." },
+    replyAll: { type: "boolean", description: "When true, include all other recipients from To and Cc of the message being answered." },
   },
   required: ["threadId", "body"],
   additionalProperties: false,
@@ -482,6 +483,24 @@ export function typedActionInput(action: string): JsonSchema {
         responseComment: text("A note to the organiser, sent with the answer.", 1_000),
       },
       required: ["eventId", "responseStatus"],
+      additionalProperties: false,
+    },
+    "gws.calendar.propose-time": {
+      type: "object",
+      properties: {
+        eventId: id("The Google Calendar event id to propose another time for."),
+        startTime: id("The proposed start, an RFC 3339 date-time or a date."),
+        endTime: id("The proposed end, an RFC 3339 date-time or a date."),
+        responseStatus: {
+          type: "string",
+          enum: ["tentative", "declined"],
+          description: "The answer sent alongside the proposed-time comment; tentative when absent.",
+        },
+        timeZone: id("The time zone for the proposed time, such as Europe/London."),
+        calendarId: id("The calendar the event is on; the primary calendar when absent."),
+        note: text("An optional note to the organiser sent with the proposed time.", 700),
+      },
+      required: ["eventId", "startTime", "endTime"],
       additionalProperties: false,
     },
     "gws.calendar.event-create": {
@@ -666,7 +685,16 @@ export function typedActionOutput(action: string): JsonSchema {
               fileId: { type: "string", description: "The Drive file id." },
               replyContent: { type: "string", description: "The full comment reply text." },
             }
-          : {}
+          : action === "gws.calendar.rsvp"
+            ? {
+                responseComment: { type: "string", description: "The full note to the organiser, when present." },
+              }
+            : action === "gws.calendar.propose-time"
+              ? {
+                  responseStatus: { type: "string", enum: ["tentative", "declined"], description: "The answer sent with the proposal." },
+                  responseComment: { type: "string", description: "The full proposed-time comment sent to the organiser." },
+                }
+              : {}
   return withTitles({
     type: "object",
     properties: {

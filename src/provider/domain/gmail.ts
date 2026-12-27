@@ -52,6 +52,7 @@ interface MessageFacts {
   readonly subject?: string
   readonly from?: string
   readonly to?: string
+  readonly cc?: string
   readonly snippet?: string
   readonly labels: string[]
   /**
@@ -70,17 +71,19 @@ export function messageFacts(message: Record<string, unknown>): MessageFacts | u
   const subject = typeof message["subject"] === "string" ? message["subject"] : headers.get("subject")
   const from = typeof message["from"] === "string" ? message["from"] : headers.get("from")
   const to = typeof message["to"] === "string" ? message["to"] : headers.get("to")
+  const cc = typeof message["cc"] === "string" ? message["cc"] : headers.get("cc")
   const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
   const labels = stringsOf(message["labels"] ?? message["labelIds"])
   // Every text field is cut for the event schema, and a cut value ends with `…`: the raw text is screened first, so no
   // truncated secret is carried. A message holding one keeps its id, time and labels and nothing else.
-  const kinds = secretKindsOf(subject, from, to, snippet)
+  const kinds = secretKindsOf(subject, from, to, cc, snippet)
   if (kinds.length > 0) {
     return { ...(id === undefined ? {} : { id }), time, secretKinds: kinds, labels }
   }
   const subjectText = clip(subject, 300)
   const fromText = clip(from, 320)
   const toText = clip(to, 320)
+  const ccText = clip(cc, 640)
   const snippetText = clip(snippet, 4096)
   return {
     ...(id === undefined ? {} : { id }),
@@ -88,6 +91,7 @@ export function messageFacts(message: Record<string, unknown>): MessageFacts | u
     ...(subjectText === undefined ? {} : { subject: subjectText }),
     ...(fromText === undefined ? {} : { from: fromText }),
     ...(toText === undefined ? {} : { to: toText }),
+    ...(ccText === undefined ? {} : { cc: ccText }),
     ...(snippetText === undefined ? {} : { snippet: snippetText }),
     labels,
   }

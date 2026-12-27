@@ -112,23 +112,37 @@ function threadOf(value: unknown, threadId: string): ThreadFacts {
   return found
 }
 
+function isSentMessage(message: ThreadFacts["newest"]): boolean {
+  return message.labels.some((label) => label.toUpperCase() === "SENT")
+}
+
 /** `gws.mail.reply`: preview one reply to a thread, then send exactly it. */
 export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
   return {
-    async plan(account: string, input: { threadId: string; body: string }, ctx: CallContext): Promise<MailPreview<ReplyOutput>> {
+    async plan(account: string, input: { threadId: string; body: string; replyAll?: boolean }, ctx: CallContext): Promise<MailPreview<ReplyOutput>> {
       const thread = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
-      const from = addressesOf(thread.newest.from)
-      if (from.length === 0) {
+      const byNewest = [...thread.messages].sort((left, right) => right.time - left.time)
+      const sentMessage = byNewest.find(isSentMessage)
+      const ownAddresses = new Set(sentMessage === undefined ? [] : addressesOf(sentMessage.from).map((addr) => addr.toLowerCase()))
+      const target = isSentMessage(thread.newest) ? (byNewest.find((msg) => !isSentMessage(msg)) ?? thread.newest) : thread.newest
+      const primary = isSentMessage(target) ? addressesOf(target.to) : addressesOf(target.from)
+      const combined =
+        input.replyAll === true
+          ? [...new Set([...primary, ...addressesOf(target.to), ...addressesOf(target.cc)])].filter(
+              (addr) => !ownAddresses.has(addr.toLowerCase()),
+            )
+          : primary
+      const to = combined.length > 0 ? combined : primary
+      if (to.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no sender to reply to`, {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients.",
         })
       }
-      if (from.length > MAX_RECIPIENTS || from.some((address) => address.length > RECIPIENT_MAX)) {
+      if (to.length > MAX_RECIPIENTS || to.some((address) => address.length > RECIPIENT_MAX)) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names more recipients than one reply preview can show exactly`, {
           next: "Use a Gmail tool that names its recipients, or ask the sender to split the thread.",
         })
       }
-      const to = from
       // A reply answers one message, and the commit sends it by that message's id. A thread whose newest message
       // carries none cannot be committed, so the preview refuses now rather than minting a plan no commit can run.
       const messageId = thread.newest.id

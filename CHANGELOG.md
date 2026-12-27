@@ -3,6 +3,15 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.5 (2026-12-27)
+
+- **Calendar RSVP previews:** `gws.calendar.rsvp` now shows the full `responseComment` in `changes` and `output` (previously redacted in preview output), and calls `calendar.get_event` in `prepare()` to disclose the event organiser's email in `reaches` (falling back to `"the organiser"` when the event cannot be read beforehand).
+- **Propose another time:** adds the typed `gws.calendar.propose-time` action (`plan_calendar_propose_time` / `calendar_propose_time`, `promptField: "note"`), backed by `calendar.respond_to_event` as a tentative (default) or declined answer carrying a composed `"Proposed new time: ..."` comment without moving the event. Refuses composed comments over 1,000 characters instead of truncating them.
+- **Event update `promptField`:** removes `promptField: "description"` from `gws.calendar.event-update` so quick-reply fields do not overwrite existing event descriptions.
+- **Mail reply self-guard and reply-all:** `gws.mail.reply` skips the account's own `SENT` messages when picking the message to answer (falling back to `to` when every message is `SENT`), extracts `cc` in `messageFacts()` (screening it for secrets before clipping), and accepts optional `replyAll: true` to include unique other recipients from `to` and `cc` directly in `output.to`.
+- **Version references:** updates `package.json`, `package-lock.json` (keeping `plugin-contract` at `0.0.0-beta.3`), `fixtures/conformance.json`, `README.md`, `docs/getting-started/installation.md`, `docs/reference/contract.md`, `scripts/pack-smoke.mjs` (69 tools), `scripts/generate-fixture.mjs` and `test/unit/native.test.ts` to `0.0.0-beta.5`.
+- **Tests:** adds `test/unit/cards-actions.test.ts` covering `gws.calendar.rsvp` comment preview and organiser resolution/fallback, `gws.calendar.propose-time` composition/validation/organiser resolution, `promptField` bindings across Card actions, and `gws.mail.reply` self-reply fallback and `replyAll` recipient resolution.
+
 ## 0.0.0-beta.4 (2026-12-27)
 
 - **Accepted scopes union:** `acceptedScopes()` now starts with `command.scopes` and adds broader or equivalent scopes from `command.allScopes` while excluding narrow single-purpose scopes (`drive.file`, `drive.appdata`, `drive.meet.readonly`, `drive.photos.readonly`, `calendar.events.freebusy`, `calendar.freebusy`, `gmail.metadata`, `gmail.send.self` and `chat.memberships.readonly`), as well as `gmail.modify` on `gmail.send`-only commands. Narrow grants such as `calendar.events` satisfy Calendar write commands and `gmail.modify` satisfies Gmail message, thread, label and draft read and write commands while preserving scopes declared only in `scopes`.

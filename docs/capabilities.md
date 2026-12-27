@@ -46,6 +46,8 @@ Every method and bus event the manifest declares.
 | `trash_mail` | delete | none | `gmail.trash_thread` |
 | `plan_calendar_rsvp` | read | optional | `calendar.respond_to_event` |
 | `calendar_rsvp` | send | none | `calendar.respond_to_event` |
+| `plan_calendar_propose_time` | read | optional | `calendar.respond_to_event` |
+| `calendar_propose_time` | send | none | `calendar.respond_to_event` |
 | `plan_calendar_event_create` | read | optional | `calendar.create_event` |
 | `calendar_event_create` | send | none | `calendar.create_event` |
 | `plan_calendar_event_update` | read | optional | `calendar.update_event` |
@@ -106,6 +108,7 @@ Every method and bus event the manifest declares.
 | `gws.mail.label` | local | `plan_label_mail` | `label_mail` |
 | `gws.mail.trash` | irreversible | `plan_trash_mail` | `trash_mail` |
 | `gws.calendar.rsvp` | notify | `plan_calendar_rsvp` | `calendar_rsvp` |
+| `gws.calendar.propose-time` | notify | `plan_calendar_propose_time` | `calendar_propose_time` |
 | `gws.calendar.event-create` | notify | `plan_calendar_event_create` | `calendar_event_create` |
 | `gws.calendar.event-update` | notify | `plan_calendar_event_update` | `calendar_event_update` |
 | `gws.calendar.event-delete` | irreversible | `plan_calendar_event_delete` | `calendar_event_delete` |

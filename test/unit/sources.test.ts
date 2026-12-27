@@ -54,7 +54,7 @@ describe("events_list sources", () => {
       if (source?.kind === "events") expect(source.reads, id).toBe(expected.reads)
     }
     const mapped = manifest.actions.filter((action) => action.appliesTo?.events !== undefined)
-    expect(mapped).toHaveLength(17)
+    expect(mapped).toHaveLength(18)
     for (const action of mapped) {
       for (const binding of action.appliesTo?.events ?? []) {
         const kind = typeof binding.kind === "string" ? binding.kind : binding.kind?.[0]
@@ -79,6 +79,8 @@ describe("events_list sources", () => {
     const byId = Object.fromEntries(mapped.map((action) => [action.id, action.appliesTo?.events]))
     expect(byId["gws.mail.reply"]).toEqual([{ kind: "message", input: { threadId: "ids.threadId" }, promptField: "body" }])
     expect(byId["gws.calendar.rsvp"]).toEqual([{ kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "responseComment" }])
+    expect(byId["gws.calendar.propose-time"]).toEqual([{ kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "note" }])
+    expect(byId["gws.calendar.event-update"]).toEqual([{ kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" } }])
     expect(byId["gws.chat.send"]).toEqual([{ kind: "message", input: { conversationId: "ids.space", threadId: "ids.thread" }, promptField: "messageText" }])
     expect(byId["gws.drive.trash"]).toEqual([{ kind: "file", input: { fileId: "ids.fileId" } }])
     expect(manifest.actions.find((action) => action.id === "gws.mail.send")?.appliesTo?.events).toBeUndefined()
