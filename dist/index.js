@@ -39461,7 +39461,7 @@ function typedPlanOf(plan, method) {
   return { id: id2, operation, category, account, flags };
 }
 function isAbortError(error3, ctx) {
-  return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError";
+  return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError" || error3 instanceof GwsError && error3.code === "CANCELLED";
 }
 async function readCalendarOrganizer(runtime, account, flags, ctx) {
   const eventId2 = typeof flags["eventId"] === "string" ? flags["eventId"] : "";
@@ -41112,13 +41112,13 @@ function headersOf(message2) {
         const header = recordOf(entry);
         const name2 = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
         const value = typeof header["value"] === "string" ? header["value"] : "";
-        if (name2 !== "" && value !== "" && !found.has(name2)) found.set(name2, value);
+        if (name2 !== "" && value.trim() !== "" && !found.has(name2)) found.set(name2, value);
       }
       continue;
     }
     if (typeof candidate === "object" && candidate !== null) {
       for (const [name2, value] of Object.entries(candidate)) {
-        if (typeof value === "string" && value !== "" && !found.has(name2.toLowerCase())) found.set(name2.toLowerCase(), value);
+        if (typeof value === "string" && value.trim() !== "" && !found.has(name2.toLowerCase())) found.set(name2.toLowerCase(), value);
       }
     }
   }
@@ -41672,8 +41672,8 @@ function replyMail(runtime) {
           });
         }
         const parsedFrom = parseMailboxes(message2.from);
-        if (input.replyAll === true && parsedFrom.unresolved) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries an unreadable From header`, {
+        if (input.replyAll === true && (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0)) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
             next: "Open the thread in Gmail, or send a single-recipient reply instead."
           });
         }

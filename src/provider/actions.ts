@@ -147,7 +147,11 @@ function typedPlanOf(plan: unknown, method: string): { id: string; operation: st
 }
 
 function isAbortError(error: unknown, ctx: CallContext): boolean {
-  return ctx.signal?.aborted === true || (error instanceof Error && error.name === "AbortError")
+  return (
+    ctx.signal?.aborted === true ||
+    (error instanceof Error && error.name === "AbortError") ||
+    (error instanceof GwsError && error.code === "CANCELLED")
+  )
 }
 
 /** Read a Calendar event's organiser email so RSVP and propose-time previews disclose whom Google notifies. */

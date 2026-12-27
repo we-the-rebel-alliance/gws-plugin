@@ -170,8 +170,8 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
           })
         }
         const parsedFrom = parseMailboxes(message.from)
-        if (input.replyAll === true && parsedFrom.unresolved) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries an unreadable From header`, {
+        if (input.replyAll === true && (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0)) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
             next: "Open the thread in Gmail, or send a single-recipient reply instead.",
           })
         }

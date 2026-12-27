@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { CALENDAR_PROPOSE_TIME, CALENDAR_RSVP, TypedRunner } from "../../src/provider/actions.js"
+import { GwsError } from "../../src/provider/errors.js"
 import { planReplyMailHandler } from "../../src/handlers/mail.js"
 import { replyMail } from "../../src/provider/mail.js"
 import { manifest } from "../../src/manifest.js"
@@ -130,6 +131,18 @@ describe("card actions", () => {
       ctx,
     )
     expect(secretOrgPreview.reaches).toEqual([{ id: "the organiser" }])
+    expect(secretOrgPreview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(true)
+
+    const cancelledStub = makeStubRuntime({ readError: new GwsError("CANCELLED", "call cancelled") })
+    await expect(
+      new TypedRunner(cancelledStub.runtime).preview(
+        CALENDAR_RSVP,
+        "plan_calendar_rsvp",
+        { eventId: "evt-1", responseStatus: "accepted" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("call cancelled")
 
     const longComment = `Start ${"note ".repeat(140)}End`
     expect(longComment.length).toBeGreaterThan(600)
@@ -440,6 +453,56 @@ describe("card actions", () => {
     await expect(
       replyMail(redactedSentStub.runtime).plan("work", { threadId: "thr-redacted-sent", body: "Reply all", replyAll: true }, ctx),
     ).rejects.toThrow("sent message was withheld by secret screening")
+
+    const missingSentFromStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-missing-sent-from",
+        messages: [
+          {
+            id: "m-in",
+            internalDate: String(now - 60_000),
+            subject: "Thread",
+            from: "alice@example.test",
+            to: "me@example.test",
+            labels: ["INBOX"],
+          },
+          {
+            id: "m-sent-blank",
+            internalDate: String(now),
+            subject: "Re: Thread",
+            payload: { headers: [{ name: "From", value: "   " }] },
+            to: "alice@example.test",
+            labels: ["SENT"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(missingSentFromStub.runtime).plan("work", { threadId: "thr-missing-sent-from", body: "Reply all", replyAll: true }, ctx),
+    ).rejects.toThrow("missing or unreadable From header")
+
+    const whitespaceShadowStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-ws-shadow",
+        messages: [
+          {
+            id: "m-ws",
+            internalDate: String(now),
+            subject: "Shadowed header",
+            from: "alice@example.test",
+            payload: {
+              headers: [
+                { name: "To", value: "   " },
+                { name: "To", value: "me@example.test" },
+              ],
+            },
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    const wsReply = await replyMail(whitespaceShadowStub.runtime).plan("work", { threadId: "thr-ws-shadow", body: "Got it.", replyAll: true }, ctx)
+    expect(wsReply.output.to).toEqual(["alice@example.test", "me@example.test"])
     const stub = makeStubRuntime({
       readData: () => ({
         id: "thr-1",

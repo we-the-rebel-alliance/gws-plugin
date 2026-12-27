@@ -17,13 +17,13 @@ function headersOf(message: Record<string, unknown>): Map<string, string> {
         const header = recordOf(entry)
         const name = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : ""
         const value = typeof header["value"] === "string" ? header["value"] : ""
-        if (name !== "" && value !== "" && !found.has(name)) found.set(name, value)
+        if (name !== "" && value.trim() !== "" && !found.has(name)) found.set(name, value)
       }
       continue
     }
     if (typeof candidate === "object" && candidate !== null) {
       for (const [name, value] of Object.entries(candidate)) {
-        if (typeof value === "string" && value !== "" && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), value)
+        if (typeof value === "string" && value.trim() !== "" && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), value)
       }
     }
   }
