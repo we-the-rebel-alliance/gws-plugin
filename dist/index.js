@@ -35766,22 +35766,38 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
 function brokerCacheKey(alias2, sessionID) {
   return `${alias2}\0${sessionID ?? ""}`;
 }
-var MAX_TRACKED_KEYS = 512;
-function setBounded(map2, key, value) {
-  map2.delete(key);
-  map2.set(key, value);
-  if (map2.size > MAX_TRACKED_KEYS) {
-    const oldest = map2.keys().next().value;
-    if (oldest !== void 0) map2.delete(oldest);
-  }
-}
+var MAX_CACHED_KEYS = 512;
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
   const invalidated = /* @__PURE__ */ new Set();
   const aliasGeneration = /* @__PURE__ */ new Map();
   const keyGeneration = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
   const keyAliasRefreshedGen = /* @__PURE__ */ new Map();
   const now = options.now ?? Date.now;
+  const markInvalidated = (key) => {
+    invalidated.delete(key);
+    invalidated.add(key);
+    if (invalidated.size > MAX_CACHED_KEYS) {
+      for (const oldest of invalidated) {
+        if (!inFlight.has(oldest)) {
+          invalidated.delete(oldest);
+          if (invalidated.size <= MAX_CACHED_KEYS) break;
+        }
+      }
+    }
+  };
+  const pruneCache = (ts) => {
+    if (cache2.size <= MAX_CACHED_KEYS) return;
+    for (const [k, v] of cache2) {
+      if (v.expiresAtMs !== void 0 && ts + REFRESH_MARGIN_MS >= v.expiresAtMs) cache2.delete(k);
+    }
+    while (cache2.size > MAX_CACHED_KEYS) {
+      const oldest = cache2.keys().next().value;
+      if (oldest === void 0) break;
+      cache2.delete(oldest);
+    }
+  };
   const resolve6 = async (alias2, profile, signal, callOptions) => {
     const sessionID = callOptions?.sessionID !== void 0 && callOptions.sessionID !== "" ? callOptions.sessionID : void 0;
     const key = brokerCacheKey(alias2, sessionID);
@@ -35789,8 +35805,8 @@ function createBrokerCredentialCache(options = {}) {
     const existingKeyGen = keyGeneration.get(key) ?? 0;
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen;
     if (callOptions?.forceRefresh === true) {
-      setBounded(keyGeneration, key, startKeyGen);
-      invalidated.add(key);
+      keyGeneration.set(key, startKeyGen);
+      markInvalidated(key);
     }
     const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen;
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
@@ -35805,40 +35821,61 @@ function createBrokerCredentialCache(options = {}) {
     const endpoint = options.endpointFor?.(alias2) ?? profile.brokerEndpoint;
     const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
     const kind = options.kindFor?.(alias2) ?? profile.brokerConnectorKind;
-    const fresh = await resolveBrokerCredential(
-      alias2,
-      profile,
-      {
-        ...kind === void 0 ? {} : { kind },
-        ...orgId === void 0 ? {} : { orgId },
-        ...sessionID === void 0 ? {} : { sessionID },
-        ...endpoint === void 0 ? {} : { endpoint },
-        ...options.env === void 0 ? {} : { env: options.env },
-        ...options.fetch === void 0 ? {} : { fetch: options.fetch },
-        ...forceRefresh ? { forceRefresh: true } : {},
-        now
-      },
-      signal
-    );
-    const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
-    if (stillCurrent) {
-      invalidated.delete(key);
-      if (startAliasGen > 0) setBounded(keyAliasRefreshedGen, key, startAliasGen);
-      if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
-        cache2.set(key, fresh);
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
+    try {
+      const fresh = await resolveBrokerCredential(
+        alias2,
+        profile,
+        {
+          ...kind === void 0 ? {} : { kind },
+          ...orgId === void 0 ? {} : { orgId },
+          ...sessionID === void 0 ? {} : { sessionID },
+          ...endpoint === void 0 ? {} : { endpoint },
+          ...options.env === void 0 ? {} : { env: options.env },
+          ...options.fetch === void 0 ? {} : { fetch: options.fetch },
+          ...forceRefresh ? { forceRefresh: true } : {},
+          now
+        },
+        signal
+      );
+      const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
+      if (stillCurrent) {
+        invalidated.delete(key);
+        if (startAliasGen > 0) {
+          keyAliasRefreshedGen.delete(key);
+          keyAliasRefreshedGen.set(key, startAliasGen);
+          if (keyAliasRefreshedGen.size > MAX_CACHED_KEYS) {
+            const oldest = keyAliasRefreshedGen.keys().next().value;
+            if (oldest !== void 0) keyAliasRefreshedGen.delete(oldest);
+          }
+        }
+        const ts = now();
+        if (fresh.expiresAtMs !== void 0 && ts + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+          cache2.delete(key);
+          cache2.set(key, fresh);
+          pruneCache(ts);
+        } else {
+          cache2.delete(key);
+        }
+      }
+      return fresh;
+    } finally {
+      const remaining = (inFlight.get(key) ?? 1) - 1;
+      if (remaining <= 0) {
+        inFlight.delete(key);
+        keyGeneration.delete(key);
       } else {
-        cache2.delete(key);
+        inFlight.set(key, remaining);
       }
     }
-    return fresh;
   };
   return Object.assign(resolve6, {
     invalidate(alias2, sessionID) {
       if (sessionID !== void 0 && sessionID !== "") {
         const key = brokerCacheKey(alias2, sessionID);
-        setBounded(keyGeneration, key, (keyGeneration.get(key) ?? 0) + 1);
+        if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1);
         cache2.delete(key);
-        invalidated.add(key);
+        markInvalidated(key);
         return;
       }
       aliasGeneration.set(alias2, (aliasGeneration.get(alias2) ?? 0) + 1);
@@ -35853,7 +35890,7 @@ function createBrokerCredentialCache(options = {}) {
         if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing);
       }
       for (const existing of [...keyGeneration.keys()]) {
-        if (existing.startsWith(prefix)) keyGeneration.delete(existing);
+        if (existing.startsWith(prefix) && !inFlight.has(existing)) keyGeneration.delete(existing);
       }
     }
   });

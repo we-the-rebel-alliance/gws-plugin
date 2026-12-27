@@ -534,6 +534,56 @@ describe("broker status reflects real grant state", () => {
       await retryCache("work", profile, undefined, { sessionID: "s-nc" })
       expect(flags2.slice(2)).toEqual([true, false])
     }
+
+    // In-flight keyGeneration and invalidated entries survive >512 other sessions churning through the cache.
+    {
+      let releaseTargetSlow: ((value: Response) => void) | undefined
+      let targetCalls = 0
+      let targetRetryForce: boolean | undefined
+      const churnCache = createBrokerCredentialCache({
+        env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-churn.example.test/token" },
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { sessionID?: string; forceRefresh?: boolean }
+          if (body.sessionID === "s-target") {
+            targetCalls += 1
+            if (targetCalls === 1) {
+              return new Promise<Response>((resolve) => {
+                releaseTargetSlow = resolve
+              })
+            }
+            targetRetryForce = body.forceRefresh === true
+            const accessToken = ["target", "fresh"].join("-")
+            return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          }
+          const accessToken = ["churn", body.sessionID ?? "x"].join("-")
+          return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }) as typeof globalThis.fetch,
+      })
+      const slowTarget = churnCache("work", profile, undefined, { sessionID: "s-target" })
+      churnCache.invalidate("work", "s-target")
+      for (let i = 0; i < 600; i += 1) {
+        await churnCache("work", profile, undefined, { sessionID: `s-churn-${i}`, forceRefresh: true })
+      }
+      const accessToken = ["target", "stale"].join("-")
+      releaseTargetSlow?.(
+        new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      await slowTarget
+      const retriedTarget = await churnCache("work", profile, undefined, { sessionID: "s-target" })
+      expect(targetCalls).toBe(2)
+      expect(targetRetryForce).toBe(true)
+      expect(retriedTarget.access).toBe("target-fresh")
+      expect(retriedTarget.access).not.toBe(accessToken)
+    }
   })
 
   it("times out a hanging broker probe after 5 seconds and maps brokerError to account state error in statusHandler", async () => {
