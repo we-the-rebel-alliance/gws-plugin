@@ -4,6 +4,7 @@ import {
   CALENDAR_EVENT_CREATE,
   CALENDAR_EVENT_DELETE,
   CALENDAR_EVENT_UPDATE,
+  CALENDAR_PROPOSE_TIME,
   CALENDAR_RSVP,
   CHAT_MARK_READ,
   CHAT_REACT,
@@ -42,6 +43,7 @@ const CAPABILITIES: Readonly<Record<string, string>> = {
   "gws.mail.label": "gws.gmail",
   "gws.mail.trash": "gws.gmail",
   "gws.calendar.rsvp": "gws.calendar",
+  "gws.calendar.propose-time": "gws.calendar",
   "gws.calendar.event-create": "gws.calendar",
   "gws.calendar.event-update": "gws.calendar",
   "gws.calendar.event-delete": "gws.calendar",
@@ -95,6 +97,12 @@ const DESCRIPTIONS: Readonly<Record<string, { readonly preview: string; readonly
       "Preview answering one Google Calendar invitation; writes nothing. Inputs: eventId, responseStatus (accepted, declined, tentative), optional calendarId and responseComment; optional account. Show preview, then calendar_rsvp with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     commit:
       "Commit a calendar_rsvp plan: answer the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
+  },
+  plan_calendar_propose_time: {
+    preview:
+      "Preview a tentative/declined proposed-time comment (does not move event); writes nothing. Inputs: eventId, startTime, endTime; optional responseStatus, timeZone, calendarId, note, account. Show preview, then calendar_propose_time with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a calendar_propose_time plan: send the proposed-time comment response to the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
   },
   plan_calendar_event_create: {
     preview:
@@ -240,6 +248,7 @@ export function typedActionHandlers(runtime: Runtime): Record<string, MethodHand
     ...entry(MAIL_LABEL, "plan_label_mail", "label_mail"),
     ...entry(MAIL_TRASH, "plan_trash_mail", "trash_mail"),
     ...entry(CALENDAR_RSVP, "plan_calendar_rsvp", "calendar_rsvp"),
+    ...entry(CALENDAR_PROPOSE_TIME, "plan_calendar_propose_time", "calendar_propose_time"),
     ...entry(CALENDAR_EVENT_CREATE, "plan_calendar_event_create", "calendar_event_create"),
     ...entry(CALENDAR_EVENT_UPDATE, "plan_calendar_event_update", "calendar_event_update"),
     ...entry(CALENDAR_EVENT_DELETE, "plan_calendar_event_delete", "calendar_event_delete"),

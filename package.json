@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.0-beta.4",
+  "version": "0.0.0-beta.5",
   "description": "Official Google Workspace CLI (gwscli) for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People with plans and commits.",
   "type": "module",
   "license": "MIT",
@@ -1138,6 +1138,23 @@
           "calendar.respond_to_event"
         ]
       },
+      "plan_calendar_propose_time": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "calendar.respond_to_event"
+        ]
+      },
+      "calendar_propose_time": {
+        "class": "send",
+        "accounts": "none",
+        "commits": "plan_calendar_propose_time",
+        "effect": "ask",
+        "operations": [
+          "calendar.respond_to_event"
+        ]
+      },
       "plan_calendar_event_create": {
         "class": "read",
         "accounts": "optional",
@@ -2246,6 +2263,11 @@
               "maxLength": 20000,
               "description": "The reply's plain text.",
               "title": "Body"
+            },
+            "replyAll": {
+              "type": "boolean",
+              "description": "When true, include all other recipients from To and Cc of the message being answered.",
+              "title": "Reply All"
             }
           },
           "required": [
@@ -3101,6 +3123,157 @@
               "description": "The operation's class.",
               "title": "Category"
             },
+            "responseComment": {
+              "type": "string",
+              "description": "The full note to the organiser, when present.",
+              "title": "Response Comment"
+            },
+            "result": {
+              "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
+              "title": "Result"
+            }
+          },
+          "required": [
+            "account",
+            "action",
+            "operation",
+            "category"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "gws.calendar.propose-time",
+        "title": "Propose another time",
+        "description": "Answer a Calendar invitation tentatively or declined with a proposed-time comment for the organiser; does not move the event.",
+        "reversible": false,
+        "appliesTo": {
+          "sources": [
+            "gws.calendar"
+          ],
+          "events": [
+            {
+              "kind": "event",
+              "input": {
+                "eventId": "ids.eventId",
+                "calendarId": "ids.calendarId"
+              },
+              "promptField": "note"
+            }
+          ]
+        },
+        "effects": [
+          "notify"
+        ],
+        "preview": "plan_calendar_propose_time",
+        "commit": "calendar_propose_time",
+        "input": {
+          "type": "object",
+          "properties": {
+            "eventId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The Google Calendar event id to propose another time for.",
+              "title": "Event Id"
+            },
+            "startTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The proposed start, an RFC 3339 date-time or a date.",
+              "title": "Start Time"
+            },
+            "endTime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The proposed end, an RFC 3339 date-time or a date.",
+              "title": "End Time"
+            },
+            "responseStatus": {
+              "type": "string",
+              "enum": [
+                "tentative",
+                "declined"
+              ],
+              "description": "The answer sent alongside the proposed-time comment; tentative when absent.",
+              "title": "Response Status"
+            },
+            "timeZone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The time zone for the proposed time, such as Europe/London.",
+              "title": "Time Zone"
+            },
+            "calendarId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The calendar the event is on; the primary calendar when absent.",
+              "title": "Calendar Id"
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 700,
+              "description": "An optional note to the organiser sent with the proposed time.",
+              "title": "Note"
+            }
+          },
+          "required": [
+            "eventId",
+            "startTime",
+            "endTime"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The account alias the action runs as.",
+              "title": "Account"
+            },
+            "action": {
+              "const": "gws.calendar.propose-time",
+              "title": "Action"
+            },
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The gwscli operation the preview will run or the commit ran.",
+              "title": "Operation"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "write",
+                "send",
+                "share",
+                "delete",
+                "export"
+              ],
+              "description": "The operation's class.",
+              "title": "Category"
+            },
+            "responseStatus": {
+              "type": "string",
+              "enum": [
+                "tentative",
+                "declined"
+              ],
+              "description": "The answer sent with the proposal.",
+              "title": "Response Status"
+            },
+            "responseComment": {
+              "type": "string",
+              "description": "The full proposed-time comment sent to the organiser.",
+              "title": "Response Comment"
+            },
             "result": {
               "description": "gwscli's answer to the commit; absent from a preview, which writes nothing.",
               "title": "Result"
@@ -3282,8 +3455,7 @@
               "input": {
                 "eventId": "ids.eventId",
                 "calendarId": "ids.calendarId"
-              },
-              "promptField": "description"
+              }
             }
           ]
         },

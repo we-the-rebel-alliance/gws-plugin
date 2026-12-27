@@ -580,7 +580,7 @@
     ],
     "status": {
       "name": "gws",
-      "version": "0.0.0-beta.4",
+      "version": "0.0.0-beta.5",
       "host": {
         "version": "2.6.7",
         "range": "2.6.7",
@@ -1019,6 +1019,38 @@
         "answer": {
           "output": {
             "action": "gws.calendar.rsvp",
+            "operation": "calendar.respond_to_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "gws.calendar.propose-time",
+      "preview": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.propose-time",
+            "operation": "calendar.respond_to_event",
+            "category": "send",
+            "result": {
+              "ok": true
+            }
+          },
+          "changes": [
+            "Preview gws.calendar.propose-time."
+          ],
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "output": {
+            "action": "gws.calendar.propose-time",
             "operation": "calendar.respond_to_event",
             "category": "send",
             "result": {
@@ -1580,6 +1612,11 @@
       "plan_calendar_rsvp": {
         "eventId": "evt-7f3c9a",
         "responseStatus": "accepted"
+      },
+      "plan_calendar_propose_time": {
+        "eventId": "evt-7f3c9a",
+        "startTime": "2026-12-29T10:00:00Z",
+        "endTime": "2026-12-29T10:30:00Z"
       },
       "plan_calendar_event_create": {
         "summary": "Quarterly review",

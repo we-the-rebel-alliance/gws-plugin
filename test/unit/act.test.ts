@@ -185,6 +185,7 @@ const CASES: readonly Case[] = [
   { id: "gws.mail.label", input: { threadId: "thread-example", labelIds: ["Label_1"] }, commitCarries: "result" },
   { id: "gws.mail.trash", input: { threadId: "thread-example" }, commitCarries: "result" },
   { id: "gws.calendar.rsvp", input: { eventId: "evt-7f3c9a", responseStatus: "accepted" }, commitCarries: "result" },
+  { id: "gws.calendar.propose-time", input: { eventId: "evt-7f3c9a", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z" }, commitCarries: "result" },
   { id: "gws.calendar.event-create", input: { summary: "Quarterly review", startTime: "2026-11-20T10:00:00Z", endTime: "2026-11-20T11:00:00Z" }, commitCarries: "result" },
   { id: "gws.calendar.event-update", input: { eventId: "evt-7f3c9a", summary: "Moved" }, commitCarries: "result" },
   { id: "gws.calendar.event-delete", input: { eventId: "evt-7f3c9a" }, commitCarries: "result" },

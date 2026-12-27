@@ -15,7 +15,7 @@ verifies the official binary from `dl.google.com`, pins version `1.0.24.10471155
 
 - 101 gwscli service commands across nine services, discovered through `catalog` and inspected live through `schema`.
 - `read` for reads, and plan/commit pairs for five change classes: `write`, `send`, `share`, `delete` and `export`.
-- Eight sources (four feeds and four snapshots), 28 actions with complete v2 metadata, and 67 methods in manifest v2.
+- Eight sources (four feeds and four snapshots), 29 actions with complete v2 metadata, and 69 methods in manifest v2.
 - All 38 requested scopes described specifically in the presentation sidecar, with neutral and alternate-brand fixtures.
 - Interactive OpenCode integration sign-in, environment access tokens, host broker tokens, and service accounts with
   domain-wide delegation.

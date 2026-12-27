@@ -41,7 +41,7 @@ function operationsFor(category) {
   return catalogue.commands
     .filter((entry) => (category === "export" ? entry.id === "drive.download_file_content" : entry.category === category && entry.id !== "drive.download_file_content"))
     .map((entry) => entry.id)
-    .concat(category === "read" || category === "export" ? ["drive.download_file_content"] : [])
+    .concat(category === "read" || category === "export" ? ["drive.download_file_content"] : category === "share" ? ["drive.update_file"] : [])
     .filter((id, index, all) => all.indexOf(id) === index)
     .sort()
 }
@@ -122,6 +122,7 @@ const TYPED = [
   ["plan_label_mail", "label_mail", "gws.mail.label"],
   ["plan_trash_mail", "trash_mail", "gws.mail.trash"],
   ["plan_calendar_rsvp", "calendar_rsvp", "gws.calendar.rsvp"],
+  ["plan_calendar_propose_time", "calendar_propose_time", "gws.calendar.propose-time"],
   ["plan_calendar_event_create", "calendar_event_create", "gws.calendar.event-create"],
   ["plan_calendar_event_update", "calendar_event_update", "gws.calendar.event-update"],
   ["plan_calendar_event_delete", "calendar_event_delete", "gws.calendar.event-delete"],
@@ -148,6 +149,7 @@ const TYPED_CLASS = {
   "gws.mail.label": "write",
   "gws.mail.trash": "delete",
   "gws.calendar.rsvp": "send",
+  "gws.calendar.propose-time": "send",
   "gws.calendar.event-create": "send",
   "gws.calendar.event-update": "send",
   "gws.calendar.event-delete": "delete",
@@ -174,6 +176,7 @@ const TYPED_EFFECTS = {
   "gws.mail.label": ["local"],
   "gws.mail.trash": ["irreversible"],
   "gws.calendar.rsvp": ["notify"],
+  "gws.calendar.propose-time": ["notify"],
   "gws.calendar.event-create": ["notify"],
   "gws.calendar.event-update": ["notify"],
   "gws.calendar.event-delete": ["irreversible"],
@@ -200,6 +203,7 @@ const TYPED_OPERATION = {
   "gws.mail.label": "gmail.label_thread",
   "gws.mail.trash": "gmail.trash_thread",
   "gws.calendar.rsvp": "calendar.respond_to_event",
+  "gws.calendar.propose-time": "calendar.respond_to_event",
   "gws.calendar.event-create": "calendar.create_event",
   "gws.calendar.event-update": "calendar.update_event",
   "gws.calendar.event-delete": "calendar.delete_event",
@@ -225,7 +229,8 @@ const TYPED_EVENTS = {
   "gws.mail.label": { kind: "message", input: { threadId: "ids.threadId" } },
   "gws.mail.trash": { kind: "message", input: { threadId: "ids.threadId" } },
   "gws.calendar.rsvp": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "responseComment" },
-  "gws.calendar.event-update": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "description" },
+  "gws.calendar.propose-time": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" }, promptField: "note" },
+  "gws.calendar.event-update": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" } },
   "gws.calendar.event-delete": { kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" } },
   "gws.chat.send": { kind: "message", input: { conversationId: "ids.space", threadId: "ids.thread" }, promptField: "messageText" },
   "gws.chat.react": { kind: "message", input: { messageId: "external_id" }, promptField: "emoji" },
@@ -247,6 +252,7 @@ const TYPED_SOURCES = {
   "gws.mail.label": ["gws.gmail"],
   "gws.mail.trash": ["gws.gmail"],
   "gws.calendar.rsvp": ["gws.calendar"],
+  "gws.calendar.propose-time": ["gws.calendar"],
   "gws.calendar.event-create": ["gws.calendar"],
   "gws.calendar.event-update": ["gws.calendar"],
   "gws.calendar.event-delete": ["gws.calendar"],
@@ -273,6 +279,7 @@ const TYPED_TITLE = {
   "gws.mail.label": "Label",
   "gws.mail.trash": "Move to trash",
   "gws.calendar.rsvp": "Answer an invitation",
+  "gws.calendar.propose-time": "Propose another time",
   "gws.calendar.event-create": "Create an event",
   "gws.calendar.event-update": "Change an event",
   "gws.calendar.event-delete": "Delete an event",
@@ -299,6 +306,7 @@ const TYPED_DESCRIPTION = {
   "gws.mail.label": "Apply a Gmail label to a thread.",
   "gws.mail.trash": "Move a Gmail thread to the trash.",
   "gws.calendar.rsvp": "Answer a Calendar invitation, which notifies the organiser.",
+  "gws.calendar.propose-time": "Answer a Calendar invitation tentatively or declined with a proposed-time comment for the organiser; does not move the event.",
   "gws.calendar.event-create": "Create a Calendar event, which notifies its guests.",
   "gws.calendar.event-update": "Change a Calendar event, which notifies its guests.",
   "gws.calendar.event-delete": "Delete a Calendar event, which notifies its guests.",

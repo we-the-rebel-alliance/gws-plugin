@@ -23041,9 +23041,9 @@ function parseToken(token) {
   if (headerBytes === void 0) return malformed("the grant's header is not canonical base64url");
   if (payloadBytes === void 0) return malformed("the grant's claims are not canonical base64url");
   if (signature === void 0) return malformed("the grant's signature is not canonical base64url");
-  const headerText = decodeText(headerBytes);
-  if (headerText === void 0) return malformed("the grant's header is not UTF-8");
-  const headerJson = strictJson(headerText, "the grant's header");
+  const headerText2 = decodeText(headerBytes);
+  if (headerText2 === void 0) return malformed("the grant's header is not UTF-8");
+  const headerJson = strictJson(headerText2, "the grant's header");
   if (!headerJson.ok) return malformed(headerJson.reason);
   const headerValue = headerJson.value;
   if (!isPlainObject2(headerValue)) return malformed("the grant's header is not an object");
@@ -37378,7 +37378,8 @@ var MAIL_REPLY_INPUT = withTitles({
   type: "object",
   properties: {
     threadId: { type: "string", minLength: 1, maxLength: 128, description: "The Gmail thread id, as the attention feed item's id gives it." },
-    body: { type: "string", minLength: 1, maxLength: 2e4, description: "The reply's plain text." }
+    body: { type: "string", minLength: 1, maxLength: 2e4, description: "The reply's plain text." },
+    replyAll: { type: "boolean", description: "When true, include all other recipients from To and Cc of the message being answered." }
   },
   required: ["threadId", "body"],
   additionalProperties: false
@@ -37485,6 +37486,24 @@ function typedActionInput(action2) {
         responseComment: text4("A note to the organiser, sent with the answer.", 1e3)
       },
       required: ["eventId", "responseStatus"],
+      additionalProperties: false
+    },
+    "gws.calendar.propose-time": {
+      type: "object",
+      properties: {
+        eventId: id("The Google Calendar event id to propose another time for."),
+        startTime: id("The proposed start, an RFC 3339 date-time or a date."),
+        endTime: id("The proposed end, an RFC 3339 date-time or a date."),
+        responseStatus: {
+          type: "string",
+          enum: ["tentative", "declined"],
+          description: "The answer sent alongside the proposed-time comment; tentative when absent."
+        },
+        timeZone: id("The time zone for the proposed time, such as Europe/London."),
+        calendarId: id("The calendar the event is on; the primary calendar when absent."),
+        note: text4("An optional note to the organiser sent with the proposed time.", 700)
+      },
+      required: ["eventId", "startTime", "endTime"],
       additionalProperties: false
     },
     "gws.calendar.event-create": {
@@ -37656,6 +37675,11 @@ function typedActionOutput(action2) {
     commentId: { type: "string", description: "The comment id." },
     fileId: { type: "string", description: "The Drive file id." },
     replyContent: { type: "string", description: "The full comment reply text." }
+  } : action2 === "gws.calendar.rsvp" ? {
+    responseComment: { type: "string", description: "The full note to the organiser, when present." }
+  } : action2 === "gws.calendar.propose-time" ? {
+    responseStatus: { type: "string", enum: ["tentative", "declined"], description: "The answer sent with the proposal." },
+    responseComment: { type: "string", description: "The full proposed-time comment sent to the organiser." }
   } : {};
   return withTitles({
     type: "object",
@@ -39436,18 +39460,158 @@ function typedPlanOf(plan, method) {
   }
   return { id: id2, operation, category, account, flags };
 }
+function isAbortError(error3, ctx) {
+  return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError" || error3 instanceof GwsError && error3.code === "CANCELLED";
+}
+async function readCalendarOrganizer(runtime, account, flags, ctx) {
+  const eventId2 = typeof flags["eventId"] === "string" ? flags["eventId"] : "";
+  const calendarId = typeof flags["calendarId"] === "string" ? flags["calendarId"] : void 0;
+  if (eventId2 === "") {
+    return {
+      changes: ["Google will notify the event organiser; event id is missing."],
+      reaches: [{ id: "the organiser" }]
+    };
+  }
+  try {
+    const answer = await runtime.read(
+      account,
+      { operation: "calendar.get_event", input: { eventId: eventId2, ...calendarId === void 0 ? {} : { calendarId } } },
+      ctx
+    );
+    const event = recordOf(answer.data);
+    if (event["id"] === eventId2) {
+      const organizer = recordOf(event["organizer"]);
+      const rawEmail = typeof organizer["email"] === "string" ? organizer["email"].trim() : "";
+      if (rawEmail !== "" && rawEmail.length <= REACH_ID_MAX && !hasControlChar(rawEmail) && secretKindsOf(rawEmail).length === 0) {
+        const parsed = parseMailboxes(rawEmail);
+        if (!parsed.unresolved && parsed.mailboxes.length === 1) {
+          const email4 = parsed.mailboxes[0].address;
+          if (email4.length <= REACH_ID_MAX) {
+            const self = organizer["self"] === true;
+            return {
+              changes: [self ? `You are the organiser (${email4}).` : `Google will notify the organiser (${email4}).`],
+              reaches: [{ id: email4, label: "organiser" }]
+            };
+          }
+        }
+      }
+    }
+  } catch (error3) {
+    if (isAbortError(error3, ctx)) throw error3;
+  }
+  return {
+    changes: ["Google will notify the event organiser; organiser email could not be read."],
+    reaches: [{ id: "the organiser" }]
+  };
+}
+function proposedTimeComment(input) {
+  const rawStart = input["startTime"];
+  const rawEnd = input["endTime"];
+  const rawZone = input["timeZone"];
+  const rawNote = input["note"];
+  if (typeof rawStart !== "string" || typeof rawEnd !== "string" || hasControlChar(rawStart) || hasControlChar(rawEnd)) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
+      next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again."
+    });
+  }
+  if (rawZone !== void 0 && (typeof rawZone !== "string" || hasControlChar(rawZone))) {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone without control characters", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone."
+    });
+  }
+  if (rawNote !== void 0 && (typeof rawNote !== "string" || hasControlChar(rawNote))) {
+    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+      next: "Write the note on a single line without control characters, then preview again."
+    });
+  }
+  const startTime2 = rawStart.trim();
+  const endTime = rawEnd.trim();
+  const timeZone = rawZone === void 0 ? "" : rawZone.trim();
+  const note2 = rawNote === void 0 ? "" : rawNote.trim();
+  if (startTime2 === "" || endTime === "") {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
+      next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again."
+    });
+  }
+  const startDay = isCalendarDay(startTime2);
+  const endDay = isCalendarDay(endTime);
+  const startInstant = startDay ? void 0 : instantOfDateTime(startTime2);
+  const endInstant = endDay ? void 0 : instantOfDateTime(endTime);
+  if (startDay && !endDay || !startDay && endDay) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must both be dates or both be zoned date-times", {
+      next: "Pass both values in the same format, then preview again."
+    });
+  }
+  if (startDay && endDay) {
+    if (endTime < startTime2) {
+      throw new GwsError("INPUT_INVALID", "proposed endTime must not precede startTime", {
+        next: "Pass an endTime on or after startTime, then preview again."
+      });
+    }
+  } else if (startInstant === void 0 || endInstant === void 0) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be valid RFC 3339 date-times with an explicit zone, or calendar dates", {
+      next: "Pass valid values (for example 2026-12-29T10:00:00Z and 2026-12-29T10:30:00Z), then preview again."
+    });
+  } else if (endInstant <= startInstant) {
+    throw new GwsError("INPUT_INVALID", "proposed endTime must be after startTime", {
+      next: "Pass an endTime later than startTime, then preview again."
+    });
+  }
+  if (timeZone !== "" && !knownZone(timeZone)) {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone."
+    });
+  }
+  const zonePart = timeZone === "" ? "" : ` (${timeZone})`;
+  const notePart = note2 === "" ? "" : `. ${note2}`;
+  const comment = `Proposed new time: ${startTime2} to ${endTime}${zonePart}${notePart}`;
+  if (comment.length > 1e3) {
+    throw new GwsError("INPUT_INVALID", "proposed time comment exceeds 1,000 characters", {
+      next: "Shorten the note or proposed time fields, then preview again."
+    });
+  }
+  return comment;
+}
 var CALENDAR_RSVP = {
   id: "gws.calendar.rsvp",
   operation: "calendar.respond_to_event",
   category: "send",
   describe: (input) => `Answer the invitation ${String(input["eventId"] ?? "")} with "${String(input["responseStatus"] ?? "")}".`,
+  extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
+  extraOutput: (input) => typeof input["responseComment"] === "string" && input["responseComment"] !== "" ? { responseComment: input["responseComment"] } : {},
   flags: (input) => ({
     eventId: input["eventId"],
     responseStatus: input["responseStatus"],
     ...input["calendarId"] === void 0 ? {} : { calendarId: input["calendarId"] },
     ...input["responseComment"] === void 0 ? {} : { responseComment: input["responseComment"] }
   }),
-  reaches: () => [{ id: "the organiser" }]
+  prepare: (runtime, account, flags, ctx) => readCalendarOrganizer(runtime, account, flags, ctx)
+};
+var CALENDAR_PROPOSE_TIME = {
+  id: "gws.calendar.propose-time",
+  operation: "calendar.respond_to_event",
+  category: "send",
+  describe: (input) => `Propose another time for invitation ${String(input["eventId"] ?? "")} by answering "${String(input["responseStatus"] ?? "tentative")}" with a comment (this does not move the event).`,
+  extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
+  extraOutput: (input) => ({
+    responseStatus: input["responseStatus"] === "declined" ? "declined" : "tentative",
+    ...typeof input["responseComment"] === "string" && input["responseComment"] !== "" ? { responseComment: input["responseComment"] } : {}
+  }),
+  flags: (input) => {
+    const rawStatus = input["responseStatus"];
+    if (rawStatus !== void 0 && rawStatus !== "tentative" && rawStatus !== "declined") {
+      throw new GwsError("INPUT_INVALID", 'proposed time responseStatus must be "tentative" or "declined"', {
+        next: 'Pass "tentative" or "declined" (or omit responseStatus for "tentative"), then preview again.'
+      });
+    }
+    return {
+      eventId: input["eventId"],
+      responseStatus: rawStatus === "declined" ? "declined" : "tentative",
+      ...input["calendarId"] === void 0 ? {} : { calendarId: input["calendarId"] },
+      responseComment: proposedTimeComment(input)
+    };
+  },
+  prepare: (runtime, account, flags, ctx) => readCalendarOrganizer(runtime, account, flags, ctx)
 };
 var CALENDAR_EVENT_CREATE = {
   id: "gws.calendar.event-create",
@@ -39734,10 +39898,12 @@ var TypedRunner = class {
     const normalized = privatePlan["input"] !== void 0 ? recordOf(privatePlan["input"]) : flags;
     const prepared = action2.prepare ? await action2.prepare(this.runtime, account, normalized, ctx) : void 0;
     const preparedActive = (prepared?.changes?.length ?? 0) > 0;
+    const organizerResolved = prepared?.reaches?.some((party) => party.label === "organiser" && party.id !== "the organiser") === true;
     const extraChanges = action2.extraChanges?.(normalized) ?? [];
     const extraSet = new Set(extraChanges);
     const plannedChanges = planned.changes.filter((line2) => {
       if (preparedActive && (line2.startsWith("Google's default mails all event guests") || line2.startsWith("No guests will be mailed"))) return false;
+      if (organizerResolved && line2.startsWith("Recipients unknown: responding to an event notifies the organiser")) return false;
       if (line2.includes("; full text redacted in output): ") && extraSet.has(line2.replace("; full text redacted in output): ", "; full text in output): "))) return false;
       return true;
     });
@@ -39890,6 +40056,7 @@ var CAPABILITIES = {
   "gws.mail.label": "gws.gmail",
   "gws.mail.trash": "gws.gmail",
   "gws.calendar.rsvp": "gws.calendar",
+  "gws.calendar.propose-time": "gws.calendar",
   "gws.calendar.event-create": "gws.calendar",
   "gws.calendar.event-update": "gws.calendar",
   "gws.calendar.event-delete": "gws.calendar",
@@ -39929,6 +40096,10 @@ var DESCRIPTIONS = {
   plan_calendar_rsvp: {
     preview: "Preview answering one Google Calendar invitation; writes nothing. Inputs: eventId, responseStatus (accepted, declined, tentative), optional calendarId and responseComment; optional account. Show preview, then calendar_rsvp with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     commit: "Commit a calendar_rsvp plan: answer the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow."
+  },
+  plan_calendar_propose_time: {
+    preview: "Preview a tentative/declined proposed-time comment (does not move event); writes nothing. Inputs: eventId, startTime, endTime; optional responseStatus, timeZone, calendarId, note, account. Show preview, then calendar_propose_time with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    commit: "Commit a calendar_propose_time plan: send the proposed-time comment response to the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow."
   },
   plan_calendar_event_create: {
     preview: "Preview creating a Google Calendar event. Inputs: summary, startTime, endTime; optional calendarId, location, description, attendeeEmails, attendees, timeZone, addGoogleMeetUrl, allDay, account. Show preview, then calendar_event_create with planId. Not Slack, Notion, Telegram or Wispr Flow.",
@@ -40038,6 +40209,7 @@ function typedActionHandlers(runtime) {
     ...entry(MAIL_LABEL, "plan_label_mail", "label_mail"),
     ...entry(MAIL_TRASH, "plan_trash_mail", "trash_mail"),
     ...entry(CALENDAR_RSVP, "plan_calendar_rsvp", "calendar_rsvp"),
+    ...entry(CALENDAR_PROPOSE_TIME, "plan_calendar_propose_time", "calendar_propose_time"),
     ...entry(CALENDAR_EVENT_CREATE, "plan_calendar_event_create", "calendar_event_create"),
     ...entry(CALENDAR_EVENT_UPDATE, "plan_calendar_event_update", "calendar_event_update"),
     ...entry(CALENDAR_EVENT_DELETE, "plan_calendar_event_delete", "calendar_event_delete"),
@@ -40940,13 +41112,13 @@ function headersOf(message2) {
         const header = recordOf(entry);
         const name2 = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
         const value = typeof header["value"] === "string" ? header["value"] : "";
-        if (name2 !== "" && value !== "" && !found.has(name2)) found.set(name2, value);
+        if (name2 !== "" && value.trim() !== "" && !found.has(name2)) found.set(name2, value);
       }
       continue;
     }
     if (typeof candidate === "object" && candidate !== null) {
       for (const [name2, value] of Object.entries(candidate)) {
-        if (typeof value === "string" && value !== "" && !found.has(name2.toLowerCase())) found.set(name2.toLowerCase(), value);
+        if (typeof value === "string" && value.trim() !== "" && !found.has(name2.toLowerCase())) found.set(name2.toLowerCase(), value);
       }
     }
   }
@@ -40964,23 +41136,28 @@ function timeOf2(value) {
   }
   return void 0;
 }
+function headerText(direct, fallback) {
+  return typeof direct === "string" && direct.trim() !== "" ? direct : fallback;
+}
 function messageFacts(message2) {
   const headers = headersOf(message2);
   const time4 = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
   if (time4 === void 0) return void 0;
   const id2 = typeof message2["id"] === "string" ? message2["id"] : void 0;
-  const subject = typeof message2["subject"] === "string" ? message2["subject"] : headers.get("subject");
-  const from = typeof message2["from"] === "string" ? message2["from"] : headers.get("from");
-  const to = typeof message2["to"] === "string" ? message2["to"] : headers.get("to");
+  const subject = headerText(message2["subject"], headers.get("subject"));
+  const from = headerText(message2["from"], headers.get("from"));
+  const to = headerText(message2["to"], headers.get("to"));
+  const cc = headerText(message2["cc"], headers.get("cc"));
   const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
   const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
-  const kinds = secretKindsOf(subject, from, to, snippet);
+  const kinds = secretKindsOf(subject, from, to, cc, snippet);
   if (kinds.length > 0) {
     return { ...id2 === void 0 ? {} : { id: id2 }, time: time4, secretKinds: kinds, labels };
   }
   const subjectText = clip(subject, 300);
   const fromText = clip(from, 320);
   const toText = clip(to, 320);
+  const ccText = clip(cc, 640);
   const snippetText = clip(snippet, 4096);
   return {
     ...id2 === void 0 ? {} : { id: id2 },
@@ -40988,6 +41165,7 @@ function messageFacts(message2) {
     ...subjectText === void 0 ? {} : { subject: subjectText },
     ...fromText === void 0 ? {} : { from: fromText },
     ...toText === void 0 ? {} : { to: toText },
+    ...ccText === void 0 ? {} : { cc: ccText },
     ...snippetText === void 0 ? {} : { snippet: snippetText },
     labels
   };
@@ -41002,6 +41180,44 @@ function threadFacts(value) {
   const newest = [...messages2].sort((left, right) => right.time - left.time)[0];
   if (newest === void 0) return void 0;
   return { id: id2, messages: messages2, newest, ...newest.secretKinds === void 0 ? {} : { secretKinds: newest.secretKinds } };
+}
+function replyThreadFacts(value) {
+  const thread2 = recordOf(value);
+  const id2 = typeof thread2["id"] === "string" && thread2["id"] !== "" ? thread2["id"] : typeof thread2["threadId"] === "string" ? thread2["threadId"] : "";
+  if (id2 === "") return void 0;
+  const listed = recordsOf(thread2["messages"]);
+  const single = listed.length === 0 && thread2["internalDate"] !== void 0 ? [thread2] : listed;
+  const messages2 = [];
+  for (const message2 of single) {
+    const headers = headersOf(message2);
+    const time4 = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
+    if (time4 === void 0) continue;
+    const msgId = typeof message2["id"] === "string" ? message2["id"] : void 0;
+    const subject = headerText(message2["subject"], headers.get("subject"));
+    const from = headerText(message2["from"], headers.get("from"));
+    const to = headerText(message2["to"], headers.get("to"));
+    const cc = headerText(message2["cc"], headers.get("cc"));
+    const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
+    const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
+    const kinds = secretKindsOf(subject, from, to, cc, snippet);
+    if (kinds.length > 0) {
+      messages2.push({ ...msgId === void 0 ? {} : { id: msgId }, time: time4, labels, secretKinds: kinds });
+      continue;
+    }
+    const subjectText = clip(subject, 300);
+    messages2.push({
+      ...msgId === void 0 ? {} : { id: msgId },
+      time: time4,
+      ...subjectText === void 0 ? {} : { subject: subjectText },
+      ...from === void 0 ? {} : { from },
+      ...to === void 0 ? {} : { to },
+      ...cc === void 0 ? {} : { cc },
+      labels
+    });
+  }
+  const newest = [...messages2].sort((left, right) => right.time - left.time)[0];
+  if (newest === void 0) return void 0;
+  return { id: id2, messages: messages2, newest };
 }
 
 // src/provider/domain/mail.ts
@@ -41022,9 +41238,6 @@ function senderOf(value, max = SENDER_MAX) {
   const emailShaped = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.test(mailbox.name ?? "");
   const name2 = mailbox.name !== void 0 && !emailShaped && mailbox.name.toLowerCase() !== mailbox.address.toLowerCase() ? mailbox.name : void 0;
   return clip(name2 ?? mailbox.address, max);
-}
-function addressesOf(value) {
-  return [...new Set(parseMailboxes(value).mailboxes.map((mailbox) => mailbox.address))];
 }
 
 // src/provider/sources/each.ts
@@ -41408,29 +41621,94 @@ function threadOf(value, threadId) {
   }
   return found;
 }
+function isSentMessage(message2) {
+  return message2.labels.some((label) => label.toUpperCase() === "SENT");
+}
+function strictAddresses(value, threadId, header) {
+  const parsed = parseMailboxes(value);
+  if (parsed.unresolved) {
+    throw new GwsError("INPUT_INVALID", `the thread ${threadId} carries an unreadable ${header} header`, {
+      next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients."
+    });
+  }
+  return parsed.mailboxes.map((mailbox) => mailbox.address);
+}
+function dedupeAddresses(addresses) {
+  const seen = /* @__PURE__ */ new Set();
+  const kept = [];
+  for (const address of addresses) {
+    const key = address.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(address);
+  }
+  return kept;
+}
+function replyThreadOf(value, threadId) {
+  const found = replyThreadFacts(value);
+  if (found === void 0 || found.id === "") {
+    throw new GwsError("GWS_UNAVAILABLE", `Gmail answered no readable thread for ${threadId}`, {
+      next: "Check the thread id with the attention feed or a Gmail search, then try again."
+    });
+  }
+  if (found.id !== threadId) {
+    throw new GwsError("GWS_UNAVAILABLE", `Gmail answered a different thread than ${threadId}`, {
+      next: "Check the thread id with the attention feed or a Gmail search, then try again."
+    });
+  }
+  return found;
+}
 function replyMail(runtime) {
   return {
     async plan(account, input, ctx) {
-      const thread2 = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId);
-      const from = addressesOf(thread2.newest.from);
-      if (from.length === 0) {
-        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no sender to reply to`, {
+      const thread2 = replyThreadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId);
+      const byNewest = [...thread2.messages].sort((left, right) => right.time - left.time);
+      const ownAddresses = /* @__PURE__ */ new Set();
+      for (const message2 of byNewest) {
+        if (!isSentMessage(message2)) continue;
+        if (input.replyAll === true && message2.secretKinds !== void 0) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead."
+          });
+        }
+        const parsedFrom = parseMailboxes(message2.from);
+        if (input.replyAll === true && (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0)) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead."
+          });
+        }
+        for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
+      }
+      const target = isSentMessage(thread2.newest) ? byNewest.find((msg) => !isSentMessage(msg)) ?? thread2.newest : thread2.newest;
+      if (target.secretKinds !== void 0) {
+        throw new GwsError("INPUT_INVALID", `the message being answered in thread ${input.threadId} was withheld by secret screening`, {
+          next: "Open the thread in Gmail and reply there without copying secrets."
+        });
+      }
+      const targetIsSent = isSentMessage(target);
+      const toList = targetIsSent || input.replyAll === true ? strictAddresses(target.to, input.threadId, "To") : [];
+      const primary = dedupeAddresses(targetIsSent ? toList : strictAddresses(target.from, input.threadId, "From"));
+      const to = input.replyAll === true ? dedupeAddresses([...primary, ...toList, ...strictAddresses(target.cc, input.threadId, "Cc")]).filter(
+        (addr) => !ownAddresses.has(addr.toLowerCase())
+      ) : primary;
+      if (to.length === 0) {
+        const missing = targetIsSent || input.replyAll === true ? "recipient" : "sender";
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no ${missing} to reply to`, {
           next: "Open the thread in Gmail, or reply with a Gmail tool that names its recipients."
         });
       }
-      if (from.length > MAX_RECIPIENTS || from.some((address) => address.length > RECIPIENT_MAX)) {
+      if (to.length > MAX_RECIPIENTS || to.some((address) => address.length > RECIPIENT_MAX)) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names more recipients than one reply preview can show exactly`, {
           next: "Use a Gmail tool that names its recipients, or ask the sender to split the thread."
         });
       }
-      const to = from;
-      const messageId = thread2.newest.id;
+      const messageId = target.id;
       if (messageId === void 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
           next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids."
         });
       }
-      const subject = replySubject(thread2.newest.subject);
+      const subject = replySubject(target.subject);
       const output = { threadId: input.threadId, subject, to, body: input.body };
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: input.body, to } }, ctx);
       const answer = {
@@ -41517,12 +41795,20 @@ async function emitChanged2(call, capabilities) {
 function planReplyMailHandler(runtime) {
   const reply = replyMail(runtime);
   return {
-    description: "Preview one Gmail reply to a thread: recipients, subject and reply text; reads the thread and writes nothing. Inputs: threadId, body; optional account. Show preview, then reply_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+    description: "Preview one Gmail reply to a thread: recipients, subject and reply text; reads the thread and writes nothing. Inputs: threadId, body; optional replyAll and account. Show preview, then reply_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     input: MAIL_REPLY_INPUT,
     output: PLAN_OUTPUT2,
     async run(input, call) {
       try {
-        return await reply.plan(call.account, { threadId: String(input["threadId"]), body: String(input["body"]) }, context(call));
+        return await reply.plan(
+          call.account,
+          {
+            threadId: String(input["threadId"]),
+            body: String(input["body"]),
+            ...input["replyAll"] === void 0 ? {} : { replyAll: input["replyAll"] === true }
+          },
+          context(call)
+        );
       } catch (error3) {
         return throwRefusal(error3, "plan_reply_mail");
       }
