@@ -100,7 +100,7 @@ async function world(options: { approval?: ApprovalHandler; writeRoots?: string[
   const preview = async (method: string, input: Record<string, unknown>) => {
     const answer = (await host.call(method, { input: { ...input, account: "work" }, consumer: "consumer:test" })) as { planId?: unknown; method?: unknown; output?: unknown }
     expect(typeof answer.planId, `${method} answers a planId`).toBe("string")
-    expect(answer.method, `${method} names its commit`).toMatch(/^(archive_mail|commit_export|reply_mail)$/)
+    expect(answer.method, `${method} names its commit`).toMatch(/^(archive_mail|commit_export|reply_mail|drive_share)$/)
     return answer as { planId: string; method: string; output: Record<string, unknown> }
   }
 
@@ -185,10 +185,15 @@ describe("historical confirmation paths with a valid synthetic plan", () => {
     }
   })
 
-  it("commit_export: preview writes no file, refusal leaves no file, approved commit writes and hashes it", async () => {
+  it("commit_export: preview writes no file, decline writes no file, approved commit writes once and repeats the first answer", async () => {
     const destination = join(writeRoot, "archive-export.txt")
     const refusedDestination = join(writeRoot, "refused-export.txt")
-    const plugin = await world()
+    let decline = true
+    const plugin = await world({
+      permissionAssert: async (input) => {
+        if (decline && (input as { action?: string }).action === "gws.commit_export") throw new Error("the person declined this change")
+      },
+    })
     try {
       const plan = await plugin.preview("plan_export", {
         operation: "drive.download_file_content",
@@ -197,7 +202,16 @@ describe("historical confirmation paths with a valid synthetic plan", () => {
       expect(existsSync(destination)).toBe(false)
       expect(providerCalls("drive.download_file_content")).toBe(0)
 
+      // Declined with a valid preview: no file is written and no provider call runs.
+      const declinedCommit = await plugin.host
+        .call("commit_export", { input: { planId: plan.planId }, consumer: "consumer:test" })
+        .catch((error: unknown) => error)
+      expect(declinedCommit).toMatchObject({ code: "PERMISSION_DENIED" })
+      expect(existsSync(destination)).toBe(false)
+      expect(providerCalls("drive.download_file_content")).toBe(0)
+
       // An unhosted commit runs through the forced permission question and the local journal.
+      decline = false
       const committed = (await plugin.host.call("commit_export", {
         input: { planId: plan.planId },
         consumer: "consumer:test",
@@ -211,6 +225,14 @@ describe("historical confirmation paths with a valid synthetic plan", () => {
       expect(file.sha256).toMatch(/^[0-9a-f]{64}$/)
       expect(existsSync(destination)).toBe(true)
       expect(readFileSync(destination, "utf8")).toContain("synthetic export")
+      expect(providerCalls("drive.download_file_content")).toBe(1)
+
+      // Repeating the committed plan returns the first answer without calling the provider again.
+      const repeated = (await plugin.host.call("commit_export", {
+        input: { planId: plan.planId },
+        consumer: "consumer:test",
+      })) as { output: Record<string, unknown> }
+      expect(repeated).toEqual(committed)
       expect(providerCalls("drive.download_file_content")).toBe(1)
 
       // A second export plan with no write roots is refused at preview and creates no file.
@@ -231,12 +253,40 @@ describe("historical confirmation paths with a valid synthetic plan", () => {
     }
   })
 
-  it("reply_mail: preview, refusal without confirmation, approved commit through the native approval bridge, and decline", async () => {
+  it("drive_share: declined with a valid preview leaves sharing unchanged", async () => {
+    const plugin = await world({
+      permissionAssert: async (input) => {
+        if ((input as { action?: string }).action === "gws.drive_share") throw new Error("the person declined this change")
+      },
+    })
+    try {
+      const plan = await plugin.preview("plan_drive_share", {
+        fileId: "example-file-id",
+        role: "reader",
+        emailAddress: "example-user@example.test",
+      })
+      expect(providerCalls("drive.share_file")).toBe(0)
+      const refused = await plugin.host
+        .call("drive_share", { input: { planId: plan.planId }, consumer: "consumer:test" })
+        .catch((error: unknown) => error)
+      expect(refused).toMatchObject({ code: "PERMISSION_DENIED" })
+      expect(providerCalls("drive.share_file")).toBe(0)
+      expect(plugin.host.emitted).toEqual([])
+    } finally {
+      await plugin.close()
+    }
+  })
+
+  it("reply_mail: preview, declined question sends nothing, approved commit sends once and repeats without sending again", async () => {
     const approveOnce = { calls: 0 }
+    let decline = true
     const plugin = await world({
       approval: async () => {
         approveOnce.calls++
         return "ALLOW_ONCE"
+      },
+      permissionAssert: async (input) => {
+        if (decline && (input as { action?: string }).action === "gws.reply_mail") throw new Error("the person declined this change")
       },
     })
     try {
@@ -244,14 +294,31 @@ describe("historical confirmation paths with a valid synthetic plan", () => {
       expect(plan.output).toMatchObject({ threadId: "thread-example", subject: "Re: Quarterly plan", body: "Thank you." })
       expect(providerCalls("gmail.reply")).toBe(0)
 
-      const token = plugin.sign("gws.mail.reply", "gws.reply_mail", plan.planId, "reply_1")
+      // Declined with a valid preview: nothing is sent.
+      const refused = await plugin.host
+        .call("reply_mail", { input: { planId: plan.planId }, consumer: "consumer:test" })
+        .catch((error: unknown) => error)
+      expect(refused).toMatchObject({ code: "PERMISSION_DENIED" })
+      expect(providerCalls("gmail.reply")).toBe(0)
+      expect(approveOnce.calls).toBe(0)
+
+      // Approved commit runs once.
+      decline = false
       const committed = (await plugin.host.call("reply_mail", {
         input: { planId: plan.planId },
-        grant: token,
         consumer: "consumer:test",
       })) as { output: Record<string, unknown>; trust: string }
       expect(committed.trust).toBe("untrusted")
       expect(committed.output).toMatchObject({ threadId: "thread-example", subject: "Re: Quarterly plan", body: "Thank you." })
+      expect(providerCalls("gmail.reply")).toBe(1)
+      expect(approveOnce.calls).toBe(1)
+
+      // Repeated commit returns the first answer and sends nothing again.
+      const repeated = (await plugin.host.call("reply_mail", {
+        input: { planId: plan.planId },
+        consumer: "consumer:test",
+      })) as { output: Record<string, unknown>; trust: string }
+      expect(repeated).toEqual(committed)
       expect(providerCalls("gmail.reply")).toBe(1)
       expect(approveOnce.calls).toBe(1)
     } finally {

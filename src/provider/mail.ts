@@ -148,7 +148,8 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
         reaches: reachesOf(planned.reaches ?? [], to.map((id) => ({ id }))),
         changes: [
           changeOf(`Send a reply to ${to.length === 1 ? "1 person" : `${to.length} people`} in the thread "${subject}".`),
-          ...planned.changes.map(changeOf),
+          // The reply preview returns the full unredacted `output.body`.
+          ...planned.changes.map((line) => changeOf(line.replace("; full text redacted in output): ", "; full text in output): "))),
         ]
           .filter((sentence): sentence is string => sentence !== undefined)
           .slice(0, MAX_CHANGES),
