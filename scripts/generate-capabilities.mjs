@@ -336,7 +336,7 @@ function actionShape(action) {
   return { input: schemas.typedActionInput(action), output: schemas.typedActionOutput(action) }
 }
 
-/** The source declarations: eight sources across nine services. */
+/** The source declarations: nine sources across nine services. */
 function sources() {
   return [
     {
@@ -511,7 +511,7 @@ function sources() {
           minLength: 1,
           maxLength: 200,
           required: true,
-          describe: "The Drive file id of the Google Doc or readable document. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+          describe: "The Drive file id of the document (via drive.read_file_content). On a host-authorised contractRead, the grant must name this exact file.",
           binding: { kind: "scope", key: "file" },
         },
       },

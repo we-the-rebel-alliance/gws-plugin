@@ -30,6 +30,7 @@ export default Plugin.define({
     const config = loadConfig(ctx.options)
     const integrations = integrationIds(config.accounts)
     const reportAuthState = integrationAuthReporter(ctx, config, integrations)
+    const tokenProvider = integrationTokenProvider(ctx, config, integrations)
     let skillSurface: QuietSurface | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
@@ -48,7 +49,7 @@ export default Plugin.define({
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
-      tokenProvider: integrationTokenProvider(ctx, config, integrations),
+      tokenProvider,
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias, next, signal) => {
         if (signal?.aborted) return
@@ -86,6 +87,8 @@ export default Plugin.define({
       })
       commandsRegistration = await registerCommands(ctx, runtime)
       const activeRuntime = runtime
+      const accountProblems: string[] = []
+      const preSyncAccountCount = Object.keys(config.accounts).length
       accounts = createIntegrationAccounts(ctx, {
         manifest,
         config,
@@ -99,14 +102,17 @@ export default Plugin.define({
         onSyncAccounts: (nextAccounts, nextIds) => {
           activeRuntime.syncAccounts(nextAccounts, nextIds)
         },
-        onAccountRemoved: (alias) => {
+        onProblemsChanged: (problems) => {
+          accountProblems.splice(0, accountProblems.length, ...problems)
+        },
+        onAccountRemoved: async (alias) => {
           reportAuthState.forget(alias)
-          void activeRuntime.purgeAccount(alias).catch(() => undefined)
+          tokenProvider.invalidate(alias)
+          await activeRuntime.purgeAccount(alias).catch(() => undefined)
           skillsSync?.onRevoked(alias)
         },
       })
       const activeAccounts = accounts
-      const accountProblems: string[] = []
       const state: StatusState = {
         hostVersion: ctx.app.version,
         accountProblems,
@@ -122,26 +128,21 @@ export default Plugin.define({
           state,
           revokeAccount: async (alias, signal) => {
             await revokeAccountConnection(ctx, config, integrations, alias, signal)
+            tokenProvider.invalidate(alias)
             await runtime.purgeAccount(alias)
             skillsSync?.onRevoked(alias)
           },
           addAccount: async (input) => {
             const added = await activeAccounts.add(input)
-            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems())
             skillsSync?.sync()
             return added
           },
-          removeAccount: async (input) => {
-            const removed = await activeAccounts.remove(input)
-            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems())
-            return removed
-          },
+          removeAccount: async (input) => activeAccounts.remove(input),
         }),
         { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() },
       )
       await accounts.sync()
-      accountProblems.splice(0, accountProblems.length, ...accounts.problems())
-      if (accounts.profiles().length > Object.keys(config.accounts).length || accounts.profiles().some((profile) => profile.alias !== "default")) {
+      if (accounts.profiles().length > preSyncAccountCount) {
         skillsSync?.sync()
       }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })

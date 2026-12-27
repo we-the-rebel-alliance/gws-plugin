@@ -7,6 +7,7 @@ import {
   type DynamicAccountRemoveOutput,
 } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { GwsError } from "../provider/errors.js"
 import { throwRefusal } from "./errors.js"
 import { ACCOUNTS_ADD_OUTPUT, ACCOUNTS_REMOVE_OUTPUT } from "./schemas.js"
 
@@ -20,7 +21,9 @@ export function accountsAddHandler(add?: (input?: DynamicAccountAddInput) => Pro
     async run(input) {
       try {
         if (add === undefined) {
-          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Configure accounts under options.accounts in opencode.json and reload.")
+          throw new GwsError("UNSUPPORTED", "dynamic accounts are not enabled in this runtime", {
+            next: "Configure accounts under options.accounts in opencode.json and reload.",
+          })
         }
         return await add(input as DynamicAccountAddInput)
       } catch (error) {
@@ -40,7 +43,9 @@ export function accountsRemoveHandler(remove?: (input: DynamicAccountRemoveInput
     async run(input) {
       try {
         if (remove === undefined) {
-          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Remove static accounts from options.accounts in opencode.json and reload.")
+          throw new GwsError("UNSUPPORTED", "dynamic accounts are not enabled in this runtime", {
+            next: "Remove static accounts from options.accounts in opencode.json and reload.",
+          })
         }
         return await remove(input as unknown as DynamicAccountRemoveInput)
       } catch (error) {

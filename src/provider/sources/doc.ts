@@ -22,10 +22,10 @@ interface DocAnswer {
 }
 
 function normalizeFileId(value: unknown): string {
-  const fileId = typeof value === "string" ? value.trim() : ""
+  const fileId = typeof value === "string" ? value : ""
   if (fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
-    throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters", {
-      next: "Pass the document's Drive file id as fileId.",
+    throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+      next: "Pass the document's exact Drive file id as fileId.",
     })
   }
   return fileId
@@ -52,14 +52,15 @@ export function docRead(runtime: Pick<Runtime, "read">, now = Date.now) {
         next: "Choose a Google Doc, Slides, Sheets, PDF, Office or plain-text file.",
       })
     }
-    const rawTitle = typeof answer["title"] === "string" ? answer["title"].replace(/[\r\n]+/gu, " ").trim() : ""
+    const rawTitleInput = typeof answer["title"] === "string" ? answer["title"] : ""
     const rawContent = typeof answer["fileContent"] === "string" ? answer["fileContent"] : ""
-    const secrets = secretKindsOf(rawTitle, rawContent)
+    const secrets = secretKindsOf(rawTitleInput, rawContent)
     if (secrets.length > 0) {
       throw new GwsError("PERMISSION_DENIED", `the document was withheld because it holds a secret (${secrets.join(", ")})`, {
         next: "Open the document in Google Drive instead of reading it into a snapshot.",
       })
     }
+    const rawTitle = rawTitleInput.replace(/[\r\n]+/gu, " ").trim()
     const combined =
       rawTitle !== "" && rawContent.trim() !== ""
         ? `# ${rawTitle}\n\n${rawContent.trim()}`

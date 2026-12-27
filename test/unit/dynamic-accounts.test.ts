@@ -1,8 +1,9 @@
 import type { Plugin } from "@opencode/plugin"
 import { describe, expect, it, vi } from "vitest"
-import { createIntegrationAccounts } from "../../src/accounts.js"
+import { createIntegrationAccounts, integrationAuthReporter, integrationTokenProvider } from "../../src/accounts.js"
+import { accountsAddHandler, accountsRemoveHandler } from "../../src/handlers/accounts-dynamic.js"
 import { manifest } from "../../src/manifest.js"
-import { loadConfig } from "../../src/provider/domain/config.js"
+import { loadConfig, resolveDynamicProfile } from "../../src/provider/domain/config.js"
 import { integrationIds } from "../../src/provider/auth/google.js"
 
 function makeStorage(initial: Record<string, unknown> = {}) {
@@ -62,7 +63,7 @@ function makeContext(options: Record<string, unknown>, storage?: { get(key: stri
   return { ctx, integrations, methods, reloadIntegration, reloadMcp }
 }
 
-describe("Way B dynamic accounts", () => {
+describe("dynamic accounts", () => {
   it("generates opaque aliases, refuses default, validates profiles, syncs live state, and removes only the named alias", async () => {
     const store = makeStorage()
     const options = { accounts: { work: {} }, audit: { enabled: false } }
@@ -77,7 +78,9 @@ describe("Way B dynamic accounts", () => {
       config,
       integrations: ids,
       onSyncAccounts: (accounts) => synced.push(Object.keys(accounts).sort()),
-      onAccountRemoved: (alias) => removed.push(alias),
+      onAccountRemoved: (alias) => {
+        removed.push(alias)
+      },
     })
 
     // profiles() is safe to pass to register(..., { getAccounts }) BEFORE sync()
@@ -86,11 +89,13 @@ describe("Way B dynamic accounts", () => {
     expect(config.accounts["work"]).toBeDefined()
     expect(ids.get("work")).toBe("gws-work")
 
-    // Refuses reserved "default" alias
-    await expect(controller.add({ alias: "default" })).rejects.toMatchObject({ code: "ACCOUNT_INVALID" })
+    // Refuses reserved "default" alias even when profile is invalid
+    await expect(controller.add({ alias: "default", profile: { enabledServices: ["nonexistent"] } })).rejects.toMatchObject({ code: "ACCOUNT_INVALID" })
 
-    // Refuses invalid dynamic profile before persisting
+    // Refuses invalid dynamic profile and explicit null before persisting
     await expect(controller.add({ profile: { enabledServices: ["nonexistent"] } })).rejects.toMatchObject({ code: "ACCOUNT_INVALID" })
+    await expect(controller.add({ profile: null as unknown as Record<string, unknown> })).rejects.toMatchObject({ code: "ACCOUNT_INVALID" })
+    expect(() => resolveDynamicProfile("a123456789abc", null, config)).toThrow(/ACCOUNT_INVALID/)
     expect(store.data.get("accounts.dynamic.v1")).toBeUndefined()
 
     // Adds an account with an opaque generated alias ("a" + 12 hex chars) and strict output (no undefined keys)
@@ -135,7 +140,7 @@ describe("Way B dynamic accounts", () => {
     expect(synced.length).toBeGreaterThanOrEqual(4)
   })
 
-  it("fails gracefully when the host provides no persistent storage", async () => {
+  it("fails gracefully when the host provides no persistent storage and maps UNSUPPORTED cleanly", async () => {
     const options = { accounts: { work: {} }, audit: { enabled: false } }
     const config = loadConfig(options)
     const ids = integrationIds(config.accounts)
@@ -145,5 +150,96 @@ describe("Way B dynamic accounts", () => {
     await controller.sync()
     await expect(controller.add({})).rejects.toMatchObject({ code: "UNSUPPORTED" })
     await expect(controller.remove({ alias: "work" })).rejects.toMatchObject({ code: "UNSUPPORTED" })
+
+    const addNoop = accountsAddHandler(undefined)
+    const removeNoop = accountsRemoveHandler(undefined)
+    const stubCall = { account: "*", sessionID: "s1", signal: new AbortController().signal, progress: () => undefined, bus: { emit: () => undefined }, unguardedAgents: async () => [] }
+    await expect(addNoop.run({}, stubCall as never)).rejects.toMatchObject({ refusal: { code: "INPUT_INVALID" } })
+    await expect(removeNoop.run({ alias: "work" }, stubCall as never)).rejects.toMatchObject({ refusal: { code: "INPUT_INVALID" } })
+  })
+
+  it("serialises concurrent remove/add on the same alias, awaits onAccountRemoved, and guards dispose", async () => {
+    const store = makeStorage()
+    const options = { accounts: { work: {} }, audit: { enabled: false } }
+    const config = loadConfig(options)
+    const ids = integrationIds(config.accounts)
+    const { ctx } = makeContext(options, store.storage)
+    const events: string[] = []
+    const problemSnapshots: number[] = []
+    let releaseRemove!: () => void
+    const removeGate = new Promise<void>((resolve) => {
+      releaseRemove = resolve
+    })
+
+    const controller = createIntegrationAccounts(ctx, {
+      manifest,
+      config,
+      integrations: ids,
+      onProblemsChanged: (problems) => problemSnapshots.push(problems.length),
+      onAccountRemoved: async (alias) => {
+        events.push(`remove-start:${alias}`)
+        await removeGate
+        events.push(`remove-end:${alias}`)
+      },
+      onSyncAccounts: (accounts) => {
+        events.push(`sync:${Object.keys(accounts).sort().join(",")}`)
+      },
+    })
+    await controller.sync()
+    await controller.add({ alias: "a1" })
+    events.length = 0
+
+    const removing = controller.remove({ alias: "a1" })
+    const readding = controller.add({ alias: "a1" })
+    await Promise.resolve()
+    releaseRemove()
+    await removing
+    await readding
+
+    expect(events.indexOf("remove-end:a1")).toBeGreaterThan(-1)
+    expect(events.indexOf("remove-end:a1")).toBeLessThan(events.lastIndexOf("sync:a1,work"))
+    expect(config.accounts["a1"]).toBeDefined()
+    expect(problemSnapshots.length).toBeGreaterThanOrEqual(2)
+
+    await controller.dispose()
+    await expect(controller.add({ alias: "a2" })).rejects.toMatchObject({ code: "UNAVAILABLE" })
+  })
+
+  it("invalidates stale reportAuthState calls after forget and exposes tokenProvider.invalidate", async () => {
+    const options = { accounts: { work: {} }, audit: { enabled: false } }
+    const config = loadConfig(options)
+    const ids = integrationIds(config.accounts)
+    const statusCalls: unknown[] = []
+    let releaseActive!: () => void
+    const activeGate = new Promise<void>((resolve) => {
+      releaseActive = resolve
+    })
+    const ctx = {
+      options,
+      integration: {
+        connection: {
+          active: async () => {
+            await activeGate
+            return { type: "credential", id: "cred-1" }
+          },
+          resolve: async () => undefined,
+          status: async (payload: unknown) => {
+            statusCalls.push(payload)
+          },
+        },
+        get: async () => ({ data: { connections: [] } }),
+      },
+    } as unknown as Plugin.Context
+
+    const reporter = integrationAuthReporter(ctx, config, ids)
+    const inFlight = reporter("work", { status: "needs_auth", code: "AUTH_REQUIRED", message: "re-auth" })
+    reporter.forget("work")
+    releaseActive()
+    await inFlight
+    expect(statusCalls).toEqual([])
+
+    const tokenProvider = integrationTokenProvider(ctx, config, ids)
+    expect(typeof tokenProvider.invalidate).toBe("function")
+    expect(() => tokenProvider.invalidate("work")).not.toThrow()
   })
 })

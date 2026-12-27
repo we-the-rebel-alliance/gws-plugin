@@ -123,13 +123,19 @@ export interface ThreadFacts {
   readonly secretKinds?: string[]
 }
 
+function trimmedThreadId(thread: Record<string, unknown>): string {
+  const first = typeof thread["id"] === "string" ? thread["id"].trim() : ""
+  if (first !== "") return first
+  return typeof thread["threadId"] === "string" ? thread["threadId"].trim() : ""
+}
+
 /**
  * A thread's facts from a `gmail.get_thread` answer, or from one `gmail.search_threads` entry. Undefined when it
  * names no id or carries no message with a readable time.
  */
 export function threadFacts(value: unknown): ThreadFacts | undefined {
   const thread = recordOf(value)
-  const id = typeof thread["id"] === "string" && thread["id"] !== "" ? thread["id"] : typeof thread["threadId"] === "string" ? thread["threadId"] : ""
+  const id = trimmedThreadId(thread)
   if (id === "") return undefined
   const listed = recordsOf(thread["messages"])
   const single = listed.length === 0 && thread["internalDate"] !== undefined ? [thread] : listed
@@ -154,7 +160,7 @@ export interface ReplyMessageFacts {
 /** One thread's facts for `gws.mail.reply`, preserving unclipped `from`/`to`/`cc` only after secret screening. */
 export function replyThreadFacts(value: unknown): { readonly id: string; readonly messages: readonly ReplyMessageFacts[]; readonly newest: ReplyMessageFacts } | undefined {
   const thread = recordOf(value)
-  const id = typeof thread["id"] === "string" && thread["id"] !== "" ? thread["id"] : typeof thread["threadId"] === "string" ? thread["threadId"] : ""
+  const id = trimmedThreadId(thread)
   if (id === "") return undefined
   const listed = recordsOf(thread["messages"])
   const single = listed.length === 0 && thread["internalDate"] !== undefined ? [thread] : listed

@@ -4,8 +4,13 @@ import { calendarEvents } from "../../src/provider/sources/calendar-events.js"
 import { chatEvents } from "../../src/provider/sources/chat-events.js"
 import { driveEvents } from "../../src/provider/sources/drive-events.js"
 import { gmailEvents } from "../../src/provider/sources/gmail-events.js"
-import { replyMail } from "../../src/provider/mail.js"
+import { archiveMail, replyMail } from "../../src/provider/mail.js"
 import { gmailAttention } from "../../src/provider/sources/gmail-attention.js"
+import { threadFacts } from "../../src/provider/domain/gmail.js"
+import { Accounts } from "../../src/provider/accounts.js"
+import { loadConfig } from "../../src/provider/domain/config.js"
+import { GwsError } from "../../src/provider/errors.js"
+import { throwRefusal } from "../../src/handlers/errors.js"
 import { createHash } from "node:crypto"
 import type { CommitCategory } from "../../src/provider/domain/types.js"
 
@@ -183,5 +188,73 @@ describe("Provider-issued owner.id, cross-account isolation, and owner-swap refu
     const answer = await gmailAttention(runtime, () => NOW)("work", ctx)
     expect(calls).toContain("gmail.get_thread:t-1")
     expect(answer.data.items.map((item) => item.id)).toEqual(["t-1"])
+
+    // threadFacts trims id/threadId identically
+    const facts = threadFacts({
+      id: "   ",
+      threadId: "  t-1  ",
+      messages: [{ id: "m-1", internalDate: String(NOW - 5_000), labelIds: ["INBOX"] }],
+    })
+    expect(facts?.id).toBe("t-1")
+  })
+
+  it("refuses archiveMail commit on owner swap and maps CURSOR_INVALID / ACCOUNT_MISMATCH directly", async () => {
+    const owners = ownerMap({ work: "alice@example.test" })
+    const runtime = makeRuntime(owners, (_account, op) => {
+      if (op === "gmail.get_thread") {
+        return {
+          id: "thread-2",
+          messages: [
+            {
+              id: "msg-2",
+              internalDate: String(NOW - 10_000),
+              labelIds: ["INBOX"],
+              payload: { headers: [{ name: "From", value: "peer@example.test" }, { name: "Subject", value: "Archive" }] },
+            },
+          ],
+        }
+      }
+      return {}
+    })
+    const archive = archiveMail(runtime)
+    const planned = await archive.plan("work", { threadId: "thread-2" }, ctx)
+    expect(planned.mail.ownerId).toBe("mailto:alice@example.test")
+    owners.map.set("work", "carol@example.test")
+    await expect(archive.commit("work", planned, ctx)).rejects.toMatchObject({ code: "ACCOUNT_MISMATCH" })
+
+    expect(() => throwRefusal(new GwsError("CURSOR_INVALID", "bad cursor"), "events_list")).toThrow(expect.objectContaining({ refusal: expect.objectContaining({ code: "CURSOR_INVALID" }) }))
+    expect(() => throwRefusal(new GwsError("ACCOUNT_MISMATCH", "owner changed"), "commit_send")).toThrow(expect.objectContaining({ refusal: expect.objectContaining({ code: "ACCOUNT_MISMATCH" }) }))
+  })
+
+  it("normalises mailto casing and handles broker fallback in Accounts.ownerOf", async () => {
+    const config = loadConfig({
+      accounts: {
+        work: { mode: "interactive" },
+        b: { mode: "broker" },
+        s: { mode: "service_account", credentialsFileEnv: "GWS_TEST_SA_KEY", subject: "Admin@Example.Test" },
+        t: { mode: "access_token", tokenEnv: "GWS_TEST_TOKEN" },
+      },
+      audit: { enabled: false },
+    })
+    const accounts = new Accounts({
+      config,
+      options: {
+        env: {},
+        connection: async (alias: string) =>
+          alias === "work" || alias === "b"
+            ? { connected: true, needsAuth: false, signIn: { access: "read", grantedScopes: [], email: "Alice@Example.Test" } }
+            : { connected: false, needsAuth: false },
+      },
+      binary: "gwscli",
+      version: "0.0.0",
+      wait: async (work: (settled: AbortSignal) => Promise<unknown>, signal?: AbortSignal) => work(signal ?? new AbortController().signal),
+      assertActive: () => undefined,
+      binaryFor: async () => "gwscli",
+    } as never)
+
+    expect(await accounts.ownerOf("work", { sessionId: "s1" })).toEqual({ id: "mailto:alice@example.test", label: "alice@example.test" })
+    expect(await accounts.ownerOf("b", { sessionId: "s1" })).toEqual({ id: "mailto:alice@example.test", label: "alice@example.test" })
+    expect(await accounts.ownerOf("s", { sessionId: "s1" })).toEqual({ id: "mailto:admin@example.test", label: "admin@example.test" })
+    expect(await accounts.ownerOf("t", { sessionId: "s1" })).toBeUndefined()
   })
 })

@@ -277,15 +277,16 @@ export const ACCOUNTS_LIST_OUTPUT: JsonSchema = {
 export const EMPTY_INPUT: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
 
 /**
- * One snapshot source's input: an optional `source`, which must be the handler's own, and, for the picture snapshot only,
- * the Drive file id it reads. A snapshot that reads no file has no `fileId` field at all.
+ * One snapshot source's input: an optional `source`, which must be the handler's own, and, for file snapshots,
+ * the Drive file id they read. A snapshot that reads no file has no `fileId` field at all.
  */
-function snapshotInput(options: { source: string; fileId: boolean; calendarId?: boolean }): JsonSchema {
+function snapshotInput(options: { source: string; fileId: boolean; fileKind?: "picture" | "document"; calendarId?: boolean }): JsonSchema {
   const scopeKey = options.calendarId ? "calendar" : options.fileId ? "file" : undefined
   const idSchema =
-    scopeKey === "calendar"
+    scopeKey === "calendar" || scopeKey === "file"
       ? { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\s]+$" }
       : { type: "string", minLength: 1, maxLength: 200 }
+  const fileLabel = options.fileKind === "document" ? "Google Doc or readable document" : "picture"
   return withTitles({
     type: "object",
     properties: {
@@ -294,8 +295,7 @@ function snapshotInput(options: { source: string; fileId: boolean; calendarId?: 
         ? {
             fileId: {
               ...idSchema,
-              description:
-                "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+              description: `The Drive file id of the ${fileLabel} to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.`,
             },
           }
         : {}),
@@ -330,9 +330,10 @@ function snapshotInput(options: { source: string; fileId: boolean; calendarId?: 
 export const ATTENTION_INPUT: JsonSchema = snapshotInput({ source: "gmail-attention", fileId: false })
 /** The agenda snapshot's input: primary by default, or one exact calendar. On a host-authorised contractRead, the grant must name it. */
 export const CALENDAR_TODAY_INPUT: JsonSchema = snapshotInput({ source: "calendar-today", fileId: false, calendarId: true })
-/** The picture snapshot's input: the only snapshot that takes a file id. */
-export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: true })
-export const DOC_INPUT: JsonSchema = snapshotInput({ source: "doc", fileId: true })
+/** The picture snapshot's input, taking one exact Drive file id. */
+export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: true, fileKind: "picture" })
+/** The document snapshot's input, taking one exact Drive file id. */
+export const DOC_INPUT: JsonSchema = snapshotInput({ source: "doc", fileId: true, fileKind: "document" })
 /** The list snapshot's input. */
 export const TASKS_INPUT: JsonSchema = snapshotInput({ source: "tasks", fileId: false })
 

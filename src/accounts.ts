@@ -186,7 +186,8 @@ export function createIntegrationAccounts(
     readonly integrations: Map<string, string>
     readonly onSignedIn?: (alias: string) => void
     readonly onSyncAccounts?: (accounts: Record<string, AccountProfile>, ids: ReadonlyMap<string, string>) => void
-    readonly onAccountRemoved?: (alias: string) => void
+    readonly onAccountRemoved?: (alias: string) => void | Promise<void>
+    readonly onProblemsChanged?: (problems: readonly string[]) => void
   },
 ): IntegrationAccounts {
   const staticAccounts: Record<string, AccountProfile> = { ...request.config.accounts }
@@ -213,6 +214,20 @@ export function createIntegrationAccounts(
         )
   let lastRegistration: AccountsRegistration | undefined
   let lastProblems: string[] = []
+  let disposed = false
+  let queue: Promise<void> = Promise.resolve()
+  const runSerialized = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = queue.then(work, work)
+    queue = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+  const setProblems = (problems: readonly string[]) => {
+    lastProblems = [...problems]
+    request.onProblemsChanged?.(lastProblems)
+  }
   const staticProfiles = (): readonly ContractAccountProfile[] =>
     Object.keys(staticAccounts).map((alias) => ({ alias, profile: {} }))
 
@@ -222,7 +237,7 @@ export function createIntegrationAccounts(
       manager === undefined
         ? []
         : applyProfilesToLiveState(manager.profiles(), staticAccounts, request.config, request.integrations, request.onSyncAccounts)
-    lastProblems = [...reg.problems, ...profileProblems]
+    setProblems([...reg.problems, ...profileProblems])
     return { ...reg, problems: [...lastProblems] }
   }
 
@@ -231,63 +246,93 @@ export function createIntegrationAccounts(
     registration: () => lastRegistration,
     profiles: () => (manager === undefined ? staticProfiles() : manager.profiles()),
     problems: () => lastProblems,
-    async sync() {
-      const reg =
-        manager !== undefined
-          ? await manager.sync()
-          : await registerAccounts(ctx, {
-              manifest: request.manifest,
-              options: ctx.options as Readonly<Record<string, unknown>> | undefined,
-              auth,
-            })
-      return syncLive(reg)
+    sync() {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        const reg =
+          manager !== undefined
+            ? await manager.sync()
+            : await registerAccounts(ctx, {
+                manifest: request.manifest,
+                options: ctx.options as Readonly<Record<string, unknown>> | undefined,
+                auth,
+              })
+        return syncLive(reg)
+      })
     },
-    async add(input) {
-      if (manager === undefined) {
-        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
-          next: "Configure accounts under options.accounts in opencode.json and reload.",
-        })
-      }
-      if (input?.profile !== undefined) {
-        const probeAlias = input.alias !== undefined && input.alias !== "default" ? input.alias : "a000000000000"
-        resolveDynamicProfile(probeAlias, input.profile, request.config)
-      }
-      const result = await manager.add(input)
-      if (!result.ok) {
-        throw new GwsError(result.code, result.what, { next: result.next })
-      }
-      const profileProblems = applyProfilesToLiveState(
-        manager.profiles(),
-        staticAccounts,
-        request.config,
-        request.integrations,
-        request.onSyncAccounts,
-      )
-      lastProblems = [...result.value.problems, ...profileProblems]
-      return strictAddOutput({ ...result.value, problems: lastProblems })
+    add(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        if (manager === undefined) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Configure accounts under options.accounts in opencode.json and reload.",
+          })
+        }
+        if (input?.alias === "default") {
+          throw new GwsError("ACCOUNT_INVALID", "account alias 'default' is reserved", {
+            next: "Omit alias to generate one, or choose a non-default alias.",
+          })
+        }
+        if (input?.profile !== undefined) {
+          const probeAlias = input.alias !== undefined ? input.alias : "a000000000000"
+          resolveDynamicProfile(probeAlias, input.profile, request.config)
+        }
+        const result = await manager.add(input)
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next })
+        }
+        if (disposed) return strictAddOutput({ ...result.value, problems: lastProblems })
+        const profileProblems = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts,
+        )
+        setProblems([...result.value.problems, ...profileProblems])
+        return strictAddOutput({ ...result.value, problems: lastProblems })
+      })
     },
-    async remove(input) {
-      if (manager === undefined) {
-        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
-          next: "Remove static accounts from options.accounts in opencode.json and reload.",
-        })
-      }
-      const result = await manager.remove(input)
-      if (!result.ok) {
-        throw new GwsError(result.code, result.what, { next: result.next })
-      }
-      const profileProblems = applyProfilesToLiveState(
-        manager.profiles(),
-        staticAccounts,
-        request.config,
-        request.integrations,
-        request.onSyncAccounts,
-      )
-      lastProblems = [...result.value.problems, ...profileProblems]
-      request.onAccountRemoved?.(result.value.alias)
-      return strictRemoveOutput({ ...result.value, problems: lastProblems })
+    remove(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        if (manager === undefined) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Remove static accounts from options.accounts in opencode.json and reload.",
+          })
+        }
+        const result = await manager.remove(input)
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next })
+        }
+        if (disposed) return strictRemoveOutput({ ...result.value, problems: lastProblems })
+        const profileProblems = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts,
+        )
+        setProblems([...result.value.problems, ...profileProblems])
+        await request.onAccountRemoved?.(result.value.alias)
+        return strictRemoveOutput({ ...result.value, problems: lastProblems })
+      })
     },
     async dispose() {
+      disposed = true
+      await queue
       await Promise.allSettled([...activeFlows].map((cancel) => cancel()))
       activeFlows.clear()
     },
@@ -332,13 +377,20 @@ export function integrationTokenProvider(
   ctx: Plugin.Context,
   config: PluginConfig,
   ids: ReadonlyMap<string, string>,
-): (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }) => Promise<AccountCredential | undefined> {
+): {
+  (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }): Promise<AccountCredential | undefined>
+  invalidate(account: string): void
+} {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config.accounts[account]?.brokerEndpoint ?? config.connectorTokenEndpoint,
   })
-  return async (account, signal, callOptions) => {
+  const provider = async (
+    account: string,
+    signal?: AbortSignal,
+    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string },
+  ): Promise<AccountCredential | undefined> => {
     if (signal?.aborted) return undefined
     const profile = config.accounts[account]
     if (!profile) return undefined
@@ -375,6 +427,11 @@ export function integrationTokenProvider(
     const signIn = readSignIn(credential.metadata)
     return { access: credential.access, grantedScopes: signIn?.grantedScopes ?? [] }
   }
+  return Object.assign(provider, {
+    invalidate(account: string) {
+      broker.invalidate(account)
+    },
+  })
 }
 
 async function connectionDisplay(ctx: Plugin.Context, integrationID: string, connectionID: string): Promise<{ readonly needsAuth: boolean; readonly label?: string }> {
@@ -471,15 +528,17 @@ export function integrationAuthReporter(
   const tracker = new AuthStateTracker()
   const lifetime = new Lifecycle()
   const queues = new Map<string, Promise<void>>()
+  const generations = new Map<string, number>()
   const reportState = (account: string, state: AuthState, signal?: AbortSignal): Promise<void> => {
     if (signal?.aborted) return Promise.resolve()
     const integrationID = ids.get(account)
     if (!integrationID || config.accounts[account]?.mode !== "interactive" || !tracker.update(account, state)) return Promise.resolve()
+    const generation = generations.get(account) ?? 0
     const report = async (): Promise<void> => {
       try {
-        if (signal?.aborted) return
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return
         const connection = await lifetime.wait(() => ctx.integration.connection.active(integrationID), signal)
-        if (signal?.aborted) return
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return
         if (!connection) {
           tracker.forget(account)
           return
@@ -494,17 +553,20 @@ export function integrationAuthReporter(
           signal,
         )
       } catch {
-        tracker.forget(account)
+        if (generation === (generations.get(account) ?? 0)) tracker.forget(account)
       }
     }
     const next = (queues.get(account) ?? Promise.resolve()).then(report)
     queues.set(account, next)
+    void next.finally(() => {
+      if (queues.get(account) === next) queues.delete(account)
+    })
     return next
   }
   return Object.assign(reportState, {
     forget(account: string) {
+      generations.set(account, (generations.get(account) ?? 0) + 1)
       tracker.forget(account)
-      queues.delete(account)
     },
   })
 }

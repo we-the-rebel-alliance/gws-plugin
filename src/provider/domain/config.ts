@@ -334,7 +334,7 @@ export function resolveDynamicProfile(aliasName: string, rawProfile: unknown, co
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
     })
   }
-  const parsed = accountProfile.safeParse(rawProfile ?? {})
+  const parsed = accountProfile.safeParse(rawProfile === undefined ? {} : rawProfile)
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`).join("; ")
     throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {

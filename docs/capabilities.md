@@ -193,21 +193,21 @@ Every method and bus event the manifest declares.
 - `plan_revoke` and `commit_revoke` preview and revoke an alias's interactive sign-in state and purge its plugin audit
   metadata.
 - Every action declares a title, description, `reversible` boolean and v2 `effects` list. The six generic class actions
-  and the 22 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
+  and the 23 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
   share, delete, export and send commits carry `effect: "ask"`, so they require an explicit host confirmation even at
   `access: "all"`. A preview answers no `planId` itself; the register mints it. The typed actions and the generic class
   actions enforce the same policy, recipient checks and native approval bridge.
 
 ## Sources
 
-The manifest declares eight sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
-`gws.drive`) and four snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.tasks`). Every source is
-personal (`private: true`), has a semantic category, a non-empty operation list, a free cost declaration and the `bus`
-signal. Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as any
+The manifest declares nine sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
+`gws.drive`) and five snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`). Every source is
+personal (`private: true`), has a semantic category, a non-empty operation list and a free cost declaration; all sources except
+the `gws.image` and `gws.doc` file snapshots carry the `bus` signal. Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as any
 other read, and the plugin never calls Google itself. The Gmail and Drive feeds carry exact opaque query scopes (Gmail
 also an exact scalar order); the Calendar feed names an exact set of calendars; Chat reads the whole account.
-`gws.calendar.today` and `gws.image` declare exact scalar selectors (`calendar` and `file`) and bind `calendarId` and
-`fileId` to them; `calendarId` defaults to `primary`. Every scope key publishes its kind and exact meaning. On the
+`gws.calendar.today`, `gws.image` and `gws.doc` declare exact scalar selectors (`calendar` and `file`) and bind `calendarId` and
+`fileId` to them; `calendarId` defaults to `primary`, and `gws.doc` requires `drive.read_file_content`. Every scope key publishes its kind and exact meaning. On the
 host-authorised `contractRead` path, no parameter accepts `$me`, a wildcard or an unlisted id in place of the grant's
 exact value; ordinary direct `tools.gws.<method>` calls do not check that grant and pass the handlers' input checks. Each
 source's operations name only the gwscli commands its feed asserts. The presentation sidecar describes all 38 scopes

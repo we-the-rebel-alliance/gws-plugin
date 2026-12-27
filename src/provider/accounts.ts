@@ -222,15 +222,60 @@ export class Accounts {
     this.names = integrationNames(accounts)
   }
 
+  private async brokerWithTimeout(
+    account: string,
+    profile: AccountProfile,
+    signal: AbortSignal | undefined,
+    sessionID: string | undefined,
+  ): Promise<{
+    readonly cred: Awaited<ReturnType<Accounts["broker"]>>
+    readonly timedOut: false
+  } | {
+    readonly timedOut: true
+    readonly error: unknown
+  }> {
+    const timeoutController = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timeoutController.abort(new Error("broker status timeout"))
+        reject(new Error("BROKER_TIMEOUT"))
+      }, BROKER_STATUS_TIMEOUT_MS)
+    })
+    try {
+      const cred = await this.runtime.wait(
+        (settled) =>
+          Promise.race([
+            this.broker(account, profile, AbortSignal.any([settled, timeoutController.signal]), {
+              ...(sessionID === undefined || sessionID === "" ? {} : { sessionID }),
+            }),
+            timedOut,
+          ]),
+        signal,
+      )
+      return { cred, timedOut: false }
+    } catch (error) {
+      if (timeoutController.signal.aborted || (error instanceof Error && error.message === "BROKER_TIMEOUT")) {
+        return { timedOut: true, error }
+      }
+      throw error
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
   /** Resolve the provider-issued owner (`mailto:<email>`) for one account when available, without calling Google APIs. */
   async ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId">): Promise<{ id: string; label: string } | undefined> {
     const profile = this.runtime.config.accounts[account]
     if (profile === undefined) return undefined
+    const mailtoOwner = (raw: string | undefined): { id: string; label: string } | undefined => {
+      const email = raw?.trim().toLowerCase()
+      return email !== undefined && email !== "" ? { id: `mailto:${email}`, label: email } : undefined
+    }
     if (profile.mode === "interactive" && this.runtime.options.connection) {
       try {
         const connection = await this.runtime.wait((settled) => this.runtime.options.connection!(account, settled, ctx.sessionId), ctx.signal)
-        const email = connection?.signIn?.email?.trim()
-        if (email !== undefined && email !== "") return { id: `mailto:${email}`, label: email }
+        return mailtoOwner(connection?.signIn?.email)
       } catch {
         this.runtime.assertActive(ctx.signal)
       }
@@ -238,22 +283,27 @@ export class Accounts {
     }
     if (profile.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint
-      if (!hasHostBroker(endpoint, this.env())) return undefined
+      if (!hasHostBroker(endpoint, this.env())) {
+        if (!this.runtime.options.connection) return undefined
+        try {
+          const connection = await this.runtime.wait((settled) => this.runtime.options.connection!(account, settled, ctx.sessionId), ctx.signal)
+          return mailtoOwner(connection?.signIn?.email)
+        } catch {
+          this.runtime.assertActive(ctx.signal)
+        }
+        return undefined
+      }
       try {
-        const cred = await this.runtime.wait(
-          (settled) => this.broker(account, profile, settled, ...(ctx.sessionId === "" ? [] : [{ sessionID: ctx.sessionId }])),
-          ctx.signal,
-        )
-        const email = cred.email?.trim()
-        if (email !== undefined && email !== "") return { id: `mailto:${email}`, label: email }
+        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId)
+        if (resolved.timedOut) return undefined
+        return mailtoOwner(resolved.cred.email)
       } catch {
         this.runtime.assertActive(ctx.signal)
       }
       return undefined
     }
-    if (profile.mode === "service_account" && profile.subject !== undefined && profile.subject.trim() !== "") {
-      const email = profile.subject.trim()
-      return { id: `mailto:${email}`, label: email }
+    if (profile.mode === "service_account") {
+      return mailtoOwner(profile.subject)
     }
     return undefined
   }
@@ -320,36 +370,29 @@ export class Accounts {
           let brokerError = false
           let scopesReported = true
           if (hasHostBroker(endpoint, this.env())) {
-            const timeoutController = new AbortController()
-            let timer: ReturnType<typeof setTimeout> | undefined
-            const timedOut = new Promise<never>((_, reject) => {
-              timer = setTimeout(() => {
-                timeoutController.abort(new Error("broker status timeout"))
-                reject(new Error("BROKER_TIMEOUT"))
-              }, BROKER_STATUS_TIMEOUT_MS)
-            })
             try {
-              const cred = await this.runtime.wait(
-                (settled) =>
-                  Promise.race([
-                    this.broker(alias, profile, AbortSignal.any([settled, timeoutController.signal]), {
-                      ...(sessionID === undefined || sessionID === "" ? {} : { sessionID }),
-                    }),
-                    timedOut,
-                  ]),
-                signal,
-              )
+              const resolved = await this.brokerWithTimeout(alias, profile, signal, sessionID)
               this.runtime.assertActive(signal)
-              scopesReported = cred.scopesReported !== false
-              connection = {
-                connected: true,
-                needsAuth: false,
-                signIn: {
-                  access: defaultAccess(profile),
-                  grantedScopes: [...cred.grantedScopes],
-                  ...(cred.email === undefined ? {} : { email: cred.email }),
-                  ...(cred.domain === undefined ? {} : { domain: cred.domain }),
-                },
+              if (resolved.timedOut) {
+                brokerError = true
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment.",
+                }
+              } else {
+                const { cred } = resolved
+                scopesReported = cred.scopesReported !== false
+                connection = {
+                  connected: true,
+                  needsAuth: false,
+                  signIn: {
+                    access: defaultAccess(profile),
+                    grantedScopes: [...cred.grantedScopes],
+                    ...(cred.email === undefined ? {} : { email: cred.email }),
+                    ...(cred.domain === undefined ? {} : { domain: cred.domain }),
+                  },
+                }
               }
             } catch (error) {
               this.runtime.assertActive(signal)
@@ -371,13 +414,6 @@ export class Accounts {
                   needsAuth: false,
                   nextStep: nextStep ?? "Check the broker account configuration and requested scopes, then retry status.",
                 }
-              } else if (timeoutController.signal.aborted || message === "BROKER_TIMEOUT") {
-                brokerError = true
-                connection = {
-                  connected: false,
-                  needsAuth: false,
-                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment.",
-                }
               } else {
                 brokerError = true
                 connection = {
@@ -386,8 +422,6 @@ export class Accounts {
                   nextStep: "The host connector-token broker could not be reached. Retry status in a moment.",
                 }
               }
-            } finally {
-              if (timer !== undefined) clearTimeout(timer)
             }
           }
           const signIn = accountSignInStatus({

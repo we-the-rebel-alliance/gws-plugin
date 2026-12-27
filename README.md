@@ -52,11 +52,11 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   command, recipients and local destination. `commit_*` takes only the single-use `planId`. Export writes a local file
   only inside configured write roots.
 - **Feeds and snapshots.** Four events sources (`gws.gmail`, `gws.calendar`, `gws.chat`, `gws.drive`) list a service as
-  contract events through a cursor bound to the account and exact scope, and four snapshots (`gws.gmail.attention`,
-  `gws.calendar.today`, `gws.image`, `gws.tasks`) read the latest state on demand with exact scope-bound selectors
-  (`calendarId` defaults to `primary`; no `$me` expansion). Every source read uses the contract `read` door, so it passes the same
+  contract events through a cursor bound to the account and exact scope, and five snapshots (`gws.gmail.attention`,
+  `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`) read the latest state on demand with exact scope-bound selectors
+  (`calendarId` defaults to `primary`; no `$me` expansion; `gws.doc` reads Drive files through `drive.read_file_content`). Every source read uses the contract `read` door, so it passes the same
   policy, audit and token handling as any other read.
-- **Typed actions on top.** Twenty-two typed actions, such as `gws.mail.reply`, `gws.calendar.rsvp`, `gws.chat.send`,
+- **Typed actions on top.** Twenty-three typed actions, such as `gws.mail.reply`, `gws.calendar.rsvp`, `gws.calendar.propose-time`, `gws.chat.send`,
   `gws.tasks.complete`, `gws.drive.share` and `gws.sheets.append`, preview and commit one named act backed by
   `runtime.plan` and `runtime.commit`, so they inherit the same policy, recipient rules, audit, and Google's own
   approval. Each preview writes nothing and each commit takes only its `planId`.

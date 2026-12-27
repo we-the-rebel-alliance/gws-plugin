@@ -36269,7 +36269,7 @@ function resolveDynamicProfile(aliasName, rawProfile, config3) {
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
     });
   }
-  const parsed = accountProfile.safeParse(rawProfile ?? {});
+  const parsed = accountProfile.safeParse(rawProfile === void 0 ? {} : rawProfile);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "profile"}: ${issue3.message}`).join("; ");
     throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
@@ -37771,11 +37771,25 @@ function createIntegrationAccounts(ctx, request) {
   );
   let lastRegistration;
   let lastProblems = [];
+  let disposed = false;
+  let queue = Promise.resolve();
+  const runSerialized = (work) => {
+    const next = queue.then(work, work);
+    queue = next.then(
+      () => void 0,
+      () => void 0
+    );
+    return next;
+  };
+  const setProblems = (problems) => {
+    lastProblems = [...problems];
+    request.onProblemsChanged?.(lastProblems);
+  };
   const staticProfiles = () => Object.keys(staticAccounts).map((alias2) => ({ alias: alias2, profile: {} }));
   const syncLive = (reg) => {
     lastRegistration = reg;
     const profileProblems2 = manager === void 0 ? [] : applyProfilesToLiveState(manager.profiles(), staticAccounts, request.config, request.integrations, request.onSyncAccounts);
-    lastProblems = [...reg.problems, ...profileProblems2];
+    setProblems([...reg.problems, ...profileProblems2]);
     return { ...reg, problems: [...lastProblems] };
   };
   return {
@@ -37783,60 +37797,90 @@ function createIntegrationAccounts(ctx, request) {
     registration: () => lastRegistration,
     profiles: () => manager === void 0 ? staticProfiles() : manager.profiles(),
     problems: () => lastProblems,
-    async sync() {
-      const reg = manager !== void 0 ? await manager.sync() : await registerAccounts(ctx, {
-        manifest: request.manifest,
-        options: ctx.options,
-        auth
+    sync() {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again."
+          });
+        }
+        const reg = manager !== void 0 ? await manager.sync() : await registerAccounts(ctx, {
+          manifest: request.manifest,
+          options: ctx.options,
+          auth
+        });
+        return syncLive(reg);
       });
-      return syncLive(reg);
     },
-    async add(input) {
-      if (manager === void 0) {
-        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
-          next: "Configure accounts under options.accounts in opencode.json and reload."
-        });
-      }
-      if (input?.profile !== void 0) {
-        const probeAlias = input.alias !== void 0 && input.alias !== "default" ? input.alias : "a000000000000";
-        resolveDynamicProfile(probeAlias, input.profile, request.config);
-      }
-      const result = await manager.add(input);
-      if (!result.ok) {
-        throw new GwsError(result.code, result.what, { next: result.next });
-      }
-      const profileProblems2 = applyProfilesToLiveState(
-        manager.profiles(),
-        staticAccounts,
-        request.config,
-        request.integrations,
-        request.onSyncAccounts
-      );
-      lastProblems = [...result.value.problems, ...profileProblems2];
-      return strictAddOutput({ ...result.value, problems: lastProblems });
+    add(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again."
+          });
+        }
+        if (manager === void 0) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Configure accounts under options.accounts in opencode.json and reload."
+          });
+        }
+        if (input?.alias === "default") {
+          throw new GwsError("ACCOUNT_INVALID", "account alias 'default' is reserved", {
+            next: "Omit alias to generate one, or choose a non-default alias."
+          });
+        }
+        if (input?.profile !== void 0) {
+          const probeAlias = input.alias !== void 0 ? input.alias : "a000000000000";
+          resolveDynamicProfile(probeAlias, input.profile, request.config);
+        }
+        const result = await manager.add(input);
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next });
+        }
+        if (disposed) return strictAddOutput({ ...result.value, problems: lastProblems });
+        const profileProblems2 = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts
+        );
+        setProblems([...result.value.problems, ...profileProblems2]);
+        return strictAddOutput({ ...result.value, problems: lastProblems });
+      });
     },
-    async remove(input) {
-      if (manager === void 0) {
-        throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
-          next: "Remove static accounts from options.accounts in opencode.json and reload."
-        });
-      }
-      const result = await manager.remove(input);
-      if (!result.ok) {
-        throw new GwsError(result.code, result.what, { next: result.next });
-      }
-      const profileProblems2 = applyProfilesToLiveState(
-        manager.profiles(),
-        staticAccounts,
-        request.config,
-        request.integrations,
-        request.onSyncAccounts
-      );
-      lastProblems = [...result.value.problems, ...profileProblems2];
-      request.onAccountRemoved?.(result.value.alias);
-      return strictRemoveOutput({ ...result.value, problems: lastProblems });
+    remove(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again."
+          });
+        }
+        if (manager === void 0) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Remove static accounts from options.accounts in opencode.json and reload."
+          });
+        }
+        const result = await manager.remove(input);
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next });
+        }
+        if (disposed) return strictRemoveOutput({ ...result.value, problems: lastProblems });
+        const profileProblems2 = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts
+        );
+        setProblems([...result.value.problems, ...profileProblems2]);
+        await request.onAccountRemoved?.(result.value.alias);
+        return strictRemoveOutput({ ...result.value, problems: lastProblems });
+      });
     },
     async dispose() {
+      disposed = true;
+      await queue;
       await Promise.allSettled([...activeFlows].map((cancel) => cancel()));
       activeFlows.clear();
     }
@@ -37859,7 +37903,7 @@ function integrationTokenProvider(ctx, config3, ids) {
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config3.accounts[account]?.brokerEndpoint ?? config3.connectorTokenEndpoint
   });
-  return async (account, signal, callOptions) => {
+  const provider = async (account, signal, callOptions) => {
     if (signal?.aborted) return void 0;
     const profile = config3.accounts[account];
     if (!profile) return void 0;
@@ -37894,6 +37938,11 @@ function integrationTokenProvider(ctx, config3, ids) {
     const signIn = readSignIn(credential.metadata);
     return { access: credential.access, grantedScopes: signIn?.grantedScopes ?? [] };
   };
+  return Object.assign(provider, {
+    invalidate(account) {
+      broker.invalidate(account);
+    }
+  });
 }
 async function connectionDisplay(ctx, integrationID, connectionID) {
   try {
@@ -37961,15 +38010,17 @@ function integrationAuthReporter(ctx, config3, ids) {
   const tracker = new AuthStateTracker();
   const lifetime = new Lifecycle();
   const queues = /* @__PURE__ */ new Map();
+  const generations = /* @__PURE__ */ new Map();
   const reportState = (account, state, signal) => {
     if (signal?.aborted) return Promise.resolve();
     const integrationID = ids.get(account);
     if (!integrationID || config3.accounts[account]?.mode !== "interactive" || !tracker.update(account, state)) return Promise.resolve();
+    const generation = generations.get(account) ?? 0;
     const report = async () => {
       try {
-        if (signal?.aborted) return;
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return;
         const connection = await lifetime.wait(() => ctx.integration.connection.active(integrationID), signal);
-        if (signal?.aborted) return;
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return;
         if (!connection) {
           tracker.forget(account);
           return;
@@ -37983,17 +38034,20 @@ function integrationAuthReporter(ctx, config3, ids) {
           signal
         );
       } catch {
-        tracker.forget(account);
+        if (generation === (generations.get(account) ?? 0)) tracker.forget(account);
       }
     };
     const next = (queues.get(account) ?? Promise.resolve()).then(report);
     queues.set(account, next);
+    void next.finally(() => {
+      if (queues.get(account) === next) queues.delete(account);
+    });
     return next;
   };
   return Object.assign(reportState, {
     forget(account) {
+      generations.set(account, (generations.get(account) ?? 0) + 1);
       tracker.forget(account);
-      queues.delete(account);
     }
   });
 }
@@ -38396,7 +38450,8 @@ var ACCOUNTS_LIST_OUTPUT = {
 var EMPTY_INPUT = { type: "object", properties: {}, additionalProperties: false };
 function snapshotInput(options) {
   const scopeKey2 = options.calendarId ? "calendar" : options.fileId ? "file" : void 0;
-  const idSchema = scopeKey2 === "calendar" ? { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\s]+$" } : { type: "string", minLength: 1, maxLength: 200 };
+  const idSchema = scopeKey2 === "calendar" || scopeKey2 === "file" ? { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\s]+$" } : { type: "string", minLength: 1, maxLength: 200 };
+  const fileLabel = options.fileKind === "document" ? "Google Doc or readable document" : "picture";
   return withTitles({
     type: "object",
     properties: {
@@ -38404,7 +38459,7 @@ function snapshotInput(options) {
       ...options.fileId ? {
         fileId: {
           ...idSchema,
-          description: "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input."
+          description: `The Drive file id of the ${fileLabel} to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.`
         }
       } : {},
       ...options.calendarId ? {
@@ -38430,8 +38485,8 @@ function snapshotInput(options) {
 }
 var ATTENTION_INPUT = snapshotInput({ source: "gmail-attention", fileId: false });
 var CALENDAR_TODAY_INPUT = snapshotInput({ source: "calendar-today", fileId: false, calendarId: true });
-var IMAGE_INPUT = snapshotInput({ source: "image", fileId: true });
-var DOC_INPUT = snapshotInput({ source: "doc", fileId: true });
+var IMAGE_INPUT = snapshotInput({ source: "image", fileId: true, fileKind: "picture" });
+var DOC_INPUT = snapshotInput({ source: "doc", fileId: true, fileKind: "document" });
 var TASKS_INPUT = snapshotInput({ source: "tasks", fileId: false });
 var SNAPSHOT_OUTPUT = {
   type: "object",
@@ -38797,7 +38852,9 @@ function accountsAddHandler(add) {
     async run(input) {
       try {
         if (add === void 0) {
-          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Configure accounts under options.accounts in opencode.json and reload.");
+          throw new GwsError("UNSUPPORTED", "dynamic accounts are not enabled in this runtime", {
+            next: "Configure accounts under options.accounts in opencode.json and reload."
+          });
         }
         return await add(input);
       } catch (error3) {
@@ -38814,7 +38871,9 @@ function accountsRemoveHandler(remove) {
     async run(input) {
       try {
         if (remove === void 0) {
-          throw new Error("UNSUPPORTED: dynamic accounts are not enabled in this runtime. Next step: Remove static accounts from options.accounts in opencode.json and reload.");
+          throw new GwsError("UNSUPPORTED", "dynamic accounts are not enabled in this runtime", {
+            next: "Remove static accounts from options.accounts in opencode.json and reload."
+          });
         }
         return await remove(input);
       } catch (error3) {
@@ -42389,9 +42448,14 @@ function messageFacts(message2) {
     labels
   };
 }
+function trimmedThreadId(thread2) {
+  const first = typeof thread2["id"] === "string" ? thread2["id"].trim() : "";
+  if (first !== "") return first;
+  return typeof thread2["threadId"] === "string" ? thread2["threadId"].trim() : "";
+}
 function threadFacts(value) {
   const thread2 = recordOf(value);
-  const id2 = typeof thread2["id"] === "string" && thread2["id"] !== "" ? thread2["id"] : typeof thread2["threadId"] === "string" ? thread2["threadId"] : "";
+  const id2 = trimmedThreadId(thread2);
   if (id2 === "") return void 0;
   const listed = recordsOf(thread2["messages"]);
   const single = listed.length === 0 && thread2["internalDate"] !== void 0 ? [thread2] : listed;
@@ -42402,7 +42466,7 @@ function threadFacts(value) {
 }
 function replyThreadFacts(value) {
   const thread2 = recordOf(value);
-  const id2 = typeof thread2["id"] === "string" && thread2["id"] !== "" ? thread2["id"] : typeof thread2["threadId"] === "string" ? thread2["threadId"] : "";
+  const id2 = trimmedThreadId(thread2);
   if (id2 === "") return void 0;
   const listed = recordsOf(thread2["messages"]);
   const single = listed.length === 0 && thread2["internalDate"] !== void 0 ? [thread2] : listed;
@@ -43938,15 +44002,47 @@ var Accounts = class {
     this.integrations = new Map(integrationIdsMap);
     this.names = integrationNames(accounts);
   }
+  async brokerWithTimeout(account, profile, signal, sessionID) {
+    const timeoutController = new AbortController();
+    let timer;
+    const timedOut = new Promise((_, reject3) => {
+      timer = setTimeout(() => {
+        timeoutController.abort(new Error("broker status timeout"));
+        reject3(new Error("BROKER_TIMEOUT"));
+      }, BROKER_STATUS_TIMEOUT_MS);
+    });
+    try {
+      const cred = await this.runtime.wait(
+        (settled) => Promise.race([
+          this.broker(account, profile, AbortSignal.any([settled, timeoutController.signal]), {
+            ...sessionID === void 0 || sessionID === "" ? {} : { sessionID }
+          }),
+          timedOut
+        ]),
+        signal
+      );
+      return { cred, timedOut: false };
+    } catch (error3) {
+      if (timeoutController.signal.aborted || error3 instanceof Error && error3.message === "BROKER_TIMEOUT") {
+        return { timedOut: true, error: error3 };
+      }
+      throw error3;
+    } finally {
+      if (timer !== void 0) clearTimeout(timer);
+    }
+  }
   /** Resolve the provider-issued owner (`mailto:<email>`) for one account when available, without calling Google APIs. */
   async ownerOf(account, ctx) {
     const profile = this.runtime.config.accounts[account];
     if (profile === void 0) return void 0;
+    const mailtoOwner = (raw) => {
+      const email4 = raw?.trim().toLowerCase();
+      return email4 !== void 0 && email4 !== "" ? { id: `mailto:${email4}`, label: email4 } : void 0;
+    };
     if (profile.mode === "interactive" && this.runtime.options.connection) {
       try {
         const connection = await this.runtime.wait((settled) => this.runtime.options.connection(account, settled, ctx.sessionId), ctx.signal);
-        const email4 = connection?.signIn?.email?.trim();
-        if (email4 !== void 0 && email4 !== "") return { id: `mailto:${email4}`, label: email4 };
+        return mailtoOwner(connection?.signIn?.email);
       } catch {
         this.runtime.assertActive(ctx.signal);
       }
@@ -43954,22 +44050,27 @@ var Accounts = class {
     }
     if (profile.mode === "broker") {
       const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint;
-      if (!hasHostBroker(endpoint, this.env())) return void 0;
+      if (!hasHostBroker(endpoint, this.env())) {
+        if (!this.runtime.options.connection) return void 0;
+        try {
+          const connection = await this.runtime.wait((settled) => this.runtime.options.connection(account, settled, ctx.sessionId), ctx.signal);
+          return mailtoOwner(connection?.signIn?.email);
+        } catch {
+          this.runtime.assertActive(ctx.signal);
+        }
+        return void 0;
+      }
       try {
-        const cred = await this.runtime.wait(
-          (settled) => this.broker(account, profile, settled, ...ctx.sessionId === "" ? [] : [{ sessionID: ctx.sessionId }]),
-          ctx.signal
-        );
-        const email4 = cred.email?.trim();
-        if (email4 !== void 0 && email4 !== "") return { id: `mailto:${email4}`, label: email4 };
+        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? void 0 : ctx.sessionId);
+        if (resolved.timedOut) return void 0;
+        return mailtoOwner(resolved.cred.email);
       } catch {
         this.runtime.assertActive(ctx.signal);
       }
       return void 0;
     }
-    if (profile.mode === "service_account" && profile.subject !== void 0 && profile.subject.trim() !== "") {
-      const email4 = profile.subject.trim();
-      return { id: `mailto:${email4}`, label: email4 };
+    if (profile.mode === "service_account") {
+      return mailtoOwner(profile.subject);
     }
     return void 0;
   }
@@ -44032,36 +44133,30 @@ var Accounts = class {
           let brokerError = false;
           let scopesReported = true;
           if (hasHostBroker(endpoint, this.env())) {
-            const timeoutController = new AbortController();
-            let timer;
-            const timedOut = new Promise((_, reject3) => {
-              timer = setTimeout(() => {
-                timeoutController.abort(new Error("broker status timeout"));
-                reject3(new Error("BROKER_TIMEOUT"));
-              }, BROKER_STATUS_TIMEOUT_MS);
-            });
             try {
-              const cred = await this.runtime.wait(
-                (settled) => Promise.race([
-                  this.broker(alias2, profile, AbortSignal.any([settled, timeoutController.signal]), {
-                    ...sessionID === void 0 || sessionID === "" ? {} : { sessionID }
-                  }),
-                  timedOut
-                ]),
-                signal
-              );
+              const resolved = await this.brokerWithTimeout(alias2, profile, signal, sessionID);
               this.runtime.assertActive(signal);
-              scopesReported = cred.scopesReported !== false;
-              connection = {
-                connected: true,
-                needsAuth: false,
-                signIn: {
-                  access: defaultAccess(profile),
-                  grantedScopes: [...cred.grantedScopes],
-                  ...cred.email === void 0 ? {} : { email: cred.email },
-                  ...cred.domain === void 0 ? {} : { domain: cred.domain }
-                }
-              };
+              if (resolved.timedOut) {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment."
+                };
+              } else {
+                const { cred } = resolved;
+                scopesReported = cred.scopesReported !== false;
+                connection = {
+                  connected: true,
+                  needsAuth: false,
+                  signIn: {
+                    access: defaultAccess(profile),
+                    grantedScopes: [...cred.grantedScopes],
+                    ...cred.email === void 0 ? {} : { email: cred.email },
+                    ...cred.domain === void 0 ? {} : { domain: cred.domain }
+                  }
+                };
+              }
             } catch (error3) {
               this.runtime.assertActive(signal);
               const message2 = error3 instanceof Error ? error3.message : "";
@@ -44082,13 +44177,6 @@ var Accounts = class {
                   needsAuth: false,
                   nextStep: nextStep2 ?? "Check the broker account configuration and requested scopes, then retry status."
                 };
-              } else if (timeoutController.signal.aborted || message2 === "BROKER_TIMEOUT") {
-                brokerError = true;
-                connection = {
-                  connected: false,
-                  needsAuth: false,
-                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment."
-                };
               } else {
                 brokerError = true;
                 connection = {
@@ -44097,8 +44185,6 @@ var Accounts = class {
                   nextStep: "The host connector-token broker could not be reached. Retry status in a moment."
                 };
               }
-            } finally {
-              if (timer !== void 0) clearTimeout(timer);
             }
           }
           const signIn = accountSignInStatus({
@@ -44937,10 +45023,10 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
 var DOC_MARKDOWN_MAX = 16 * 1024;
 var DOC_MAX_BYTES = 65536;
 function normalizeFileId(value) {
-  const fileId = typeof value === "string" ? value.trim() : "";
+  const fileId = typeof value === "string" ? value : "";
   if (fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
-    throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters", {
-      next: "Pass the document's Drive file id as fileId."
+    throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+      next: "Pass the document's exact Drive file id as fileId."
     });
   }
   return fileId;
@@ -44964,14 +45050,15 @@ function docRead(runtime, now = Date.now) {
         next: "Choose a Google Doc, Slides, Sheets, PDF, Office or plain-text file."
       });
     }
-    const rawTitle = typeof answer["title"] === "string" ? answer["title"].replace(/[\r\n]+/gu, " ").trim() : "";
+    const rawTitleInput = typeof answer["title"] === "string" ? answer["title"] : "";
     const rawContent = typeof answer["fileContent"] === "string" ? answer["fileContent"] : "";
-    const secrets = secretKindsOf(rawTitle, rawContent);
+    const secrets = secretKindsOf(rawTitleInput, rawContent);
     if (secrets.length > 0) {
       throw new GwsError("PERMISSION_DENIED", `the document was withheld because it holds a secret (${secrets.join(", ")})`, {
         next: "Open the document in Google Drive instead of reading it into a snapshot."
       });
     }
+    const rawTitle = rawTitleInput.replace(/[\r\n]+/gu, " ").trim();
     const combined = rawTitle !== "" && rawContent.trim() !== "" ? `# ${rawTitle}
 
 ${rawContent.trim()}` : rawTitle !== "" ? `# ${rawTitle}` : rawContent.trim();
@@ -45579,6 +45666,7 @@ var index_default = Plugin.define({
     const config3 = loadConfig(ctx.options);
     const integrations = integrationIds(config3.accounts);
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
+    const tokenProvider = integrationTokenProvider(ctx, config3, integrations);
     let skillSurface;
     let skillsSync;
     let runtime;
@@ -45597,7 +45685,7 @@ var index_default = Plugin.define({
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
-      tokenProvider: integrationTokenProvider(ctx, config3, integrations),
+      tokenProvider,
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias2, next, signal) => {
         if (signal?.aborted) return;
@@ -45633,6 +45721,8 @@ var index_default = Plugin.define({
       });
       commandsRegistration = await registerCommands(ctx, runtime);
       const activeRuntime = runtime;
+      const accountProblems = [];
+      const preSyncAccountCount = Object.keys(config3.accounts).length;
       accounts = createIntegrationAccounts(ctx, {
         manifest,
         config: config3,
@@ -45644,14 +45734,17 @@ var index_default = Plugin.define({
         onSyncAccounts: (nextAccounts, nextIds) => {
           activeRuntime.syncAccounts(nextAccounts, nextIds);
         },
-        onAccountRemoved: (alias2) => {
+        onProblemsChanged: (problems) => {
+          accountProblems.splice(0, accountProblems.length, ...problems);
+        },
+        onAccountRemoved: async (alias2) => {
           reportAuthState.forget(alias2);
-          void activeRuntime.purgeAccount(alias2).catch(() => void 0);
+          tokenProvider.invalidate(alias2);
+          await activeRuntime.purgeAccount(alias2).catch(() => void 0);
           skillsSync?.onRevoked(alias2);
         }
       });
       const activeAccounts = accounts;
-      const accountProblems = [];
       const state = {
         hostVersion: ctx.app.version,
         accountProblems
@@ -45666,26 +45759,21 @@ var index_default = Plugin.define({
           state,
           revokeAccount: async (alias2, signal) => {
             await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
+            tokenProvider.invalidate(alias2);
             await runtime.purgeAccount(alias2);
             skillsSync?.onRevoked(alias2);
           },
           addAccount: async (input) => {
             const added = await activeAccounts.add(input);
-            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems());
             skillsSync?.sync();
             return added;
           },
-          removeAccount: async (input) => {
-            const removed = await activeAccounts.remove(input);
-            accountProblems.splice(0, accountProblems.length, ...activeAccounts.problems());
-            return removed;
-          }
+          removeAccount: async (input) => activeAccounts.remove(input)
         }),
         { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() }
       );
       await accounts.sync();
-      accountProblems.splice(0, accountProblems.length, ...accounts.problems());
-      if (accounts.profiles().length > Object.keys(config3.accounts).length || accounts.profiles().some((profile) => profile.alias !== "default")) {
+      if (accounts.profiles().length > preSyncAccountCount) {
         skillsSync?.sync();
       }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });
