@@ -7373,14 +7373,186 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RDVGWKTA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VVU2WZ4S.js
+import { randomBytes } from "node:crypto";
+var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
+var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
+var TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+var ZERO_TRACE = /^0{32}$/;
+var ZERO_SPAN = /^0{16}$/;
+var TRACESTATE_TEXT = /^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/;
+function nonZeroHex(bytes) {
+  for (; ; ) {
+    const hex3 = randomBytes(bytes).toString("hex");
+    if (!/^0+$/.test(hex3)) return hex3;
+  }
+}
+function isTraceparent(value) {
+  if (typeof value !== "string") return false;
+  const match = TRACEPARENT.exec(value);
+  if (match === null) return false;
+  const [, version3, traceId, spanId] = match;
+  return version3 !== "ff" && !ZERO_TRACE.test(traceId) && !ZERO_SPAN.test(spanId);
+}
+function isTracestate(value) {
+  return typeof value === "string" && TRACESTATE_TEXT.test(value);
+}
+function parseTraceparent(value) {
+  if (!isTraceparent(value)) throw new TypeError(`telemetry: "${value}" is not a W3C traceparent`);
+  const [, , traceId = "", spanId = "", flags = "00"] = TRACEPARENT.exec(value) ?? [];
+  return { traceparent: value, traceId, spanId, flags: Number.parseInt(flags, 16) };
+}
+function formatTraceparent(traceId, spanId, flags) {
+  const flag = (flags & 255).toString(16).padStart(2, "0");
+  const value = `00-${traceId}-${spanId}-${flag}`;
+  if (!isTraceparent(value)) throw new TypeError("telemetry: traceId, spanId or flags are not valid");
+  return value;
+}
+function startTraceparent() {
+  return `00-${nonZeroHex(16)}-${nonZeroHex(8)}-01`;
+}
+function continueTraceparent(parent) {
+  const parsed = parseTraceparent(parent);
+  return formatTraceparent(parsed.traceId, nonZeroHex(8), parsed.flags);
+}
+function traceHeaders(trace) {
+  if (!isTraceparent(trace.traceparent)) return {};
+  return {
+    traceparent: trace.traceparent,
+    ...isTracestate(trace.tracestate) ? { tracestate: trace.tracestate } : {}
+  };
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YXJ5LHIM.js
+var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+var SHAPED = Object.freeze([
+  // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
+  ["api key", /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, (match) => /\d/.test(match.slice(3)) && /[A-Za-z]/.test(match.slice(3))],
+  ["api key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
+  ["api key", /\bAIza[0-9A-Za-z_-]{30,}/g],
+  ["api key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
+  ["api key", /\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}/g],
+  ["token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g],
+  ["token", /\bgithub_pat_[A-Za-z0-9_]{20,}/g],
+  ["token", /\bglpat-[A-Za-z0-9_-]{16,}/g],
+  ["token", /\bxox[bpars]-[A-Za-z0-9-]{10,}/g],
+  ["token", /\bnpm_[A-Za-z0-9]{30,}/g],
+  ["token", /\bhf_[A-Za-z0-9]{30,}/g],
+  ["token", /\bdop_v1_[A-Za-z0-9]{40,}/g],
+  ["token", /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{20,}/g],
+  ["token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g]
+]);
+var BEARER = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
+var AUTH_HEADER = /\b(?:authorization|x-api-key)\b["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;]+(?:[ \t]+[^\s,;]+)?))/gi;
+var CONNECTION = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:@/]+):([^\s/]*)@[^\s@/]+/gi;
+var CREDENTIAL_KEYS = "api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|passphrase|password|passwd|pwd|token|secret";
+var ASSIGNMENT = new RegExp(
+  String.raw`(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(${CREDENTIAL_KEYS}))["']?((?:[ \t]+(?:is|was))?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"([^"\n]*)"|'([^'\n]*)'|` + "`([^`\\n]*)`" + String.raw`|([^\s,;&]+))`,
+  "gi"
+);
+var PLACEHOLDER = /^(?:\[[^\]]*\]|<[^>]*>|\{\{.*\}\}|\$\{?[A-Za-z_][\w.]*\}?|%[A-Za-z_]\w*%|\*+|x{3,}|\.{2,}|…|-+|true|false|null|nil|none|undefined|string|str|number|int|bool|required|optional|env|secret|password|token|redacted|placeholder|changeme|example|your[_-]?\w*|(?:process\.env|os\.environ|env)\b.*)$/i;
+var JWT_IO_SAMPLE = /eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c/;
+var TOKENISH = /^[A-Za-z0-9._~+/=!@#$%^&*()\-:]+$/;
+function documentation(value) {
+  const v = String(value ?? "").trim();
+  return PLACEHOLDER.test(v) || /example/i.test(v) || /x{4,}/i.test(v) || /<[^>]*>/.test(v) || /\byour[-_][\w-]*here\b/i.test(v) || /\$\{|\{\{/.test(v) || JWT_IO_SAMPLE.test(v) || /[…]|\.{3}$/.test(v);
+}
+function codeValue(value) {
+  const v = String(value ?? "").trim();
+  return (
+    // `session.accessToken`, `config.secretKey`: identifiers, not a random token with digits in it.
+    /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+;?$/.test(v) && (v.match(/\d/g) ?? []).length <= 2 || /^(?:await\s+)?[A-Za-z_$][\w$.]*\(/.test(v) || /^(?:~|\.{1,2})?\/[\w./-]*$/.test(v) || /^(?:process\.env|os\.environ|import\.meta\.env)\b/.test(v)
+  );
+}
+function entropy(value) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    bits -= p * Math.log2(p);
+  }
+  return bits;
+}
+function tokenShaped(value, min = 12) {
+  const v = String(value ?? "").trim();
+  return v.length >= min && TOKENISH.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3 && !documentation(v) && !codeValue(v);
+}
+var PROSE_WORDS = new Set(
+  "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
+);
+function passphrase(rest) {
+  const line2 = String(rest ?? "").trim();
+  if (line2.length < 16 || /[.!?]$/.test(line2)) return false;
+  const words = line2.split(/\s+/);
+  return words.length >= 3 && words.length <= 8 && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
+}
+function credentialValue(value, quoted, key, query) {
+  const v = String(value ?? "").trim();
+  if (!v || documentation(v)) return false;
+  if (query) return tokenShaped(v, 16);
+  const loose = /^(?:token|secret)$/i.test(key);
+  if (quoted) return v.length >= (loose ? 8 : 4) && !/^\d+(?:\.\d+)?$/.test(v) && !/^[A-Za-z_$][\w$.]*\(|^\$\{/.test(v);
+  if (codeValue(v) || !TOKENISH.test(v) || /^\d+(?:\.\d+)?$/.test(v)) return false;
+  if (v.length < (loose ? 8 : 6)) return false;
+  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
+}
+function secretFindings(text5) {
+  const value = String(text5 ?? "");
+  const findings = [];
+  const add = (kind, index, assignment) => {
+    findings.push(assignment === void 0 ? { kind, index } : { kind, index, assignment });
+  };
+  const privateKey = new RegExp(PRIVATE_KEY_BLOCK.source).exec(value);
+  if (privateKey) add("private key", privateKey.index);
+  for (const [kind, pattern2, valid] of SHAPED) {
+    for (const match of value.matchAll(pattern2)) if (!documentation(match[0]) && (!valid || valid(match[0]))) add(kind, match.index);
+  }
+  for (const match of value.matchAll(BEARER)) if (tokenShaped(match[1])) add("token", match.index);
+  for (const match of value.matchAll(AUTH_HEADER)) {
+    const v = String(match[1] ?? match[2] ?? match[3] ?? "").trim().replace(/^(?:Bearer|Basic|Token|Bot)\s+/i, "");
+    if (tokenShaped(v)) add("token", match.index);
+  }
+  for (const match of value.matchAll(CONNECTION)) if (match[2].length >= 3 && !documentation(match[2])) add("connection string", match.index);
+  for (const match of value.matchAll(ASSIGNMENT)) {
+    const key = match[2];
+    const quoted = match[4] ?? match[5] ?? match[6];
+    const bare = match[7];
+    const crossed = /\n/.test(match[3]);
+    if (crossed && bare !== void 0 && /^[A-Za-z_][\w.-]*[:=]/.test(bare)) continue;
+    const query = /[?&]/.test(value[match.index - 1] ?? "");
+    const password = /pass|pwd/i.test(key);
+    let credential = credentialValue(quoted ?? bare, quoted !== void 0, key, query);
+    if (!credential && password && quoted === void 0 && !query) {
+      const start = match.index + match[0].length - (bare ?? "").length;
+      const end = value.indexOf("\n", start);
+      credential = passphrase(value.slice(start, end === -1 ? value.length : end));
+    }
+    if (!credential) continue;
+    const written = quoted ?? bare ?? "";
+    const quote = quoted === void 0 ? void 0 : match[4] !== void 0 ? '"' : match[5] !== void 0 ? "'" : "`";
+    const valueIndex = match.index + match[0].length - written.length - (quote === void 0 ? 0 : 1);
+    add(password ? "password" : /token/i.test(key) ? "token" : "api key", match.index, { separator: match[3], quote, valueIndex, value: written });
+  }
+  return findings;
+}
+var SECRET_SCAN_LIMIT = 4096;
+function boundedSecretKinds(text5, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
+  if (typeof text5 !== "string") return detect(text5);
+  return detect(text5.length <= limit ? text5 : text5.slice(0, limit));
+}
+function secretKinds(text5) {
+  return [...new Set(secretFindings(text5).map((finding) => finding.kind))];
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-TQJJTWP3.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
   for (var name2 in all)
     __defProp2(target, name2, { get: all[name2], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BN5BMOGI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-NSEP3N44.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -16005,7 +16177,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-465AIM7J.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VJGF2H4N.js
 var iso_exports = {};
 __export2(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -16761,7 +16933,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KRVQZ75B.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-D6JUMAGF.js
 import { createHash } from "node:crypto";
 function canonicalJson(value) {
   return write(value, /* @__PURE__ */ new Set());
@@ -17373,1325 +17545,8 @@ function validator(name2, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-3R2R42SD.js
-var MANIFEST_VERSION = 2;
-var OPENCODE_RANGE = "2.6.7";
-var TESTED_OPENCODE = OPENCODE_RANGE;
-var AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
-var AUDIENCES_LIMIT = 16;
-var SERVICE_PROTOCOL = 1;
-var SERVICE_CAPABILITIES = ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"];
-var SERVICE_HOST_CAPABILITIES = ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"];
-var PLUGIN_NAME = /^[a-z0-9]{1,31}$/;
-var EXTENSION_KEY = /^x-[a-z][a-z0-9-]*$/;
-var METHOD_CLASSES = ["read", "write", "send", "share", "delete", "export", "admin"];
-var METHOD_ACCOUNTS = ["optional", "none"];
-var METHOD_EFFECTS = ["ask", "deny"];
-function isSharePreview(method) {
-  const bare = method.startsWith("mcp:") ? method.slice("mcp:".length) : method;
-  return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare);
-}
-var ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
-var SOURCE_CATEGORIES = [
-  "email",
-  "chat",
-  "meeting",
-  "calendar",
-  "session",
-  "document",
-  "file",
-  "web",
-  "work",
-  "code",
-  "social"
-];
-var SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
-var ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
-var ERROR_SURFACES = ["status"];
-var TOOL_LIST_EVENTS = ["sign_in", "sign_out", "account_change", "credential_refresh"];
-var MAX_BYTES_LIMIT = 1048576;
-var MAX_BYTES_DEFAULT = 65536;
-var SERVICE_ID_MAX = 128;
-var SERVICE_LABEL_MAX = 64;
-var SERVICE_NAME_MAX = 64;
-var OWNER_ORGS_LIMIT = 5;
-var THUMBNAIL_URL_MAX = 2048;
-var SCOPE_KEY_KINDS = ["set", "scalar", "opaque"];
-var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
-var ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"];
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ETEMOAFC.js
-var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
-var SHAPED = Object.freeze([
-  // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
-  ["api key", /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, (match) => /\d/.test(match.slice(3)) && /[A-Za-z]/.test(match.slice(3))],
-  ["api key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
-  ["api key", /\bAIza[0-9A-Za-z_-]{30,}/g],
-  ["api key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
-  ["api key", /\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}/g],
-  ["token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g],
-  ["token", /\bgithub_pat_[A-Za-z0-9_]{20,}/g],
-  ["token", /\bglpat-[A-Za-z0-9_-]{16,}/g],
-  ["token", /\bxox[bpars]-[A-Za-z0-9-]{10,}/g],
-  ["token", /\bnpm_[A-Za-z0-9]{30,}/g],
-  ["token", /\bhf_[A-Za-z0-9]{30,}/g],
-  ["token", /\bdop_v1_[A-Za-z0-9]{40,}/g],
-  ["token", /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{20,}/g],
-  ["token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g]
-]);
-var BEARER = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
-var AUTH_HEADER = /\b(?:authorization|x-api-key)\b["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;]+(?:[ \t]+[^\s,;]+)?))/gi;
-var CONNECTION = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:@/]+):([^\s/]*)@[^\s@/]+/gi;
-var CREDENTIAL_KEYS = "api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|passphrase|password|passwd|pwd|token|secret";
-var ASSIGNMENT = new RegExp(
-  String.raw`(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(${CREDENTIAL_KEYS}))["']?((?:[ \t]+(?:is|was))?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"([^"\n]*)"|'([^'\n]*)'|` + "`([^`\\n]*)`" + String.raw`|([^\s,;&]+))`,
-  "gi"
-);
-var PLACEHOLDER = /^(?:\[[^\]]*\]|<[^>]*>|\{\{.*\}\}|\$\{?[A-Za-z_][\w.]*\}?|%[A-Za-z_]\w*%|\*+|x{3,}|\.{2,}|…|-+|true|false|null|nil|none|undefined|string|str|number|int|bool|required|optional|env|secret|password|token|redacted|placeholder|changeme|example|your[_-]?\w*|(?:process\.env|os\.environ|env)\b.*)$/i;
-var JWT_IO_SAMPLE = /eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c/;
-var TOKENISH = /^[A-Za-z0-9._~+/=!@#$%^&*()\-:]+$/;
-function documentation(value) {
-  const v = String(value ?? "").trim();
-  return PLACEHOLDER.test(v) || /example/i.test(v) || /x{4,}/i.test(v) || /<[^>]*>/.test(v) || /\byour[-_][\w-]*here\b/i.test(v) || /\$\{|\{\{/.test(v) || JWT_IO_SAMPLE.test(v) || /[…]|\.{3}$/.test(v);
-}
-function codeValue(value) {
-  const v = String(value ?? "").trim();
-  return (
-    // `session.accessToken`, `config.secretKey`: identifiers, not a random token with digits in it.
-    /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+;?$/.test(v) && (v.match(/\d/g) ?? []).length <= 2 || /^(?:await\s+)?[A-Za-z_$][\w$.]*\(/.test(v) || /^(?:~|\.{1,2})?\/[\w./-]*$/.test(v) || /^(?:process\.env|os\.environ|import\.meta\.env)\b/.test(v)
-  );
-}
-function entropy(value) {
-  const counts = /* @__PURE__ */ new Map();
-  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
-  let bits = 0;
-  for (const count of counts.values()) {
-    const p = count / value.length;
-    bits -= p * Math.log2(p);
-  }
-  return bits;
-}
-function tokenShaped(value, min = 12) {
-  const v = String(value ?? "").trim();
-  return v.length >= min && TOKENISH.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3 && !documentation(v) && !codeValue(v);
-}
-var PROSE_WORDS = new Set(
-  "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
-);
-function passphrase(rest) {
-  const line2 = String(rest ?? "").trim();
-  if (line2.length < 16 || /[.!?]$/.test(line2)) return false;
-  const words = line2.split(/\s+/);
-  return words.length >= 3 && words.length <= 8 && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
-}
-function credentialValue(value, quoted, key, query) {
-  const v = String(value ?? "").trim();
-  if (!v || documentation(v)) return false;
-  if (query) return tokenShaped(v, 16);
-  const loose = /^(?:token|secret)$/i.test(key);
-  if (quoted) return v.length >= (loose ? 8 : 4) && !/^\d+(?:\.\d+)?$/.test(v) && !/^[A-Za-z_$][\w$.]*\(|^\$\{/.test(v);
-  if (codeValue(v) || !TOKENISH.test(v) || /^\d+(?:\.\d+)?$/.test(v)) return false;
-  if (v.length < (loose ? 8 : 6)) return false;
-  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
-}
-function secretFindings(text5) {
-  const value = String(text5 ?? "");
-  const findings = [];
-  const add = (kind, index, assignment) => {
-    findings.push(assignment === void 0 ? { kind, index } : { kind, index, assignment });
-  };
-  const privateKey = new RegExp(PRIVATE_KEY_BLOCK.source).exec(value);
-  if (privateKey) add("private key", privateKey.index);
-  for (const [kind, pattern2, valid] of SHAPED) {
-    for (const match of value.matchAll(pattern2)) if (!documentation(match[0]) && (!valid || valid(match[0]))) add(kind, match.index);
-  }
-  for (const match of value.matchAll(BEARER)) if (tokenShaped(match[1])) add("token", match.index);
-  for (const match of value.matchAll(AUTH_HEADER)) {
-    const v = String(match[1] ?? match[2] ?? match[3] ?? "").trim().replace(/^(?:Bearer|Basic|Token|Bot)\s+/i, "");
-    if (tokenShaped(v)) add("token", match.index);
-  }
-  for (const match of value.matchAll(CONNECTION)) if (match[2].length >= 3 && !documentation(match[2])) add("connection string", match.index);
-  for (const match of value.matchAll(ASSIGNMENT)) {
-    const key = match[2];
-    const quoted = match[4] ?? match[5] ?? match[6];
-    const bare = match[7];
-    const crossed = /\n/.test(match[3]);
-    if (crossed && bare !== void 0 && /^[A-Za-z_][\w.-]*[:=]/.test(bare)) continue;
-    const query = /[?&]/.test(value[match.index - 1] ?? "");
-    const password = /pass|pwd/i.test(key);
-    let credential = credentialValue(quoted ?? bare, quoted !== void 0, key, query);
-    if (!credential && password && quoted === void 0 && !query) {
-      const start = match.index + match[0].length - (bare ?? "").length;
-      const end = value.indexOf("\n", start);
-      credential = passphrase(value.slice(start, end === -1 ? value.length : end));
-    }
-    if (!credential) continue;
-    const written = quoted ?? bare ?? "";
-    const quote = quoted === void 0 ? void 0 : match[4] !== void 0 ? '"' : match[5] !== void 0 ? "'" : "`";
-    const valueIndex = match.index + match[0].length - written.length - (quote === void 0 ? 0 : 1);
-    add(password ? "password" : /token/i.test(key) ? "token" : "api key", match.index, { separator: match[3], quote, valueIndex, value: written });
-  }
-  return findings;
-}
-var SECRET_SCAN_LIMIT = 4096;
-function boundedSecretKinds(text5, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
-  if (typeof text5 !== "string") return detect(text5);
-  return detect(text5.length <= limit ? text5 : text5.slice(0, limit));
-}
-function secretKinds(text5) {
-  return [...new Set(secretFindings(text5).map((finding) => finding.kind))];
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GQ4E253R.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-TONJ2WZD.js
 import { createHash as createHash2 } from "node:crypto";
-var MAX_CURSOR_LENGTH = 1024;
-var CURSOR_VERSION = 2;
-var RESERVED_STATE_KEYS = ["v", "s", "b"];
-var plainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var BASE64URL = /^[A-Za-z0-9_-]+$/;
-function parse3(cursor) {
-  if (typeof cursor !== "string" || cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH || !BASE64URL.test(cursor)) return void 0;
-  try {
-    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-    return plainObject(parsed) ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function canonicalScope(scope3) {
-  if (scope3 === void 0) return {};
-  if (!plainObject(scope3)) throw new Error("cursor: a scope must be an object");
-  const out = {};
-  for (const key of Object.keys(scope3).sort()) {
-    const value = scope3[key];
-    if (typeof value === "string") out[key] = value;
-    else if (Array.isArray(value) && value.every((item2) => typeof item2 === "string")) out[key] = [...new Set(value)].sort();
-    else throw new Error(`cursor: the scope key "${key}" must be a string or a list of strings`);
-  }
-  return out;
-}
-function bindingHash(binding5) {
-  const canonical = JSON.stringify([binding5.plugin, binding5.source, binding5.account, canonicalScope(binding5.scope)]);
-  return createHash2("sha256").update(canonical).digest("hex").slice(0, 16);
-}
-function encodeBoundCursor(binding5, state) {
-  const reserved = Object.keys(state).find((key) => RESERVED_STATE_KEYS.includes(key));
-  if (reserved !== void 0) throw new Error(`cursor: the state key "${reserved}" is reserved`);
-  const cursor = Buffer.from(JSON.stringify({ v: CURSOR_VERSION, s: binding5.source, b: bindingHash(binding5), ...state }), "utf8").toString("base64url");
-  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error(`cursor: a cursor for ${binding5.plugin}/${binding5.source} is ${cursor.length} characters, over ${MAX_CURSOR_LENGTH}`);
-  return cursor;
-}
-function decodeBoundCursor(binding5, cursor) {
-  const parsed = parse3(cursor);
-  if (!parsed) return { ok: false, reason: "malformed" };
-  if (parsed["v"] !== CURSOR_VERSION || parsed["s"] !== binding5.source || parsed["b"] !== bindingHash(binding5)) return { ok: false, reason: "foreign" };
-  const { v: _v, s: _s, b: _b, ...state } = parsed;
-  return { ok: true, state };
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PIETNHOO.js
-import { createHash as createHash3 } from "node:crypto";
-var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
-var URL_SCHEMES_MAX = 8;
-var FORBIDDEN_URL_SCHEMES = Object.freeze([
-  "about",
-  "afp",
-  "applescript",
-  "blob",
-  "chrome",
-  "chrome-devtools",
-  "chrome-extension",
-  "chrome-search",
-  "chrome-untrusted",
-  "cifs",
-  "content",
-  "data",
-  "dav",
-  "davs",
-  "devtools",
-  "dict",
-  "edge",
-  "file",
-  "filesystem",
-  "ftp",
-  "ftps",
-  "gopher",
-  "hcp",
-  "http",
-  "intent",
-  "itms-services",
-  "jar",
-  "javascript",
-  "jnlp",
-  "ldap",
-  "ldaps",
-  "livescript",
-  "mhtml",
-  "microsoft-edge",
-  "mk",
-  "moz-extension",
-  "ms-appinstaller",
-  "ms-browser-extension",
-  "ms-its",
-  "ms-msdt",
-  "ms-officecmd",
-  "ms-search",
-  "nfs",
-  "rdp",
-  "res",
-  "resource",
-  "rlogin",
-  "safari-extension",
-  "safari-web-extension",
-  "search",
-  "search-ms",
-  "sftp",
-  "shell",
-  "shortcuts",
-  "smb",
-  "ssh",
-  "telnet",
-  "vbscript",
-  "view-source",
-  "vnc",
-  "vscode",
-  "ws",
-  "wss"
-]);
-function urlSchemeProblem(scheme) {
-  if (typeof scheme !== "string" || !URL_SCHEME_PATTERN.test(scheme)) {
-    return "is not a lowercase scheme name such as tg, with no colon and no slashes";
-  }
-  if (scheme === "https") return "is https, which is always allowed and is not declared";
-  if (FORBIDDEN_URL_SCHEMES.includes(scheme)) return "is forbidden and can never be declared";
-  return null;
-}
-function eventUrlAllowed(url2, urlSchemes = [], maxLength = 2048) {
-  if (typeof url2 !== "string" || url2.length > maxLength) return false;
-  if (/^https:\/\/\S+$/.test(url2)) return true;
-  if (!/^[\x21-\x7e]+$/.test(url2)) return false;
-  if (!Array.isArray(urlSchemes)) return false;
-  for (const declared of urlSchemes) {
-    if (typeof declared !== "string") continue;
-    if (!url2.startsWith(`${declared}:`) || url2.length <= declared.length + 1) continue;
-    if (urlSchemeProblem(declared) === null) return true;
-  }
-  return false;
-}
-var PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/;
-var USD_MICRO_USD = 1e-6;
-var MAX_USD_MICROS = Number.MAX_SAFE_INTEGER;
-var MAX_USD = 900719925474099e-5;
-var USD_NUMBER_CONTRACT = "JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values.";
-var positiveExactMicros = (value) => {
-  const micros = usdMicrosOf(value);
-  return micros !== void 0 && micros > 0;
-};
-var priceSchema = strictObject({
-  per: string2().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
-  usd: number2().finite().positive().max(MAX_USD, { error: `must be at most ${MAX_USD} USD, the largest exact safe USD micro price` }).refine(positiveExactMicros, { error: "must convert exactly to a whole positive USD micro amount" }).meta({ multipleOf: USD_MICRO_USD }).describe(`Positive USD price per unit. ${USD_NUMBER_CONTRACT}`)
-}).describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.");
-var costSchema = discriminatedUnion("class", [
-  strictObject({ class: literal("free") }).describe("A source with no provider charge. It states no price units."),
-  strictObject({ class: literal("billed"), units: array(priceSchema).min(1) }).describe("A source with a known provider charge. It states exact nonempty price units."),
-  strictObject({ class: literal("metered"), units: array(priceSchema).min(1).optional() }).describe("A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero.")
-]).describe("What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free.");
-function usdMicrosOf(value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
-  if (value === 0) return 0;
-  const text22 = String(value);
-  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text22);
-  if (match === null) return void 0;
-  const whole = match[1];
-  const fraction = match[2] ?? "";
-  const exponent = match[3] === void 0 ? 0 : Number(match[3]);
-  if (!Number.isSafeInteger(exponent)) return void 0;
-  const digits = BigInt(`${whole}${fraction}`);
-  const scale = exponent - fraction.length + 6;
-  let micros;
-  if (scale >= 0) {
-    if (scale > 400) return void 0;
-    micros = digits * 10n ** BigInt(scale);
-  } else {
-    if (-scale > 400) return void 0;
-    const divisor = 10n ** BigInt(-scale);
-    if (digits % divisor !== 0n) return void 0;
-    micros = digits / divisor;
-  }
-  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return void 0;
-  return Number(micros);
-}
-var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
-var EXTENSION_SEGMENT_MAX = 32;
-var EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
-var isExtensionName = (name2) => typeof name2 === "string" && EXTENSION_NAME.test(name2);
-var isEventKind = (kind) => typeof kind === "string" && (EVENT_KINDS.includes(kind) || isExtensionName(kind));
-function extensionNamespace(kind) {
-  return isEventKind(kind) && kind.startsWith("x-") ? kind.slice(2, kind.indexOf("/")) : void 0;
-}
-function isEventKindIn(kind, namespace) {
-  if (!isEventKind(kind)) return false;
-  const own3 = extensionNamespace(kind);
-  return own3 === void 0 || own3 === namespace;
-}
-var EVENT_LIMITS = {
-  source: 64,
-  account: 128,
-  externalId: 512,
-  thread: 512,
-  title: 300,
-  text: 4096,
-  url: 2048,
-  actors: 20,
-  actorRole: 32,
-  actorId: 320,
-  actorName: 200,
-  labels: 20,
-  label: 64,
-  ownerId: 320,
-  ownerLabel: 200,
-  cursor: MAX_CURSOR_LENGTH,
-  scopeKeys: 16,
-  scopeKey: 64,
-  scopeValues: 64,
-  scopeValue: 256,
-  refused: 500,
-  failed: 500,
-  detail: 200,
-  costUnits: 8,
-  /** The identities one actor may carry, and the lengths of each part of one. */
-  identities: 10,
-  identityBasis: 64,
-  /** The identifier map one event may carry: at most 16 identifiers, keys up to 64 characters, string values up to 256. */
-  idKeys: 16,
-  idKey: 64,
-  idValue: 256,
-  /** The metadata one event may carry. */
-  replyTo: 512,
-  domains: 20,
-  domain: 253,
-  sections: 20,
-  sectionHeading: 300,
-  parts: 50,
-  partId: 512,
-  /** The facts one event may carry, and the lengths of their fields. */
-  facts: 20,
-  factKey: 200,
-  factTitle: 300,
-  factAttribute: 120,
-  /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
-  signalSchema: 128,
-  signalSubjectType: 64,
-  signalSubjectId: 320,
-  signalSubjectLabel: 200,
-  signalCondition: 300,
-  signalMetrics: 20,
-  signalMetricName: 64,
-  signalMetricValue: 100,
-  signalMetricUnit: 20,
-  signalMetricWindow: 64,
-  signalConfidenceMethod: 64,
-  signalConfidenceCalibration: 128,
-  signalObjectBytes: 4096,
-  signalArtifactId: 320,
-  signalArtifactType: 64,
-  signalArtifactVersion: 128,
-  signalArtifactLabel: 200,
-  signalRecipients: 20,
-  signalRecipientRole: 32
-};
-var PAGE = { default: 100, min: 1, max: 500 };
-var FIRST_RUN_HOURS = 24;
-var TRUST = "untrusted";
-var ACTOR_KINDS = ["person", "agent", "bot", "service"];
-var IDENTITY_STRENGTHS = ["strong", "weak"];
-var AUDIENCES = ["dm", "group", "channel", "email", "public"];
-var FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
-var SIGNAL_SEVERITIES = ["info", "watch", "act"];
-function ownerOf(owner) {
-  return {
-    id: owner.id,
-    label: owner.label,
-    ...owner.verified === false ? { verified: false } : {},
-    ...owner.orgs === void 0 ? {} : { orgs: owner.orgs.map((org) => ({ id: org.id, label: org.label })) }
-  };
-}
-var REFUSAL_REASONS = ["instruction", "secret", "owner"];
-var REMOVAL_REASONS = ["deleted", "withheld", "expired"];
-var GAP_REASONS = ["expired", "window-truncated"];
-var FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`;
-var EVENT_SCHEMA = {
-  type: "object",
-  properties: {
-    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
-    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
-    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
-    kind: {
-      type: "string",
-      pattern: `^(?:${EVENT_KINDS.join("|")}|x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}})$`
-    },
-    occurred_at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
-    thread: { type: ["string", "null"], maxLength: EVENT_LIMITS.thread },
-    actors: {
-      type: "array",
-      maxItems: EVENT_LIMITS.actors,
-      items: {
-        type: "object",
-        properties: {
-          role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorRole, pattern: "^[a-z][a-z0-9_-]*$" },
-          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
-          name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorName },
-          kind: { type: "string", enum: [...ACTOR_KINDS] },
-          identities: {
-            type: "array",
-            maxItems: EVENT_LIMITS.identities,
-            items: {
-              type: "object",
-              properties: {
-                id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
-                strength: { type: "string", enum: [...IDENTITY_STRENGTHS] },
-                basis: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.identityBasis }
-              },
-              required: ["id", "strength", "basis"],
-              additionalProperties: true
-            }
-          },
-          self: { type: "boolean" }
-        },
-        required: ["role", "id"],
-        additionalProperties: true
-      }
-    },
-    title: { type: "string", maxLength: EVENT_LIMITS.title },
-    text: { type: "string", maxLength: EVENT_LIMITS.text },
-    // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
-    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
-    labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
-    hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
-    reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
-    audience: { type: "string", enum: [...AUDIENCES] },
-    domains: {
-      type: "array",
-      maxItems: EVENT_LIMITS.domains,
-      items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.domain, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$" }
-    },
-    sections: {
-      type: "array",
-      maxItems: EVENT_LIMITS.sections,
-      items: {
-        type: "object",
-        properties: {
-          heading: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.sectionHeading },
-          text: { type: "string", maxLength: EVENT_LIMITS.text }
-        },
-        required: ["heading", "text"],
-        additionalProperties: true
-      }
-    },
-    parts: {
-      type: "array",
-      maxItems: EVENT_LIMITS.parts,
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.partId },
-          text: { type: "string", maxLength: EVENT_LIMITS.text },
-          actor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId }
-        },
-        required: ["id", "text"],
-        additionalProperties: true
-      }
-    },
-    facts: {
-      type: "array",
-      maxItems: EVENT_LIMITS.facts,
-      items: {
-        type: "object",
-        properties: { type: { type: "string", enum: [...FACT_TYPES] } },
-        required: ["type"],
-        additionalProperties: true
-      }
-    },
-    signal: {
-      type: "object",
-      properties: {
-        schema: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSchema },
-        subject: {
-          type: "object",
-          properties: {
-            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectType, pattern: "^[a-z][a-z0-9_.-]*$" },
-            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectId },
-            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
-          },
-          required: ["type", "id"],
-          additionalProperties: true
-        },
-        condition: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalCondition },
-        severity: { type: "string", enum: [...SIGNAL_SEVERITIES] },
-        metrics: {
-          type: "array",
-          maxItems: EVENT_LIMITS.signalMetrics,
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricName },
-              value: {
-                anyOf: [
-                  { type: "number" },
-                  { type: "string", maxLength: EVENT_LIMITS.signalMetricValue },
-                  { type: "boolean" },
-                  { type: "null" }
-                ]
-              },
-              unit: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricUnit },
-              baseline: { anyOf: [{ type: "number" }, { type: "string", maxLength: EVENT_LIMITS.signalMetricValue }] },
-              delta: { type: "number" },
-              window: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricWindow },
-              at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
-            },
-            required: ["name", "value"],
-            additionalProperties: true
-          }
-        },
-        confidence: {
-          type: "object",
-          properties: {
-            value: { type: "number", minimum: 0, maximum: 1 },
-            lower: { type: "number", minimum: 0, maximum: 1 },
-            upper: { type: "number", minimum: 0, maximum: 1 },
-            method: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceMethod },
-            sampleSize: { type: "integer", minimum: 0 },
-            calibration: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceCalibration }
-          },
-          additionalProperties: true
-        },
-        provenance: {
-          type: "object",
-          properties: {
-            manifestSha256: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
-            sqlHash: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
-            recipeId: { type: "string", minLength: 1, maxLength: 200 }
-          },
-          additionalProperties: true
-        },
-        artifactRef: {
-          type: "object",
-          properties: {
-            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactId },
-            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactType },
-            version: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactVersion },
-            url: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
-            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactLabel }
-          },
-          required: ["id"],
-          additionalProperties: true
-        },
-        recipients: {
-          type: "array",
-          maxItems: EVENT_LIMITS.signalRecipients,
-          items: {
-            type: "object",
-            properties: {
-              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
-              role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalRecipientRole, pattern: "^[a-z][a-z0-9_-]*$" },
-              label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
-            },
-            required: ["id"],
-            additionalProperties: true
-          }
-        }
-      },
-      required: ["subject", "condition", "severity"],
-      additionalProperties: true
-    },
-    ids: {
-      type: "object",
-      maxProperties: EVENT_LIMITS.idKeys,
-      propertyNames: { pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" },
-      additionalProperties: {
-        anyOf: [
-          { type: "string", minLength: 1, maxLength: EVENT_LIMITS.idValue },
-          { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }
-        ]
-      }
-    },
-    thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" }
-  },
-  required: ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"],
-  additionalProperties: true
-};
-var REMOVAL_SCHEMA = {
-  type: "object",
-  properties: {
-    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
-    at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
-    reason: { type: "string", enum: [...REMOVAL_REASONS] }
-  },
-  required: ["external_id", "at", "reason"],
-  additionalProperties: true
-};
-var pageOwnerSchema = {
-  type: "object",
-  properties: {
-    id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
-    label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel },
-    verified: { const: false },
-    orgs: {
-      type: "array",
-      maxItems: OWNER_ORGS_LIMIT,
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
-          label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel }
-        },
-        required: ["id", "label"],
-        additionalProperties: true
-      }
-    }
-  },
-  required: ["id", "label"],
-  additionalProperties: true
-};
-var scopeValueSchema = { type: "string", minLength: 1, maxLength: EVENT_LIMITS.scopeValue };
-var eventCostUnitsSchema = {
-  type: "array",
-  minItems: 1,
-  maxItems: EVENT_LIMITS.costUnits,
-  items: {
-    type: "object",
-    properties: {
-      per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
-      count: { type: "integer", minimum: 0, maximum: MAX_USD_MICROS }
-    },
-    required: ["per", "count"],
-    additionalProperties: false
-  }
-};
-var eventCostUsdSchema = {
-  type: "number",
-  minimum: 0,
-  maximum: MAX_USD,
-  multipleOf: USD_MICRO_USD,
-  description: `Non-negative USD measured usage. ${USD_NUMBER_CONTRACT}`
-};
-var eventCostUsdMicrosSchema = {
-  type: "integer",
-  minimum: 0,
-  maximum: MAX_USD_MICROS,
-  description: "Exact non-negative safe integer USD micros (at most 9007199254740991), the unambiguous integer alternative to usd for measured usage."
-};
-var eventCostSchema = {
-  type: "object",
-  properties: {
-    units: eventCostUnitsSchema,
-    usd: eventCostUsdSchema,
-    usd_micros: eventCostUsdMicrosSchema
-  },
-  additionalProperties: false,
-  description: "Measured usage: non-empty units, canonical IEEE-754 binary64 exact non-negative USD (use usd_micros for unambiguous integer micros), or safe non-negative usd_micros; never both usd and usd_micros.",
-  oneOf: [
-    {
-      type: "object",
-      properties: { units: eventCostUnitsSchema, usd: eventCostUsdSchema },
-      required: ["usd"],
-      additionalProperties: false
-    },
-    {
-      type: "object",
-      properties: { units: eventCostUnitsSchema, usd_micros: eventCostUsdMicrosSchema },
-      required: ["usd_micros"],
-      additionalProperties: false
-    },
-    {
-      type: "object",
-      properties: { units: eventCostUnitsSchema },
-      required: ["units"],
-      additionalProperties: false
-    }
-  ]
-};
-var PAGE_SCHEMA = {
-  type: "object",
-  properties: {
-    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
-    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
-    owner: pageOwnerSchema,
-    events: { type: "array", items: EVENT_SCHEMA },
-    cursor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.cursor },
-    more: { type: "boolean" },
-    trust: { const: TRUST },
-    scope: {
-      type: "object",
-      maxProperties: EVENT_LIMITS.scopeKeys,
-      propertyNames: { pattern: "^[a-z][A-Za-z0-9_-]*$", maxLength: EVENT_LIMITS.scopeKey },
-      additionalProperties: {
-        anyOf: [scopeValueSchema, { type: "array", maxItems: EVENT_LIMITS.scopeValues, uniqueItems: true, items: scopeValueSchema }]
-      }
-    },
-    refused: {
-      type: "array",
-      maxItems: EVENT_LIMITS.refused,
-      items: {
-        type: "object",
-        properties: {
-          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
-          reason: { type: "string", enum: [...REFUSAL_REASONS] },
-          detail: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.detail }
-        },
-        required: ["external_id", "reason"],
-        additionalProperties: true
-      }
-    },
-    failed: {
-      type: "array",
-      maxItems: EVENT_LIMITS.failed,
-      items: {
-        type: "object",
-        properties: {
-          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
-          code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
-          retryAfterSec: { type: "integer", minimum: 0 }
-        },
-        required: ["external_id", "code"],
-        additionalProperties: true
-      }
-    },
-    removals: { type: "array", maxItems: EVENT_LIMITS.refused, items: REMOVAL_SCHEMA },
-    gap: {
-      type: "object",
-      properties: {
-        reason: { type: "string", enum: [...GAP_REASONS] },
-        since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
-      },
-      required: ["reason", "since"],
-      additionalProperties: true
-    },
-    cost: eventCostSchema,
-    plugin: { type: "string", minLength: 1, maxLength: 214 },
-    asOf: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
-  },
-  required: ["source", "account", "owner", "events", "cursor", "more", "trust"],
-  additionalProperties: true
-};
-var EVENTS_LIST_INPUT_SCHEMA = {
-  type: "object",
-  properties: {
-    source: { type: "string" },
-    cursor: { type: "string" },
-    since: { type: "string" },
-    limit: { type: "integer", minimum: PAGE.min, maximum: PAGE.max },
-    scope: { type: "object" }
-  },
-  additionalProperties: false
-};
-var ERROR_CODES = [
-  "NEEDS_SIGN_IN",
-  "SCOPE_MISSING",
-  "ACCOUNT_REQUIRED",
-  "ACCOUNT_UNKNOWN",
-  "ACCOUNT_MISMATCH",
-  "CURSOR_INVALID",
-  "CURSOR_EXPIRED",
-  "RATE_LIMITED",
-  "BUDGET_EXCEEDED",
-  "SOURCE_DISABLED",
-  "TOO_LARGE",
-  "INPUT_INVALID",
-  "SOURCE_UNKNOWN",
-  "SCHEMA_VIOLATION",
-  "PERMISSION_DENIED",
-  "PLAN_INVALID",
-  "PLAN_USED",
-  "GRANT_INVALID",
-  "HOST_UNTESTED",
-  "OPTIONS_INVALID",
-  "UNAVAILABLE"
-];
-function errorCodeOf(code) {
-  return ERROR_CODES.includes(code) ? code : void 0;
-}
-var SINCE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
-var SOURCE_PATTERN = /^[a-z][a-z0-9-]*$/;
-var SCOPE_KEY_PATTERN = /^[a-z][A-Za-z0-9_-]*$/;
-var INPUT_KEYS = ["since", "cursor", "limit", "account", "source"];
-var hasControl = (text22) => [...text22].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-var plainObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function sinceTime(since) {
-  if (!SINCE_PATTERN.test(since)) return void 0;
-  const time4 = Date.parse(since.length === 10 ? `${since}T00:00:00Z` : since);
-  return Number.isFinite(time4) ? time4 : void 0;
-}
-var scopeValue = (value) => typeof value === "string" && value.length > 0 && value.length <= EVENT_LIMITS.scopeValue && !hasControl(value);
-function scopeProblems(scope3, keys) {
-  if (!plainObject3(scope3)) return [`"scope" must be an object of the source's scope keys`];
-  const problems = [];
-  const entries = Object.entries(scope3);
-  if (entries.length > EVENT_LIMITS.scopeKeys) problems.push(`"scope" has more than ${EVENT_LIMITS.scopeKeys} keys`);
-  for (const [key, value] of entries) {
-    if (!keys.includes(key)) {
-      problems.push(SCOPE_KEY_PATTERN.test(key) && key.length <= EVENT_LIMITS.scopeKey ? `"scope.${key}" is not a scope key of this source` : `"scope" has a key that is not a scope key of this source`);
-      continue;
-    }
-    const ok = scopeValue(value) || Array.isArray(value) && value.length <= EVENT_LIMITS.scopeValues && value.every(scopeValue);
-    if (!ok) problems.push(`"scope.${key}" must be a value, or a list of at most ${EVENT_LIMITS.scopeValues} values, of at most ${EVENT_LIMITS.scopeValue} characters`);
-  }
-  return problems;
-}
-function parseEventsListInput(input, options = {}) {
-  const value = input === void 0 || input === null ? {} : input;
-  if (!plainObject3(value)) return { ok: false, problems: ["the input must be an object"] };
-  const scoped = (options.scopeKeys?.length ?? 0) > 0;
-  const thumbnails = options.thumbnails === true;
-  const known = [...INPUT_KEYS, ...scoped ? ["scope"] : [], ...thumbnails ? ["thumbnails"] : []];
-  const problems = Object.keys(value).filter((key) => !known.includes(key)).map((key) => `"${key}" is not an input of events_list`);
-  const { since, cursor, limit, account, source: source2, scope: scope3 } = value;
-  let time4;
-  if (since !== void 0) {
-    time4 = typeof since === "string" ? sinceTime(since) : void 0;
-    if (time4 === void 0) problems.push(`"since" must be an ISO date, or an ISO date-time with Z or an offset`);
-  }
-  if (cursor !== void 0 && (typeof cursor !== "string" || cursor.length === 0 || cursor.length > EVENT_LIMITS.cursor)) {
-    problems.push(`"cursor" must be a cursor from a previous result`);
-  }
-  if (limit !== void 0 && (typeof limit !== "number" || !Number.isInteger(limit) || limit < PAGE.min || limit > PAGE.max)) {
-    problems.push(`"limit" must be an integer from ${PAGE.min} to ${PAGE.max}`);
-  }
-  if (account !== void 0 && (typeof account !== "string" || account.length === 0 || account.length > EVENT_LIMITS.account || hasControl(account))) {
-    problems.push(`"account" must be a non-empty account name of at most ${EVENT_LIMITS.account} characters`);
-  }
-  if (source2 !== void 0 && (typeof source2 !== "string" || source2.length > EVENT_LIMITS.source || !SOURCE_PATTERN.test(source2))) {
-    problems.push(`"source" must be a source's name, a lowercase word such as gmail`);
-  }
-  if (value["thumbnails"] !== void 0 && value["thumbnails"] !== true) problems.push(`"thumbnails" must be true, or left out`);
-  if (scoped && scope3 !== void 0) problems.push(...scopeProblems(scope3, options.scopeKeys));
-  if (problems.length > 0) return { ok: false, problems };
-  return {
-    ok: true,
-    value: {
-      ...time4 === void 0 ? {} : { since: time4 },
-      ...cursor === void 0 ? {} : { cursor },
-      limit: limit ?? PAGE.default,
-      ...account === void 0 ? {} : { account },
-      ...source2 === void 0 ? {} : { source: source2 },
-      ...scoped && scope3 !== void 0 ? { scope: canonicalScope(scope3) } : {},
-      ...thumbnails && value["thumbnails"] === true ? { thumbnails: true } : {}
-    }
-  };
-}
-function startTime(request, now) {
-  return request.since ?? now - FIRST_RUN_HOURS * 36e5;
-}
-function cut(text22, max) {
-  if (text22.length <= max) return text22;
-  let end = Math.max(0, max - 1);
-  const code = text22.charCodeAt(end - 1);
-  if (end > 0 && code >= 55296 && code <= 56319) end--;
-  return `${text22.slice(0, end)}\u2026`;
-}
-function stable(value) {
-  if (Array.isArray(value)) return value.map(stable);
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.keys(value).filter((key) => value[key] !== void 0);
-    return Object.fromEntries(entries.sort().map((key) => [key, stable(value[key])]));
-  }
-  return value;
-}
-var HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal", "ids"];
-function actorFields(actor) {
-  const base = [actor.role, actor.id, actor.name ?? null];
-  const extra = stable({ kind: actor.kind, identities: actor.identities, self: actor.self });
-  return Object.keys(extra).length === 0 ? base : [...base, extra];
-}
-function eventHash(event) {
-  const fields = [
-    event.source,
-    event.account,
-    event.external_id,
-    event.kind,
-    event.occurred_at,
-    event.thread,
-    event.actors.map(actorFields),
-    event.title,
-    event.text,
-    event.url,
-    event.labels
-  ];
-  for (const key of HASHED_EVENT_FIELDS) {
-    const value = event[key];
-    if (value !== void 0) fields.push([key, stable(value)]);
-  }
-  return `sha256:${createHash3("sha256").update(JSON.stringify(fields)).digest("hex")}`;
-}
-var clean = (text22) => text22.replaceAll("\0", "");
-var oneLine = (text22) => clean(text22).replace(/\s+/g, " ").trim();
-function makeEvent(draft, options = {}) {
-  const time4 = draft.occurred_at instanceof Date ? draft.occurred_at.getTime() : typeof draft.occurred_at === "number" ? draft.occurred_at : Date.parse(draft.occurred_at);
-  if (!Number.isFinite(time4)) throw new Error("events-list: an event's occurred_at is not a time");
-  const seen = /* @__PURE__ */ new Set();
-  const actors = [];
-  for (const actor of draft.actors ?? []) {
-    const role = oneLine(actor.role).toLowerCase();
-    const id2 = oneLine(actor.id);
-    const key = `${role}\0${id2}`;
-    if (!role || !id2 || seen.has(key) || actors.length >= EVENT_LIMITS.actors) continue;
-    seen.add(key);
-    const name2 = actor.name ? cut(oneLine(actor.name), EVENT_LIMITS.actorName) : "";
-    actors.push({
-      role,
-      id: id2,
-      ...name2 ? { name: name2 } : {},
-      ...actor.kind === void 0 ? {} : { kind: actor.kind },
-      // An empty list says nothing, and is left out so the actor hashes as if it had none.
-      ...actor.identities === void 0 || actor.identities.length === 0 ? {} : { identities: [...actor.identities] },
-      ...actor.self === void 0 ? {} : { self: actor.self }
-    });
-  }
-  const labels = [...new Set((draft.labels ?? []).map((label) => oneLine(label).replace(/\s/g, "-")).filter((label) => label.length > 0 && label.length <= EVENT_LIMITS.label))].slice(0, EVENT_LIMITS.labels);
-  const url2 = typeof draft.url === "string" && eventUrlAllowed(draft.url, options.urlSchemes) ? draft.url : null;
-  const thread2 = draft.thread ? oneLine(draft.thread) || null : null;
-  const replyTo = draft.reply_to ? cut(oneLine(draft.reply_to), EVENT_LIMITS.replyTo) : void 0;
-  const domains2 = draft.domains === void 0 ? void 0 : [...new Set(draft.domains.map((domain2) => oneLine(domain2).toLowerCase()))].filter((domain2) => domain2.length > 0);
-  const sections = draft.sections?.map((section) => ({ heading: cut(oneLine(section.heading), EVENT_LIMITS.sectionHeading), text: cut(clean(section.text), EVENT_LIMITS.text) })).filter((section) => section.heading.length > 0);
-  const parts = draft.parts?.map((part) => {
-    const id2 = cut(oneLine(part.id), EVENT_LIMITS.partId);
-    const actor = part.actor === void 0 ? "" : oneLine(part.actor);
-    return { id: id2, text: cut(clean(part.text), EVENT_LIMITS.text), ...actor ? { actor } : {} };
-  }).filter((part) => part.id.length > 0);
-  const thumbnail = typeof draft.thumbnail === "string" && draft.thumbnail.length <= THUMBNAIL_URL_MAX && /^https:\/\/\S+$/.test(draft.thumbnail) ? draft.thumbnail : void 0;
-  const ids = draft.ids === void 0 || draft.ids === null ? void 0 : Object.fromEntries(Object.entries(draft.ids));
-  const event = {
-    source: draft.source,
-    account: draft.account,
-    external_id: draft.external_id,
-    kind: draft.kind,
-    occurred_at: new Date(time4).toISOString(),
-    thread: thread2,
-    actors,
-    title: cut(oneLine(draft.title ?? ""), EVENT_LIMITS.title),
-    text: cut(clean(draft.text ?? "").trim(), EVENT_LIMITS.text),
-    url: url2,
-    labels,
-    ...replyTo === void 0 ? {} : { reply_to: replyTo },
-    ...draft.audience === void 0 || draft.audience === null ? {} : { audience: draft.audience },
-    ...domains2 === void 0 || domains2.length === 0 ? {} : { domains: domains2 },
-    ...sections === void 0 || sections.length === 0 ? {} : { sections },
-    ...parts === void 0 || parts.length === 0 ? {} : { parts },
-    ...draft.facts === void 0 || draft.facts.length === 0 ? {} : { facts: [...draft.facts] },
-    ...draft.signal === void 0 || draft.signal === null ? {} : { signal: structuredClone(draft.signal) },
-    ...thumbnail === void 0 ? {} : { thumbnail },
-    ...ids === void 0 ? {} : { ids }
-  };
-  return { ...event, hash: eventHash(event) };
-}
-function oldestFirst(events2) {
-  return events2.map((event, index) => ({ event, index, time: Date.parse(event.occurred_at) })).sort((a, b) => a.time - b.time || a.index - b.index).map(({ event }) => event);
-}
-var PROBE_SCHEMA = {
-  type: "object",
-  properties: {
-    source: { type: "string", minLength: 1 },
-    account: { type: "string", minLength: 1 },
-    owner: { type: "object", additionalProperties: true },
-    scopes: { type: "array", items: { type: "string" } },
-    cost: eventCostSchema,
-    trust: { type: "string", enum: [TRUST] }
-  },
-  required: ["account", "owner", "trust"],
-  additionalProperties: false
-};
-function eventsListResult(identity, events2, cursor, more, extras = {}) {
-  return {
-    source: identity.source,
-    account: identity.account,
-    owner: ownerOf(identity.owner),
-    events: [...events2],
-    cursor,
-    more,
-    trust: TRUST,
-    ...extras.scope === void 0 ? {} : { scope: canonicalScope(extras.scope) },
-    ...extras.refused && extras.refused.length > 0 ? { refused: [...extras.refused] } : {},
-    ...extras.failed && extras.failed.length > 0 ? { failed: [...extras.failed] } : {},
-    ...extras.removals && extras.removals.length > 0 ? { removals: [...extras.removals] } : {},
-    ...extras.gap === void 0 ? {} : { gap: extras.gap },
-    ...extras.cost === void 0 ? {} : { cost: extras.cost },
-    ...extras.plugin === void 0 ? {} : { plugin: extras.plugin },
-    ...extras.asOf === void 0 ? {} : { asOf: extras.asOf }
-  };
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EEMZU3TA.js
-var text = (max) => string2().max(max);
-var httpsUrl = string2().max(2048).refine((value) => {
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
-}, "must be an https URL");
-var timestamp = iso_exports.datetime({ offset: true });
-var date4 = union([timestamp, string2().regex(/^\d{4}-\d{2}-\d{2}$/, "must be an ISO date-time with an offset, or a date")]);
-var item = {
-  id: string2().min(1).max(128),
-  url: httpsUrl.optional(),
-  ask: text(200).optional()
-};
-var IMAGE_DATA_URI_MAX = 1024 * 1024 - 4 * 1024;
-var TABLE_COLUMN_TYPES = ["string", "number", "integer", "boolean", "date", "date-time", "json"];
-var TABLE_LIMITS = {
-  columns: 32,
-  rows: 500,
-  cell: 4096,
-  maxBytes: 1024 * 1024
-};
-var agenda = object({
-  items: array(
-    object({
-      ...item,
-      title: text(120),
-      start: date4,
-      end: date4.optional(),
-      allDay: boolean2().optional(),
-      location: text(120).optional(),
-      calendar: text(60).optional(),
-      joinUrl: httpsUrl.optional()
-    }).strict()
-  ).max(50),
-  rangeEnd: date4.optional()
-}).strict();
-var inbox = object({
-  unread: number2().int().nonnegative().nullable(),
-  unit: text(20).optional(),
-  label: text(60).optional(),
-  items: array(
-    object({
-      ...item,
-      title: text(120),
-      from: text(60).optional(),
-      preview: text(200).optional(),
-      at: timestamp,
-      count: number2().int().nonnegative().optional(),
-      important: boolean2().optional()
-    }).strict()
-  ).max(30)
-}).strict();
-var metric = object({
-  label: text(40),
-  value: union([number2().finite(), text(20)]),
-  unit: text(10).optional(),
-  delta: object({
-    value: number2().finite(),
-    direction: _enum(["up", "down", "flat"]),
-    good: boolean2().optional()
-  }).strict().optional(),
-  spark: array(number2().finite()).max(48).optional()
-}).strict();
-var list = object({
-  items: array(
-    object({
-      id: item.id,
-      text: text(200),
-      done: boolean2().optional(),
-      note: text(200).optional(),
-      due: date4.optional()
-    }).strict()
-  ).max(50),
-  editable: boolean2()
-}).strict();
-var progress = object({
-  label: text(60),
-  value: number2().nonnegative(),
-  max: number2().positive(),
-  steps: array(object({ label: text(40), done: boolean2() }).strict()).max(12).optional(),
-  eta: timestamp.optional()
-}).strict().refine((value) => value.value <= value.max, { message: "value must not exceed max", path: ["value"] });
-var note = object({ markdown: text(16 * 1024) }).strict();
-var links = object({
-  items: array(
-    object({
-      ...item,
-      title: text(60),
-      url: httpsUrl,
-      hint: text(60).optional()
-    }).strict()
-  ).max(12)
-}).strict();
-var countdown = object({
-  label: text(60),
-  target: timestamp,
-  style: _enum(["relative", "timer"])
-}).strict();
-var image = object({
-  url: httpsUrl.optional(),
-  dataUri: string2().max(IMAGE_DATA_URI_MAX).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/, "must be a base64 data URI of a png, jpeg or webp image").optional(),
-  alt: string2().min(1).max(200),
-  caption: text(120).optional()
-}).strict().refine((value) => value.url === void 0 !== (value.dataUri === void 0), { message: "give exactly one of url and dataUri" });
-var thread = object({
-  subject: text(200),
-  messages: array(
-    object({
-      ...item,
-      from: text(120),
-      at: timestamp,
-      body: text(4e3),
-      quoted: text(4e3).optional()
-    }).strict()
-  ).min(1).max(50)
-}).strict();
-var tableKey = string2().regex(/^[A-Za-z0-9_-]{1,40}$/);
-var tableColumns = union([
-  object({ key: tableKey, label: text(40) }).strict(),
-  object({ name: tableKey, type: _enum(TABLE_COLUMN_TYPES), label: text(40).optional() }).strict()
-]);
-var tableCell = union([text(TABLE_LIMITS.cell), number2().finite(), boolean2(), _null3()]);
-var tableProvenance = object({
-  manifestSha256: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
-  sqlHash: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
-  recipeId: string2().min(1).max(200).optional()
-}).strict();
-var table = object({
-  columns: array(tableColumns).min(1).max(TABLE_LIMITS.columns),
-  rows: array(record(string2(), tableCell)).max(TABLE_LIMITS.rows),
-  asOf: timestamp.optional(),
-  truncated: boolean2().optional(),
-  provenance: tableProvenance.optional(),
-  dryRun: boolean2().optional(),
-  bytesEstimated: number2().int().nonnegative().max(TABLE_LIMITS.maxBytes).optional(),
-  rowCount: number2().int().nonnegative().optional(),
-  notice: text(300).optional()
-}).strict().superRefine((value, context2) => {
-  if (value.dryRun === true && value.rows.length > 0) {
-    context2.addIssue({ code: "custom", path: ["rows"], message: "a dry run carries no rows" });
-  }
-  const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
-  if (bytes > TABLE_LIMITS.maxBytes) {
-    context2.addIssue({ code: "custom", path: [], message: `must be at most ${TABLE_LIMITS.maxBytes} bytes of JSON` });
-  }
-});
-var record2 = object({
-  title: text(120),
-  fields: array(object({ label: text(60), value: text(400) }).strict()).min(1).max(24)
-}).strict();
-var OUTPUTS = {
-  agenda: validator("output.agenda", agenda),
-  inbox: validator("output.inbox", inbox),
-  metric: validator("output.metric", metric),
-  list: validator("output.list", list),
-  progress: validator("output.progress", progress),
-  note: validator("output.note", note),
-  links: validator("output.links", links),
-  countdown: validator("output.countdown", countdown),
-  image: validator("output.image", image),
-  thread: validator("output.thread", thread),
-  table: validator("output.table", table),
-  record: validator("output.record", record2)
-};
-var OUTPUT_NAMES = Object.keys(OUTPUTS);
-function isOutputName(name2) {
-  return typeof name2 === "string" && Object.hasOwn(OUTPUTS, name2);
-}
-function isExtensionOutput(name2) {
-  return typeof name2 === "string" && EXTENSION_NAME.test(name2);
-}
-function inlineOutputSchema(schema) {
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" };
-  let codec2;
-  try {
-    codec2 = fromJSONSchema(schema);
-  } catch (error3) {
-    const reason = error3 instanceof Error ? error3.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
-    return { problem: `must be a JSON Schema 2020-12 object this package compiles: ${reason}` };
-  }
-  return {
-    check: (data) => {
-      const checked = codec2.safeParse(data);
-      return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) };
-    }
-  };
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PQIOWKCY.js
-var SEGMENT = "[A-Za-z0-9_$-]+(?:\\[\\])?";
-var PICK_PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT})*$`);
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EOWEDH3E.js
-var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function paramSchemaOf(spec) {
-  if (!plain(spec)) return void 0;
-  const { binding: _binding, relative: _relative, me: _me, describe: _describe, ...schema } = spec;
-  if (typeof schema["required"] !== "boolean") return schema;
-  const { required: _required, ...rest } = schema;
-  return rest;
-}
-function paramSchemaProblems(spec, what) {
-  const schema = paramSchemaOf(spec);
-  if (schema === void 0) return [`${what} must be a JSON Schema object`];
-  try {
-    fromJSONSchema(schema);
-  } catch (error3) {
-    const reason = error3 instanceof Error ? error3.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
-    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`];
-  }
-  return [];
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-2ZPHTZPO.js
-var DAY_MINUTES = 24 * 60;
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KFRO6QMO.js
-import { randomBytes } from "node:crypto";
-var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
-var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
-var TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
-var ZERO_TRACE = /^0{32}$/;
-var ZERO_SPAN = /^0{16}$/;
-var TRACESTATE_TEXT = /^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/;
-function nonZeroHex(bytes) {
-  for (; ; ) {
-    const hex3 = randomBytes(bytes).toString("hex");
-    if (!/^0+$/.test(hex3)) return hex3;
-  }
-}
-function isTraceparent(value) {
-  if (typeof value !== "string") return false;
-  const match = TRACEPARENT.exec(value);
-  if (match === null) return false;
-  const [, version3, traceId, spanId] = match;
-  return version3 !== "ff" && !ZERO_TRACE.test(traceId) && !ZERO_SPAN.test(spanId);
-}
-function isTracestate(value) {
-  return typeof value === "string" && TRACESTATE_TEXT.test(value);
-}
-function parseTraceparent(value) {
-  if (!isTraceparent(value)) throw new TypeError(`telemetry: "${value}" is not a W3C traceparent`);
-  const [, , traceId = "", spanId = "", flags = "00"] = TRACEPARENT.exec(value) ?? [];
-  return { traceparent: value, traceId, spanId, flags: Number.parseInt(flags, 16) };
-}
-function formatTraceparent(traceId, spanId, flags) {
-  const flag = (flags & 255).toString(16).padStart(2, "0");
-  const value = `00-${traceId}-${spanId}-${flag}`;
-  if (!isTraceparent(value)) throw new TypeError("telemetry: traceId, spanId or flags are not valid");
-  return value;
-}
-function startTraceparent() {
-  return `00-${nonZeroHex(16)}-${nonZeroHex(8)}-01`;
-}
-function continueTraceparent(parent) {
-  const parsed = parseTraceparent(parent);
-  return formatTraceparent(parsed.traceId, nonZeroHex(8), parsed.flags);
-}
-function traceHeaders(trace) {
-  if (!isTraceparent(trace.traceparent)) return {};
-  return {
-    traceparent: trace.traceparent,
-    ...isTracestate(trace.tracestate) ? { tracestate: trace.tracestate } : {}
-  };
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-J3HS4SWA.js
-import { createHash as createHash4 } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -18838,7 +17693,7 @@ function auditHashInput(record22) {
   return canonicalJson2(withoutHash);
 }
 function computeAuditHash(record22) {
-  return createHash4("sha256").update(auditHashInput(record22), "utf8").digest("hex");
+  return createHash2("sha256").update(auditHashInput(record22), "utf8").digest("hex");
 }
 function sealAuditRecord(record22) {
   const hash2 = computeAuditHash(record22);
@@ -19716,17 +18571,17 @@ function validateEvent(event, catalogue2 = CONTRACT_CATALOGUES) {
   problems.push(...secretProblems(parsed));
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
 }
-function text2(value, where) {
+function text(value, where) {
   if (typeof value !== "string" || value.trim() === "") throw new TypeError(`telemetry: ${where} is not a non-empty string`);
   if (/[\u0000-\u001f\u007f]/.test(value)) throw new TypeError(`telemetry: ${where} carries a control character`);
   return value;
 }
 function sourceString(source2) {
   if (typeof source2 !== "object" || source2 === null) throw new TypeError("telemetry: source names the component and version");
-  const component = encodeURIComponent(text2(source2.component, "source.component"));
-  const version3 = encodeURIComponent(text2(source2.version, "source.version"));
+  const component = encodeURIComponent(text(source2.component, "source.component"));
+  const version3 = encodeURIComponent(text(source2.version, "source.version"));
   if (source2.deployment !== void 0 && source2.deployment.trim() !== "") {
-    return `plugin://${component}/${version3}/${encodeURIComponent(text2(source2.deployment, "source.deployment"))}`;
+    return `plugin://${component}/${version3}/${encodeURIComponent(text(source2.deployment, "source.deployment"))}`;
   }
   return `plugin://${component}/${version3}`;
 }
@@ -19748,7 +18603,7 @@ function cleanSubjects(subjects) {
   for (const [key, value] of Object.entries(subjects)) {
     if (!allowed.has(key)) throw new TypeError(`telemetry: subjects.${key} is not a valid subject kind`);
     if (value === void 0) continue;
-    out[key] = text2(value, `subjects.${key}`);
+    out[key] = text(value, `subjects.${key}`);
     count += 1;
   }
   return count === 0 ? void 0 : out;
@@ -19775,7 +18630,7 @@ function createEvent(input) {
   const subjects = cleanSubjects(input.subjects);
   const event = {
     specversion: "1.0",
-    id: input.id === void 0 ? randomUUID() : text2(input.id, "id"),
+    id: input.id === void 0 ? randomUUID() : text(input.id, "id"),
     time: eventTime(input.time),
     type: declared.type,
     source: sourceString(input.source),
@@ -20114,7 +18969,1145 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UEUGWN5L.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GDKL7YLL.js
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function paramSchemaOf(spec) {
+  if (!plain(spec)) return void 0;
+  const { binding: _binding, relative: _relative, me: _me, describe: _describe, ...schema } = spec;
+  if (typeof schema["required"] !== "boolean") return schema;
+  const { required: _required, ...rest } = schema;
+  return rest;
+}
+function paramSchemaProblems(spec, what) {
+  const schema = paramSchemaOf(spec);
+  if (schema === void 0) return [`${what} must be a JSON Schema object`];
+  try {
+    fromJSONSchema(schema);
+  } catch (error3) {
+    const reason = error3 instanceof Error ? error3.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`];
+  }
+  return [];
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-K7YLYWAI.js
+var MANIFEST_VERSION = 2;
+var OPENCODE_RANGE = "2.6.7";
+var TESTED_OPENCODE = OPENCODE_RANGE;
+var AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
+var AUDIENCES_LIMIT = 16;
+var SERVICE_PROTOCOL = 1;
+var SERVICE_CAPABILITIES = ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"];
+var SERVICE_HOST_CAPABILITIES = ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"];
+var PLUGIN_NAME = /^[a-z0-9]{1,31}$/;
+var EXTENSION_KEY = /^x-[a-z][a-z0-9-]*$/;
+var METHOD_CLASSES = ["read", "write", "send", "share", "delete", "export", "admin"];
+var METHOD_ACCOUNTS = ["optional", "none"];
+var METHOD_EFFECTS = ["ask", "deny"];
+function isSharePreview(method) {
+  const bare = method.startsWith("mcp:") ? method.slice("mcp:".length) : method;
+  return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare);
+}
+var ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
+var SOURCE_CATEGORIES = [
+  "email",
+  "chat",
+  "meeting",
+  "calendar",
+  "session",
+  "document",
+  "file",
+  "web",
+  "work",
+  "code",
+  "social"
+];
+var SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
+var ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
+var ERROR_SURFACES = ["status"];
+var TOOL_LIST_EVENTS = ["sign_in", "sign_out", "account_change", "credential_refresh"];
+var MAX_BYTES_LIMIT = 1048576;
+var MAX_BYTES_DEFAULT = 65536;
+var SERVICE_ID_MAX = 128;
+var SERVICE_LABEL_MAX = 64;
+var SERVICE_NAME_MAX = 64;
+var OWNER_ORGS_LIMIT = 5;
+var THUMBNAIL_URL_MAX = 2048;
+var SCOPE_KEY_KINDS = ["set", "scalar", "opaque"];
+var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
+var ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"];
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JKL7W3AY.js
+import { createHash as createHash3 } from "node:crypto";
+var MAX_CURSOR_LENGTH = 1024;
+var CURSOR_VERSION = 2;
+var RESERVED_STATE_KEYS = ["v", "s", "b"];
+var plainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var BASE64URL = /^[A-Za-z0-9_-]+$/;
+function parse3(cursor) {
+  if (typeof cursor !== "string" || cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH || !BASE64URL.test(cursor)) return void 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    return plainObject(parsed) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function canonicalScope(scope3) {
+  if (scope3 === void 0) return {};
+  if (!plainObject(scope3)) throw new Error("cursor: a scope must be an object");
+  const out = {};
+  for (const key of Object.keys(scope3).sort()) {
+    const value = scope3[key];
+    if (typeof value === "string") out[key] = value;
+    else if (Array.isArray(value) && value.every((item2) => typeof item2 === "string")) out[key] = [...new Set(value)].sort();
+    else throw new Error(`cursor: the scope key "${key}" must be a string or a list of strings`);
+  }
+  return out;
+}
+function bindingHash(binding5) {
+  const canonical = JSON.stringify([binding5.plugin, binding5.source, binding5.account, canonicalScope(binding5.scope)]);
+  return createHash3("sha256").update(canonical).digest("hex").slice(0, 16);
+}
+function encodeBoundCursor(binding5, state) {
+  const reserved = Object.keys(state).find((key) => RESERVED_STATE_KEYS.includes(key));
+  if (reserved !== void 0) throw new Error(`cursor: the state key "${reserved}" is reserved`);
+  const cursor = Buffer.from(JSON.stringify({ v: CURSOR_VERSION, s: binding5.source, b: bindingHash(binding5), ...state }), "utf8").toString("base64url");
+  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error(`cursor: a cursor for ${binding5.plugin}/${binding5.source} is ${cursor.length} characters, over ${MAX_CURSOR_LENGTH}`);
+  return cursor;
+}
+function decodeBoundCursor(binding5, cursor) {
+  const parsed = parse3(cursor);
+  if (!parsed) return { ok: false, reason: "malformed" };
+  if (parsed["v"] !== CURSOR_VERSION || parsed["s"] !== binding5.source || parsed["b"] !== bindingHash(binding5)) return { ok: false, reason: "foreign" };
+  const { v: _v, s: _s, b: _b, ...state } = parsed;
+  return { ok: true, state };
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YLYWFJEX.js
+import { createHash as createHash4 } from "node:crypto";
+var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+var URL_SCHEMES_MAX = 8;
+var FORBIDDEN_URL_SCHEMES = Object.freeze([
+  "about",
+  "afp",
+  "applescript",
+  "blob",
+  "chrome",
+  "chrome-devtools",
+  "chrome-extension",
+  "chrome-search",
+  "chrome-untrusted",
+  "cifs",
+  "content",
+  "data",
+  "dav",
+  "davs",
+  "devtools",
+  "dict",
+  "edge",
+  "file",
+  "filesystem",
+  "ftp",
+  "ftps",
+  "gopher",
+  "hcp",
+  "http",
+  "intent",
+  "itms-services",
+  "jar",
+  "javascript",
+  "jnlp",
+  "ldap",
+  "ldaps",
+  "livescript",
+  "mhtml",
+  "microsoft-edge",
+  "mk",
+  "moz-extension",
+  "ms-appinstaller",
+  "ms-browser-extension",
+  "ms-its",
+  "ms-msdt",
+  "ms-officecmd",
+  "ms-search",
+  "nfs",
+  "rdp",
+  "res",
+  "resource",
+  "rlogin",
+  "safari-extension",
+  "safari-web-extension",
+  "search",
+  "search-ms",
+  "sftp",
+  "shell",
+  "shortcuts",
+  "smb",
+  "ssh",
+  "telnet",
+  "vbscript",
+  "view-source",
+  "vnc",
+  "vscode",
+  "ws",
+  "wss"
+]);
+function urlSchemeProblem(scheme) {
+  if (typeof scheme !== "string" || !URL_SCHEME_PATTERN.test(scheme)) {
+    return "is not a lowercase scheme name such as tg, with no colon and no slashes";
+  }
+  if (scheme === "https") return "is https, which is always allowed and is not declared";
+  if (FORBIDDEN_URL_SCHEMES.includes(scheme)) return "is forbidden and can never be declared";
+  return null;
+}
+function eventUrlAllowed(url2, urlSchemes = [], maxLength = 2048) {
+  if (typeof url2 !== "string" || url2.length > maxLength) return false;
+  if (/^https:\/\/\S+$/.test(url2)) return true;
+  if (!/^[\x21-\x7e]+$/.test(url2)) return false;
+  if (!Array.isArray(urlSchemes)) return false;
+  for (const declared of urlSchemes) {
+    if (typeof declared !== "string") continue;
+    if (!url2.startsWith(`${declared}:`) || url2.length <= declared.length + 1) continue;
+    if (urlSchemeProblem(declared) === null) return true;
+  }
+  return false;
+}
+var PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/;
+var USD_MICRO_USD = 1e-6;
+var MAX_USD_MICROS = Number.MAX_SAFE_INTEGER;
+var MAX_USD = 900719925474099e-5;
+var USD_NUMBER_CONTRACT = "JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values.";
+var positiveExactMicros = (value) => {
+  const micros = usdMicrosOf(value);
+  return micros !== void 0 && micros > 0;
+};
+var priceSchema = strictObject({
+  per: string2().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
+  usd: number2().finite().positive().max(MAX_USD, { error: `must be at most ${MAX_USD} USD, the largest exact safe USD micro price` }).refine(positiveExactMicros, { error: "must convert exactly to a whole positive USD micro amount" }).meta({ multipleOf: USD_MICRO_USD }).describe(`Positive USD price per unit. ${USD_NUMBER_CONTRACT}`)
+}).describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.");
+var costSchema = discriminatedUnion("class", [
+  strictObject({ class: literal("free") }).describe("A source with no provider charge. It states no price units."),
+  strictObject({ class: literal("billed"), units: array(priceSchema).min(1) }).describe("A source with a known provider charge. It states exact nonempty price units."),
+  strictObject({ class: literal("metered"), units: array(priceSchema).min(1).optional() }).describe("A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero.")
+]).describe("What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free.");
+function usdMicrosOf(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
+  if (value === 0) return 0;
+  const text22 = String(value);
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text22);
+  if (match === null) return void 0;
+  const whole = match[1];
+  const fraction = match[2] ?? "";
+  const exponent = match[3] === void 0 ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return void 0;
+  const digits = BigInt(`${whole}${fraction}`);
+  const scale = exponent - fraction.length + 6;
+  let micros;
+  if (scale >= 0) {
+    if (scale > 400) return void 0;
+    micros = digits * 10n ** BigInt(scale);
+  } else {
+    if (-scale > 400) return void 0;
+    const divisor = 10n ** BigInt(-scale);
+    if (digits % divisor !== 0n) return void 0;
+    micros = digits / divisor;
+  }
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return void 0;
+  return Number(micros);
+}
+var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
+var EXTENSION_SEGMENT_MAX = 32;
+var EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
+var isExtensionName = (name2) => typeof name2 === "string" && EXTENSION_NAME.test(name2);
+var isEventKind = (kind) => typeof kind === "string" && (EVENT_KINDS.includes(kind) || isExtensionName(kind));
+function extensionNamespace(kind) {
+  return isEventKind(kind) && kind.startsWith("x-") ? kind.slice(2, kind.indexOf("/")) : void 0;
+}
+function isEventKindIn(kind, namespace) {
+  if (!isEventKind(kind)) return false;
+  const own3 = extensionNamespace(kind);
+  return own3 === void 0 || own3 === namespace;
+}
+var EVENT_LIMITS = {
+  source: 64,
+  account: 128,
+  externalId: 512,
+  thread: 512,
+  title: 300,
+  text: 4096,
+  url: 2048,
+  actors: 20,
+  actorRole: 32,
+  actorId: 320,
+  actorName: 200,
+  labels: 20,
+  label: 64,
+  ownerId: 320,
+  ownerLabel: 200,
+  cursor: MAX_CURSOR_LENGTH,
+  scopeKeys: 16,
+  scopeKey: 64,
+  scopeValues: 64,
+  scopeValue: 256,
+  refused: 500,
+  failed: 500,
+  detail: 200,
+  costUnits: 8,
+  /** The identities one actor may carry, and the lengths of each part of one. */
+  identities: 10,
+  identityBasis: 64,
+  /** The identifier map one event may carry: at most 16 identifiers, keys up to 64 characters, string values up to 256. */
+  idKeys: 16,
+  idKey: 64,
+  idValue: 256,
+  /** The metadata one event may carry. */
+  replyTo: 512,
+  domains: 20,
+  domain: 253,
+  sections: 20,
+  sectionHeading: 300,
+  parts: 50,
+  partId: 512,
+  /** The facts one event may carry, and the lengths of their fields. */
+  facts: 20,
+  factKey: 200,
+  factTitle: 300,
+  factAttribute: 120,
+  /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
+  signalSchema: 128,
+  signalSubjectType: 64,
+  signalSubjectId: 320,
+  signalSubjectLabel: 200,
+  signalCondition: 300,
+  signalMetrics: 20,
+  signalMetricName: 64,
+  signalMetricValue: 100,
+  signalMetricUnit: 20,
+  signalMetricWindow: 64,
+  signalConfidenceMethod: 64,
+  signalConfidenceCalibration: 128,
+  signalObjectBytes: 4096,
+  signalArtifactId: 320,
+  signalArtifactType: 64,
+  signalArtifactVersion: 128,
+  signalArtifactLabel: 200,
+  signalRecipients: 20,
+  signalRecipientRole: 32
+};
+var PAGE = { default: 100, min: 1, max: 500 };
+var FIRST_RUN_HOURS = 24;
+var TRUST = "untrusted";
+var ACTOR_KINDS = ["person", "agent", "bot", "service"];
+var IDENTITY_STRENGTHS = ["strong", "weak"];
+var AUDIENCES = ["dm", "group", "channel", "email", "public"];
+var FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
+var SIGNAL_SEVERITIES = ["info", "watch", "act"];
+function ownerOf(owner) {
+  return {
+    id: owner.id,
+    label: owner.label,
+    ...owner.verified === false ? { verified: false } : {},
+    ...owner.orgs === void 0 ? {} : { orgs: owner.orgs.map((org) => ({ id: org.id, label: org.label })) }
+  };
+}
+var REFUSAL_REASONS = ["instruction", "secret", "owner"];
+var REMOVAL_REASONS = ["deleted", "withheld", "expired"];
+var GAP_REASONS = ["expired", "window-truncated"];
+var FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`;
+var EVENT_SCHEMA = {
+  type: "object",
+  properties: {
+    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+    kind: {
+      type: "string",
+      pattern: `^(?:${EVENT_KINDS.join("|")}|x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}})$`
+    },
+    occurred_at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+    thread: { type: ["string", "null"], maxLength: EVENT_LIMITS.thread },
+    actors: {
+      type: "array",
+      maxItems: EVENT_LIMITS.actors,
+      items: {
+        type: "object",
+        properties: {
+          role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorRole, pattern: "^[a-z][a-z0-9_-]*$" },
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+          name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorName },
+          kind: { type: "string", enum: [...ACTOR_KINDS] },
+          identities: {
+            type: "array",
+            maxItems: EVENT_LIMITS.identities,
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+                strength: { type: "string", enum: [...IDENTITY_STRENGTHS] },
+                basis: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.identityBasis }
+              },
+              required: ["id", "strength", "basis"],
+              additionalProperties: true
+            }
+          },
+          self: { type: "boolean" }
+        },
+        required: ["role", "id"],
+        additionalProperties: true
+      }
+    },
+    title: { type: "string", maxLength: EVENT_LIMITS.title },
+    text: { type: "string", maxLength: EVENT_LIMITS.text },
+    // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
+    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
+    labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
+    hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
+    reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
+    audience: { type: "string", enum: [...AUDIENCES] },
+    domains: {
+      type: "array",
+      maxItems: EVENT_LIMITS.domains,
+      items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.domain, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$" }
+    },
+    sections: {
+      type: "array",
+      maxItems: EVENT_LIMITS.sections,
+      items: {
+        type: "object",
+        properties: {
+          heading: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.sectionHeading },
+          text: { type: "string", maxLength: EVENT_LIMITS.text }
+        },
+        required: ["heading", "text"],
+        additionalProperties: true
+      }
+    },
+    parts: {
+      type: "array",
+      maxItems: EVENT_LIMITS.parts,
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.partId },
+          text: { type: "string", maxLength: EVENT_LIMITS.text },
+          actor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId }
+        },
+        required: ["id", "text"],
+        additionalProperties: true
+      }
+    },
+    facts: {
+      type: "array",
+      maxItems: EVENT_LIMITS.facts,
+      items: {
+        type: "object",
+        properties: { type: { type: "string", enum: [...FACT_TYPES] } },
+        required: ["type"],
+        additionalProperties: true
+      }
+    },
+    signal: {
+      type: "object",
+      properties: {
+        schema: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSchema },
+        subject: {
+          type: "object",
+          properties: {
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectType, pattern: "^[a-z][a-z0-9_.-]*$" },
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectId },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+          },
+          required: ["type", "id"],
+          additionalProperties: true
+        },
+        condition: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalCondition },
+        severity: { type: "string", enum: [...SIGNAL_SEVERITIES] },
+        metrics: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalMetrics,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricName },
+              value: {
+                anyOf: [
+                  { type: "number" },
+                  { type: "string", maxLength: EVENT_LIMITS.signalMetricValue },
+                  { type: "boolean" },
+                  { type: "null" }
+                ]
+              },
+              unit: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricUnit },
+              baseline: { anyOf: [{ type: "number" }, { type: "string", maxLength: EVENT_LIMITS.signalMetricValue }] },
+              delta: { type: "number" },
+              window: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricWindow },
+              at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+            },
+            required: ["name", "value"],
+            additionalProperties: true
+          }
+        },
+        confidence: {
+          type: "object",
+          properties: {
+            value: { type: "number", minimum: 0, maximum: 1 },
+            lower: { type: "number", minimum: 0, maximum: 1 },
+            upper: { type: "number", minimum: 0, maximum: 1 },
+            method: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceMethod },
+            sampleSize: { type: "integer", minimum: 0 },
+            calibration: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceCalibration }
+          },
+          additionalProperties: true
+        },
+        provenance: {
+          type: "object",
+          properties: {
+            manifestSha256: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            sqlHash: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            recipeId: { type: "string", minLength: 1, maxLength: 200 }
+          },
+          additionalProperties: true
+        },
+        artifactRef: {
+          type: "object",
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactId },
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactType },
+            version: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactVersion },
+            url: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactLabel }
+          },
+          required: ["id"],
+          additionalProperties: true
+        },
+        recipients: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalRecipients,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+              role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalRecipientRole, pattern: "^[a-z][a-z0-9_-]*$" },
+              label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+            },
+            required: ["id"],
+            additionalProperties: true
+          }
+        }
+      },
+      required: ["subject", "condition", "severity"],
+      additionalProperties: true
+    },
+    ids: {
+      type: "object",
+      maxProperties: EVENT_LIMITS.idKeys,
+      propertyNames: { pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" },
+      additionalProperties: {
+        anyOf: [
+          { type: "string", minLength: 1, maxLength: EVENT_LIMITS.idValue },
+          { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }
+        ]
+      }
+    },
+    thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" }
+  },
+  required: ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"],
+  additionalProperties: true
+};
+var REMOVAL_SCHEMA = {
+  type: "object",
+  properties: {
+    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+    at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+    reason: { type: "string", enum: [...REMOVAL_REASONS] }
+  },
+  required: ["external_id", "at", "reason"],
+  additionalProperties: true
+};
+var pageOwnerSchema = {
+  type: "object",
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+    label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel },
+    verified: { const: false },
+    orgs: {
+      type: "array",
+      maxItems: OWNER_ORGS_LIMIT,
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+          label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel }
+        },
+        required: ["id", "label"],
+        additionalProperties: true
+      }
+    }
+  },
+  required: ["id", "label"],
+  additionalProperties: true
+};
+var scopeValueSchema = { type: "string", minLength: 1, maxLength: EVENT_LIMITS.scopeValue };
+var eventCostUnitsSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: EVENT_LIMITS.costUnits,
+  items: {
+    type: "object",
+    properties: {
+      per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
+      count: { type: "integer", minimum: 0, maximum: MAX_USD_MICROS }
+    },
+    required: ["per", "count"],
+    additionalProperties: false
+  }
+};
+var eventCostUsdSchema = {
+  type: "number",
+  minimum: 0,
+  maximum: MAX_USD,
+  multipleOf: USD_MICRO_USD,
+  description: `Non-negative USD measured usage. ${USD_NUMBER_CONTRACT}`
+};
+var eventCostUsdMicrosSchema = {
+  type: "integer",
+  minimum: 0,
+  maximum: MAX_USD_MICROS,
+  description: "Exact non-negative safe integer USD micros (at most 9007199254740991), the unambiguous integer alternative to usd for measured usage."
+};
+var eventCostSchema = {
+  type: "object",
+  properties: {
+    units: eventCostUnitsSchema,
+    usd: eventCostUsdSchema,
+    usd_micros: eventCostUsdMicrosSchema
+  },
+  additionalProperties: false,
+  description: "Measured usage: non-empty units, canonical IEEE-754 binary64 exact non-negative USD (use usd_micros for unambiguous integer micros), or safe non-negative usd_micros; never both usd and usd_micros.",
+  oneOf: [
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema, usd: eventCostUsdSchema },
+      required: ["usd"],
+      additionalProperties: false
+    },
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema, usd_micros: eventCostUsdMicrosSchema },
+      required: ["usd_micros"],
+      additionalProperties: false
+    },
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema },
+      required: ["units"],
+      additionalProperties: false
+    }
+  ]
+};
+var PAGE_SCHEMA = {
+  type: "object",
+  properties: {
+    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+    owner: pageOwnerSchema,
+    events: { type: "array", items: EVENT_SCHEMA },
+    cursor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.cursor },
+    more: { type: "boolean" },
+    trust: { const: TRUST },
+    scope: {
+      type: "object",
+      maxProperties: EVENT_LIMITS.scopeKeys,
+      propertyNames: { pattern: "^[a-z][A-Za-z0-9_-]*$", maxLength: EVENT_LIMITS.scopeKey },
+      additionalProperties: {
+        anyOf: [scopeValueSchema, { type: "array", maxItems: EVENT_LIMITS.scopeValues, uniqueItems: true, items: scopeValueSchema }]
+      }
+    },
+    refused: {
+      type: "array",
+      maxItems: EVENT_LIMITS.refused,
+      items: {
+        type: "object",
+        properties: {
+          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+          reason: { type: "string", enum: [...REFUSAL_REASONS] },
+          detail: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.detail }
+        },
+        required: ["external_id", "reason"],
+        additionalProperties: true
+      }
+    },
+    failed: {
+      type: "array",
+      maxItems: EVENT_LIMITS.failed,
+      items: {
+        type: "object",
+        properties: {
+          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+          code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
+          retryAfterSec: { type: "integer", minimum: 0 }
+        },
+        required: ["external_id", "code"],
+        additionalProperties: true
+      }
+    },
+    removals: { type: "array", maxItems: EVENT_LIMITS.refused, items: REMOVAL_SCHEMA },
+    gap: {
+      type: "object",
+      properties: {
+        reason: { type: "string", enum: [...GAP_REASONS] },
+        since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+      },
+      required: ["reason", "since"],
+      additionalProperties: true
+    },
+    cost: eventCostSchema,
+    plugin: { type: "string", minLength: 1, maxLength: 214 },
+    asOf: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+  },
+  required: ["source", "account", "owner", "events", "cursor", "more", "trust"],
+  additionalProperties: true
+};
+var EVENTS_LIST_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    source: { type: "string" },
+    cursor: { type: "string" },
+    since: { type: "string" },
+    limit: { type: "integer", minimum: PAGE.min, maximum: PAGE.max },
+    scope: { type: "object" }
+  },
+  additionalProperties: false
+};
+var ERROR_CODES = [
+  "NEEDS_SIGN_IN",
+  "SCOPE_MISSING",
+  "ACCOUNT_REQUIRED",
+  "ACCOUNT_UNKNOWN",
+  "ACCOUNT_MISMATCH",
+  "CURSOR_INVALID",
+  "CURSOR_EXPIRED",
+  "RATE_LIMITED",
+  "BUDGET_EXCEEDED",
+  "SOURCE_DISABLED",
+  "TOO_LARGE",
+  "INPUT_INVALID",
+  "SOURCE_UNKNOWN",
+  "SCHEMA_VIOLATION",
+  "PERMISSION_DENIED",
+  "PLAN_INVALID",
+  "PLAN_USED",
+  "GRANT_INVALID",
+  "HOST_UNTESTED",
+  "OPTIONS_INVALID",
+  "UNAVAILABLE"
+];
+function errorCodeOf(code) {
+  return ERROR_CODES.includes(code) ? code : void 0;
+}
+var SINCE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+var SOURCE_PATTERN = /^[a-z][a-z0-9-]*$/;
+var SCOPE_KEY_PATTERN = /^[a-z][A-Za-z0-9_-]*$/;
+var INPUT_KEYS = ["since", "cursor", "limit", "account", "source"];
+var hasControl = (text22) => [...text22].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+var plainObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function sinceTime(since) {
+  if (!SINCE_PATTERN.test(since)) return void 0;
+  const time4 = Date.parse(since.length === 10 ? `${since}T00:00:00Z` : since);
+  return Number.isFinite(time4) ? time4 : void 0;
+}
+var scopeValue = (value) => typeof value === "string" && value.length > 0 && value.length <= EVENT_LIMITS.scopeValue && !hasControl(value);
+function scopeProblems(scope3, keys) {
+  if (!plainObject3(scope3)) return [`"scope" must be an object of the source's scope keys`];
+  const problems = [];
+  const entries = Object.entries(scope3);
+  if (entries.length > EVENT_LIMITS.scopeKeys) problems.push(`"scope" has more than ${EVENT_LIMITS.scopeKeys} keys`);
+  for (const [key, value] of entries) {
+    if (!keys.includes(key)) {
+      problems.push(SCOPE_KEY_PATTERN.test(key) && key.length <= EVENT_LIMITS.scopeKey ? `"scope.${key}" is not a scope key of this source` : `"scope" has a key that is not a scope key of this source`);
+      continue;
+    }
+    const ok = scopeValue(value) || Array.isArray(value) && value.length <= EVENT_LIMITS.scopeValues && value.every(scopeValue);
+    if (!ok) problems.push(`"scope.${key}" must be a value, or a list of at most ${EVENT_LIMITS.scopeValues} values, of at most ${EVENT_LIMITS.scopeValue} characters`);
+  }
+  return problems;
+}
+function parseEventsListInput(input, options = {}) {
+  const value = input === void 0 || input === null ? {} : input;
+  if (!plainObject3(value)) return { ok: false, problems: ["the input must be an object"] };
+  const scoped = (options.scopeKeys?.length ?? 0) > 0;
+  const thumbnails = options.thumbnails === true;
+  const known = [...INPUT_KEYS, ...scoped ? ["scope"] : [], ...thumbnails ? ["thumbnails"] : []];
+  const problems = Object.keys(value).filter((key) => !known.includes(key)).map((key) => `"${key}" is not an input of events_list`);
+  const { since, cursor, limit, account, source: source2, scope: scope3 } = value;
+  let time4;
+  if (since !== void 0) {
+    time4 = typeof since === "string" ? sinceTime(since) : void 0;
+    if (time4 === void 0) problems.push(`"since" must be an ISO date, or an ISO date-time with Z or an offset`);
+  }
+  if (cursor !== void 0 && (typeof cursor !== "string" || cursor.length === 0 || cursor.length > EVENT_LIMITS.cursor)) {
+    problems.push(`"cursor" must be a cursor from a previous result`);
+  }
+  if (limit !== void 0 && (typeof limit !== "number" || !Number.isInteger(limit) || limit < PAGE.min || limit > PAGE.max)) {
+    problems.push(`"limit" must be an integer from ${PAGE.min} to ${PAGE.max}`);
+  }
+  if (account !== void 0 && (typeof account !== "string" || account.length === 0 || account.length > EVENT_LIMITS.account || hasControl(account))) {
+    problems.push(`"account" must be a non-empty account name of at most ${EVENT_LIMITS.account} characters`);
+  }
+  if (source2 !== void 0 && (typeof source2 !== "string" || source2.length > EVENT_LIMITS.source || !SOURCE_PATTERN.test(source2))) {
+    problems.push(`"source" must be a source's name, a lowercase word such as gmail`);
+  }
+  if (value["thumbnails"] !== void 0 && value["thumbnails"] !== true) problems.push(`"thumbnails" must be true, or left out`);
+  if (scoped && scope3 !== void 0) problems.push(...scopeProblems(scope3, options.scopeKeys));
+  if (problems.length > 0) return { ok: false, problems };
+  return {
+    ok: true,
+    value: {
+      ...time4 === void 0 ? {} : { since: time4 },
+      ...cursor === void 0 ? {} : { cursor },
+      limit: limit ?? PAGE.default,
+      ...account === void 0 ? {} : { account },
+      ...source2 === void 0 ? {} : { source: source2 },
+      ...scoped && scope3 !== void 0 ? { scope: canonicalScope(scope3) } : {},
+      ...thumbnails && value["thumbnails"] === true ? { thumbnails: true } : {}
+    }
+  };
+}
+function startTime(request, now) {
+  return request.since ?? now - FIRST_RUN_HOURS * 36e5;
+}
+function cut(text22, max) {
+  if (text22.length <= max) return text22;
+  let end = Math.max(0, max - 1);
+  const code = text22.charCodeAt(end - 1);
+  if (end > 0 && code >= 55296 && code <= 56319) end--;
+  return `${text22.slice(0, end)}\u2026`;
+}
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.keys(value).filter((key) => value[key] !== void 0);
+    return Object.fromEntries(entries.sort().map((key) => [key, stable(value[key])]));
+  }
+  return value;
+}
+var HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal", "ids"];
+function actorFields(actor) {
+  const base = [actor.role, actor.id, actor.name ?? null];
+  const extra = stable({ kind: actor.kind, identities: actor.identities, self: actor.self });
+  return Object.keys(extra).length === 0 ? base : [...base, extra];
+}
+function eventHash(event) {
+  const fields = [
+    event.source,
+    event.account,
+    event.external_id,
+    event.kind,
+    event.occurred_at,
+    event.thread,
+    event.actors.map(actorFields),
+    event.title,
+    event.text,
+    event.url,
+    event.labels
+  ];
+  for (const key of HASHED_EVENT_FIELDS) {
+    const value = event[key];
+    if (value !== void 0) fields.push([key, stable(value)]);
+  }
+  return `sha256:${createHash4("sha256").update(JSON.stringify(fields)).digest("hex")}`;
+}
+var clean = (text22) => text22.replaceAll("\0", "");
+var oneLine = (text22) => clean(text22).replace(/\s+/g, " ").trim();
+function makeEvent(draft, options = {}) {
+  const time4 = draft.occurred_at instanceof Date ? draft.occurred_at.getTime() : typeof draft.occurred_at === "number" ? draft.occurred_at : Date.parse(draft.occurred_at);
+  if (!Number.isFinite(time4)) throw new Error("events-list: an event's occurred_at is not a time");
+  const seen = /* @__PURE__ */ new Set();
+  const actors = [];
+  for (const actor of draft.actors ?? []) {
+    const role = oneLine(actor.role).toLowerCase();
+    const id2 = oneLine(actor.id);
+    const key = `${role}\0${id2}`;
+    if (!role || !id2 || seen.has(key) || actors.length >= EVENT_LIMITS.actors) continue;
+    seen.add(key);
+    const name2 = actor.name ? cut(oneLine(actor.name), EVENT_LIMITS.actorName) : "";
+    actors.push({
+      role,
+      id: id2,
+      ...name2 ? { name: name2 } : {},
+      ...actor.kind === void 0 ? {} : { kind: actor.kind },
+      // An empty list says nothing, and is left out so the actor hashes as if it had none.
+      ...actor.identities === void 0 || actor.identities.length === 0 ? {} : { identities: [...actor.identities] },
+      ...actor.self === void 0 ? {} : { self: actor.self }
+    });
+  }
+  const labels = [...new Set((draft.labels ?? []).map((label) => oneLine(label).replace(/\s/g, "-")).filter((label) => label.length > 0 && label.length <= EVENT_LIMITS.label))].slice(0, EVENT_LIMITS.labels);
+  const url2 = typeof draft.url === "string" && eventUrlAllowed(draft.url, options.urlSchemes) ? draft.url : null;
+  const thread2 = draft.thread ? oneLine(draft.thread) || null : null;
+  const replyTo = draft.reply_to ? cut(oneLine(draft.reply_to), EVENT_LIMITS.replyTo) : void 0;
+  const domains2 = draft.domains === void 0 ? void 0 : [...new Set(draft.domains.map((domain2) => oneLine(domain2).toLowerCase()))].filter((domain2) => domain2.length > 0);
+  const sections = draft.sections?.map((section) => ({ heading: cut(oneLine(section.heading), EVENT_LIMITS.sectionHeading), text: cut(clean(section.text), EVENT_LIMITS.text) })).filter((section) => section.heading.length > 0);
+  const parts = draft.parts?.map((part) => {
+    const id2 = cut(oneLine(part.id), EVENT_LIMITS.partId);
+    const actor = part.actor === void 0 ? "" : oneLine(part.actor);
+    return { id: id2, text: cut(clean(part.text), EVENT_LIMITS.text), ...actor ? { actor } : {} };
+  }).filter((part) => part.id.length > 0);
+  const thumbnail = typeof draft.thumbnail === "string" && draft.thumbnail.length <= THUMBNAIL_URL_MAX && /^https:\/\/\S+$/.test(draft.thumbnail) ? draft.thumbnail : void 0;
+  const ids = draft.ids === void 0 || draft.ids === null ? void 0 : Object.fromEntries(Object.entries(draft.ids));
+  const event = {
+    source: draft.source,
+    account: draft.account,
+    external_id: draft.external_id,
+    kind: draft.kind,
+    occurred_at: new Date(time4).toISOString(),
+    thread: thread2,
+    actors,
+    title: cut(oneLine(draft.title ?? ""), EVENT_LIMITS.title),
+    text: cut(clean(draft.text ?? "").trim(), EVENT_LIMITS.text),
+    url: url2,
+    labels,
+    ...replyTo === void 0 ? {} : { reply_to: replyTo },
+    ...draft.audience === void 0 || draft.audience === null ? {} : { audience: draft.audience },
+    ...domains2 === void 0 || domains2.length === 0 ? {} : { domains: domains2 },
+    ...sections === void 0 || sections.length === 0 ? {} : { sections },
+    ...parts === void 0 || parts.length === 0 ? {} : { parts },
+    ...draft.facts === void 0 || draft.facts.length === 0 ? {} : { facts: [...draft.facts] },
+    ...draft.signal === void 0 || draft.signal === null ? {} : { signal: structuredClone(draft.signal) },
+    ...thumbnail === void 0 ? {} : { thumbnail },
+    ...ids === void 0 ? {} : { ids }
+  };
+  return { ...event, hash: eventHash(event) };
+}
+function oldestFirst(events2) {
+  return events2.map((event, index) => ({ event, index, time: Date.parse(event.occurred_at) })).sort((a, b) => a.time - b.time || a.index - b.index).map(({ event }) => event);
+}
+var PROBE_SCHEMA = {
+  type: "object",
+  properties: {
+    source: { type: "string", minLength: 1 },
+    account: { type: "string", minLength: 1 },
+    owner: { type: "object", additionalProperties: true },
+    scopes: { type: "array", items: { type: "string" } },
+    cost: eventCostSchema,
+    trust: { type: "string", enum: [TRUST] }
+  },
+  required: ["account", "owner", "trust"],
+  additionalProperties: false
+};
+function eventsListResult(identity, events2, cursor, more, extras = {}) {
+  return {
+    source: identity.source,
+    account: identity.account,
+    owner: ownerOf(identity.owner),
+    events: [...events2],
+    cursor,
+    more,
+    trust: TRUST,
+    ...extras.scope === void 0 ? {} : { scope: canonicalScope(extras.scope) },
+    ...extras.refused && extras.refused.length > 0 ? { refused: [...extras.refused] } : {},
+    ...extras.failed && extras.failed.length > 0 ? { failed: [...extras.failed] } : {},
+    ...extras.removals && extras.removals.length > 0 ? { removals: [...extras.removals] } : {},
+    ...extras.gap === void 0 ? {} : { gap: extras.gap },
+    ...extras.cost === void 0 ? {} : { cost: extras.cost },
+    ...extras.plugin === void 0 ? {} : { plugin: extras.plugin },
+    ...extras.asOf === void 0 ? {} : { asOf: extras.asOf }
+  };
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-P5LNAT5C.js
+var text2 = (max) => string2().max(max);
+var httpsUrl = string2().max(2048).refine((value) => {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "must be an https URL");
+var timestamp = iso_exports.datetime({ offset: true });
+var date4 = union([timestamp, string2().regex(/^\d{4}-\d{2}-\d{2}$/, "must be an ISO date-time with an offset, or a date")]);
+var item = {
+  id: string2().min(1).max(128),
+  url: httpsUrl.optional(),
+  ask: text2(200).optional()
+};
+var IMAGE_DATA_URI_MAX = 1024 * 1024 - 4 * 1024;
+var TABLE_COLUMN_TYPES = ["string", "number", "integer", "boolean", "date", "date-time", "json"];
+var TABLE_LIMITS = {
+  columns: 32,
+  rows: 500,
+  cell: 4096,
+  maxBytes: 1024 * 1024
+};
+var agenda = object({
+  items: array(
+    object({
+      ...item,
+      title: text2(120),
+      start: date4,
+      end: date4.optional(),
+      allDay: boolean2().optional(),
+      location: text2(120).optional(),
+      calendar: text2(60).optional(),
+      joinUrl: httpsUrl.optional()
+    }).strict()
+  ).max(50),
+  rangeEnd: date4.optional()
+}).strict();
+var inbox = object({
+  unread: number2().int().nonnegative().nullable(),
+  unit: text2(20).optional(),
+  label: text2(60).optional(),
+  items: array(
+    object({
+      ...item,
+      title: text2(120),
+      from: text2(60).optional(),
+      preview: text2(200).optional(),
+      at: timestamp,
+      count: number2().int().nonnegative().optional(),
+      important: boolean2().optional()
+    }).strict()
+  ).max(30)
+}).strict();
+var metric = object({
+  label: text2(40),
+  value: union([number2().finite(), text2(20)]),
+  unit: text2(10).optional(),
+  delta: object({
+    value: number2().finite(),
+    direction: _enum(["up", "down", "flat"]),
+    good: boolean2().optional()
+  }).strict().optional(),
+  spark: array(number2().finite()).max(48).optional()
+}).strict();
+var list = object({
+  items: array(
+    object({
+      id: item.id,
+      text: text2(200),
+      done: boolean2().optional(),
+      note: text2(200).optional(),
+      due: date4.optional()
+    }).strict()
+  ).max(50),
+  editable: boolean2()
+}).strict();
+var progress = object({
+  label: text2(60),
+  value: number2().nonnegative(),
+  max: number2().positive(),
+  steps: array(object({ label: text2(40), done: boolean2() }).strict()).max(12).optional(),
+  eta: timestamp.optional()
+}).strict().refine((value) => value.value <= value.max, { message: "value must not exceed max", path: ["value"] });
+var note = object({ markdown: text2(16 * 1024) }).strict();
+var links = object({
+  items: array(
+    object({
+      ...item,
+      title: text2(60),
+      url: httpsUrl,
+      hint: text2(60).optional()
+    }).strict()
+  ).max(12)
+}).strict();
+var countdown = object({
+  label: text2(60),
+  target: timestamp,
+  style: _enum(["relative", "timer"])
+}).strict();
+var image = object({
+  url: httpsUrl.optional(),
+  dataUri: string2().max(IMAGE_DATA_URI_MAX).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/, "must be a base64 data URI of a png, jpeg or webp image").optional(),
+  alt: string2().min(1).max(200),
+  caption: text2(120).optional()
+}).strict().refine((value) => value.url === void 0 !== (value.dataUri === void 0), { message: "give exactly one of url and dataUri" });
+var thread = object({
+  subject: text2(200),
+  messages: array(
+    object({
+      ...item,
+      from: text2(120),
+      at: timestamp,
+      body: text2(4e3),
+      quoted: text2(4e3).optional()
+    }).strict()
+  ).min(1).max(50)
+}).strict();
+var tableKey = string2().regex(/^[A-Za-z0-9_-]{1,40}$/);
+var tableColumns = union([
+  object({ key: tableKey, label: text2(40) }).strict(),
+  object({ name: tableKey, type: _enum(TABLE_COLUMN_TYPES), label: text2(40).optional() }).strict()
+]);
+var tableCell = union([text2(TABLE_LIMITS.cell), number2().finite(), boolean2(), _null3()]);
+var tableProvenance = object({
+  manifestSha256: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+  sqlHash: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+  recipeId: string2().min(1).max(200).optional()
+}).strict();
+var table = object({
+  columns: array(tableColumns).min(1).max(TABLE_LIMITS.columns),
+  rows: array(record(string2(), tableCell)).max(TABLE_LIMITS.rows),
+  asOf: timestamp.optional(),
+  truncated: boolean2().optional(),
+  provenance: tableProvenance.optional(),
+  dryRun: boolean2().optional(),
+  bytesEstimated: number2().int().nonnegative().max(TABLE_LIMITS.maxBytes).optional(),
+  rowCount: number2().int().nonnegative().optional(),
+  notice: text2(300).optional()
+}).strict().superRefine((value, context2) => {
+  if (value.dryRun === true && value.rows.length > 0) {
+    context2.addIssue({ code: "custom", path: ["rows"], message: "a dry run carries no rows" });
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
+  if (bytes > TABLE_LIMITS.maxBytes) {
+    context2.addIssue({ code: "custom", path: [], message: `must be at most ${TABLE_LIMITS.maxBytes} bytes of JSON` });
+  }
+});
+var record2 = object({
+  title: text2(120),
+  fields: array(object({ label: text2(60), value: text2(400) }).strict()).min(1).max(24)
+}).strict();
+var OUTPUTS = {
+  agenda: validator("output.agenda", agenda),
+  inbox: validator("output.inbox", inbox),
+  metric: validator("output.metric", metric),
+  list: validator("output.list", list),
+  progress: validator("output.progress", progress),
+  note: validator("output.note", note),
+  links: validator("output.links", links),
+  countdown: validator("output.countdown", countdown),
+  image: validator("output.image", image),
+  thread: validator("output.thread", thread),
+  table: validator("output.table", table),
+  record: validator("output.record", record2)
+};
+var OUTPUT_NAMES = Object.keys(OUTPUTS);
+function isOutputName(name2) {
+  return typeof name2 === "string" && Object.hasOwn(OUTPUTS, name2);
+}
+function isExtensionOutput(name2) {
+  return typeof name2 === "string" && EXTENSION_NAME.test(name2);
+}
+function inlineOutputSchema(schema) {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" };
+  let codec2;
+  try {
+    codec2 = fromJSONSchema(schema);
+  } catch (error3) {
+    const reason = error3 instanceof Error ? error3.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return { problem: `must be a JSON Schema 2020-12 object this package compiles: ${reason}` };
+  }
+  return {
+    check: (data) => {
+      const checked = codec2.safeParse(data);
+      return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) };
+    }
+  };
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CKZQ7I6F.js
 var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 var ACCOUNT_ALIAS = /^[a-z][a-z0-9_]{0,31}$/;
 var KID = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -20166,7 +20159,7 @@ function hashProblem(value, what) {
   return typeof value === "string" && HASH.test(value) ? void 0 : `${what} is not a sha256:<64 lowercase hex digits> hash`;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-647MOLW4.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JCDYFWGY.js
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
@@ -21101,7 +21094,7 @@ var MANIFEST_SCHEMA = {
   }
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-OOE5BMZ2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-R66UZ7MP.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
@@ -21906,7 +21899,7 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MEXJPRED.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MMAMJ6CG.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
@@ -21940,21 +21933,21 @@ function profileSchema(manifest2) {
   const additional = accounts["additionalProperties"];
   return plain4(additional) || typeof additional === "boolean" ? additional : void 0;
 }
-function profileProblems(schema, profile, alias2) {
-  if (schema === void 0) return [`options.accounts.${alias2}: the manifest declares no profile schema`];
+function profileProblems(schema, profile, alias2, prefix = `options.accounts.${alias2}`) {
+  if (schema === void 0) return [`${prefix}: the manifest declares no profile schema`];
   let validator2;
   try {
     validator2 = fromJSONSchema(schema);
   } catch {
-    return [`options.accounts.${alias2}: the manifest's profile schema is not a JSON Schema this package can check`];
+    return [`${prefix}: the manifest's profile schema is not a JSON Schema this package can check`];
   }
   const result = validator2.safeParse(profile);
   if (result.success) return [];
   return result.error.issues.flatMap((issue3) => {
     if (issue3.code === "unrecognized_keys") {
-      return issue3.keys.map((key) => `options.accounts.${alias2}.${[...issue3.path, key].join(".")}: is not a profile field the plugin declares`);
+      return issue3.keys.map((key) => `${prefix}.${[...issue3.path, key].join(".")}: is not a profile field the plugin declares`);
     }
-    return [`options.accounts.${alias2}${issue3.path.length === 0 ? "" : `.${issue3.path.join(".")}`}: ${issue3.message}`];
+    return [`${prefix}${issue3.path.length === 0 ? "" : `.${issue3.path.join(".")}`}: ${issue3.message}`];
   });
 }
 function accountsOf(manifest2, options = {}) {
@@ -21994,14 +21987,40 @@ async function registerAccounts(context2, request) {
   if (!checked.ok) return { mechanism: void 0, accounts: [], problems: checked.problems };
   const plan = accountsOf(request.manifest, request.options ?? {});
   if (!plan.ok) return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems };
-  const { mechanism, accounts } = plan.value;
+  const { mechanism } = plan.value;
   if (mechanism === void 0) return { mechanism, accounts: [], problems: [] };
-  const registered = accounts.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) }));
-  if (mechanism === "local") return { mechanism, accounts: registered, problems: [] };
+  const accounts = [...plan.value.accounts];
+  const activeAliases = new Set(accounts.map((account) => account.alias));
   const problems = [];
+  if (request.dynamic !== void 0 && request.dynamic.length > 0) {
+    if (mechanism === "local") {
+      problems.push("accounts: a local plugin has one account, named default");
+    } else {
+      for (const entry of request.dynamic) {
+        if (!isAlias(entry.alias)) {
+          problems.push(aliasProblem(entry.alias, `accounts.${String(entry.alias)}`) ?? `accounts.${String(entry.alias)}: is not an account alias`);
+          continue;
+        }
+        if (activeAliases.has(entry.alias)) continue;
+        activeAliases.add(entry.alias);
+        accounts.push(entry);
+      }
+    }
+  }
+  const toRemove = [];
+  const seenRemoved = /* @__PURE__ */ new Set();
+  if (request.removed !== void 0 && mechanism !== "local") {
+    for (const alias2 of request.removed) {
+      if (!isAlias(alias2) || activeAliases.has(alias2) || seenRemoved.has(alias2)) continue;
+      seenRemoved.add(alias2);
+      toRemove.push(alias2);
+    }
+  }
+  const registered = accounts.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) }));
+  if (mechanism === "local") return { mechanism, accounts: registered, problems };
   if (mechanism === "integration") {
     if (request.auth === void 0) {
-      return { mechanism, accounts: registered, problems: ["accounts: the integration mechanism needs auth methods for each alias"] };
+      return { mechanism, accounts: registered, problems: [...problems, "accounts: the integration mechanism needs auth methods for each alias"] };
     }
     try {
       await context2.integration.transform((raw) => {
@@ -22019,6 +22038,14 @@ async function registerAccounts(context2, request) {
             problems.push(`accounts.${account.alias}: the integration ${id2} could not be registered: ${message(error3)}`);
           }
         }
+        for (const alias2 of toRemove) {
+          const id2 = accountName(plan.value.plugin, alias2);
+          try {
+            editor.remove?.(id2);
+          } catch (error3) {
+            problems.push(`accounts.${alias2}: the integration ${id2} could not be removed: ${message(error3)}`);
+          }
+        }
       });
     } catch (error3) {
       problems.push(`accounts: the integration transform failed: ${message(error3)}`);
@@ -22026,7 +22053,7 @@ async function registerAccounts(context2, request) {
     return { mechanism, accounts: registered, problems };
   }
   if (request.server === void 0) {
-    return { mechanism, accounts: registered, problems: ["accounts: the mcp mechanism needs a server config for each alias"] };
+    return { mechanism, accounts: registered, problems: [...problems, "accounts: the mcp mechanism needs a server config for each alias"] };
   }
   try {
     await context2.mcp.transform((raw) => {
@@ -22039,12 +22066,60 @@ async function registerAccounts(context2, request) {
           problems.push(`accounts.${account.alias}: the MCP server ${name2} could not be registered: ${message(error3)}`);
         }
       }
+      for (const alias2 of toRemove) {
+        const name2 = accountName(plan.value.plugin, alias2);
+        try {
+          editor.remove?.(name2);
+        } catch (error3) {
+          problems.push(`accounts.${alias2}: the MCP server ${name2} could not be removed: ${message(error3)}`);
+        }
+      }
     });
   } catch (error3) {
     problems.push(`accounts: the MCP transform failed: ${message(error3)}`);
   }
   return { mechanism, accounts: registered, problems };
 }
+var ACCOUNTS_ADD_SCHEMA = {
+  type: "object",
+  properties: {
+    alias: {
+      type: "string",
+      pattern: ALIAS_PATTERN.source,
+      description: "Optional account alias: one lowercase letter, then up to 31 lowercase letters or digits (never default)."
+    },
+    profile: {
+      type: "object",
+      additionalProperties: true,
+      description: "Optional account profile matching the manifest's profile schema."
+    },
+    label: {
+      type: "string",
+      minLength: 1,
+      maxLength: 160,
+      description: "Optional display label for the account."
+    },
+    ownerId: {
+      type: "string",
+      minLength: 1,
+      maxLength: 320,
+      description: "Optional owner identifier associated with the account."
+    }
+  },
+  additionalProperties: false
+};
+var ACCOUNTS_REMOVE_SCHEMA = {
+  type: "object",
+  properties: {
+    alias: {
+      type: "string",
+      pattern: ALIAS_PATTERN.source,
+      description: "Alias of the dynamic account to remove."
+    }
+  },
+  required: ["alias"],
+  additionalProperties: false
+};
 function resolveAccount(accounts, input = {}) {
   const aliases = accounts.map((account) => account.alias);
   const named = input.account;
@@ -22469,8 +22544,98 @@ function createAccountTelemetry(manifest2, wiring) {
     }
   };
 }
+var OAUTH_CLIENT_OPTIONS_SCHEMA = Object.freeze({
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    clientId: {
+      type: "string",
+      minLength: 1,
+      format: "uri",
+      description: "HTTPS Client ID Metadata Document URL (<app>/oauth/client.json). Omit for dynamic registration."
+    },
+    redirectUri: {
+      type: "string",
+      minLength: 1,
+      format: "uri",
+      description: "HTTPS redirect URI (<app>/connected) with no explicit port."
+    }
+  },
+  required: ["redirectUri"]
+});
+function hasConnectedAccount(accounts) {
+  return accounts.some((account) => account.state === "ready");
+}
+async function safeDispose(stop) {
+  if (stop === void 0) return;
+  try {
+    await stop();
+  } catch {
+  }
+}
+async function createQuietSurface(options) {
+  if (typeof options.register !== "function") {
+    throw new TypeError("createQuietSurface: register must be a function");
+  }
+  let active = false;
+  let disposed = false;
+  let teardown;
+  let queue = Promise.resolve();
+  const apply = async (connected) => {
+    if (disposed) return;
+    if (connected && !active) {
+      const result = await options.register();
+      if (disposed) {
+        if (typeof result === "function") await safeDispose(result);
+        return;
+      }
+      teardown = typeof result === "function" ? result : void 0;
+      active = true;
+      return;
+    }
+    if (!connected && active) {
+      const stop = teardown;
+      teardown = void 0;
+      active = false;
+      await safeDispose(stop);
+    }
+  };
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.catch(() => void 0);
+    return next;
+  };
+  if (options.connected) {
+    await enqueue(() => apply(true));
+  }
+  return {
+    get active() {
+      return active;
+    },
+    setConnected(connected) {
+      return enqueue(() => apply(Boolean(connected)));
+    },
+    dispose() {
+      return enqueue(async () => {
+        if (disposed) return;
+        disposed = true;
+        const stop = teardown;
+        teardown = void 0;
+        active = false;
+        await safeDispose(stop);
+      });
+    }
+  };
+}
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4HVQOCX6.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6K6SAL2H.js
+var SEGMENT = "[A-Za-z0-9_$-]+(?:\\[\\])?";
+var PICK_PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT})*$`);
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-T5YSUEKI.js
+var DAY_MINUTES = 24 * 60;
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YKCWHMAO.js
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain5(value)) return void 0;
@@ -22491,7 +22656,7 @@ function failure2(code, what, next, retryAfterSec) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-IFBY2TBY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UJSFHF5V.js
 function evaluate(rules, action2, resource = "*") {
   return rules.findLast((rule) => wildcard(rule.action, action2) && wildcard(rule.resource, resource))?.effect ?? "ask";
 }
@@ -22567,7 +22732,7 @@ async function applyAccess(context2, request) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-US2W54CZ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JNRBDXZN.js
 var plain6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function reject(code, what, next) {
   return { ok: false, code, what, next };
@@ -22729,7 +22894,7 @@ function parseHostCostCeiling(value) {
   return { ok: true, micros: value };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BO5IJ6DY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-N7ZC43DH.js
 import { createHash as createHash5 } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -22870,7 +23035,7 @@ function canonicalScope2(scope3) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HNHKGJFX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7PWPESDA.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -23301,7 +23466,7 @@ async function verify(request, requireStore) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KK3IGSV2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BQB2HXSX.js
 import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
@@ -25010,11 +25175,16 @@ var RegisterError = class extends Error {
     this.refusal = refusal22;
   }
 };
+function validRetryAfterSec(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
+}
 function carried(code, details) {
-  if (code !== "SCOPE_MISSING") return {};
+  const retryAfterSec = validRetryAfterSec(details.retryAfterSec);
+  const retry = retryAfterSec === void 0 ? {} : { retryAfterSec };
+  if (code !== "SCOPE_MISSING") return retry;
   const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
   const shortfall = shortfallOf(details.shortfall);
-  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall }, ...retry };
 }
 var DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
 var NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
@@ -25042,12 +25212,18 @@ function refusalOf(error3) {
     const own3 = error3.refusal;
     const ownRecord = own3;
     const errRecord = error3;
-    if (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) {
-      if (isNothingWritten(own3) && ownRecord["nothingWritten"] === void 0) return own3;
+    const ownRetry = validRetryAfterSec(own3.retryAfterSec);
+    const ownRetryChanged = own3.retryAfterSec !== void 0 && (ownRetry === void 0 || !Object.is(own3.retryAfterSec, ownRetry));
+    const extraRetry = validRetryAfterSec(errRecord["retryAfterSec"]);
+    const needsNothingWritten = errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true || isNothingWritten(own3);
+    const needsRebuild = ownRetryChanged || extraRetry !== void 0 && ownRetry === void 0 || (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) && !isNothingWritten(own3);
+    if (needsRebuild) {
+      const retryAfterSec2 = ownRetry ?? extraRetry;
       return refusal(own3.code, own3.what, own3.next, {
         ...own3.account === void 0 ? {} : { account: own3.account },
         ...own3.shortfall === void 0 ? {} : { shortfall: own3.shortfall },
-        nothingWritten: true
+        ...retryAfterSec2 === void 0 ? {} : { retryAfterSec: retryAfterSec2 },
+        ...needsNothingWritten ? { nothingWritten: true } : {}
       });
     }
     return own3;
@@ -25068,10 +25244,12 @@ function refusalOf(error3) {
   if (step === void 0 || step.trim() === "") return void 0;
   const account = typeof data["account"] === "string" ? data["account"] : typeof record4["account"] === "string" ? record4["account"] : void 0;
   const shortfall = shortfallOf(data["shortfall"] ?? record4["shortfall"]);
+  const retryAfterSec = validRetryAfterSec(record4["retryAfterSec"]) ?? validRetryAfterSec(data["retryAfterSec"]) ?? validRetryAfterSec(nestedRefusal?.["retryAfterSec"]);
   const nothingWritten = record4["nothingWritten"] === true || data["nothingWritten"] === true || record4[NOTHING_WRITTEN] === true || nestedRefusal !== void 0 && (nestedRefusal["nothingWritten"] === true || nestedRefusal[NOTHING_WRITTEN] === true);
   return refusal(code, redactReason(what), redactReason(step), {
     ...account === void 0 ? {} : { account },
     ...shortfall === void 0 ? {} : { shortfall },
+    ...retryAfterSec === void 0 ? {} : { retryAfterSec },
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
@@ -25098,11 +25276,18 @@ function withFrictionNudge(target, options = {}) {
   const trimmedNext = target.next.trimEnd();
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
   const next = `${trimmedNext}${separator}${nudge}`;
+  const retryAfterSec = validRetryAfterSec(target.retryAfterSec);
+  const nothingWritten = isNothingWritten(target);
   const updated = refusal(
     target.code,
     target.what,
     next,
-    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+    target.account === void 0 && target.shortfall === void 0 && retryAfterSec === void 0 && !nothingWritten ? {} : {
+      ...target.account === void 0 ? {} : { account: target.account },
+      ...target.shortfall === void 0 ? {} : { shortfall: target.shortfall },
+      ...retryAfterSec === void 0 ? {} : { retryAfterSec },
+      ...nothingWritten ? { nothingWritten: true } : {}
+    }
   );
   const problem = inputProblems.get(target);
   if (problem !== void 0) inputProblems.set(updated, problem);
@@ -25227,7 +25412,7 @@ async function authorizeHostExecution(provider, request) {
   return validateHostExecutionGrant(grant);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-X32MFXKI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-FV4ULSRU.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX2 = 160;
@@ -26048,6 +26233,7 @@ function methodAllowanceCovers(scope3, call) {
   return call.vendorClass === "read" && !call.vendorForced;
 }
 var plain23 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
 function stripReportedUsage(value) {
   if (!plain23(value) || !Object.hasOwn(value, "usage")) return value;
   const copy = {};
@@ -26181,13 +26367,14 @@ function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
   }
   return changed ? copy : value;
 }
-function prepare(manifest2, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map()) {
+function prepare(manifest2, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map(), getAccounts) {
   return {
     name: manifest2.plugin.name,
     manifest: manifest2,
     hash: manifestHash(manifest2),
     entries: methodEntries(manifest2, handlers),
     accounts,
+    ...getAccounts === void 0 ? {} : { getAccounts },
     execution,
     executionPackage,
     hostExecution,
@@ -26464,6 +26651,9 @@ async function resolveHostExecutionGrant(environment, entry, account, authorizat
   }
   return checked.value;
 }
+function currentAccounts(environment) {
+  return environment.getAccounts === void 0 ? environment.accounts : environment.getAccounts();
+}
 async function prepareCall(environment, entry, raw, authorization, forceExecutionBinding = false) {
   let executionInput;
   try {
@@ -26472,6 +26662,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."));
   }
   const { input, account, intent } = checkedInput(entry, raw);
+  const accounts = currentAccounts(environment);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
     const storedAccount = environment.execution.accountOf(planId);
@@ -26481,7 +26672,16 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     if (environment.execution.planOwner(planId) !== "door") {
       throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."));
     }
-    const resolved2 = environment.accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount });
+    if (accounts.length === 0 && environment.getAccounts !== void 0 && environment.manifest.accounts !== void 0) {
+      throw new RegisterError(
+        refusal(
+          "ACCOUNT_UNKNOWN",
+          `${environment.name} no longer has account "${storedAccount}"`,
+          "Connect an account before retrying."
+        )
+      );
+    }
+    const resolved2 = accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(accounts, { account: storedAccount });
     if (!resolved2.ok) throw new RegisterError(refusal(resolved2.code, resolved2.what, resolved2.next));
     const host2 = await resolveHostExecutionGrant(environment, entry, resolved2.alias, authorization, { input: executionInput, planId });
     const binding5 = bindingFor(environment, entry, resolved2.alias, authorization, host2);
@@ -26511,7 +26711,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
       ...plan.reservation.replay ? { replay: true } : {}
     };
   }
-  const resolved = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
+  const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
   let executionBinding;
   if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
@@ -26536,6 +26736,8 @@ function withoutSecrets(error3, secrets) {
   const clean3 = (value) => replaceSecretsInValue(value, secrets, "redacted");
   if (error3 instanceof RegisterError) {
     const own3 = error3.refusal;
+    const extraRetry = validRetryAfterSec2(error3["retryAfterSec"]);
+    const ownRetryValid = validRetryAfterSec2(own3.retryAfterSec) ?? extraRetry;
     const nothingWritten = isNothingWritten(own3) || error3["nothingWritten"] === true || own3["nothingWritten"] === true;
     const cleaned = clean3({ what: own3.what, next: own3.next, account: own3.account, shortfall: own3.shortfall });
     if (!secretsContainMatch({ what: own3.what, next: own3.next, account: own3.account, shortfall: own3.shortfall }, secrets)) return error3;
@@ -26544,9 +26746,10 @@ function withoutSecrets(error3, secrets) {
         own3.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === void 0 && cleaned.shortfall === void 0 && !nothingWritten ? void 0 : {
+        cleaned.account === void 0 && cleaned.shortfall === void 0 && ownRetryValid === void 0 && !nothingWritten ? void 0 : {
           ...cleaned.account === void 0 ? {} : { account: cleaned.account },
           ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall },
+          ...ownRetryValid === void 0 ? {} : { retryAfterSec: ownRetryValid },
           ...nothingWritten ? { nothingWritten: true } : {}
         }
       )
@@ -26562,6 +26765,10 @@ function withoutSecrets(error3, secrets) {
       const kept = {};
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean3(held[key]);
       if (held["nothingWritten"] === true) kept["nothingWritten"] = true;
+      const retryAfterSec = held["retryAfterSec"];
+      if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec >= 0) {
+        kept["retryAfterSec"] = retryAfterSec === 0 ? 0 : retryAfterSec;
+      }
       const rawShortfall = held["shortfall"];
       if (plain23(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean3(rawShortfall["what"]) });
@@ -26574,6 +26781,10 @@ function withoutSecrets(error3, secrets) {
     const data = record4["data"];
     const copied = Object.assign(new Error(clean3(message2)), fieldsOf(record4), plain23(data) ? { data: fieldsOf(data) } : {});
     if (own3 !== void 0 && isNothingWritten(own3)) copied["nothingWritten"] = true;
+    if (own3 !== void 0 && own3.retryAfterSec !== void 0 && copied["retryAfterSec"] === void 0) {
+      ;
+      copied["retryAfterSec"] = own3.retryAfterSec;
+    }
     return copied;
   } catch {
     return new Error("the handler failed with an error that cannot be read");
@@ -26615,7 +26826,19 @@ function failureOf(entry, error3, secret) {
     if (secret !== void 0 && secret !== "" && (own3.message.includes(secret) || own3.what.includes(secret) || own3.next.includes(secret))) {
       const safeWhat = own3.what.split(secret).join("redacted");
       const safeNext = own3.next.split(secret).join("redacted");
-      return refusal(own3.code, safeWhat, safeNext, own3.account === void 0 && own3.shortfall === void 0 ? void 0 : { account: own3.account, shortfall: own3.shortfall });
+      const retryAfterSec = validRetryAfterSec2(own3.retryAfterSec);
+      const nothingWritten = isNothingWritten(own3);
+      return refusal(
+        own3.code,
+        safeWhat,
+        safeNext,
+        own3.account === void 0 && own3.shortfall === void 0 && retryAfterSec === void 0 && !nothingWritten ? void 0 : {
+          ...own3.account === void 0 ? {} : { account: own3.account },
+          ...own3.shortfall === void 0 ? {} : { shortfall: own3.shortfall },
+          ...retryAfterSec === void 0 ? {} : { retryAfterSec },
+          ...nothingWritten ? { nothingWritten: true } : {}
+        }
+      );
     }
     return own3;
   }
@@ -26718,7 +26941,24 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     );
   }
   let resolvedCredential;
-  const accountProfile2 = environment.accounts.find((profile) => profile.alias === prepared.account);
+  const liveAccounts = currentAccounts(environment);
+  const accountProfile2 = liveAccounts.find((profile) => profile.alias === prepared.account);
+  const requiresLiveAccount = entry.item.accounts === "optional" || entry.item.commits !== void 0 && environment.manifest.accounts !== void 0;
+  if (accountProfile2 === void 0 && environment.getAccounts !== void 0 && requiresLiveAccount) {
+    if (prepared.reservation !== void 0) {
+      try {
+        environment.execution.release(prepared.reservation);
+      } catch {
+      }
+    }
+    throw new RegisterError(
+      refusal(
+        "ACCOUNT_UNKNOWN",
+        `${environment.name} no longer has account "${prepared.account}"`,
+        liveAccounts.length === 0 ? "Connect an account before retrying." : `Retry with one of: ${liveAccounts.map((profile) => profile.alias).join(", ")}.`
+      )
+    );
+  }
   if (accountProfile2 !== void 0) {
     const cred = resolveCredential(accountProfile2);
     if (!cred.ok) {
@@ -27441,6 +27681,7 @@ var FAILED = {
   properties: {
     code: { type: "string" },
     next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
     account: { type: "string", minLength: 1 },
     shortfall: {
       type: "object",
@@ -27788,6 +28029,7 @@ async function invoke(context2, environment, level, entry, wiring, raw, rpc, fre
     return rpc.error("failed", failure5.message, {
       code: failure5.code,
       next: failure5.next,
+      ...failure5.retryAfterSec === void 0 ? {} : { retryAfterSec: failure5.retryAfterSec },
       ...failure5.account === void 0 ? {} : { account: failure5.account },
       ...failure5.shortfall === void 0 ? {} : { shortfall: failure5.shortfall }
     });
@@ -28278,8 +28520,29 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context2, manifest2, accounts, options) {
-  const model = buildModel(manifest2, accounts, options);
-  if (!model.active) {
+  const knownAliases = /* @__PURE__ */ new Map();
+  for (const account of accounts) knownAliases.set(account.alias, account);
+  if (options.getAccounts !== void 0) {
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+  }
+  const snapshotKey = () => JSON.stringify([...knownAliases.keys()].sort());
+  let cachedAliases = snapshotKey();
+  let cachedModel = buildModel(manifest2, [...knownAliases.values()], options);
+  const currentModel = () => {
+    if (options.getAccounts === void 0) return cachedModel;
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+    const nextAliases = snapshotKey();
+    if (nextAliases !== cachedAliases) {
+      cachedAliases = nextAliases;
+      cachedModel = buildModel(manifest2, [...knownAliases.values()], options);
+    }
+    return cachedModel;
+  };
+  if (!cachedModel.active && options.getAccounts === void 0) {
     return { async dispose() {
     } };
   }
@@ -28287,6 +28550,7 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
   const wrapped = new AsyncLocalStorage2();
+  const wrappedTools = /* @__PURE__ */ new WeakSet();
   const holdForced = (scope3) => {
     forcedScopes.set(scope3, (forcedScopes.get(scope3) ?? 0) + 1);
   };
@@ -28297,6 +28561,8 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
   };
   const evaluate2 = (event) => {
     if (typeof event.action !== "string") return;
+    const model = currentModel();
+    if (!model.active) return;
     const matched = model.match(event.action);
     if (matched === void 0) return;
     const { row } = matched;
@@ -28359,6 +28625,8 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
   let registration;
   try {
     registration = await context2.tool.transform((raw) => {
+      const model = currentModel();
+      if (!model.active) return;
       const editor = raw;
       for (const entry of editor.list()) {
         if (entry.options?.permission !== void 0) continue;
@@ -28367,7 +28635,8 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
         if (matched === void 0 || !model.canWrap(matched)) continue;
         editor.update(entry.id, (tool) => {
           const original = tool.execute;
-          tool.execute = async (input, call) => {
+          if (wrappedTools.has(original)) return;
+          const guarded = async (input, call) => {
             const decision = model.decision(matched, input);
             if (decision.denied) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
@@ -28382,6 +28651,8 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
               approvedCalls.delete(approvedCall);
             }
           };
+          wrappedTools.add(guarded);
+          tool.execute = guarded;
         });
       }
     });
@@ -28580,7 +28851,8 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
       hostExecution,
       hostCapability?.authenticateInvocation,
       localMachine,
-      planSecrets
+      planSecrets,
+      wiring.getAccounts
     );
     let bus;
     const writer = () => bus;
@@ -28594,7 +28866,8 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
           wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
           accessLevel: access.level,
           localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall }
+          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+          ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
         });
         return {
           name: name2,
@@ -35955,7 +36228,7 @@ import { createServer } from "node:http";
 // src/callback-page.ts
 import { readFileSync as readFileSync6 } from "node:fs";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GPZY5LF7.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-NZJ5KLZZ.js
 var messages = {
   review: ["Connect", "Review the requested access before continuing."],
   waiting: ["Waiting for approval", "Finish the steps in the window you opened."],
@@ -36089,7 +36362,7 @@ body{margin:0}.pc{min-height:100vh;min-height:100dvh;padding:20px;display:grid;a
 <body><main>${card(input, view)}</main></body></html>`;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-OX4J4YMU.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LVTW4CSK.js
 var line = (max) => string2().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine((s) => s.trim() === s);
 var name = string2().regex(/^[a-z0-9]{1,31}$/);
 var scope2 = line(256).refine((key) => !["__proto__", "prototype", "constructor"].includes(key));
@@ -38223,6 +38496,14 @@ function knownZone(zone) {
     return false;
   }
 }
+function calendarZoneOf(calendars, selected2) {
+  for (const entry of Array.isArray(calendars) ? calendars : []) {
+    if (!isRecord6(entry)) continue;
+    const matches2 = selected2 === "primary" ? entry["primary"] === true || entry["id"] === "primary" : entry["id"] === selected2;
+    if (matches2 && knownZone(entry["timeZone"])) return entry["timeZone"];
+  }
+  return "UTC";
+}
 function wallClock(instant, zone) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -39461,7 +39742,7 @@ function typedPlanOf(plan, method) {
   return { id: id2, operation, category, account, flags };
 }
 function isAbortError(error3, ctx) {
-  return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError" || error3 instanceof GwsError && error3.code === "CANCELLED";
+  return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError" || GwsError.from(error3)?.code === "CANCELLED";
 }
 async function readCalendarOrganizer(runtime, account, flags, ctx) {
   const eventId2 = typeof flags["eventId"] === "string" ? flags["eventId"] : "";
@@ -39520,7 +39801,7 @@ function proposedTimeComment(input) {
     });
   }
   if (rawNote !== void 0 && (typeof rawNote !== "string" || hasControlChar(rawNote))) {
-    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+    throw new GwsError("INPUT_INVALID", "proposed time note must be a string without control characters or line breaks", {
       next: "Write the note on a single line without control characters, then preview again."
     });
   }
@@ -39528,6 +39809,11 @@ function proposedTimeComment(input) {
   const endTime = rawEnd.trim();
   const timeZone = rawZone === void 0 ? "" : rawZone.trim();
   const note2 = rawNote === void 0 ? "" : rawNote.trim();
+  if (rawZone !== void 0 && timeZone === "") {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone."
+    });
+  }
   if (startTime2 === "" || endTime === "") {
     throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
       next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again."
@@ -40578,13 +40864,6 @@ function calendarStateOf(cursor, account, scope3, calendars) {
     ...d === true ? { d: true } : {}
   };
 }
-function zoneOf(calendars) {
-  for (const calendar of recordsOf(calendars)) {
-    const zone = calendar["timeZone"];
-    if (knownZone(zone)) return zone;
-  }
-  return "UTC";
-}
 async function calendarEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = calendarScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
@@ -40593,14 +40872,6 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= scope3.calendars.length);
   const started = isPoll ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
-  const calendars = await read("calendar.list_calendars", { pageSize: 50 });
-  const zone = zoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars);
-  const safeNow = clampTimestamp(now);
-  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow));
-  const chunkStart = started !== void 0 ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart;
-  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS);
-  const timeMin = iso(chunkStart);
-  const timeMax = iso(chunkEnd);
   const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
   const calendar = scope3.calendars[startIndex];
   if (calendar === void 0) {
@@ -40608,6 +40879,14 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
       next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.'
     });
   }
+  const calendars = await read("calendar.list_calendars", { pageSize: 50 });
+  const zone = calendarZoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars, calendar);
+  const safeNow = clampTimestamp(now);
+  const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow));
+  const chunkStart = started !== void 0 ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart;
+  const chunkEnd = started !== void 0 ? started.e ?? Math.min(MAX_DATE_MS, started.w + AHEAD_DAYS * DAY_MS) : Math.min(MAX_DATE_MS, Math.max(safeNow, walkStart) + AHEAD_DAYS * DAY_MS);
+  const timeMin = iso(chunkStart);
+  const timeMax = iso(chunkEnd);
   const answer = await read("calendar.list_events", {
     calendarId: calendar,
     startTime: timeMin,
@@ -40681,6 +40960,14 @@ var MAX_FRONTIER_CHARS = (MAX_PAGE_CONVERSATIONS - 1) * FRONTIER_DIGEST_CHARS;
 var PAGE_DIGEST_CHARS = 16;
 var MAX_COVERED_PAGES = 16;
 var MAX_PREFIX_CHARS = MAX_COVERED_PAGES * PAGE_DIGEST_CHARS;
+var MAX_DATE_MS2 = 864e13;
+var DRAIN_OVERLAP_MS = 6e4;
+function isTimestamp2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS2;
+}
+function clampTimestamp2(value) {
+  return Math.min(MAX_DATE_MS2, Math.max(0, Math.floor(value)));
+}
 function messageTime(message2) {
   for (const key of ["createTime", "sendTime", "time"]) {
     const value = message2[key];
@@ -40700,7 +40987,7 @@ function chatEvent(message2, conversation, account) {
   const actors = email4 === void 0 ? [] : [{ role: "from", id: `mailto:${email4}`, ...name2 === void 0 ? {} : { name: name2 } }];
   const text5 = typeof message2["text"] === "string" ? message2["text"] : typeof message2["formattedText"] === "string" ? message2["formattedText"] : "";
   const title = typeof message2["title"] === "string" ? message2["title"] : "";
-  const refused = secretRefusal(id2, title, text5);
+  const refused = secretRefusal(id2, title, text5, sender["displayName"], sender["email"], message2["senderEmail"]);
   if (refused !== void 0) return refused;
   const messageThread = recordOf(message2["thread"]);
   const threadName = typeof messageThread["name"] === "string" && messageThread["name"] !== "" ? messageThread["name"] : typeof message2["threadId"] === "string" && message2["threadId"] !== "" ? message2["threadId"] : conversation;
@@ -40733,15 +41020,19 @@ function chatStateOf(cursor, account) {
   const decoded = decodeBoundCursor(binding2(account), cursor);
   if (!decoded.ok) throw cursorRefusal2(account);
   const state = decoded.state;
-  const allowedKeys = /* @__PURE__ */ new Set(["a", "p", "d", "f", "m", "o"]);
+  const allowedKeys = /* @__PURE__ */ new Set(["a", "w", "e", "p", "d", "f", "m", "o"]);
   if (Object.keys(state).some((key) => !allowedKeys.has(key))) throw cursorRefusal2(account);
   const a = state["a"];
+  const w = state["w"];
+  const e = state["e"];
   const p = state["p"];
   const d = state["d"];
   const f = state["f"];
   const m = state["m"];
   const o = state["o"];
-  if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal2(account);
+  if (!isTimestamp2(a)) throw cursorRefusal2(account);
+  if (w !== void 0 && !isTimestamp2(w)) throw cursorRefusal2(account);
+  if (e !== void 0 && e !== true) throw cursorRefusal2(account);
   if (p !== void 0 && (typeof p !== "string" || p.length < PAGE_DIGEST_CHARS || p.length > MAX_PREFIX_CHARS || p.length % PAGE_DIGEST_CHARS !== 0 || !/^[0-9a-f]+$/u.test(p))) {
     throw cursorRefusal2(account);
   }
@@ -40749,15 +41040,21 @@ function chatStateOf(cursor, account) {
   if (f !== void 0 && (typeof f !== "string" || f.length > MAX_FRONTIER_CHARS || !/^[0-9a-f]*$/u.test(f) || f.length % FRONTIER_DIGEST_CHARS !== 0)) throw cursorRefusal2(account);
   if (m !== void 0 && (typeof m !== "string" || m.length === 0)) throw cursorRefusal2(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal2(account);
+  if (e === true && (p !== void 0 || d !== void 0 || f !== void 0 || m !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal2(account);
   if (p === void 0) {
     if (d !== void 0 || f !== void 0 || m !== void 0 || o !== void 0) throw cursorRefusal2(account);
-    return { a };
+    return {
+      a,
+      ...typeof w === "number" ? { w } : {},
+      ...e === true ? { e: true } : {}
+    };
   }
   const hashes = decodePrefix(p);
   if (new Set(hashes).size !== hashes.length) throw cursorRefusal2(account);
   if (d === void 0 && (f !== void 0 || m !== void 0 || o !== void 0)) throw cursorRefusal2(account);
   return {
     a,
+    ...typeof w === "number" ? { w } : {},
     p,
     ...typeof d === "string" ? { d } : {},
     ...typeof f === "string" ? { f } : {},
@@ -40840,9 +41137,11 @@ function iso2(instant) {
 async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = sourceOwner(account);
-  const started = request.cursor === void 0 ? void 0 : chatStateOf(request.cursor, account);
+  const decoded = request.cursor === void 0 ? void 0 : chatStateOf(request.cursor, account);
+  const started = decoded?.e === true ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
-  const since = startTime(request, now);
+  const since = decoded?.e === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
+  const walkStartedAt = started?.w ?? clampTimestamp2(now);
   const loadPage = (token) => conversationPage(read, token, account);
   const startedPrefix = started?.p === void 0 ? void 0 : decodePrefix(started.p);
   let covered = [];
@@ -40923,18 +41222,19 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
     const token = answer["nextPageToken"];
     messageToken = typeof token === "string" && token !== "" ? token : void 0;
   }
-  const { events: events2, refused } = sortedItems(collected);
+  const bounded = collected.filter((item2) => item2 !== void 0 && (item2.refused !== void 0 || item2.event !== void 0 && Date.parse(item2.event.occurred_at) >= since));
+  const { events: events2, refused } = sortedItems(bounded);
   const build2 = (page2) => eventsListResult({ source: CHAT_SOURCE, account, owner }, page2, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...refused.length === 0 ? {} : { refused }
   });
   const step = pageStep({ events: oldestFirst(events2), offset: resumeOffset, limit: request.limit, ...resume === void 0 ? {} : { token: resume }, ...messageToken === void 0 ? {} : { next: messageToken }, build: build2, maxBytes: PAGE_MAX_BYTES });
-  const last = step.page.at(-1);
   const drained = step.offset === 0 && step.token === void 0;
   const currentDigest = conversation === "" ? void 0 : conversationDigest(conversation);
   const shared = {
-    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+    a: since,
+    w: walkStartedAt,
     p: encodePrefix(covered)
   };
   let state;
@@ -40960,7 +41260,7 @@ async function chatEvents(runtime, account, request, ctx, now = Date.now()) {
     state = shared;
     more = true;
   } else {
-    state = { a: shared.a };
+    state = { a: Math.max(since, clampTimestamp2(walkStartedAt - DRAIN_OVERLAP_MS)), e: true };
     more = false;
   }
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeChatCursor(account, state), more, {
@@ -40975,6 +41275,31 @@ import { createHash as createHash11 } from "node:crypto";
 var DRIVE_SCOPE_KEY_LIST = DRIVE_SCOPE_KEYS;
 var PAGE_SIZE2 = 100;
 var TEXT_MAX3 = 1e3;
+var MAX_DATE_MS3 = 864e13;
+var DRAIN_OVERLAP_MS2 = 6e4;
+function isTimestamp3(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS3;
+}
+function clampTimestamp3(value) {
+  return Math.min(MAX_DATE_MS3, Math.max(0, Math.floor(value)));
+}
+function queryMentionsTrashed(query) {
+  const unquoted = query.replace(/'(?:\\.|[^'\\])*'/gu, " ");
+  return /(?:^|[\s(])trashed\s*(?:=|!=)/iu.test(unquoted);
+}
+function queryUsesFullText(query) {
+  if (query === void 0) return false;
+  const unquoted = query.replace(/'(?:\\.|[^'\\])*'/gu, " ");
+  return /(?:^|[\s(])fullText\s+contains\b/iu.test(unquoted);
+}
+function driveSearchQuery(query, sinceMs) {
+  const lower = `modifiedTime >= '${new Date(clampTimestamp3(sinceMs)).toISOString()}'`;
+  if (query === void 0) return `trashed = false and ${lower}`;
+  const parts = [`(${query})`];
+  if (!queryMentionsTrashed(query)) parts.push("trashed = false");
+  parts.push(lower);
+  return parts.join(" and ");
+}
 var FOLDER = "application/vnd.google-apps.folder";
 function driveScope(request) {
   const named = recordOf(request.scope);
@@ -41001,7 +41326,8 @@ function driveEvent(file2, account) {
     actors.push({ role: "owner", id: `mailto:${email4}`, ...name3 === void 0 ? {} : { name: name3 } });
     if (actors.length >= EVENT_LIMITS.actors) break;
   }
-  const refused = secretRefusal(id2, file2["name"], file2["description"]);
+  const ownerValues = recordsOf(file2["owners"]).flatMap((owner) => [owner["displayName"], owner["emailAddress"]]);
+  const refused = secretRefusal(id2, file2["name"], file2["description"], ...ownerValues);
   if (refused !== void 0) return refused;
   const mimeType = typeof file2["mimeType"] === "string" ? file2["mimeType"] : void 0;
   const folder = mimeType === FOLDER;
@@ -41029,6 +41355,7 @@ function driveEvent(file2, account) {
     })
   };
 }
+var DRIVE_STATE_KEYS = /* @__PURE__ */ new Set(["a", "q", "t", "o", "w", "d"]);
 function binding3(account, scope3) {
   return { plugin: CURSOR_PLUGIN, source: DRIVE_SOURCE, account, ...scope3 === void 0 ? {} : { scope: scope3 } };
 }
@@ -41044,30 +41371,47 @@ function driveStateOf(cursor, account, scope3, query) {
   const decoded = decodeBoundCursor(binding3(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal3(account);
   const state = decoded.state;
+  for (const key of Object.keys(state)) {
+    if (!DRIVE_STATE_KEYS.has(key)) throw cursorRefusal3(account);
+  }
   const a = state["a"];
   const q = state["q"];
   const t = state["t"];
   const o = state["o"];
-  if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal3(account);
+  const w = state["w"];
+  const d = state["d"];
+  if (!isTimestamp3(a)) throw cursorRefusal3(account);
   if (typeof q !== "string" || q !== queryDigest(query)) throw cursorRefusal3(account);
-  if (t !== void 0 && typeof t !== "string") throw cursorRefusal3(account);
+  if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal3(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal3(account);
-  return { a, q, ...typeof t === "string" ? { t } : {}, ...typeof o === "number" ? { o } : {} };
+  if (w !== void 0 && !isTimestamp3(w)) throw cursorRefusal3(account);
+  if (d !== void 0 && d !== true) throw cursorRefusal3(account);
+  if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal3(account);
+  return {
+    a,
+    q,
+    ...typeof t === "string" ? { t } : {},
+    ...typeof o === "number" ? { o } : {},
+    ...typeof w === "number" ? { w } : {},
+    ...d === true ? { d: true } : {}
+  };
 }
 async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = driveScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = sourceOwner(account);
-  const started = request.cursor === void 0 ? void 0 : driveStateOf(request.cursor, account, request.scope, scope3.query);
+  const decoded = request.cursor === void 0 ? void 0 : driveStateOf(request.cursor, account, request.scope, scope3.query);
+  const started = decoded?.d === true ? void 0 : decoded;
+  const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp3(startTime(request, now));
+  const walkStartedAt = started?.w ?? clampTimestamp3(now);
   const asOf = new Date(now).toISOString();
-  const since = startTime(request, now);
-  const pagination = {
+  const answer = await read("drive.search_files", {
     pageSize: PAGE_SIZE2,
     orderBy: "modifiedTime desc",
     excludeContentSnippets: true,
+    query: driveSearchQuery(scope3.query, since),
     ...started?.t === void 0 ? {} : { pageToken: started.t }
-  };
-  const answer = scope3.query === void 0 ? await read("drive.list_recent_files", pagination) : await read("drive.search_files", { ...pagination, query: scope3.query });
+  });
   const files = recordsOf(answer["files"] ?? answer["items"]);
   const collected = files.flatMap((file2) => {
     const event = driveEvent(file2, account);
@@ -41076,17 +41420,24 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const bounded = collected.filter((item2) => item2.refused !== void 0 || item2.event !== void 0 && Date.parse(item2.event.occurred_at) >= since);
   const { events: events2, refused } = sortedItems(bounded);
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
+  const pastWindow = !queryUsesFullText(scope3.query) && files.length > 0 && collected.length === files.length && events2.length === 0 && refused.length === 0 && collected.every((item2) => item2.event !== void 0 && Date.parse(item2.event.occurred_at) < since);
+  const nextPage = pastWindow ? void 0 : morePage;
   const build2 = (page) => eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
     ...refused.length === 0 ? {} : { refused }
   });
-  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...morePage === void 0 ? {} : { next: morePage }, build: build2, maxBytes: PAGE_MAX_BYTES });
-  const last = step.page.at(-1);
-  const state = {
-    a: last === void 0 ? started?.a ?? since : Date.parse(last.occurred_at),
+  const step = pageStep({ events: oldestFirst(events2), offset: started?.o ?? 0, limit: request.limit, ...started?.t === void 0 ? {} : { token: started?.t }, ...nextPage === void 0 ? {} : { next: nextPage }, build: build2, maxBytes: PAGE_MAX_BYTES });
+  const drained = !step.more && step.offset === 0 && step.token === void 0;
+  const state = drained ? {
+    a: Math.max(since, clampTimestamp3(walkStartedAt - DRAIN_OVERLAP_MS2)),
     q: queryDigest(scope3.query),
+    d: true
+  } : {
+    a: since,
+    q: queryDigest(scope3.query),
+    w: walkStartedAt,
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset }
   };
@@ -41102,24 +41453,34 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
 import { createHash as createHash12 } from "node:crypto";
 
 // src/provider/domain/gmail.ts
+var MULTI_HEADERS = /* @__PURE__ */ new Set(["to", "cc"]);
 function headersOf(message2) {
   const found = /* @__PURE__ */ new Map();
   const payload = recordOf(message2["payload"]);
   const candidates = [message2["headers"], payload["headers"]];
   for (const candidate of candidates) {
+    const local = /* @__PURE__ */ new Map();
     if (Array.isArray(candidate)) {
       for (const entry of candidate) {
         const header = recordOf(entry);
         const name2 = typeof header["name"] === "string" ? header["name"].trim().toLowerCase() : "";
         const value = typeof header["value"] === "string" ? header["value"] : "";
-        if (name2 !== "" && value.trim() !== "" && !found.has(name2)) found.set(name2, value);
+        if (name2 === "" || value.trim() === "") continue;
+        const existing = local.get(name2);
+        if (existing === void 0) local.set(name2, value);
+        else if (MULTI_HEADERS.has(name2)) local.set(name2, `${existing}, ${value}`);
       }
-      continue;
+    } else if (typeof candidate === "object" && candidate !== null) {
+      for (const [rawName, value] of Object.entries(candidate)) {
+        const name2 = rawName.trim().toLowerCase();
+        if (name2 === "" || typeof value !== "string" || value.trim() === "") continue;
+        const existing = local.get(name2);
+        if (existing === void 0) local.set(name2, value);
+        else if (MULTI_HEADERS.has(name2)) local.set(name2, `${existing}, ${value}`);
+      }
     }
-    if (typeof candidate === "object" && candidate !== null) {
-      for (const [name2, value] of Object.entries(candidate)) {
-        if (typeof value === "string" && value.trim() !== "" && !found.has(name2.toLowerCase())) found.set(name2.toLowerCase(), value);
-      }
+    for (const [name2, value] of local) {
+      if (!found.has(name2)) found.set(name2, value);
     }
   }
   return found;
@@ -41190,15 +41551,16 @@ function replyThreadFacts(value) {
   const messages2 = [];
   for (const message2 of single) {
     const headers = headersOf(message2);
-    const time4 = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
-    if (time4 === void 0) continue;
-    const msgId = typeof message2["id"] === "string" ? message2["id"] : void 0;
+    const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
+    const rawTime = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
+    if (rawTime === void 0 && !labels.some((label) => label.toUpperCase() === "SENT")) continue;
+    const time4 = rawTime ?? 0;
+    const msgId = typeof message2["id"] === "string" && message2["id"] !== "" ? message2["id"] : void 0;
     const subject = headerText(message2["subject"], headers.get("subject"));
     const from = headerText(message2["from"], headers.get("from"));
     const to = headerText(message2["to"], headers.get("to"));
     const cc = headerText(message2["cc"], headers.get("cc"));
     const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
-    const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
     const kinds = secretKindsOf(subject, from, to, cc, snippet);
     if (kinds.length > 0) {
       messages2.push({ ...msgId === void 0 ? {} : { id: msgId }, time: time4, labels, secretKinds: kinds });
@@ -41256,10 +41618,10 @@ async function each(items, limit, work) {
 
 // src/provider/sources/gmail-events.ts
 var GMAIL_DEFAULT_QUERY = "-in:spam -in:trash -in:drafts -category:promotions -category:social";
-var MAX_DATE_MS2 = 864e13;
-var DRAIN_OVERLAP_MS = 6e4;
-function isTimestamp2(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS2;
+var MAX_DATE_MS4 = 864e13;
+var DRAIN_OVERLAP_MS3 = 6e4;
+function isTimestamp4(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS4;
 }
 function stripNegatedGroups(query) {
   let out = "";
@@ -41297,8 +41659,8 @@ function queryNeedsTrash(query) {
   const cleaned = stripNegatedGroups(unquoted);
   return /(?:^|[\s({|])in:(?:trash|anywhere)(?=$|[\s)}|])/iu.test(cleaned);
 }
-function clampTimestamp2(value) {
-  return Math.min(MAX_DATE_MS2, Math.max(0, Math.floor(value)));
+function clampTimestamp4(value) {
+  return Math.min(MAX_DATE_MS4, Math.max(0, Math.floor(value)));
 }
 function afterBoundSeconds(sinceMs) {
   return Math.max(0, Math.floor(sinceMs / 1e3) - 1);
@@ -41412,8 +41774,8 @@ function gmailStateOf(cursor, account, scope3, query) {
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal4(account);
   if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal4(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal4(account);
-  if (!isTimestamp2(a)) throw cursorRefusal4(account);
-  if (w !== void 0 && !isTimestamp2(w)) throw cursorRefusal4(account);
+  if (!isTimestamp4(a)) throw cursorRefusal4(account);
+  if (w !== void 0 && !isTimestamp4(w)) throw cursorRefusal4(account);
   if (d !== void 0 && d !== true) throw cursorRefusal4(account);
   if (d === true && (t !== void 0 || o !== void 0 || w !== void 0)) throw cursorRefusal4(account);
   return {
@@ -41437,8 +41799,8 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const owner = sourceOwner(account);
   const decoded = request.cursor === void 0 ? void 0 : gmailStateOf(request.cursor, account, request.scope, scope3.query);
   const started = decoded?.d === true ? void 0 : decoded;
-  const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp2(startTime(request, now));
-  const walkStartedAt = started?.w ?? clampTimestamp2(now);
+  const since = decoded?.d === true ? decoded.a : started?.a ?? clampTimestamp4(startTime(request, now));
+  const walkStartedAt = started?.w ?? clampTimestamp4(now);
   const asOf = new Date(now).toISOString();
   const listed = await read("gmail.search_threads", {
     query: gmailQueryWithAfter(scope3.query, since),
@@ -41514,7 +41876,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const drained = !step.more && pageFailed.length === 0;
   const state = drained ? {
     q: searchDigest(scope3.query),
-    a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS),
+    a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS3),
     d: true
   } : {
     q: searchDigest(scope3.query),
@@ -41664,22 +42026,32 @@ function replyMail(runtime) {
       const thread2 = replyThreadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId);
       const byNewest = [...thread2.messages].sort((left, right) => right.time - left.time);
       const ownAddresses = /* @__PURE__ */ new Set();
-      for (const message2 of byNewest) {
-        if (!isSentMessage(message2)) continue;
-        if (input.replyAll === true && message2.secretKinds !== void 0) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
-            next: "Open the thread in Gmail, or send a single-recipient reply instead."
-          });
+      if (input.replyAll === true) {
+        for (const message2 of byNewest) {
+          if (!isSentMessage(message2)) continue;
+          if (message2.secretKinds !== void 0) {
+            throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
+              next: "Open the thread in Gmail, or send a single-recipient reply instead."
+            });
+          }
+          const parsedFrom = parseMailboxes(message2.from);
+          if (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0) {
+            throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
+              next: "Open the thread in Gmail, or send a single-recipient reply instead."
+            });
+          }
+          for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
         }
-        const parsedFrom = parseMailboxes(message2.from);
-        if (input.replyAll === true && (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0)) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
-            next: "Open the thread in Gmail, or send a single-recipient reply instead."
-          });
-        }
-        for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
       }
-      const target = isSentMessage(thread2.newest) ? byNewest.find((msg) => !isSentMessage(msg)) ?? thread2.newest : thread2.newest;
+      const isDraftMessage = (message2) => message2.labels.some((label) => label.toUpperCase() === "DRAFT");
+      const nonDraft = byNewest.filter((msg) => !isDraftMessage(msg));
+      if (nonDraft.length === 0) {
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} contains only draft messages and cannot be replied to`, {
+          next: "Open the draft in Gmail instead of replying to it."
+        });
+      }
+      const newest = nonDraft[0];
+      const target = isSentMessage(newest) ? nonDraft.find((msg) => !isSentMessage(msg)) ?? newest : newest;
       if (target.secretKinds !== void 0) {
         throw new GwsError("INPUT_INVALID", `the message being answered in thread ${input.threadId} was withheld by secret screening`, {
           next: "Open the thread in Gmail and reply there without copying secrets."
@@ -41703,7 +42075,7 @@ function replyMail(runtime) {
         });
       }
       const messageId = target.id;
-      if (messageId === void 0) {
+      if (messageId === void 0 || messageId === "") {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
           next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids."
         });
@@ -43605,13 +43977,7 @@ function removeStaleWorkDirs(root = tmpdir(), now = Date.now()) {
 }
 
 // src/provider/sources/calendar.ts
-function zoneOf2(calendars) {
-  for (const calendar of recordsOf(calendars)) {
-    const zone = calendar["timeZone"];
-    if (knownZone(zone)) return zone;
-  }
-  return "UTC";
-}
+var MAX_AGENDA_PAGES = 10;
 function normalizeCalendarId(value) {
   if (value === void 0) return "primary";
   if (typeof value !== "string") {
@@ -43657,19 +44023,34 @@ function calendarToday(runtime, now = Date.now) {
     const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
     const calendars = await read("calendar.list_calendars", { pageSize: 50 });
     const listed = calendars["calendars"] ?? calendars["items"] ?? calendars;
-    const zone = zoneOf2(listed);
+    const zone = calendarZoneOf(listed, selected2);
     const bounds = todayBounds(instant, zone);
     const events2 = [];
-    for (const calendar of [selected2]) {
+    const seenEvents = /* @__PURE__ */ new Set();
+    const seenTokens = /* @__PURE__ */ new Set();
+    let pageToken;
+    for (let page = 0; page < MAX_AGENDA_PAGES; page += 1) {
       const answer = await read("calendar.list_events", {
-        calendarId: calendar,
+        calendarId: selected2,
         startTime: iso(bounds.start),
         endTime: iso(bounds.end),
         pageSize: 100,
         orderBy: "startTime",
-        timeZone: zone
+        eventType: ["default", "outOfOffice", "focusTime"],
+        timeZone: zone,
+        ...pageToken === void 0 ? {} : { pageToken }
       });
-      events2.push(...dayEvents(recordOf(answer)["items"] ?? recordOf(answer)["events"], zone, instant, calendar));
+      const record4 = recordOf(answer);
+      for (const event of dayEvents(record4["items"] ?? record4["events"], zone, instant, selected2)) {
+        const key = `${event.id}\0${event.start}`;
+        if (seenEvents.has(key)) continue;
+        seenEvents.add(key);
+        events2.push(event);
+      }
+      const next = typeof record4["nextPageToken"] === "string" && record4["nextPageToken"] !== "" ? record4["nextPageToken"] : void 0;
+      if (next === void 0 || seenTokens.has(next)) break;
+      seenTokens.add(next);
+      pageToken = next;
     }
     const sorted = [...events2].sort((left, right) => Date.parse(left.start) - Date.parse(right.start) || left.id.localeCompare(right.id));
     const at = iso(instant);
@@ -43687,36 +44068,15 @@ var MAX_ITEMS = 30;
 var FETCHES2 = 4;
 var TITLE_MAX2 = 120;
 var FROM_MAX = 60;
-function timeOf3(value) {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
-  if (typeof value === "string" && value !== "") {
-    if (/^\d{1,16}$/u.test(value)) {
-      const number5 = Number(value);
-      return Number.isSafeInteger(number5) && number5 > 0 ? number5 : void 0;
-    }
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : void 0;
-  }
-  return void 0;
-}
-function attentionItemOf(value) {
-  const thread2 = recordOf(value);
-  const id2 = typeof thread2["id"] === "string" ? thread2["id"].trim() : typeof thread2["threadId"] === "string" ? thread2["threadId"].trim() : "";
-  const messages2 = recordsOf(thread2["messages"]);
-  const single = messages2.length === 0 ? [thread2] : messages2;
-  const newest = [...single].map((message2) => ({ message: message2, at: timeOf3(message2["internalDate"]) ?? timeOf3(message2["receivedAt"]) ?? timeOf3(message2["date"]) })).filter((entry) => entry.at !== void 0).sort((left, right) => right.at - left.at)[0];
-  if (id2 === "" || id2.length > 128 || newest === void 0) return void 0;
-  const headers = recordOf(newest.message["headers"]);
-  const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? headers["subject"] : void 0;
-  const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? headers["from"] : void 0;
-  if (secretKindsOf(subject, from).length > 0) return void 0;
-  const sender = senderOf(from, FROM_MAX);
+function attentionItemFromFacts(thread2) {
+  if (thread2.id.length > 128 || thread2.newest.secretKinds !== void 0) return void 0;
+  const sender = senderOf(thread2.newest.from, FROM_MAX);
   return {
-    id: id2,
-    url: threadUrl(id2),
-    title: clip(subject, TITLE_MAX2) ?? NO_SUBJECT,
+    id: thread2.id,
+    url: threadUrl(thread2.id),
+    title: clip(thread2.newest.subject, TITLE_MAX2) ?? NO_SUBJECT,
     ...sender === void 0 ? {} : { from: sender },
-    at: new Date(newest.at).toISOString()
+    at: new Date(thread2.newest.time).toISOString()
   };
 }
 function gmailAttention(runtime, now = Date.now) {
@@ -43729,10 +44089,23 @@ function gmailAttention(runtime, now = Date.now) {
       const id2 = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : "";
       if (id2 === "" || threads.has(id2)) return void 0;
       threads.add(id2);
-      const listed2 = attentionItemOf(entry);
-      if (listed2 !== void 0) return listed2;
-      const answer = await read("gmail.get_thread", { threadId: id2, messageFormat: "metadata" });
-      return attentionItemOf(answer);
+      const listed2 = threadFacts(entry);
+      if (listed2 !== void 0) return attentionItemFromFacts(listed2);
+      let answer;
+      try {
+        answer = await read("gmail.get_thread", { threadId: id2, messageFormat: "metadata" });
+      } catch (error3) {
+        if (GwsError.from(error3)?.code === "NOT_FOUND") return void 0;
+        throw error3;
+      }
+      const hydrated = threadFacts(answer);
+      if (hydrated === void 0) return void 0;
+      if (hydrated.id !== id2) {
+        throw new GwsError("GWS_UNAVAILABLE", `Gmail answered thread '${hydrated.id}' when ${id2} was requested`, {
+          next: "Try the read again; if it keeps naming another thread, check the thread id with a Gmail search."
+        });
+      }
+      return attentionItemFromFacts(hydrated);
     });
     const seen = /* @__PURE__ */ new Set();
     const kept = items.filter((item2) => {
@@ -43750,6 +44123,7 @@ var ATTENTION_MAX_BYTES = 65536;
 
 // src/provider/sources/tasks.ts
 var MAX_ITEMS2 = 50;
+var MAX_TASK_PAGES = 10;
 var TEXT_MAX4 = 200;
 var NOTE_MAX = 200;
 var ID_MAX2 = 128;
@@ -43765,9 +44139,10 @@ function taskItemOf(value) {
   if (done) return void 0;
   const id2 = typeof task["id"] === "string" ? task["id"].trim() : "";
   if (id2 === "" || id2.length > ID_MAX2 || secretKindsOf(id2, typeof task["title"] === "string" ? task["title"] : void 0, typeof task["notes"] === "string" ? task["notes"] : void 0).length > 0) return void 0;
-  const text5 = clip(task["title"], TEXT_MAX4) ?? clip(task["notes"], TEXT_MAX4);
+  const title = clip(task["title"], TEXT_MAX4);
+  const text5 = title ?? clip(task["notes"], TEXT_MAX4);
   if (text5 === void 0) return void 0;
-  const note2 = clip(task["notes"], NOTE_MAX);
+  const note2 = title === void 0 ? void 0 : clip(task["notes"], NOTE_MAX);
   const due = dueOf(task["due"]);
   return {
     id: id2,
@@ -43779,19 +44154,29 @@ function taskItemOf(value) {
 function tasksList(runtime, now = Date.now) {
   return async (account, ctx) => {
     const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
-    await read("tasks.list_task_lists", { pageSize: 50 });
-    const tasks = await read("tasks.list_tasks", { pageSize: MAX_ITEMS2 });
-    const items = [];
-    for (const task of recordsOf(tasks["items"] ?? tasks["tasks"])) {
-      const item2 = taskItemOf(task);
-      if (item2 !== void 0) items.push(item2);
-    }
+    const filter = JSON.stringify({ state: "UNCOMPLETED", includeDeleted: false });
+    const kept = [];
     const seen = /* @__PURE__ */ new Set();
-    const kept = items.filter((item2) => {
-      if (seen.has(item2.id)) return false;
-      seen.add(item2.id);
-      return true;
-    });
+    const seenTokens = /* @__PURE__ */ new Set();
+    let pageToken;
+    for (let page = 0; page < MAX_TASK_PAGES && kept.length < MAX_ITEMS2; page += 1) {
+      const answer = await read("tasks.list_tasks", {
+        pageSize: MAX_ITEMS2,
+        filter,
+        ...pageToken === void 0 ? {} : { pageToken }
+      });
+      for (const task of recordsOf(answer["items"] ?? answer["tasks"])) {
+        const item2 = taskItemOf(task);
+        if (item2 === void 0 || seen.has(item2.id)) continue;
+        seen.add(item2.id);
+        kept.push(item2);
+        if (kept.length >= MAX_ITEMS2) break;
+      }
+      const next = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
+      if (next === void 0 || seenTokens.has(next)) break;
+      seenTokens.add(next);
+      pageToken = next;
+    }
     const at = new Date(now()).toISOString();
     const capped = kept.slice(0, MAX_ITEMS2);
     const fit = fitPrefix(capped, (list2) => snapshotEnvelope({ items: list2, editable: true }, at), TASKS_MAX_BYTES);
@@ -44082,6 +44467,85 @@ async function registerSkills(context2, skills = readSkills()) {
   });
 }
 
+// src/skills-sync.ts
+function createSkillsSync(input) {
+  let generation = 0;
+  let disposed = false;
+  let lastConnected = input.initialConnected;
+  let pendingRetry = false;
+  const lastAuthStatus = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
+  const epochs = /* @__PURE__ */ new Map();
+  const sync = () => {
+    if (disposed) return;
+    const seq = ++generation;
+    void input.fetchStatuses().then(async (statuses) => {
+      if (disposed || seq !== generation) return;
+      if (statuses === void 0) {
+        pendingRetry = true;
+        return;
+      }
+      const nextConnected = hasConnectedAccount(statuses);
+      await Promise.resolve(input.setConnected(nextConnected));
+      if (disposed || seq !== generation) return;
+      lastConnected = nextConnected;
+      pendingRetry = false;
+    }).catch(() => {
+      if (!disposed && seq === generation) pendingRetry = true;
+    });
+  };
+  const issueToken = (alias2, previous, next) => {
+    const epoch = (epochs.get(alias2) ?? 0) + 1;
+    epochs.set(alias2, epoch);
+    lastAuthStatus.set(alias2, next);
+    inFlight.set(alias2, next);
+    let settled = false;
+    return {
+      commit() {
+        if (settled || disposed || epochs.get(alias2) !== epoch) return;
+        settled = true;
+        inFlight.delete(alias2);
+        sync();
+      },
+      cancel() {
+        if (settled || disposed || epochs.get(alias2) !== epoch) return;
+        settled = true;
+        inFlight.delete(alias2);
+        pendingRetry = true;
+        if (previous === void 0) lastAuthStatus.delete(alias2);
+        else lastAuthStatus.set(alias2, previous);
+      }
+    };
+  };
+  return {
+    sync,
+    observeAuthState(alias2, state) {
+      if (disposed) return void 0;
+      if (inFlight.get(alias2) === state.status) return void 0;
+      const previous = lastAuthStatus.get(alias2);
+      const shouldSync = state.status === "needs_auth" ? previous !== "needs_auth" || pendingRetry : previous === "needs_auth" || !lastConnected || pendingRetry;
+      if (!shouldSync) return void 0;
+      return issueToken(alias2, previous, state.status);
+    },
+    observeSignedIn(alias2) {
+      if (disposed) return { commit() {
+      }, cancel() {
+      } };
+      const previous = lastAuthStatus.get(alias2);
+      return issueToken(alias2, previous, "ok");
+    },
+    onRevoked(alias2) {
+      if (disposed) return;
+      const previous = lastAuthStatus.get(alias2);
+      issueToken(alias2, previous, "needs_auth").commit();
+    },
+    dispose() {
+      disposed = true;
+      generation += 1;
+    }
+  };
+}
+
 // src/index.ts
 var index_default = Plugin.define({
   id: manifest.plugin.name,
@@ -44090,27 +44554,65 @@ var index_default = Plugin.define({
     const config3 = loadConfig(ctx.options);
     const integrations = integrationIds(config3.accounts);
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
-    const runtime = await Runtime.create(config3, {
+    let skillSurface;
+    let skillsSync;
+    let runtime;
+    const fetchAccountStatuses = async () => {
+      if (runtime === void 0) return void 0;
+      try {
+        const view = await runtime.status(void 0);
+        return view.accounts.map((account) => ({
+          state: account.brokerError === true ? "error" : account.needsAuth === true || !account.connected ? "needs_sign_in" : "ready"
+        }));
+      } catch {
+        return void 0;
+      }
+    };
+    runtime = await Runtime.create(config3, {
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations),
-      onAuthState: reportAuthState,
+      onAuthState: async (alias2, next, signal) => {
+        if (signal?.aborted) return;
+        const token = skillsSync?.observeAuthState(alias2, next);
+        await reportAuthState(alias2, next, signal);
+        if (signal?.aborted) {
+          token?.cancel();
+          return;
+        }
+        token?.commit();
+      },
       approval: sessionApproval(ctx)
     });
-    let skillsRegistration;
     let commandsRegistration;
     let accounts;
     let registration;
     try {
-      skillsRegistration = await registerSkills(ctx);
+      const skills = readSkills();
+      const initialStatuses = await fetchAccountStatuses();
+      const initialConnected = initialStatuses !== void 0 && hasConnectedAccount(initialStatuses);
+      skillSurface = await createQuietSurface({
+        connected: initialConnected,
+        register: async () => {
+          const registered = await registerSkills(ctx, skills);
+          return () => registered.dispose();
+        }
+      });
+      const activeSurface = skillSurface;
+      skillsSync = createSkillsSync({
+        initialConnected,
+        fetchStatuses: fetchAccountStatuses,
+        setConnected: (connected) => activeSurface.setConnected(connected)
+      });
       commandsRegistration = await registerCommands(ctx, runtime);
       accounts = await registerIntegrationAccounts(ctx, {
         manifest,
         config: config3,
         onSignedIn: (alias2) => {
-          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0);
+          const token = skillsSync?.observeSignedIn(alias2);
+          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => token?.commit());
         }
       });
       const state = {
@@ -44128,21 +44630,24 @@ var index_default = Plugin.define({
           revokeAccount: async (alias2, signal) => {
             await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
             await runtime.purgeAccount(alias2);
+            skillsSync?.onRevoked(alias2);
           }
         }),
         { telemetry: { version: packageVersion } }
       );
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });
       return async () => {
+        skillsSync?.dispose();
         await commandsRegistration?.dispose().catch(() => void 0);
-        await skillsRegistration?.dispose().catch(() => void 0);
+        await skillSurface?.dispose().catch(() => void 0);
         await registration?.dispose().catch(() => void 0);
         await accounts?.dispose().catch(() => void 0);
         await runtime.close();
       };
     } catch (error3) {
+      skillsSync?.dispose();
       await commandsRegistration?.dispose().catch(() => void 0);
-      await skillsRegistration?.dispose().catch(() => void 0);
+      await skillSurface?.dispose().catch(() => void 0);
       await registration?.dispose().catch(() => void 0);
       await accounts?.dispose().catch(() => void 0);
       await runtime.close();

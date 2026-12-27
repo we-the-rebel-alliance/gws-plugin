@@ -162,22 +162,32 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
       // Derive own addresses from every SENT message on the thread so multiple send-as aliases are excluded.
       // When a thread carries no SENT message, the account's own address is not available here.
       const ownAddresses = new Set<string>()
-      for (const message of byNewest) {
-        if (!isSentMessage(message)) continue
-        if (input.replyAll === true && message.secretKinds !== undefined) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
-            next: "Open the thread in Gmail, or send a single-recipient reply instead.",
-          })
+      if (input.replyAll === true) {
+        for (const message of byNewest) {
+          if (!isSentMessage(message)) continue
+          if (message.secretKinds !== undefined) {
+            throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
+              next: "Open the thread in Gmail, or send a single-recipient reply instead.",
+            })
+          }
+          const parsedFrom = parseMailboxes(message.from)
+          if (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0) {
+            throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
+              next: "Open the thread in Gmail, or send a single-recipient reply instead.",
+            })
+          }
+          for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase())
         }
-        const parsedFrom = parseMailboxes(message.from)
-        if (input.replyAll === true && (parsedFrom.unresolved || parsedFrom.mailboxes.length === 0)) {
-          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries a missing or unreadable From header`, {
-            next: "Open the thread in Gmail, or send a single-recipient reply instead.",
-          })
-        }
-        for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase())
       }
-      const target = isSentMessage(thread.newest) ? (byNewest.find((msg) => !isSentMessage(msg)) ?? thread.newest) : thread.newest
+      const isDraftMessage = (message: { readonly labels: readonly string[] }) => message.labels.some((label) => label.toUpperCase() === "DRAFT")
+      const nonDraft = byNewest.filter((msg) => !isDraftMessage(msg))
+      if (nonDraft.length === 0) {
+        throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} contains only draft messages and cannot be replied to`, {
+          next: "Open the draft in Gmail instead of replying to it.",
+        })
+      }
+      const newest = nonDraft[0]!
+      const target = isSentMessage(newest) ? (nonDraft.find((msg) => !isSentMessage(msg)) ?? newest) : newest
       if (target.secretKinds !== undefined) {
         throw new GwsError("INPUT_INVALID", `the message being answered in thread ${input.threadId} was withheld by secret screening`, {
           next: "Open the thread in Gmail and reply there without copying secrets.",
@@ -205,7 +215,7 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
       }
       // A reply answers one message (`target`), and the commit sends it by that message's id and subject.
       const messageId = target.id
-      if (messageId === undefined) {
+      if (messageId === undefined || messageId === "") {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
           next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids.",
         })

@@ -109,7 +109,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.5
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.6
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +117,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.5
 opencode
 ```
 
-`v0.0.0-beta.5` is a beta release for OpenCode 2.6.7.
+`v0.0.0-beta.6` is a beta release for OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
@@ -153,7 +153,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `gmail_attention` | read | optional | `gmail.get_thread`, `gmail.search_threads` |
 | `calendar_today` | read | optional | `calendar.list_calendars`, `calendar.list_events` |
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
-| `tasks_list` | read | optional | `tasks.list_task_lists`, `tasks.list_tasks` |
+| `tasks_list` | read | optional | `tasks.list_tasks` |
 | `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `plan_send` | read | optional | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
@@ -224,7 +224,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `gws.image` | snapshot | `image` | `images_read` | file | true | `drive.download_file_content`, `drive.get_file_metadata` | free |
 | `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
 | `gws.drive` | events | `file` | `events_list` | file | true | `drive.list_recent_files`, `drive.search_files` | free |
-| `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_task_lists`, `tasks.list_tasks` | free |
+| `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_tasks` | free |
 
 ### Actions
 

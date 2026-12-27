@@ -60,6 +60,20 @@ const PAGE_DIGEST_CHARS = 16
 const MAX_COVERED_PAGES = 16
 /** The longest covered-page prefix a bounded cursor may carry. */
 const MAX_PREFIX_CHARS = MAX_COVERED_PAGES * PAGE_DIGEST_CHARS
+/** Maximum epoch millisecond supported by JavaScript Date. */
+const MAX_DATE_MS = 8_640_000_000_000_000
+/** Overlap subtracted from the walk start time on drain to absorb clock skew and indexing lag. */
+const DRAIN_OVERLAP_MS = 60_000
+
+/** True when `value` is a safe integer epoch millisecond representable by `Date`. */
+function isTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS
+}
+
+/** Clamp an initial epoch-millisecond timestamp into the range valid for cursor encoding. */
+function clampTimestamp(value: number): number {
+  return Math.min(MAX_DATE_MS, Math.max(0, Math.floor(value)))
+}
 
 /** A Chat message's send time in epoch milliseconds. */
 function messageTime(message: Record<string, unknown>): number | undefined {
@@ -84,9 +98,8 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
     email === undefined ? [] : [{ role: "from", id: `mailto:${email}`, ...(name === undefined ? {} : { name }) }]
   const text = typeof message["text"] === "string" ? message["text"] : typeof message["formattedText"] === "string" ? (message["formattedText"] as string) : ""
   const title = typeof message["title"] === "string" ? message["title"] : ""
-  // The message's text is cut for the event schema, and a cut value ends with `…`: the raw text is screened first, so no
-  // truncated secret reaches an event.
-  const refused = secretRefusal(id, title, text)
+  // The message's text and sender fields are screened before any is cut, so no truncated secret reaches an event.
+  const refused = secretRefusal(id, title, text, sender["displayName"], sender["email"], message["senderEmail"])
   if (refused !== undefined) return refused
   const messageThread = recordOf(message["thread"])
   const threadName = typeof messageThread["name"] === "string" && messageThread["name"] !== "" ? messageThread["name"] : typeof message["threadId"] === "string" && message["threadId"] !== "" ? message["threadId"] : conversation
@@ -110,8 +123,12 @@ export function chatEvent(message: Record<string, unknown>, conversation: string
 
 /** The state a cursor holds: when it last read, and where its conversation walk stopped. */
 interface ChatState extends Record<string, unknown> {
-  /** When the last listing ran, in epoch milliseconds. */
+  /** The lower bound this walk or the next poll queries from, in epoch milliseconds. */
   readonly a: number
+  /** When the active walk began, in epoch milliseconds; absent when drained. */
+  readonly w?: number
+  /** True once the current walk has drained and `a` has advanced past the initial window. */
+  readonly e?: true
   /** The membership digests of every covered conversation page through the current page; absent for a fresh cycle. */
   readonly p?: string
   /** The digest of the conversation this cursor resumes or continues at, verified against the fetched page. */
@@ -139,15 +156,19 @@ function chatStateOf(cursor: string, account: string): ChatState {
   const decoded = decodeBoundCursor(binding(account), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
-  const allowedKeys = new Set(["a", "p", "d", "f", "m", "o"])
+  const allowedKeys = new Set(["a", "w", "e", "p", "d", "f", "m", "o"])
   if (Object.keys(state).some((key) => !allowedKeys.has(key))) throw cursorRefusal(account)
   const a = state["a"]
+  const w = state["w"]
+  const e = state["e"]
   const p = state["p"]
   const d = state["d"]
   const f = state["f"]
   const m = state["m"]
   const o = state["o"]
-  if (typeof a !== "number" || !Number.isSafeInteger(a) || a < 0) throw cursorRefusal(account)
+  if (!isTimestamp(a)) throw cursorRefusal(account)
+  if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
+  if (e !== undefined && e !== true) throw cursorRefusal(account)
   if (p !== undefined && (typeof p !== "string" || p.length < PAGE_DIGEST_CHARS || p.length > MAX_PREFIX_CHARS || p.length % PAGE_DIGEST_CHARS !== 0 || !/^[0-9a-f]+$/u.test(p))) {
     throw cursorRefusal(account)
   }
@@ -155,17 +176,23 @@ function chatStateOf(cursor: string, account: string): ChatState {
   if (f !== undefined && (typeof f !== "string" || f.length > MAX_FRONTIER_CHARS || !/^[0-9a-f]*$/u.test(f) || f.length % FRONTIER_DIGEST_CHARS !== 0)) throw cursorRefusal(account)
   if (m !== undefined && (typeof m !== "string" || m.length === 0)) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
+  if (e === true && (p !== undefined || d !== undefined || f !== undefined || m !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
   // A positional cursor without the covered-page prefix cannot prove which conversation a message token belongs to or
   // that the seen pages are unchanged: fail closed instead of skipping or replaying a conversation.
   if (p === undefined) {
     if (d !== undefined || f !== undefined || m !== undefined || o !== undefined) throw cursorRefusal(account)
-    return { a }
+    return {
+      a,
+      ...(typeof w === "number" ? { w } : {}),
+      ...(e === true ? { e: true } : {}),
+    }
   }
   const hashes = decodePrefix(p)
   if (new Set(hashes).size !== hashes.length) throw cursorRefusal(account)
   if (d === undefined && (f !== undefined || m !== undefined || o !== undefined)) throw cursorRefusal(account)
   return {
     a,
+    ...(typeof w === "number" ? { w } : {}),
     p,
     ...(typeof d === "string" ? { d } : {}),
     ...(typeof f === "string" ? { f } : {}),
@@ -288,9 +315,12 @@ export async function chatEvents(
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
   const owner = sourceOwner(account)
-  const started = request.cursor === undefined ? undefined : chatStateOf(request.cursor, account)
+  const decoded = request.cursor === undefined ? undefined : chatStateOf(request.cursor, account)
+  // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk cursor keeps its pinned window.
+  const started = decoded?.e === true ? undefined : decoded
   const asOf = new Date(now).toISOString()
-  const since = startTime(request, now)
+  const since = decoded?.e === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
+  const walkStartedAt = started?.w ?? clampTimestamp(now)
 
   const loadPage = (token: string | undefined): Promise<ConversationPage> => conversationPage(read, token, account)
   const startedPrefix = started?.p === undefined ? undefined : decodePrefix(started.p)
@@ -377,8 +407,10 @@ export async function chatEvents(
     messageToken = typeof token === "string" && token !== "" ? token : undefined
   }
 
+  // Apply the exact lower bound client-side as well, while always forwarding secret refusals.
+  const bounded = collected.filter((item) => item !== undefined && (item.refused !== undefined || (item.event !== undefined && Date.parse(item.event.occurred_at) >= since)))
   // The raw text of every message was screened before it was cut, so the events need no second screen.
-  const { events, refused } = sortedItems(collected)
+  const { events, refused } = sortedItems(bounded)
   const build = (page: SourceEvent[]) =>
     eventsListResult({ source: CHAT_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
       plugin: PLUGIN_PACKAGE,
@@ -387,13 +419,13 @@ export async function chatEvents(
     })
   const step = pageStep({ events: oldestFirst(events), offset: resumeOffset, limit: request.limit, ...(resume === undefined ? {} : { token: resume }), ...(messageToken === undefined ? {} : { next: messageToken }), build, maxBytes: PAGE_MAX_BYTES })
 
-  const last = step.page.at(-1)
   // A trimmed or still-paged conversation keeps its id, token, offset and remaining frontier; a drained page moves
   // to the first preserved frontier conversation, which need not sit at the same index after a provider reorder.
   const drained = step.offset === 0 && step.token === undefined
   const currentDigest = conversation === "" ? undefined : conversationDigest(conversation)
   const shared = {
-    a: last === undefined ? (started?.a ?? since) : Date.parse(last.occurred_at),
+    a: since,
+    w: walkStartedAt,
     p: encodePrefix(covered),
   }
   let state: ChatState
@@ -420,7 +452,7 @@ export async function chatEvents(
     state = shared
     more = true
   } else {
-    state = { a: shared.a }
+    state = { a: Math.max(since, clampTimestamp(walkStartedAt - DRAIN_OVERLAP_MS)), e: true }
     more = false
   }
   return eventsListResult({ source: CHAT_SOURCE, account, owner }, step.page, encodeChatCursor(account, state), more, {

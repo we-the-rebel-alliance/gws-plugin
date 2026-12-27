@@ -1,7 +1,9 @@
 import type { CallContext } from "../accounts.js"
 import type { Runtime } from "../index.js"
+import { threadFacts } from "../domain/gmail.js"
 import { NO_SUBJECT, senderOf, threadUrl } from "../domain/mail.js"
-import { clip, recordOf, recordsOf, secretKindsOf } from "../domain/text.js"
+import { clip, recordsOf } from "../domain/text.js"
+import { GwsError } from "../errors.js"
 import { fitPrefix, snapshotEnvelope } from "./budget.js"
 import { each } from "./each.js"
 import { readData } from "./read.js"
@@ -55,43 +57,16 @@ interface AttentionAnswer {
   readonly data: AttentionData
 }
 
-/** A Gmail time in epoch milliseconds, from an `internalDate` in milliseconds or an RFC 3339 date. */
-function timeOf(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value
-  if (typeof value === "string" && value !== "") {
-    if (/^\d{1,16}$/u.test(value)) {
-      const number = Number(value)
-      return Number.isSafeInteger(number) && number > 0 ? number : undefined
-    }
-    const parsed = Date.parse(value)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
-}
-
-/** One thread's newest message, as an item; undefined without a thread id or a readable time. */
-function attentionItemOf(value: unknown): AttentionItem | undefined {
-  const thread = recordOf(value)
-  const id = typeof thread["id"] === "string" ? thread["id"].trim() : typeof thread["threadId"] === "string" ? (thread["threadId"] as string).trim() : ""
-  const messages = recordsOf(thread["messages"])
-  const single = messages.length === 0 ? [thread] : messages
-  const newest = [...single]
-    .map((message) => ({ message, at: timeOf(message["internalDate"]) ?? timeOf(message["receivedAt"]) ?? timeOf(message["date"]) }))
-    .filter((entry): entry is { message: Record<string, unknown>; at: number } => entry.at !== undefined)
-    .sort((left, right) => right.at - left.at)[0]
-  if (id === "" || id.length > 128 || newest === undefined) return undefined
-  const headers = recordOf(newest.message["headers"])
-  const subject = typeof newest.message["subject"] === "string" ? newest.message["subject"] : typeof headers["subject"] === "string" ? (headers["subject"] as string) : undefined
-  const from = typeof newest.message["from"] === "string" ? newest.message["from"] : typeof headers["from"] === "string" ? (headers["from"] as string) : undefined
-  // The raw subject and sender are screened before either is cut, so no cut prefix of a secret reaches the item.
-  if (secretKindsOf(subject, from).length > 0) return undefined
-  const sender = senderOf(from, FROM_MAX)
+/** One thread's facts turned into an attention item; undefined when redacted or over the id limit. */
+function attentionItemFromFacts(thread: NonNullable<ReturnType<typeof threadFacts>>): AttentionItem | undefined {
+  if (thread.id.length > 128 || thread.newest.secretKinds !== undefined) return undefined
+  const sender = senderOf(thread.newest.from, FROM_MAX)
   return {
-    id,
-    url: threadUrl(id),
-    title: clip(subject, TITLE_MAX) ?? NO_SUBJECT,
+    id: thread.id,
+    url: threadUrl(thread.id),
+    title: clip(thread.newest.subject, TITLE_MAX) ?? NO_SUBJECT,
     ...(sender === undefined ? {} : { from: sender }),
-    at: new Date(newest.at).toISOString(),
+    at: new Date(thread.newest.time).toISOString(),
   }
 }
 
@@ -110,10 +85,24 @@ export function gmailAttention(runtime: Pick<Runtime, "read">, now = Date.now) {
       const id = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : ""
       if (id === "" || threads.has(id)) return undefined
       threads.add(id)
-      const listed = attentionItemOf(entry)
-      if (listed !== undefined) return listed
-      const answer = await read("gmail.get_thread", { threadId: id, messageFormat: "metadata" })
-      return attentionItemOf(answer)
+      const listed = threadFacts(entry)
+      if (listed !== undefined) return attentionItemFromFacts(listed)
+      // A thread listed in the search may have been deleted before hydration; skip NOT_FOUND and rethrow every other error.
+      let answer: Record<string, unknown>
+      try {
+        answer = await read("gmail.get_thread", { threadId: id, messageFormat: "metadata" })
+      } catch (error) {
+        if (GwsError.from(error)?.code === "NOT_FOUND") return undefined
+        throw error
+      }
+      const hydrated = threadFacts(answer)
+      if (hydrated === undefined) return undefined
+      if (hydrated.id !== id) {
+        throw new GwsError("GWS_UNAVAILABLE", `Gmail answered thread '${hydrated.id}' when ${id} was requested`, {
+          next: "Try the read again; if it keeps naming another thread, check the thread id with a Gmail search.",
+        })
+      }
+      return attentionItemFromFacts(hydrated)
     })
     const seen = new Set<string>()
     const kept = items.filter((item): item is AttentionItem => {

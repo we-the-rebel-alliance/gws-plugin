@@ -83,6 +83,19 @@ export function knownZone(zone: unknown): zone is string {
   }
 }
 
+/**
+ * The time zone of `selected` from a `list_calendars` answer (`primary === true` or `id === "primary"` when
+ * `selected` is `"primary"`), falling back to `"UTC"` when the selected calendar is absent or names no known zone.
+ */
+export function calendarZoneOf(calendars: unknown, selected: string): string {
+  for (const entry of Array.isArray(calendars) ? calendars : []) {
+    if (!isRecord(entry)) continue
+    const matches = selected === "primary" ? entry["primary"] === true || entry["id"] === "primary" : entry["id"] === selected
+    if (matches && knownZone(entry["timeZone"])) return entry["timeZone"]
+  }
+  return "UTC"
+}
+
 function wallClock(instant: number, zone: string): Day & { hour: number; minute: number; second: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
