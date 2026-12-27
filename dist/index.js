@@ -44476,10 +44476,12 @@ function createSkillsSync(input) {
   const sync = () => {
     if (disposed) return;
     const seq = ++generation;
-    void input.fetchStatuses().then((statuses) => {
+    void input.fetchStatuses().then(async (statuses) => {
       if (disposed || seq !== generation || statuses === void 0) return;
-      lastConnected = hasConnectedAccount(statuses);
-      input.setConnected(lastConnected);
+      const nextConnected = hasConnectedAccount(statuses);
+      await Promise.resolve(input.setConnected(nextConnected));
+      if (disposed || seq !== generation) return;
+      lastConnected = nextConnected;
     }).catch(() => void 0);
   };
   return {
@@ -44540,8 +44542,8 @@ var index_default = Plugin.define({
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias2, next, signal) => {
-        await reportAuthState(alias2, next, signal);
         skillsSync?.onAuthState(alias2, next);
+        await reportAuthState(alias2, next, signal);
       },
       approval: sessionApproval(ctx)
     });
@@ -44570,8 +44572,7 @@ var index_default = Plugin.define({
         manifest,
         config: config3,
         onSignedIn: (alias2) => {
-          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0);
-          skillsSync?.onSignedIn(alias2);
+          void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => skillsSync?.onSignedIn(alias2));
         }
       });
       const state = {

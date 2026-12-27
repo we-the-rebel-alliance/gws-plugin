@@ -94,6 +94,43 @@ describe("createSkillsSync", () => {
     expect(setConnected).toHaveBeenCalledTimes(1)
   })
 
+  it("catches rejected setConnected promises and retries on the next ok observation", async () => {
+    const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "ready" }])
+    const setConnected = vi.fn<(connected: boolean) => Promise<void>>().mockRejectedValueOnce(new Error("register failed")).mockResolvedValueOnce(undefined)
+    const sync = createSkillsSync({ initialConnected: false, fetchStatuses, setConnected })
+
+    sync.onAuthState("work", { status: "ok" })
+    await flush()
+    expect(setConnected).toHaveBeenCalledTimes(1)
+
+    sync.onAuthState("work", { status: "ok" })
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(2)
+    expect(setConnected).toHaveBeenCalledTimes(2)
+    expect(setConnected).toHaveBeenLastCalledWith(true)
+  })
+
+  it("keeps skills registered when one account disconnects while another remains ready", async () => {
+    const fetchStatuses = vi.fn<() => Promise<readonly StatusItem[] | undefined>>(async () => [{ state: "needs_sign_in" }, { state: "ready" }])
+    const setConnected = vi.fn()
+    const sync = createSkillsSync({ initialConnected: true, fetchStatuses, setConnected })
+
+    sync.onAuthState("personal", { status: "ok" })
+    sync.onAuthState("work", { status: "ok" })
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(0)
+
+    sync.onAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    expect(setConnected).toHaveBeenLastCalledWith(true)
+
+    sync.onAuthState("personal", { status: "needs_auth", code: "AUTH_REQUIRED", message: "expired" })
+    sync.onAuthState("work", { status: "ok" })
+    await flush()
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+  })
+
   it("ignores in-flight refreshes after dispose", async () => {
     const pending = deferred<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined>()
     const setConnected = vi.fn()

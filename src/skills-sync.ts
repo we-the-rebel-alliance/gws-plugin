@@ -26,7 +26,7 @@ export interface SkillsSync {
 export function createSkillsSync(input: {
   readonly initialConnected: boolean
   readonly fetchStatuses: () => Promise<readonly AccountStatusState[] | undefined>
-  readonly setConnected: (connected: boolean) => void
+  readonly setConnected: (connected: boolean) => void | Promise<void>
 }): SkillsSync {
   let generation = 0
   let disposed = false
@@ -38,10 +38,12 @@ export function createSkillsSync(input: {
     const seq = ++generation
     void input
       .fetchStatuses()
-      .then((statuses) => {
+      .then(async (statuses) => {
         if (disposed || seq !== generation || statuses === undefined) return
-        lastConnected = hasConnectedAccount(statuses)
-        input.setConnected(lastConnected)
+        const nextConnected = hasConnectedAccount(statuses)
+        await Promise.resolve(input.setConnected(nextConnected))
+        if (disposed || seq !== generation) return
+        lastConnected = nextConnected
       })
       .catch(() => undefined)
   }
