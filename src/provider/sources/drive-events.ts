@@ -63,6 +63,13 @@ function queryMentionsTrashed(query: string): boolean {
   return /(?:^|[\s(])trashed\s*(?:=|!=)/iu.test(unquoted)
 }
 
+/** True when an explicit Drive query uses `fullText`, where Drive API ignores `orderBy` and sorts by relevance. */
+function queryUsesFullText(query: string | undefined): boolean {
+  if (query === undefined) return false
+  const unquoted = query.replace(/'(?:\\.|[^'\\])*'/gu, " ")
+  return /(?:^|[\s(])fullText\s+contains\b/iu.test(unquoted)
+}
+
 /** Build the server-side `drive.search_files` query with `modifiedTime >=` and default `trashed = false`. */
 function driveSearchQuery(query: string | undefined, sinceMs: number): string {
   const lower = `modifiedTime >= '${new Date(clampTimestamp(sinceMs)).toISOString()}'`
@@ -229,6 +236,7 @@ export async function driveEvents(
   const answer = await read("drive.search_files", {
     pageSize: PAGE_SIZE,
     orderBy: "modifiedTime desc",
+    excludeContentSnippets: true,
     query: driveSearchQuery(scope.query, since),
     ...(started?.t === undefined ? {} : { pageToken: started.t }),
   })
@@ -245,7 +253,9 @@ export async function driveEvents(
   const { events, refused } = sortedItems(bounded)
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : undefined
   // Stop following `nextPageToken` once a `modifiedTime desc` page returns only files older than `since`.
+  // Skip this optimisation for `fullText contains` queries because Drive API sorts those by relevance.
   const pastWindow =
+    !queryUsesFullText(scope.query) &&
     files.length > 0 &&
     collected.length === files.length &&
     events.length === 0 &&

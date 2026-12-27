@@ -86,6 +86,7 @@ export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
     const zone = calendarZoneOf(listed, selected)
     const bounds = todayBounds(instant, zone)
     const events: AgendaEvent[] = []
+    const seenEvents = new Set<string>()
     const seenTokens = new Set<string>()
     let pageToken: string | undefined
     for (let page = 0; page < MAX_AGENDA_PAGES; page += 1) {
@@ -100,7 +101,12 @@ export function calendarToday(runtime: Pick<Runtime, "read">, now = Date.now) {
         ...(pageToken === undefined ? {} : { pageToken }),
       })
       const record = recordOf(answer)
-      events.push(...dayEvents(record["items"] ?? record["events"], zone, instant, selected))
+      for (const event of dayEvents(record["items"] ?? record["events"], zone, instant, selected)) {
+        const key = `${event.id}\0${event.start}`
+        if (seenEvents.has(key)) continue
+        seenEvents.add(key)
+        events.push(event)
+      }
       const next = typeof record["nextPageToken"] === "string" && record["nextPageToken"] !== "" ? record["nextPageToken"] : undefined
       if (next === undefined || seenTokens.has(next)) break
       seenTokens.add(next)

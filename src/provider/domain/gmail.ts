@@ -164,7 +164,7 @@ export function replyThreadFacts(value: unknown): { readonly id: string; readonl
     const labels = stringsOf(message["labels"] ?? message["labelIds"])
     const rawTime = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
     // Preserve timeless SENT messages with time 0 so reply-all still checks their From header and secret status.
-    if (rawTime === undefined && !labels.includes("SENT")) continue
+    if (rawTime === undefined && !labels.some((label) => label.toUpperCase() === "SENT")) continue
     const time = rawTime ?? 0
     const msgId = typeof message["id"] === "string" && message["id"] !== "" ? message["id"] : undefined
     const subject = headerText(message["subject"], headers.get("subject"))

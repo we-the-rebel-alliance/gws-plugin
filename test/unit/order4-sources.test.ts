@@ -18,7 +18,7 @@ const ctx = { sessionId: "session-order4", agentId: "agent-order4" }
 const DAY = 24 * 60 * 60 * 1000
 const OVERLAP_MS = 60_000
 const NOW = Date.parse("2026-12-27T12:00:00.000Z")
-const PAGES = { tasks: "tasks-more", agenda: "agenda-more" }
+const PAGES = { tasks: "tasks-more", agenda: "agenda-more", fullText: "ft-more" }
 
 function stubRuntime(
   answers: (operation: string, input: Record<string, unknown>) => Record<string, unknown>,
@@ -67,7 +67,7 @@ describe("driveEvents window bounds and screening", () => {
     const recent = new Date(NOW - 3_600_000).toISOString()
     const { runtime, calls } = stubRuntime((operation, input) => {
       expect(operation).toBe("drive.search_files")
-      expect(input["excludeContentSnippets"]).toBeUndefined()
+      expect(input["excludeContentSnippets"]).toBe(true)
       expect(input["orderBy"]).toBe("modifiedTime desc")
       if (input["pageToken"] === "page-2") {
         return {
@@ -116,6 +116,17 @@ describe("driveEvents window bounds and screening", () => {
     expect(page.events).toEqual([])
     expect(page.refused).toHaveLength(1)
     expect(page.refused?.[0]?.external_id).toBe("f-secret-owner")
+  })
+
+  it("keeps paging when fullText contains overrides Drive sort order", async () => {
+    const since = NOW - 7 * DAY
+    const { runtime } = stubRuntime(() => ({
+      files: [{ id: "old-ft", name: "Old.pdf", modifiedTime: new Date(since - DAY).toISOString() }],
+      nextPageToken: PAGES.fullText,
+    }))
+    const page = await driveEvents(runtime, account, { source: "drive", since, limit: 10, scope: { query: "fullText contains 'roadmap'" } }, ctx, NOW)
+    expect(page.events).toEqual([])
+    expect(page.more).toBe(true)
   })
 })
 
@@ -389,7 +400,7 @@ describe("beta.5 review follow-ups", () => {
     await expect(replyMail(emptyId.runtime).plan(account, { threadId: "thr-empty-id", body: "Hi" }, ctx)).rejects.toThrow("no readable message id")
   })
 
-  it("propagates serialized CANCELLED errors and rejects whitespace-only timeZone and non-string note", async () => {
+  it("propagates serialised CANCELLED errors and rejects whitespace-only timeZone and non-string note", async () => {
     const cancelled = stubRuntime(() => {
       throw new Error("CANCELLED: stopped")
     })

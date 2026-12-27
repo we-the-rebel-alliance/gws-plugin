@@ -41287,6 +41287,11 @@ function queryMentionsTrashed(query) {
   const unquoted = query.replace(/'(?:\\.|[^'\\])*'/gu, " ");
   return /(?:^|[\s(])trashed\s*(?:=|!=)/iu.test(unquoted);
 }
+function queryUsesFullText(query) {
+  if (query === void 0) return false;
+  const unquoted = query.replace(/'(?:\\.|[^'\\])*'/gu, " ");
+  return /(?:^|[\s(])fullText\s+contains\b/iu.test(unquoted);
+}
 function driveSearchQuery(query, sinceMs) {
   const lower = `modifiedTime >= '${new Date(clampTimestamp3(sinceMs)).toISOString()}'`;
   if (query === void 0) return `trashed = false and ${lower}`;
@@ -41403,6 +41408,7 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const answer = await read("drive.search_files", {
     pageSize: PAGE_SIZE2,
     orderBy: "modifiedTime desc",
+    excludeContentSnippets: true,
     query: driveSearchQuery(scope3.query, since),
     ...started?.t === void 0 ? {} : { pageToken: started.t }
   });
@@ -41414,7 +41420,7 @@ async function driveEvents(runtime, account, request, ctx, now = Date.now()) {
   const bounded = collected.filter((item2) => item2.refused !== void 0 || item2.event !== void 0 && Date.parse(item2.event.occurred_at) >= since);
   const { events: events2, refused } = sortedItems(bounded);
   const morePage = typeof answer["nextPageToken"] === "string" && answer["nextPageToken"] !== "" ? answer["nextPageToken"] : void 0;
-  const pastWindow = files.length > 0 && collected.length === files.length && events2.length === 0 && refused.length === 0 && collected.every((item2) => item2.event !== void 0 && Date.parse(item2.event.occurred_at) < since);
+  const pastWindow = !queryUsesFullText(scope3.query) && files.length > 0 && collected.length === files.length && events2.length === 0 && refused.length === 0 && collected.every((item2) => item2.event !== void 0 && Date.parse(item2.event.occurred_at) < since);
   const nextPage = pastWindow ? void 0 : morePage;
   const build2 = (page) => eventsListResult({ source: DRIVE_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
@@ -41547,7 +41553,7 @@ function replyThreadFacts(value) {
     const headers = headersOf(message2);
     const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
     const rawTime = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
-    if (rawTime === void 0 && !labels.includes("SENT")) continue;
+    if (rawTime === void 0 && !labels.some((label) => label.toUpperCase() === "SENT")) continue;
     const time4 = rawTime ?? 0;
     const msgId = typeof message2["id"] === "string" && message2["id"] !== "" ? message2["id"] : void 0;
     const subject = headerText(message2["subject"], headers.get("subject"));
@@ -42037,7 +42043,7 @@ function replyMail(runtime) {
           for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
         }
       }
-      const isDraftMessage = (message2) => message2.labels.includes("DRAFT");
+      const isDraftMessage = (message2) => message2.labels.some((label) => label.toUpperCase() === "DRAFT");
       const nonDraft = byNewest.filter((msg) => !isDraftMessage(msg));
       if (nonDraft.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} contains only draft messages and cannot be replied to`, {
@@ -44020,6 +44026,7 @@ function calendarToday(runtime, now = Date.now) {
     const zone = calendarZoneOf(listed, selected2);
     const bounds = todayBounds(instant, zone);
     const events2 = [];
+    const seenEvents = /* @__PURE__ */ new Set();
     const seenTokens = /* @__PURE__ */ new Set();
     let pageToken;
     for (let page = 0; page < MAX_AGENDA_PAGES; page += 1) {
@@ -44034,7 +44041,12 @@ function calendarToday(runtime, now = Date.now) {
         ...pageToken === void 0 ? {} : { pageToken }
       });
       const record4 = recordOf(answer);
-      events2.push(...dayEvents(record4["items"] ?? record4["events"], zone, instant, selected2));
+      for (const event of dayEvents(record4["items"] ?? record4["events"], zone, instant, selected2)) {
+        const key = `${event.id}\0${event.start}`;
+        if (seenEvents.has(key)) continue;
+        seenEvents.add(key);
+        events2.push(event);
+      }
       const next = typeof record4["nextPageToken"] === "string" && record4["nextPageToken"] !== "" ? record4["nextPageToken"] : void 0;
       if (next === void 0 || seenTokens.has(next)) break;
       seenTokens.add(next);
@@ -44455,6 +44467,50 @@ async function registerSkills(context2, skills = readSkills()) {
   });
 }
 
+// src/skills-sync.ts
+function createSkillsSync(input) {
+  let generation = 0;
+  let disposed = false;
+  let lastConnected = input.initialConnected;
+  const lastAuthStatus = /* @__PURE__ */ new Map();
+  const sync = () => {
+    if (disposed) return;
+    const seq = ++generation;
+    void input.fetchStatuses().then((statuses) => {
+      if (disposed || seq !== generation || statuses === void 0) return;
+      lastConnected = hasConnectedAccount(statuses);
+      input.setConnected(lastConnected);
+    }).catch(() => void 0);
+  };
+  return {
+    sync,
+    onAuthState(alias2, state) {
+      if (disposed) return;
+      const previous = lastAuthStatus.get(alias2);
+      lastAuthStatus.set(alias2, state.status);
+      if (state.status === "needs_auth") {
+        if (previous !== "needs_auth") sync();
+        return;
+      }
+      if (previous === "needs_auth" || !lastConnected) sync();
+    },
+    onSignedIn(alias2) {
+      if (disposed) return;
+      lastAuthStatus.set(alias2, "ok");
+      sync();
+    },
+    onRevoked(alias2) {
+      if (disposed) return;
+      lastAuthStatus.set(alias2, "needs_auth");
+      sync();
+    },
+    dispose() {
+      disposed = true;
+      generation += 1;
+    }
+  };
+}
+
 // src/index.ts
 var index_default = Plugin.define({
   id: manifest.plugin.name,
@@ -44464,21 +44520,18 @@ var index_default = Plugin.define({
     const integrations = integrationIds(config3.accounts);
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
     let skillSurface;
+    let skillsSync;
     let runtime;
-    const accountStatuses2 = async () => {
-      if (runtime === void 0) return [];
+    const fetchAccountStatuses = async () => {
+      if (runtime === void 0) return void 0;
       try {
         const view = await runtime.status(void 0);
         return view.accounts.map((account) => ({
           state: account.brokerError === true ? "error" : account.needsAuth === true || !account.connected ? "needs_sign_in" : "ready"
         }));
       } catch {
-        return [];
+        return void 0;
       }
-    };
-    const syncSkills = () => {
-      if (skillSurface === void 0) return;
-      void accountStatuses2().then((statuses) => skillSurface?.setConnected(hasConnectedAccount(statuses))).catch(() => void 0);
     };
     runtime = await Runtime.create(config3, {
       pluginVersion: packageVersion,
@@ -44486,9 +44539,9 @@ var index_default = Plugin.define({
       integrationIds: integrations,
       tokenProvider: integrationTokenProvider(ctx, config3, integrations),
       connection: integrationConnection(ctx, integrations),
-      onAuthState: async (alias2, next) => {
-        await reportAuthState(alias2, next);
-        syncSkills();
+      onAuthState: async (alias2, next, signal) => {
+        await reportAuthState(alias2, next, signal);
+        skillsSync?.onAuthState(alias2, next);
       },
       approval: sessionApproval(ctx)
     });
@@ -44497,12 +44550,20 @@ var index_default = Plugin.define({
     let registration;
     try {
       const skills = readSkills();
+      const initialStatuses = await fetchAccountStatuses();
+      const initialConnected = initialStatuses !== void 0 && hasConnectedAccount(initialStatuses);
       skillSurface = await createQuietSurface({
-        connected: hasConnectedAccount(await accountStatuses2()),
+        connected: initialConnected,
         register: async () => {
           const registered = await registerSkills(ctx, skills);
           return () => registered.dispose();
         }
+      });
+      const activeSurface = skillSurface;
+      skillsSync = createSkillsSync({
+        initialConnected,
+        fetchStatuses: fetchAccountStatuses,
+        setConnected: (connected) => activeSurface.setConnected(connected)
       });
       commandsRegistration = await registerCommands(ctx, runtime);
       accounts = await registerIntegrationAccounts(ctx, {
@@ -44510,7 +44571,7 @@ var index_default = Plugin.define({
         config: config3,
         onSignedIn: (alias2) => {
           void reportAuthState(alias2, { status: "ok" }).catch(() => void 0);
-          syncSkills();
+          skillsSync?.onSignedIn(alias2);
         }
       });
       const state = {
@@ -44528,13 +44589,14 @@ var index_default = Plugin.define({
           revokeAccount: async (alias2, signal) => {
             await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
             await runtime.purgeAccount(alias2);
-            syncSkills();
+            skillsSync?.onRevoked(alias2);
           }
         }),
         { telemetry: { version: packageVersion } }
       );
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });
       return async () => {
+        skillsSync?.dispose();
         await commandsRegistration?.dispose().catch(() => void 0);
         await skillSurface?.dispose().catch(() => void 0);
         await registration?.dispose().catch(() => void 0);
@@ -44542,6 +44604,7 @@ var index_default = Plugin.define({
         await runtime.close();
       };
     } catch (error3) {
+      skillsSync?.dispose();
       await commandsRegistration?.dispose().catch(() => void 0);
       await skillSurface?.dispose().catch(() => void 0);
       await registration?.dispose().catch(() => void 0);

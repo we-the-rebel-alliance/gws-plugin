@@ -179,7 +179,7 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
           for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase())
         }
       }
-      const isDraftMessage = (message: { readonly labels: readonly string[] }) => message.labels.includes("DRAFT")
+      const isDraftMessage = (message: { readonly labels: readonly string[] }) => message.labels.some((label) => label.toUpperCase() === "DRAFT")
       const nonDraft = byNewest.filter((msg) => !isDraftMessage(msg))
       if (nonDraft.length === 0) {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} contains only draft messages and cannot be replied to`, {
