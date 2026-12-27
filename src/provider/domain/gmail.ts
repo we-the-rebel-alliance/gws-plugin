@@ -122,3 +122,55 @@ export function threadFacts(value: unknown): ThreadFacts | undefined {
   if (newest === undefined) return undefined
   return { id, messages, newest, ...(newest.secretKinds === undefined ? {} : { secretKinds: newest.secretKinds }) }
 }
+
+/** One message's reply-relevant facts with unclipped, secret-screened recipient headers. */
+export interface ReplyMessageFacts {
+  readonly id?: string
+  readonly time: number
+  readonly subject?: string
+  readonly from?: string
+  readonly to?: string
+  readonly cc?: string
+  readonly labels: string[]
+  readonly secretKinds?: string[]
+}
+
+/** One thread's facts for `gws.mail.reply`, preserving unclipped `from`/`to`/`cc` only after secret screening. */
+export function replyThreadFacts(value: unknown): { readonly id: string; readonly messages: readonly ReplyMessageFacts[]; readonly newest: ReplyMessageFacts } | undefined {
+  const thread = recordOf(value)
+  const id = typeof thread["id"] === "string" && thread["id"] !== "" ? thread["id"] : typeof thread["threadId"] === "string" ? thread["threadId"] : ""
+  if (id === "") return undefined
+  const listed = recordsOf(thread["messages"])
+  const single = listed.length === 0 && thread["internalDate"] !== undefined ? [thread] : listed
+  const messages: ReplyMessageFacts[] = []
+  for (const message of single) {
+    const headers = headersOf(message)
+    const time = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
+    if (time === undefined) continue
+    const msgId = typeof message["id"] === "string" ? message["id"] : undefined
+    const subject = typeof message["subject"] === "string" ? message["subject"] : headers.get("subject")
+    const from = typeof message["from"] === "string" ? message["from"] : headers.get("from")
+    const to = typeof message["to"] === "string" ? message["to"] : headers.get("to")
+    const cc = typeof message["cc"] === "string" ? message["cc"] : headers.get("cc")
+    const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
+    const labels = stringsOf(message["labels"] ?? message["labelIds"])
+    const kinds = secretKindsOf(subject, from, to, cc, snippet)
+    if (kinds.length > 0) {
+      messages.push({ ...(msgId === undefined ? {} : { id: msgId }), time, labels, secretKinds: kinds })
+      continue
+    }
+    const subjectText = clip(subject, 300)
+    messages.push({
+      ...(msgId === undefined ? {} : { id: msgId }),
+      time,
+      ...(subjectText === undefined ? {} : { subject: subjectText }),
+      ...(from === undefined ? {} : { from }),
+      ...(to === undefined ? {} : { to }),
+      ...(cc === undefined ? {} : { cc }),
+      labels,
+    })
+  }
+  const newest = [...messages].sort((left, right) => right.time - left.time)[0]
+  if (newest === undefined) return undefined
+  return { id, messages, newest }
+}

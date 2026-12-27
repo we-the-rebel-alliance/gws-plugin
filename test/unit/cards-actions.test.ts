@@ -1,22 +1,25 @@
 import { describe, expect, it } from "vitest"
 import { CALENDAR_PROPOSE_TIME, CALENDAR_RSVP, TypedRunner } from "../../src/provider/actions.js"
+import { planReplyMailHandler } from "../../src/handlers/mail.js"
 import { replyMail } from "../../src/provider/mail.js"
 import { manifest } from "../../src/manifest.js"
 import { messageFacts } from "../../src/provider/domain/gmail.js"
 import type { CallContext } from "../../src/provider/accounts.js"
+import type { Runtime } from "../../src/provider/index.js"
 
 const ctx: CallContext = { sessionId: "s-cards", agentId: "test-agent" }
 
 function makeStubRuntime(opts: {
   readData?: (operation: string, input: Readonly<Record<string, unknown>>) => unknown
-  readThrows?: boolean
+  readError?: Error
+  planChanges?: readonly string[]
 }) {
   const plannedCalls: { operation: string; input: Readonly<Record<string, unknown>> }[] = []
   return {
     plannedCalls,
     runtime: {
       async read(account: string, req: { operation: string; input: Record<string, unknown> }) {
-        if (opts.readThrows) throw new Error("read failed")
+        if (opts.readError) throw opts.readError
         return {
           ok: true as const,
           account,
@@ -29,7 +32,7 @@ function makeStubRuntime(opts: {
       async plan(_account: string, _category: string, req: { operation: string; input: Record<string, unknown> }) {
         plannedCalls.push(req)
         return {
-          changes: ["Google will run the operation."],
+          changes: [...(opts.planChanges ?? ["Google will run the operation."])],
           reaches: [],
           cost: "free",
           private: { input: req.input },
@@ -42,10 +45,12 @@ function makeStubRuntime(opts: {
   }
 }
 
-describe("Order 3 card actions", () => {
-  it("exposes responseComment in preview changes/output and resolves organiser email in gws.calendar.rsvp", async () => {
+describe("card actions", () => {
+  it("exposes responseComment in preview changes/output, resolves organiser email, suppresses redundant unknown line, and validates edge cases", async () => {
+    const unknownLine = "Recipients unknown: responding to an event notifies the organiser, whom the input does not name"
     const stub = makeStubRuntime({
       readData: (op) => (op === "calendar.get_event" ? { id: "evt-1", organizer: { email: "organiser@example.test" } } : {}),
+      planChanges: [unknownLine],
     })
     const runner = new TypedRunner(stub.runtime)
     const preview = await runner.preview(
@@ -57,11 +62,39 @@ describe("Order 3 card actions", () => {
     )
     expect(preview.output["responseComment"]).toBe("Looking forward to it.")
     expect(preview.changes.some((line) => line.includes("Looking forward to it."))).toBe(true)
+    expect(preview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(false)
     expect(preview.reaches).toEqual([{ id: "organiser@example.test", label: "organiser" }])
 
-    const fallbackStub = makeStubRuntime({ readThrows: true })
-    const fallbackRunner = new TypedRunner(fallbackStub.runtime)
-    const fallbackPreview = await fallbackRunner.preview(
+    const selfStub = makeStubRuntime({
+      readData: () => ({ id: "evt-self", organizer: { email: "me@example.test", self: true } }),
+      planChanges: [unknownLine],
+    })
+    const selfPreview = await new TypedRunner(selfStub.runtime).preview(
+      CALENDAR_RSVP,
+      "plan_calendar_rsvp",
+      { eventId: "evt-self", responseStatus: "accepted" },
+      "work",
+      ctx,
+    )
+    expect(selfPreview.changes.some((line) => line.includes("You are the organiser (me@example.test)."))).toBe(true)
+    expect(selfPreview.reaches).toEqual([{ id: "me@example.test", label: "organiser" }])
+
+    const oversizedStub = makeStubRuntime({
+      readData: () => ({ id: "evt-big", organizer: { email: `${"a".repeat(320)}@example.test` } }),
+      planChanges: [unknownLine],
+    })
+    const oversizedPreview = await new TypedRunner(oversizedStub.runtime).preview(
+      CALENDAR_RSVP,
+      "plan_calendar_rsvp",
+      { eventId: "evt-big", responseStatus: "declined" },
+      "work",
+      ctx,
+    )
+    expect(oversizedPreview.reaches).toEqual([{ id: "the organiser" }])
+    expect(oversizedPreview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(true)
+
+    const fallbackStub = makeStubRuntime({ readError: new Error("read failed"), planChanges: [unknownLine] })
+    const fallbackPreview = await new TypedRunner(fallbackStub.runtime).preview(
       CALENDAR_RSVP,
       "plan_calendar_rsvp",
       { eventId: "evt-1", responseStatus: "declined" },
@@ -69,9 +102,23 @@ describe("Order 3 card actions", () => {
       ctx,
     )
     expect(fallbackPreview.reaches).toEqual([{ id: "the organiser" }])
+    expect(fallbackPreview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(true)
+
+    const abortErr = new Error("aborted")
+    abortErr.name = "AbortError"
+    const abortStub = makeStubRuntime({ readError: abortErr })
+    await expect(
+      new TypedRunner(abortStub.runtime).preview(
+        CALENDAR_RSVP,
+        "plan_calendar_rsvp",
+        { eventId: "evt-1", responseStatus: "accepted" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("aborted")
   })
 
-  it("composes proposed-time comments, defaults to tentative, resolves organiser, and refuses >1000 chars", async () => {
+  it("composes proposed-time comments, defaults to tentative, supports declined, validates fields, and refuses >1000 chars", async () => {
     const stub = makeStubRuntime({
       readData: (op) => (op === "calendar.get_event" ? { id: "evt-2", organizer: { email: "lead@example.test" } } : {}),
     })
@@ -96,13 +143,77 @@ describe("Order 3 card actions", () => {
     expect(preview.changes.some((line) => line.includes("does not move the event"))).toBe(true)
     expect(preview.reaches).toEqual([{ id: "lead@example.test", label: "organiser" }])
 
+    const declined = await runner.preview(
+      CALENDAR_PROPOSE_TIME,
+      "plan_calendar_propose_time",
+      {
+        eventId: "evt-2",
+        startTime: "2026-12-29",
+        endTime: "2026-12-30",
+        responseStatus: "declined",
+      },
+      "work",
+      ctx,
+    )
+    expect(declined.output["responseStatus"]).toBe("declined")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "   ", endTime: "2026-12-29T10:30:00Z" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("non-empty")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T11:00:00Z", endTime: "2026-12-29T10:30:00Z" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("after startTime")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", timeZone: "Not/AZone" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("IANA time zone")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", note: "line1\nline2" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("control characters")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", responseStatus: "accepted" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow('must be "tentative" or "declined"')
+
     await expect(
       runner.preview(
         CALENDAR_PROPOSE_TIME,
         "plan_calendar_propose_time",
         {
           eventId: "evt-2",
-          startTime: "2026-12-29T10:00:00Z",
+          startTime: `2026-12-29T10:00:00.000000000+${"00:00"}`,
           endTime: "2026-12-29T10:30:00Z",
           note: "x".repeat(980),
         },
@@ -120,7 +231,7 @@ describe("Order 3 card actions", () => {
     expect(byId.get("gws.calendar.event-update")?.appliesTo?.events?.[0]?.promptField).toBeUndefined()
   })
 
-  it("avoids replying to self on SENT messages, supports replyAll, and screens cc for secrets", async () => {
+  it("forwards replyAll through plan_reply_mail, uses target for messageId/subject/to, preserves unclipped headers, deduplicates aliases, and screens cc", async () => {
     const screened = messageFacts({
       id: "m-secret",
       internalDate: String(Date.now()),
@@ -139,18 +250,26 @@ describe("Order 3 card actions", () => {
         id: "thr-1",
         messages: [
           {
+            id: "m-old-sent",
+            internalDate: String(now - 120_000),
+            subject: "Budget review",
+            from: "alias@example.test",
+            to: "alice@example.test",
+            labels: ["SENT"],
+          },
+          {
             id: "m-1",
             internalDate: String(now - 60_000),
             subject: "Budget review",
             from: "alice@example.test",
-            to: "me@example.test, bob@example.test",
-            cc: "carol@example.test",
+            to: "me@example.test, alias@example.test, bob@example.test, BOB@example.test",
+            cc: "carol@example.test, alice@example.test",
             labels: ["INBOX"],
           },
           {
             id: "m-2",
             internalDate: String(now),
-            subject: "Re: Budget review",
+            subject: "Re: Self follow-up",
             from: "me@example.test",
             to: "alice@example.test",
             labels: ["SENT"],
@@ -158,12 +277,104 @@ describe("Order 3 card actions", () => {
         ],
       }),
     })
-    const mail = replyMail(stub.runtime)
-    const single = await mail.plan("work", { threadId: "thr-1", body: "Following up." }, ctx)
-    expect(single.output.to).toEqual(["alice@example.test"])
+    const handler = planReplyMailHandler(stub.runtime as unknown as Runtime)
+    const call = { account: "work", sessionID: "s-cards", agent: "test-agent", bus: { emit: async () => undefined } }
 
-    const all = await mail.plan("work", { threadId: "thr-1", body: "Looping everyone in.", replyAll: true }, ctx)
+    const single = (await handler.run({ threadId: "thr-1", body: "Following up." }, call as never)) as {
+      output: { to: string[]; subject: string }
+    }
+    expect(single.output.to).toEqual(["alice@example.test"])
+    expect(single.output.subject).toBe("Re: Budget review")
+    expect(stub.plannedCalls[0]?.input["messageId"]).toBe("m-1")
+
+    const all = (await handler.run({ threadId: "thr-1", body: "Looping everyone in.", replyAll: true }, call as never)) as {
+      output: { to: string[]; subject: string }
+    }
     expect(all.output.to).toEqual(["alice@example.test", "bob@example.test", "carol@example.test"])
+    expect(stub.plannedCalls[1]?.input["messageId"]).toBe("m-1")
+
+    const longTo = Array.from({ length: 6 }, (_, i) => `Recipient Number ${i + 1} With Long Display Name Here <user${i + 1}@example.test>`).join(", ")
+    const longCc = Array.from({ length: 10 }, (_, i) => `Copied Person ${i + 1} With Very Long Display Name Here <cc${i + 1}@example.test>`).join(", ")
+    expect(longTo.length).toBeGreaterThan(320)
+    expect(longCc.length).toBeGreaterThan(640)
+    const longOkStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-long-ok",
+        messages: [
+          {
+            id: "m-long-ok",
+            internalDate: String(now),
+            subject: "Many recipients",
+            from: "sender@example.test",
+            to: longTo,
+            cc: longCc,
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    const longOk = await replyMail(longOkStub.runtime).plan("work", { threadId: "thr-long-ok", body: "Hi all", replyAll: true }, ctx)
+    expect(longOk.output.to).toHaveLength(17)
+
+    const tooManyTo = Array.from({ length: 12 }, (_, i) => `user${i + 1}@example.test`).join(", ")
+    const tooManyCc = Array.from({ length: 10 }, (_, i) => `cc${i + 1}@example.test`).join(", ")
+    const longStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-long",
+        messages: [
+          {
+            id: "m-long",
+            internalDate: String(now),
+            subject: "Too many recipients",
+            from: "sender@example.test",
+            to: tooManyTo,
+            cc: tooManyCc,
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(longStub.runtime).plan("work", { threadId: "thr-long", body: "Hi all", replyAll: true }, ctx),
+    ).rejects.toThrow("more recipients")
+
+    const badHeaderStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-bad",
+        messages: [
+          {
+            id: "m-bad",
+            internalDate: String(now),
+            subject: "Broken header",
+            from: "sender@example.test",
+            to: "not-an-email…",
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(badHeaderStub.runtime).plan("work", { threadId: "thr-bad", body: "Hi all", replyAll: true }, ctx),
+    ).rejects.toThrow("unreadable To header")
+
+    const allSelfStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-self",
+        messages: [
+          {
+            id: "m-self",
+            internalDate: String(now),
+            subject: "Note to self",
+            from: "me@example.test",
+            to: "me@example.test",
+            labels: ["SENT"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(allSelfStub.runtime).plan("work", { threadId: "thr-self", body: "Ping", replyAll: true }, ctx),
+    ).rejects.toThrow("no recipient to reply to")
 
     const allSentStub = makeStubRuntime({
       readData: () => ({
@@ -180,8 +391,7 @@ describe("Order 3 card actions", () => {
         ],
       }),
     })
-    const sentMail = replyMail(allSentStub.runtime)
-    const sentPreview = await sentMail.plan("work", { threadId: "thr-2", body: "One more note." }, ctx)
+    const sentPreview = await replyMail(allSentStub.runtime).plan("work", { threadId: "thr-2", body: "One more note." }, ctx)
     expect(sentPreview.output.to).toEqual(["partner@example.test"])
   })
 })

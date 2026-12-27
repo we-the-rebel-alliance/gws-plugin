@@ -18,12 +18,20 @@ export function planReplyMailHandler(runtime: Runtime): MethodHandler {
   const reply = replyMail(runtime)
   return {
     description:
-      "Preview one Gmail reply to a thread: recipients, subject and reply text; reads the thread and writes nothing. Inputs: threadId, body; optional account. Show preview, then reply_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
+      "Preview one Gmail reply to a thread: recipients, subject and reply text; reads the thread and writes nothing. Inputs: threadId, body; optional replyAll and account. Show preview, then reply_mail with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     input: MAIL_REPLY_INPUT,
     output: PLAN_OUTPUT,
     async run(input, call) {
       try {
-        return await reply.plan(call.account, { threadId: String(input["threadId"]), body: String(input["body"]) }, context(call))
+        return await reply.plan(
+          call.account,
+          {
+            threadId: String(input["threadId"]),
+            body: String(input["body"]),
+            ...(input["replyAll"] === undefined ? {} : { replyAll: input["replyAll"] === true }),
+          },
+          context(call),
+        )
       } catch (error) {
         return throwRefusal(error, "plan_reply_mail")
       }

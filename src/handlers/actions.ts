@@ -100,7 +100,7 @@ const DESCRIPTIONS: Readonly<Record<string, { readonly preview: string; readonly
   },
   plan_calendar_propose_time: {
     preview:
-      "Preview proposing another time via a tentative/declined response comment (does not move the event). Inputs: eventId, startTime, endTime; optional responseStatus, timeZone, calendarId, note, account. Then calendar_propose_time with planId.",
+      "Preview a tentative/declined proposed-time comment (does not move event); writes nothing. Inputs: eventId, startTime, endTime; optional responseStatus, timeZone, calendarId, note, account. Show preview, then calendar_propose_time with planId. Not Slack, Notion, Telegram or Wispr Flow.",
     commit:
       "Commit a calendar_propose_time plan: send the proposed-time comment response to the Google Calendar invitation exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Calendar, not Slack, Notion, Telegram or Wispr Flow.",
   },

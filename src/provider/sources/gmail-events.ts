@@ -193,7 +193,7 @@ export function gmailEvent(thread: ThreadFacts, account: string): EventItem {
     if (address === undefined) continue
     actors.push({ role, id: `mailto:${address}` })
   }
-  // `messageFacts` screened the raw subject, sender, recipient and snippet before cutting any, so a message holding a
+  // `messageFacts` screened the raw subject, sender, recipient, cc and snippet before cutting any, so a message holding a
   // secret carries none of them; the thread is refused by kind instead of listed with a truncated secret.
   const refused = thread.secretKinds === undefined ? undefined : refusedFor(thread.id, thread.secretKinds)
   if (refused !== undefined) return refused

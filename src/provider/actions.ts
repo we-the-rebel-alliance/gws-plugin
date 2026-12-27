@@ -2,7 +2,8 @@ import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
 import type { CommitCategory } from "./domain/types.js"
 import { GwsError } from "./errors.js"
-import { calendarUpdateDetails } from "./domain/calendar.js"
+import { calendarUpdateDetails, knownZone } from "./domain/calendar.js"
+import { instantOfDateTime, isCalendarDay } from "./domain/instant.js"
 import {
   CHANGE_MAX,
   MAX_CHANGES,
@@ -14,6 +15,7 @@ import {
   parseMailboxes,
   recipientGroupLines,
   recordOf,
+  secretKindsOf,
   textPreviewLines,
 } from "./domain/text.js"
 import { assertPlanBudget } from "./operations.js"
@@ -143,6 +145,18 @@ function typedPlanOf(plan: unknown, method: string): { id: string; operation: st
   return { id, operation, category, account, flags }
 }
 
+function hasControlChar(text: string): boolean {
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
+function isAbortError(error: unknown, ctx: CallContext): boolean {
+  return ctx.signal?.aborted === true || (error instanceof Error && error.name === "AbortError")
+}
+
 /** Read a Calendar event's organiser email so RSVP and propose-time previews disclose whom Google notifies. */
 async function readCalendarOrganizer(
   runtime: Pick<Runtime, "read">,
@@ -165,15 +179,25 @@ async function readCalendarOrganizer(
       ctx,
     )
     const event = recordOf(answer.data)
-    const organizer = recordOf(event["organizer"])
-    const email = typeof organizer["email"] === "string" ? organizer["email"].trim() : ""
-    if (email !== "") {
-      return {
-        changes: [`Google will notify the organiser (${email}).`],
-        reaches: [{ id: email, label: "organiser" }],
+    if (typeof event["id"] === "string" && event["id"] !== "") {
+      const organizer = recordOf(event["organizer"])
+      const rawEmail = typeof organizer["email"] === "string" ? organizer["email"].trim() : ""
+      if (rawEmail !== "" && rawEmail.length <= REACH_ID_MAX && !hasControlChar(rawEmail) && secretKindsOf(rawEmail).length === 0) {
+        const parsed = parseMailboxes(rawEmail)
+        if (!parsed.unresolved && parsed.mailboxes.length === 1) {
+          const email = parsed.mailboxes[0]!.address
+          if (email.length <= REACH_ID_MAX) {
+            const self = organizer["self"] === true
+            return {
+              changes: [self ? `You are the organiser (${email}).` : `Google will notify the organiser (${email}).`],
+              reaches: [{ id: email, label: "organiser" }],
+            }
+          }
+        }
       }
     }
-  } catch {
+  } catch (error) {
+    if (isAbortError(error, ctx)) throw error
     // Fall back to the generic organiser label when the event cannot be read beforehand.
   }
   return {
@@ -188,12 +212,51 @@ function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
   const endTime = typeof input["endTime"] === "string" ? input["endTime"].trim() : ""
   const timeZone = typeof input["timeZone"] === "string" ? input["timeZone"].trim() : ""
   const note = typeof input["note"] === "string" ? input["note"].trim() : ""
+  if (startTime === "" || endTime === "" || hasControlChar(startTime) || hasControlChar(endTime)) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
+      next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again.",
+    })
+  }
+  const startDay = isCalendarDay(startTime)
+  const endDay = isCalendarDay(endTime)
+  const startInstant = startDay ? undefined : instantOfDateTime(startTime)
+  const endInstant = endDay ? undefined : instantOfDateTime(endTime)
+  if ((startDay && !endDay) || (!startDay && endDay)) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must both be dates or both be zoned date-times", {
+      next: "Pass both values in the same format, then preview again.",
+    })
+  }
+  if (startDay && endDay) {
+    if (endTime < startTime) {
+      throw new GwsError("INPUT_INVALID", "proposed endTime must not precede startTime", {
+        next: "Pass an endTime on or after startTime, then preview again.",
+      })
+    }
+  } else if (startInstant === undefined || endInstant === undefined) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be valid RFC 3339 date-times with an explicit zone, or calendar dates", {
+      next: "Pass valid values (for example 2026-12-29T10:00:00Z and 2026-12-29T10:30:00Z), then preview again.",
+    })
+  } else if (endInstant <= startInstant) {
+    throw new GwsError("INPUT_INVALID", "proposed endTime must be after startTime", {
+      next: "Pass an endTime later than startTime, then preview again.",
+    })
+  }
+  if (timeZone !== "" && (hasControlChar(timeZone) || !knownZone(timeZone))) {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone.",
+    })
+  }
+  if (hasControlChar(note)) {
+    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+      next: "Write the note on a single line without control characters, then preview again.",
+    })
+  }
   const zonePart = timeZone === "" ? "" : ` (${timeZone})`
   const notePart = note === "" ? "" : `. ${note}`
   const comment = `Proposed new time: ${startTime} to ${endTime}${zonePart}${notePart}`
   if (comment.length > 1_000) {
     throw new GwsError("INPUT_INVALID", "proposed time comment exceeds 1,000 characters", {
-      next: "Shorten the note, then preview again.",
+      next: "Shorten the note or proposed time fields, then preview again.",
     })
   }
   return comment
@@ -206,7 +269,7 @@ export const CALENDAR_RSVP: TypedAction = {
   category: "send",
   describe: (input) => `Answer the invitation ${String(input["eventId"] ?? "")} with "${String(input["responseStatus"] ?? "")}".`,
   extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
-  extraOutput: (input) => (input["responseComment"] === undefined ? {} : { responseComment: input["responseComment"] }),
+  extraOutput: (input) => (typeof input["responseComment"] === "string" && input["responseComment"] !== "" ? { responseComment: input["responseComment"] } : {}),
   flags: (input) => ({
     eventId: input["eventId"],
     responseStatus: input["responseStatus"],
@@ -225,15 +288,23 @@ export const CALENDAR_PROPOSE_TIME: TypedAction = {
     `Propose another time for invitation ${String(input["eventId"] ?? "")} by answering "${String(input["responseStatus"] ?? "tentative")}" with a comment (this does not move the event).`,
   extraChanges: (input) => textPreviewLines("Comment", input["responseComment"]),
   extraOutput: (input) => ({
-    ...(input["responseStatus"] === undefined ? {} : { responseStatus: input["responseStatus"] }),
-    ...(input["responseComment"] === undefined ? {} : { responseComment: input["responseComment"] }),
-  }),
-  flags: (input) => ({
-    eventId: input["eventId"],
     responseStatus: input["responseStatus"] === "declined" ? "declined" : "tentative",
-    ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
-    responseComment: proposedTimeComment(input),
+    ...(typeof input["responseComment"] === "string" && input["responseComment"] !== "" ? { responseComment: input["responseComment"] } : {}),
   }),
+  flags: (input) => {
+    const rawStatus = input["responseStatus"]
+    if (rawStatus !== undefined && rawStatus !== "tentative" && rawStatus !== "declined") {
+      throw new GwsError("INPUT_INVALID", 'proposed time responseStatus must be "tentative" or "declined"', {
+        next: 'Pass "tentative" or "declined" (or omit responseStatus for "tentative"), then preview again.',
+      })
+    }
+    return {
+      eventId: input["eventId"],
+      responseStatus: rawStatus === "declined" ? "declined" : "tentative",
+      ...(input["calendarId"] === undefined ? {} : { calendarId: input["calendarId"] }),
+      responseComment: proposedTimeComment(input),
+    }
+  },
   prepare: (runtime, account, flags, ctx) => readCalendarOrganizer(runtime, account, flags, ctx),
 }
 
@@ -575,10 +646,12 @@ export class TypedRunner {
     const normalized = privatePlan["input"] !== undefined ? recordOf(privatePlan["input"]) : flags
     const prepared = action.prepare ? await action.prepare(this.runtime, account, normalized, ctx) : undefined
     const preparedActive = (prepared?.changes?.length ?? 0) > 0
+    const organizerResolved = prepared?.reaches?.some((party) => party.label === "organiser" && party.id !== "the organiser") === true
     const extraChanges = action.extraChanges?.(normalized) ?? []
     const extraSet = new Set(extraChanges)
     const plannedChanges = planned.changes.filter((line) => {
       if (preparedActive && (line.startsWith("Google's default mails all event guests") || line.startsWith("No guests will be mailed"))) return false
+      if (organizerResolved && line.startsWith("Recipients unknown: responding to an event notifies the organiser")) return false
       if (line.includes("; full text redacted in output): ") && extraSet.has(line.replace("; full text redacted in output): ", "; full text in output): "))) return false
       return true
     })

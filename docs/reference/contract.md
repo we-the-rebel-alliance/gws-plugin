@@ -8,8 +8,8 @@ imports only the contract's published modules.
 
 Google Workspace in OpenCode through the official Google Workspace CLI (`gwscli`): Gmail, Calendar, Drive, Docs,
 Sheets, Slides, Chat, Tasks and People. The plugin holds several account aliases through OpenCode integrations and makes
-every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 67 methods,
-8 personal sources, 28 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
+every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 69 methods,
+8 personal sources, 29 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
 
 ## Not for
 

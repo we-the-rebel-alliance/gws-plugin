@@ -74,7 +74,7 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 ## Contract
 
 - **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
-  the plugin declares accounts, 67 methods, 8 sources and 28 actions through `plugin-contract` v0.0.0-beta.3 using
+  the plugin declares accounts, 69 methods, 8 sources and 29 actions through `plugin-contract` v0.0.0-beta.3 using
   capabilities manifest version 2.
 - **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
 - **Publishes:** GitHub Releases, never npm. Each stable release carries the packed package, the
