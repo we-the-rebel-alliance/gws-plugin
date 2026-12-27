@@ -17,7 +17,7 @@ export function statusHandler(input: {
   readonly state: StatusState
   readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
-  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void
+  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void | Promise<void>
 }): MethodHandler {
   return {
     description:
@@ -38,7 +38,11 @@ export function statusHandler(input: {
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
       if (input.onAccountStates !== undefined) {
-        input.onAccountStates(accounts)
+        try {
+          await input.onAccountStates(accounts)
+        } catch {
+          // Observer failures must not prevent status from returning.
+        }
       }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
@@ -54,11 +58,8 @@ export function statusHandler(input: {
       })
       const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker")
       const brokerNextStep = status.accounts.find((account) => !account.connected && account.brokerError !== true && account.nextStep !== undefined)?.nextStep
-      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== undefined) {
-        const safeNextStep = redactReason(brokerNextStep)
-        if (safeNextStep !== undefined) {
-          return { ...answer, nextStep: safeNextStep }
-        }
+      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== undefined && brokerNextStep.trim() !== "") {
+        return { ...answer, nextStep: redactReason(brokerNextStep) }
       }
       return answer
     },

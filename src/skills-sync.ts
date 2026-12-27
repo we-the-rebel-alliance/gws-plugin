@@ -14,6 +14,12 @@ export interface SkillsSync {
   /** Trigger a status refresh unconditionally (e.g. after explicit revoke). */
   sync(): void
   /**
+   * Apply already-fetched account statuses directly without re-probing `runtime.status()`.
+   * Preserves active surfaces when an `error` entry appears with no `ready` account, ignores steady-state duplicates,
+   * and supersedes older in-flight `sync()` calls via the generation counter.
+   */
+  applyStatuses(statuses: readonly AccountStatusState[]): Promise<void>
+  /**
    * Synchronously record an auth observation for `alias`. Returns a `SyncToken` to commit after host status has been
    * updated, or `undefined` when no transition occurred (so duplicate steady-state calls do not probe or supersede an
    * in-flight transition for the same alias).
@@ -100,8 +106,28 @@ export function createSkillsSync(input: {
     }
   }
 
+  const applyStatuses = async (statuses: readonly AccountStatusState[]): Promise<void> => {
+    if (disposed) return
+    const seq = ++generation
+    if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
+      pendingRetry = true
+      return
+    }
+    const nextConnected = hasConnectedAccount(statuses)
+    if (nextConnected === lastConnected && !pendingRetry) return
+    try {
+      await Promise.resolve(input.setConnected(nextConnected))
+      if (disposed || seq !== generation) return
+      lastConnected = nextConnected
+      pendingRetry = false
+    } catch {
+      if (!disposed && seq === generation) pendingRetry = true
+    }
+  }
+
   return {
     sync,
+    applyStatuses,
     observeAuthState(alias, state) {
       if (disposed) return undefined
       // Never let a duplicate observation supersede an unsettled token for the same alias and status (even when retrying).

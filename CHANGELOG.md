@@ -5,8 +5,8 @@ All notable changes to the Google Workspace plugin are recorded here. The format
 
 ## 0.0.0-beta.8 (2026-12-27)
 
-- **Contract `v0.0.0-beta.5`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.0.0-beta.5` (prepared against `89924fa38180dd906f2050530c7556ce63079704`) and rebuilds `dist/index.js`.
-- **Automatic host connector-token mode:** when a host exposes `Symbol.for("opencode.plugin.connectorToken")` (or `OPENCODE_CONNECTOR_TOKEN_URL`) and no OAuth client, redirect or explicit account mode is configured, `loadConfig()` and `resolveDynamicProfile()` default to `mode: "broker"` without requiring an organisation ID. While unconfigured or disconnected, `createQuietToolsGate()` keeps skills and tools unregistered while `status` remains reachable with one plain next-step sentence, activating live on connect and clearing on disconnect. Adds `test/unit/auto-broker.test.ts`.
+- **Contract `v0.0.0-beta.5`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.0.0-beta.5` and rebuilds `dist/index.js`.
+- **Automatic host connector-token mode:** when a host exposes `Symbol.for("opencode.plugin.connectorToken")` (or `OPENCODE_CONNECTOR_TOKEN_URL`) and no OAuth client, redirect or explicit account mode is configured, `loadConfig()` and `resolveDynamicProfile()` default to `mode: "broker"` with `access: "read"` and without requiring an organisation ID. While unconfigured or disconnected, `register(..., { connected })` / `registration.setConnected()` keeps tools unregistered and `createQuietSurface` keeps skills unregistered while `status` remains reachable with one plain redacted next-step sentence, activating live on connect (including session-scoped brokers and leaving all-auto-broker mode during broker errors) and clearing on disconnect. Adds `test/unit/auto-broker.test.ts`.
 
 ## 0.0.0-beta.7 (2026-12-27)
 

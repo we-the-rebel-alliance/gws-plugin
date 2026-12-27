@@ -36160,7 +36160,11 @@ var oauthRedirectSchema = strictObject2({
 var OAUTH_REDIRECT_ENV = "GWS_OAUTH_REDIRECT_URI";
 var OAUTH_PORT_ENV = "GWS_OAUTH_CALLBACK_PORT";
 var accountProfile = preprocess2(
-  (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value,
+  (value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    const stripped = stripUndefinedKeys(value);
+    return "mode" in stripped ? stripped : { ...stripped, mode: "interactive" };
+  },
   discriminatedUnion2("mode", [
     strictObject2({
       mode: literal2("interactive"),
@@ -36313,7 +36317,9 @@ function defaultAccounts(autoBroker) {
 function stripUndefinedKeys(value) {
   const out = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (entry !== void 0) out[key] = entry;
+    if (entry !== void 0) {
+      Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true });
+    }
   }
   return out;
 }
@@ -36401,7 +36407,8 @@ function resolveDynamicProfile(aliasName, rawProfile, config3, env = process.env
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
     });
   }
-  const pluginHasInteractiveConfig = config3.oauthClient !== void 0 || config3.redirect.redirectUri !== void 0 || config3.redirect.callbackPort !== void 0;
+  const hasEnvRedirect = (env[OAUTH_REDIRECT_ENV]?.trim() ?? "") !== "" || (env[OAUTH_PORT_ENV]?.trim() ?? "") !== "";
+  const pluginHasInteractiveConfig = config3.oauthClient !== void 0 || config3.redirect.redirectUri !== void 0 || config3.redirect.callbackPort !== void 0 || hasEnvRedirect;
   const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config3.connectorTokenEndpoint, env), pluginHasInteractiveConfig);
   const effectiveRaw = autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile) ? { ...stripUndefinedKeys(rawProfile), mode: "broker" } : autoBroker ? { mode: "broker" } : rawProfile === void 0 ? {} : rawProfile;
   const parsed = accountProfile.safeParse(effectiveRaw);
@@ -43697,7 +43704,10 @@ function statusHandler(input) {
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
       if (input.onAccountStates !== void 0) {
-        input.onAccountStates(accounts);
+        try {
+          await input.onAccountStates(accounts);
+        } catch {
+        }
       }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
@@ -43713,11 +43723,8 @@ function statusHandler(input) {
       });
       const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker");
       const brokerNextStep = status.accounts.find((account) => !account.connected && account.brokerError !== true && account.nextStep !== void 0)?.nextStep;
-      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0) {
-        const safeNextStep = redactReason(brokerNextStep);
-        if (safeNextStep !== void 0) {
-          return { ...answer, nextStep: safeNextStep };
-        }
+      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0 && brokerNextStep.trim() !== "") {
+        return { ...answer, nextStep: redactReason(brokerNextStep) };
       }
       return answer;
     }
@@ -45818,8 +45825,27 @@ function createSkillsSync(input) {
       }
     };
   };
+  const applyStatuses = async (statuses) => {
+    if (disposed) return;
+    const seq = ++generation;
+    if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
+      pendingRetry = true;
+      return;
+    }
+    const nextConnected = hasConnectedAccount(statuses);
+    if (nextConnected === lastConnected && !pendingRetry) return;
+    try {
+      await Promise.resolve(input.setConnected(nextConnected));
+      if (disposed || seq !== generation) return;
+      lastConnected = nextConnected;
+      pendingRetry = false;
+    } catch {
+      if (!disposed && seq === generation) pendingRetry = true;
+    }
+  };
   return {
     sync,
+    applyStatuses,
     observeAuthState(alias2, state) {
       if (disposed) return void 0;
       if (inFlight.get(alias2) === state.status) return void 0;
@@ -45910,6 +45936,13 @@ var index_default = Plugin.define({
         return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true);
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
+      let gateChangeSeq = 0;
+      let pendingToolsActivate;
+      const activateToolsNow = () => {
+        const activation = Promise.resolve(registration?.setConnected?.(true)).catch(() => void 0);
+        pendingToolsActivate = activation;
+        return activation;
+      };
       const applyConnected = async (connected) => {
         const toolsConnected = allAutoBroker ? connected : true;
         await Promise.all([activeSurface.setConnected(connected), registration?.setConnected?.(toolsConnected)]);
@@ -45936,7 +45969,11 @@ var index_default = Plugin.define({
           const gateChanged = nextAllAutoBroker !== allAutoBroker;
           allAutoBroker = nextAllAutoBroker;
           activeRuntime.syncAccounts(nextAccounts, nextIds);
-          if (gateChanged) skillsSync?.sync();
+          if (gateChanged) {
+            gateChangeSeq += 1;
+            if (!allAutoBroker) void activateToolsNow();
+            skillsSync?.sync();
+          }
         },
         onProblemsChanged: (problems) => {
           accountProblems.splice(0, accountProblems.length, ...problems);
@@ -45973,13 +46010,20 @@ var index_default = Plugin.define({
             skillsSync?.onRevoked(alias2);
           },
           addAccount: async (input) => {
+            const prevAllAutoBroker = allAutoBroker;
+            const prevGateSeq = gateChangeSeq;
             const added = await activeAccounts.add(input);
-            skillsSync?.sync();
+            if (prevAllAutoBroker && !allAutoBroker) {
+              await pendingToolsActivate;
+            }
+            if (gateChangeSeq === prevGateSeq) {
+              skillsSync?.sync();
+            }
             return added;
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: () => {
-            if (allAutoBroker) skillsSync?.sync();
+          onAccountStates: (states) => {
+            if (allAutoBroker) return skillsSync?.applyStatuses(states);
           }
         }),
         {
@@ -45988,8 +46032,13 @@ var index_default = Plugin.define({
           connected: allAutoBroker ? initialConnected : true
         }
       );
+      const preSyncAllAutoBroker = allAutoBroker;
+      const preSyncGateSeq = gateChangeSeq;
       await accounts.sync();
-      if (accounts.profiles().length > preSyncAccountCount) {
+      if (preSyncAllAutoBroker && !allAutoBroker) {
+        await pendingToolsActivate;
+      }
+      if (gateChangeSeq === preSyncGateSeq && accounts.profiles().length > preSyncAccountCount) {
         skillsSync?.sync();
       }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" });

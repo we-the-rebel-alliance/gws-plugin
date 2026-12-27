@@ -91,6 +91,13 @@ export default Plugin.define({
         return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true)
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
+      let gateChangeSeq = 0
+      let pendingToolsActivate: Promise<void> | undefined
+      const activateToolsNow = (): Promise<void> => {
+        const activation = Promise.resolve(registration?.setConnected?.(true)).catch(() => undefined)
+        pendingToolsActivate = activation
+        return activation
+      }
       const applyConnected = async (connected: boolean): Promise<void> => {
         const toolsConnected = allAutoBroker ? connected : true
         await Promise.all([activeSurface.setConnected(connected), registration?.setConnected?.(toolsConnected)])
@@ -119,7 +126,12 @@ export default Plugin.define({
           const gateChanged = nextAllAutoBroker !== allAutoBroker
           allAutoBroker = nextAllAutoBroker
           activeRuntime.syncAccounts(nextAccounts, nextIds)
-          if (gateChanged) skillsSync?.sync()
+          if (gateChanged) {
+            gateChangeSeq += 1
+            // Activate tools immediately when leaving all-auto-broker mode, even if an auto-broker account errors.
+            if (!allAutoBroker) void activateToolsNow()
+            skillsSync?.sync()
+          }
         },
         onProblemsChanged: (problems) => {
           accountProblems.splice(0, accountProblems.length, ...problems)
@@ -158,13 +170,20 @@ export default Plugin.define({
             skillsSync?.onRevoked(alias)
           },
           addAccount: async (input) => {
+            const prevAllAutoBroker = allAutoBroker
+            const prevGateSeq = gateChangeSeq
             const added = await activeAccounts.add(input)
-            skillsSync?.sync()
+            if (prevAllAutoBroker && !allAutoBroker) {
+              await pendingToolsActivate
+            }
+            if (gateChangeSeq === prevGateSeq) {
+              skillsSync?.sync()
+            }
             return added
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: () => {
-            if (allAutoBroker) skillsSync?.sync()
+          onAccountStates: (states) => {
+            if (allAutoBroker) return skillsSync?.applyStatuses(states)
           },
         }),
         {
@@ -173,8 +192,13 @@ export default Plugin.define({
           connected: allAutoBroker ? initialConnected : true,
         },
       )
+      const preSyncAllAutoBroker = allAutoBroker
+      const preSyncGateSeq = gateChangeSeq
       await accounts.sync()
-      if (accounts.profiles().length > preSyncAccountCount) {
+      if (preSyncAllAutoBroker && !allAutoBroker) {
+        await pendingToolsActivate
+      }
+      if (gateChangeSeq === preSyncGateSeq && accounts.profiles().length > preSyncAccountCount) {
         skillsSync?.sync()
       }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })

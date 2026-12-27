@@ -9,6 +9,7 @@ import { statusHandler } from "../../src/handlers/status.js"
 import { manifest, packageVersion } from "../../src/manifest.js"
 import { hasHostBroker } from "../../src/provider/auth/broker-detect.js"
 import { loadConfig, resolveDynamicProfile } from "../../src/provider/domain/config.js"
+import { createSkillsSync } from "../../src/skills-sync.js"
 
 function withSymbol<T>(name: string, value: unknown, fn: () => T): T {
   const store = globalThis as unknown as Record<symbol, unknown>
@@ -42,8 +43,17 @@ describe("automatic host connector-token mode", () => {
     withSymbol(DEFAULT_CONNECTOR_TOKEN_SYMBOL, { connectorToken: async () => ({ ok: false }) }, () => {
       expect(hasHostBroker(undefined, {})).toBe(true)
     })
+    withSymbol(DEFAULT_CONNECTOR_TOKEN_SYMBOL, { token: async () => ({ ok: false }) }, () => {
+      expect(hasHostBroker(undefined, {})).toBe(true)
+    })
+    withSymbol(DEFAULT_CONNECTOR_TOKEN_SYMBOL, { other: async () => ({ ok: false }) }, () => {
+      expect(hasHostBroker(undefined, {})).toBe(false)
+    })
     withSymbol(DEFAULT_RESOURCE_TOKEN_SYMBOL, { connectorToken: async () => ({ ok: false }) }, () => {
       expect(hasHostBroker(undefined, {})).toBe(true)
+    })
+    withSymbol(DEFAULT_RESOURCE_TOKEN_SYMBOL, async () => ({ ok: false }), () => {
+      expect(hasHostBroker(undefined, {})).toBe(false)
     })
   })
 
@@ -73,10 +83,19 @@ describe("automatic host connector-token mode", () => {
       expect(dynamic.access).toBe("read")
       expect(dynamic.brokerOrgId).toBeUndefined()
 
-      // Explicit undefined fields do not opt out of auto-broker mode.
-      const withUndefined = resolveDynamicProfile("a0123456789ac", { oauthClient: undefined }, { redirect: {} }, {})
+      // Explicit undefined fields do not opt out of auto-broker mode in either loadConfig or resolveDynamicProfile.
+      const withUndefined = resolveDynamicProfile("a0123456789ac", { oauthClient: undefined, mode: undefined, broker: undefined }, { redirect: {} }, {})
       expect(withUndefined.mode).toBe("broker")
       expect(withUndefined.autoBroker).toBe(true)
+
+      const loadedUndefined = loadConfig({ accounts: { work: { oauthClient: undefined, mode: undefined, broker: undefined } } }, {})
+      expect(loadedUndefined.accounts.work?.mode).toBe("broker")
+      expect(loadedUndefined.accounts.work?.autoBroker).toBe(true)
+
+      // Own "__proto__" keys from JSON.parse stay own properties and are rejected by strictObject.
+      const protoPayload = JSON.parse('{"__proto__": {"polluted": true}}') as Record<string, unknown>
+      expect(() => loadConfig({ accounts: { work: protoPayload } }, {})).toThrow()
+      expect(() => resolveDynamicProfile("a0123456789ae", protoPayload, { redirect: {} }, {})).toThrow()
 
       // Both loadConfig and resolveDynamicProfile reject { broker: ... } without mode: "broker".
       expect(() => loadConfig({ accounts: { work: { broker: { orgId: "org_1" } } } }, {})).toThrow()
@@ -111,6 +130,10 @@ describe("automatic host connector-token mode", () => {
       expect(withRedirect.accounts.work?.mode).toBe("interactive")
       expect(withRedirect.accounts.work?.autoBroker).toBeUndefined()
 
+      const withNestedOauth = loadConfig({ accounts: { work: { oauth: { redirectUri: "https://host.example/return", callbackPort: 4321 } } } }, {})
+      expect(withNestedOauth.accounts.work?.mode).toBe("interactive")
+      expect(withNestedOauth.accounts.work?.autoBroker).toBeUndefined()
+
       const withExplicitBroker = loadConfig({ accounts: { work: { mode: "broker" } } }, {})
       expect(withExplicitBroker.accounts.work?.mode).toBe("broker")
       expect(withExplicitBroker.accounts.work?.autoBroker).toBeUndefined()
@@ -127,6 +150,15 @@ describe("automatic host connector-token mode", () => {
       )
       expect(dynamicWithRedirect.mode).toBe("interactive")
       expect(dynamicWithRedirect.autoBroker).toBeUndefined()
+
+      const dynamicWithEnvRedirect = resolveDynamicProfile(
+        "a0123456789ab",
+        {},
+        { redirect: {} },
+        { GWS_OAUTH_REDIRECT_URI: "https://host.example/return", GWS_OAUTH_CALLBACK_PORT: "4321" },
+      )
+      expect(dynamicWithEnvRedirect.mode).toBe("interactive")
+      expect(dynamicWithEnvRedirect.autoBroker).toBeUndefined()
     })
   })
 })
@@ -214,5 +246,124 @@ describe("auto-broker status reporting", () => {
       unguardedAgents: async () => ({ ok: true as const, agents: [] }),
     } as unknown as Parameters<typeof errHandler.run>[1])) as { state: string; nextStep: string | null }
     expect(errOut.state).toBe("error")
+    expect(errOut.nextStep).not.toContain("Connect Google Workspace")
+
+    // Whitespace-only broker nextStep falls back to statusAnswer's default nextStep, and throwing observers do not fail status.
+    const blankHandler = statusHandler({
+      manifest,
+      version: packageVersion,
+      state: { hostVersion: "2.6.7", accountProblems: [] },
+      runtimeStatus: async () => ({
+        auditDegraded: false,
+        version: packageVersion,
+        binary: { path: "", version: "" },
+        services: ["gmail"],
+        accounts: [
+          {
+            alias: "default",
+            mode: "broker",
+            services: ["gmail"],
+            connected: false,
+            needsAuth: true,
+            nextStep: "   ",
+            integrationID: "gws",
+          },
+        ],
+      }),
+      accountTelemetry: createAccountTelemetry(manifest, { version: packageVersion }),
+      onAccountStates: () => {
+        throw new Error("observer boom")
+      },
+    })
+    const blankOut = (await blankHandler.run({}, {
+      sessionID: "s-auto",
+      traceparent: "00-00000000000000000000000000000003-0000000000000001-01",
+      unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+    } as unknown as Parameters<typeof blankHandler.run>[1])) as { state: string; nextStep: string | null }
+    expect(blankOut.state).toBe("needs_sign_in")
+    expect(blankOut.nextStep).not.toBe("No reason was given.")
+  })
+
+  it("awaits async onAccountStates before returning from status", async () => {
+    const events: string[] = []
+    const handler = statusHandler({
+      manifest,
+      version: packageVersion,
+      state: { hostVersion: "2.6.7", accountProblems: [] },
+      runtimeStatus: async () => ({
+        auditDegraded: false,
+        version: packageVersion,
+        binary: { path: "", version: "" },
+        services: ["gmail"],
+        accounts: [
+          {
+            alias: "default",
+            mode: "broker",
+            services: ["gmail"],
+            connected: true,
+            email: "alice@example.test",
+            integrationID: "gws",
+          },
+        ],
+      }),
+      accountTelemetry: createAccountTelemetry(manifest, { version: packageVersion }),
+      onAccountStates: async () => {
+        await Promise.resolve()
+        events.push("applied")
+      },
+    })
+    await handler.run({}, {
+      sessionID: "s-session-scoped",
+      traceparent: "00-00000000000000000000000000000004-0000000000000001-01",
+      unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+    } as unknown as Parameters<typeof handler.run>[1])
+    events.push("returned")
+    expect(events).toEqual(["applied", "returned"])
+  })
+
+  it("applies status snapshots without re-probing and preserves surfaces across broker errors", async () => {
+    let probes = 0
+    const calls: boolean[] = []
+    let resolveSlowProbe: ((value: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void) | undefined
+    const sync = createSkillsSync({
+      initialConnected: false,
+      fetchStatuses: () => {
+        probes += 1
+        return new Promise((resolve) => {
+          resolveSlowProbe = resolve
+        })
+      },
+      setConnected: async (connected) => {
+        calls.push(connected)
+      },
+    })
+
+    // Steady-state disconnected snapshot is a no-op with zero probes.
+    await sync.applyStatuses([{ state: "needs_sign_in" }])
+    expect(calls).toEqual([])
+    expect(probes).toBe(0)
+
+    // Connected snapshot activates immediately without probing.
+    await sync.applyStatuses([{ state: "ready" }])
+    expect(calls).toEqual([true])
+    expect(probes).toBe(0)
+
+    // Broker error preserves active surfaces instead of tearing them down.
+    await sync.applyStatuses([{ state: "error" }])
+    expect(calls).toEqual([true])
+
+    // A slow stale sync() started earlier cannot clobber a newer applyStatuses() snapshot.
+    sync.sync()
+    expect(probes).toBe(1)
+    await sync.applyStatuses([{ state: "ready" }])
+    resolveSlowProbe?.([{ state: "needs_sign_in" }])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(calls).toEqual([true, true])
+
+    // Explicit disconnect tears down immediately.
+    await sync.applyStatuses([{ state: "needs_sign_in" }])
+    expect(calls).toEqual([true, true, false])
+    sync.dispose()
   })
 })

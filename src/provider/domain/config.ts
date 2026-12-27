@@ -66,7 +66,11 @@ const OAUTH_REDIRECT_ENV = "GWS_OAUTH_REDIRECT_URI"
 const OAUTH_PORT_ENV = "GWS_OAUTH_CALLBACK_PORT"
 
 const accountProfile = z.preprocess(
-  (value) => (value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value),
+  (value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value
+    const stripped = stripUndefinedKeys(value as Record<string, unknown>)
+    return "mode" in stripped ? stripped : { ...stripped, mode: "interactive" }
+  },
   z.discriminatedUnion("mode", [
     z.strictObject({
       mode: z.literal("interactive"),
@@ -249,7 +253,9 @@ function defaultAccounts(autoBroker: boolean): Record<string, { mode: "interacti
 function stripUndefinedKeys(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value)) {
-    if (entry !== undefined) out[key] = entry
+    if (entry !== undefined) {
+      Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true })
+    }
   }
   return out
 }
@@ -361,7 +367,14 @@ export function resolveDynamicProfile(
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
     })
   }
-  const pluginHasInteractiveConfig = config.oauthClient !== undefined || config.redirect.redirectUri !== undefined || config.redirect.callbackPort !== undefined
+  const hasEnvRedirect =
+    (env[OAUTH_REDIRECT_ENV]?.trim() ?? "") !== "" ||
+    (env[OAUTH_PORT_ENV]?.trim() ?? "") !== ""
+  const pluginHasInteractiveConfig =
+    config.oauthClient !== undefined ||
+    config.redirect.redirectUri !== undefined ||
+    config.redirect.callbackPort !== undefined ||
+    hasEnvRedirect
   const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config.connectorTokenEndpoint, env), pluginHasInteractiveConfig)
   const effectiveRaw =
     autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile)
