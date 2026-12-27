@@ -3,21 +3,21 @@ import type { Runtime } from "../provider/index.js"
 import { GwsError } from "../provider/errors.js"
 import { imageSnapshot } from "../provider/sources/images.js"
 import { throwRefusal } from "./errors.js"
-import { ATTENTION_INPUT, CALENDAR_TODAY_INPUT, IMAGE_INPUT, SNAPSHOT_OUTPUT, TASKS_INPUT } from "./schemas.js"
+import { ATTENTION_INPUT, CALENDAR_TODAY_INPUT, DOC_INPUT, IMAGE_INPUT, SNAPSHOT_OUTPUT, TASKS_INPUT } from "./schemas.js"
 
 /**
- * The snapshot sources, one handler each: the attention inbox, today's agenda, one picture and the task list. A
- * snapshot reads the latest state through the runtime, so every read passes the plugin's policy and audit like any
- * other read, and the answer's `data` is the source's declared output.
+ * The snapshot sources, one handler each: the attention inbox, today's agenda, one picture, one document and the task
+ * list. A snapshot reads the latest state through the runtime, so every read passes the plugin's policy and audit like
+ * any other read, and the answer's `data` is the source's declared output.
  *
  * Every handler takes the same input. `source` is optional and defaults to the handler's own source; a non-empty
  * `source` naming another source is refused with SOURCE_UNKNOWN, because each handler is declared under exactly one
- * source in the manifest. `fileId` is meaningful on `gws.image` only and refused elsewhere, so a call cannot pass a
- * picture's id to a snapshot that reads no picture.
+ * source in the manifest. `fileId` is meaningful on `gws.image` and `gws.doc` only and refused elsewhere, so a call
+ * cannot pass a file id to a snapshot that reads no file.
  */
 
 /** The source names the snapshot handlers serve, in the manifest's order. */
-export const SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "tasks"] as const
+export const SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "doc", "tasks"] as const
 
 /** One handler's call context, as the runtime takes it. */
 function contextOf(call: MethodCall) {
@@ -104,15 +104,40 @@ export function imagesReadHandler(runtime: Runtime): MethodHandler {
       try {
         sourceOf(input, "image")
         const fileId = input["fileId"]
-        if (typeof fileId !== "string" || fileId === "") {
-          throw new GwsError("INPUT_INVALID", "images_read needs the Drive file id of the picture", {
-            next: "Pass the picture's Drive file id as fileId.",
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "images_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the picture's exact Drive file id as fileId.",
           })
         }
         const answer = await runtime.imagesRead(call.account, fileId, contextOf(call))
         return imageSnapshot(answer.answer, answer.at)
       } catch (error) {
         return throwRefusal(error, "images_read")
+      }
+    },
+  }
+}
+
+/** `doc_read`: one Google Doc or readable Drive document as a markdown `note` snapshot. */
+export function docReadHandler(runtime: Runtime): MethodHandler {
+  return {
+    description:
+      "Read one Google Doc or readable Drive document as a markdown note snapshot. Inputs: fileId, optional source and account. Use for Google Docs and Drive text files, not Slack, Notion, Telegram or Wispr Flow. Untrusted.",
+    input: DOC_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "doc")
+        const fileId = input["fileId"]
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the document's exact Drive file id as fileId.",
+          })
+        }
+        const answer = await runtime.docRead(call.account, fileId, contextOf(call))
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" }
+      } catch (error) {
+        return throwRefusal(error, "doc_read")
       }
     },
   }

@@ -11,12 +11,11 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
-import type { Runtime } from "../index.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CURSOR_BUDGET, CURSOR_PLUGIN, DRIVE_SCOPE_KEYS, DRIVE_SOURCE, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
-import { readData, sourceOwner } from "./read.js"
+import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData, resolveOwner } from "./read.js"
 
 /**
  * events_list for Drive, the source `gws.drive`: the files the account changed, as the contract's events. Every read
@@ -161,9 +160,11 @@ interface DriveState extends Record<string, unknown> {
   readonly w?: number
   /** True once the current walk has drained and `a` has advanced past the initial window. */
   readonly d?: true
+  /** Digest of the account owner (`mailto:<email>`) that issued this cursor. */
+  readonly h?: string
 }
 
-const DRIVE_STATE_KEYS = new Set(["a", "q", "t", "o", "w", "d"])
+const DRIVE_STATE_KEYS = new Set(["a", "q", "t", "o", "w", "d", "h"])
 
 function binding(account: string, scope: EventsListRequest["scope"]): { plugin: string; source: string; account: string; scope?: Record<string, string | readonly string[]> } {
   return { plugin: CURSOR_PLUGIN, source: DRIVE_SOURCE, account, ...(scope === undefined ? {} : { scope: scope as Record<string, string | readonly string[]> }) }
@@ -194,6 +195,7 @@ function driveStateOf(cursor: string, account: string, scope: EventsListRequest[
   const o = state["o"]
   const w = state["w"]
   const d = state["d"]
+  const h = state["h"]
   if (!isTimestamp(a)) throw cursorRefusal(account)
   if (typeof q !== "string" || q !== queryDigest(query)) throw cursorRefusal(account)
   if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
@@ -201,6 +203,7 @@ function driveStateOf(cursor: string, account: string, scope: EventsListRequest[
   if (w !== undefined && !isTimestamp(w)) throw cursorRefusal(account)
   if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (t !== undefined || o !== undefined || w !== undefined)) throw cursorRefusal(account)
+  if (h !== undefined && !isOwnerHash(h)) throw cursorRefusal(account)
   return {
     a,
     q,
@@ -208,6 +211,7 @@ function driveStateOf(cursor: string, account: string, scope: EventsListRequest[
     ...(typeof o === "number" ? { o } : {}),
     ...(typeof w === "number" ? { w } : {}),
     ...(d === true ? { d: true } : {}),
+    ...(typeof h === "string" ? { h } : {}),
   }
 }
 
@@ -216,7 +220,7 @@ function driveStateOf(cursor: string, account: string, scope: EventsListRequest[
  * under the plugin's read policy; `ctx` cancels them.
  */
 export async function driveEvents(
-  runtime: Pick<Runtime, "read">,
+  runtime: SourceRuntime,
   account: string,
   request: EventsListRequest,
   ctx: CallContext,
@@ -225,8 +229,10 @@ export async function driveEvents(
   const scope = driveScope(request)
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
-  const owner = sourceOwner(account)
+  const owner = await resolveOwner(runtime, account, ctx)
   const decoded = request.cursor === undefined ? undefined : driveStateOf(request.cursor, account, request.scope, scope.query)
+  if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
+  const h = ownerHash(owner.id)
   // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk cursor keeps its pinned window.
   const started = decoded?.d === true ? undefined : decoded
   const since = decoded?.d === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
@@ -277,6 +283,7 @@ export async function driveEvents(
         a: Math.max(since, clampTimestamp(walkStartedAt - DRAIN_OVERLAP_MS)),
         q: queryDigest(scope.query),
         d: true,
+        h,
       }
     : {
         a: since,
@@ -284,6 +291,7 @@ export async function driveEvents(
         w: walkStartedAt,
         ...(step.token === undefined ? {} : { t: step.token }),
         ...(step.offset === 0 ? {} : { o: step.offset }),
+        h,
       }
   return eventsListResult({ source: DRIVE_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), step.more, {
     plugin: PLUGIN_PACKAGE,

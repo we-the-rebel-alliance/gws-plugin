@@ -82,7 +82,9 @@ export function gmailAttention(runtime: Pick<Runtime, "read">, now = Date.now) {
     const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"]).slice(0, MAX_ITEMS)
     const threads = new Set<string>()
     const items = await each(entries, FETCHES, async (entry): Promise<AttentionItem | undefined> => {
-      const id = typeof entry["id"] === "string" ? entry["id"] : typeof entry["threadId"] === "string" ? entry["threadId"] : ""
+      const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : ""
+      const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : ""
+      const id = rawId !== "" ? rawId : rawThreadId
       if (id === "" || threads.has(id)) return undefined
       threads.add(id)
       const listed = threadFacts(entry)

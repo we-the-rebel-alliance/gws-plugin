@@ -12,13 +12,12 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
-import type { Runtime } from "../index.js"
 import { calendarZoneOf, eventInstant, httpsLink, iso } from "../domain/calendar.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail, stringsOf } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
 import { CALENDAR_SCOPE_KEYS, CALENDAR_SOURCE, CURSOR_BUDGET, CURSOR_PLUGIN, PAGE_MAX_BYTES, PLUGIN_PACKAGE, pageStep } from "./page.js"
-import { readData, sourceOwner } from "./read.js"
+import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData, resolveOwner } from "./read.js"
 
 /**
  * events_list for Calendar, the source `gws.calendar`: the meetings of the account's calendars, as the contract's
@@ -190,6 +189,8 @@ interface CalendarState extends Record<string, unknown> {
   readonly o?: number
   /** True once all chunks and calendars of the walk are drained. */
   readonly d?: boolean
+  /** Digest of the account owner (`mailto:<email>`) that issued this cursor. */
+  readonly h?: string
 }
 
 function binding(account: string, scope: EventsListRequest["scope"]): { plugin: string; source: string; account: string; scope?: Record<string, string | readonly string[]> } {
@@ -207,7 +208,7 @@ function cursorRefusal(account: string): GwsError {
   })
 }
 
-const CALENDAR_STATE_KEYS = new Set(["c", "w", "e", "l", "i", "t", "o", "d"])
+const CALENDAR_STATE_KEYS = new Set(["c", "w", "e", "l", "i", "t", "o", "d", "h"])
 
 /** The state a cursor holds, when this account's window issued it. */
 function calendarStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], calendars: readonly string[]): CalendarState {
@@ -225,6 +226,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   const t = state["t"]
   const o = state["o"]
   const d = state["d"]
+  const h = state["h"]
   if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account)
   if (!isTimestamp(w)) throw cursorRefusal(account)
   if (e !== undefined && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account)
@@ -235,6 +237,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   if (d !== undefined && d !== true) throw cursorRefusal(account)
   if (d === true && (i !== calendars.length || t !== undefined || o !== undefined)) throw cursorRefusal(account)
   if (i === calendars.length && (t !== undefined || o !== undefined)) throw cursorRefusal(account)
+  if (h !== undefined && !isOwnerHash(h)) throw cursorRefusal(account)
   return {
     c,
     w,
@@ -244,6 +247,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
     ...(typeof t === "string" ? { t } : {}),
     ...(typeof o === "number" ? { o } : {}),
     ...(d === true ? { d: true } : {}),
+    ...(typeof h === "string" ? { h } : {}),
   }
 }
 
@@ -253,7 +257,7 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
  * plugin's read policy; `ctx` cancels them.
  */
 export async function calendarEvents(
-  runtime: Pick<Runtime, "read">,
+  runtime: SourceRuntime,
   account: string,
   request: EventsListRequest,
   ctx: CallContext,
@@ -262,8 +266,10 @@ export async function calendarEvents(
   const scope = calendarScope(request)
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
-  const owner = sourceOwner(account)
+  const owner = await resolveOwner(runtime, account, ctx)
   const decoded = request.cursor === undefined ? undefined : calendarStateOf(request.cursor, account, request.scope, scope.calendars)
+  if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
+  const h = ownerHash(owner.id)
   // A drained cursor is a poll: start a fresh default window instead of answering empty forever.
   const isPoll = decoded !== undefined && (decoded.d === true || decoded.i >= scope.calendars.length)
   const started = isPoll ? undefined : decoded
@@ -337,9 +343,10 @@ export async function calendarEvents(
         i: startIndex,
         ...(step.token === undefined ? {} : { t: step.token }),
         ...(step.offset === 0 ? {} : { o: step.offset }),
+        h,
       }
     : moreCalendars
-      ? { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar }
+      ? { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h }
       : moreChunks
         ? {
             c: scopeDigest(scope.calendars),
@@ -347,8 +354,9 @@ export async function calendarEvents(
             e: chunkStart,
             l: walkStart,
             i: 0,
+            h,
           }
-        : { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope.calendars.length, d: true }
+        : { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope.calendars.length, d: true, h }
   const more = step.more || !chunkDone || moreCalendars || moreChunks
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,

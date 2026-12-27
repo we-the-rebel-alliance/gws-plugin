@@ -70,6 +70,8 @@ interface PrivatePlan {
   readonly files: readonly PlannedFile[]
   /** An export's destination, as the preview validated it. */
   readonly destinationPath?: string
+  /** The verified provider owner (`mailto:<email>`) bound to this plan, when known. */
+  readonly ownerId?: string
 }
 
 const SENSITIVE_FLAG = /^(?:body|htmlBody|base64Content|textContent|content|messageText|replyContent|forwardText|cards|footerCitedSources|inlineCitations|description|notes|emailMessage|summary|subject|title|location|values|requests|recurrenceData|responseComment|writeControl)$/u
@@ -538,6 +540,8 @@ export class Operations {
           next: "Shorten the destination path or request, then plan again.",
         })
       }
+      const owner = await this.runtime.accounts.ownerOf(account, ctx)
+      const ownerId = owner?.id.startsWith("mailto:") ? owner.id : undefined
       const changes = changeCandidates
       const answer = {
         method: `commit_${category}`,
@@ -567,6 +571,7 @@ export class Operations {
           files: prepared.files,
           // The commit re-validates the destination it planned, so it never writes where the preview did not name.
           ...(prepared.destinationPath === undefined ? {} : { destinationPath: prepared.destinationPath }),
+          ...(ownerId === undefined ? {} : { ownerId }),
         } satisfies PrivatePlan,
       }
       this.auditCall("operation.plan", resolved, "success", started, ctx)
@@ -591,6 +596,15 @@ export class Operations {
       const plannedFiles = Array.isArray(privatePlan["files"]) ? (privatePlan["files"] as PlannedFile[]) : []
       if (privatePlan["category"] !== category || privatePlan["account"] !== account) {
         throw new GwsError("PLAN_INVALID", "the stored plan does not match this commit method or account", { next: "Plan the change again, then commit the new planId." })
+      }
+      const plannedOwnerId = typeof privatePlan["ownerId"] === "string" && privatePlan["ownerId"] !== "" ? privatePlan["ownerId"] : undefined
+      if (plannedOwnerId !== undefined) {
+        const currentOwner = await this.runtime.accounts.ownerOf(account, ctx)
+        if (currentOwner?.id !== plannedOwnerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the change again for the currently signed-in account.",
+          })
+        }
       }
       resolved = this.resolve(account, { operation, input, ...(category === "export" ? { overwrite } : {}) } as RequestInput)
       if (resolved.category !== category) {

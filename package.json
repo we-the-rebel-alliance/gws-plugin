@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.0-beta.6",
+  "version": "0.0.0-beta.7",
   "description": "Official Google Workspace CLI (gwscli) for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People with plans and commits.",
   "type": "module",
   "license": "MIT",
@@ -686,6 +686,16 @@
         "class": "read",
         "accounts": "none"
       },
+      "accounts_add": {
+        "class": "admin",
+        "effect": "ask",
+        "accounts": "none"
+      },
+      "accounts_remove": {
+        "class": "admin",
+        "effect": "ask",
+        "accounts": "none"
+      },
       "catalog": {
         "class": "read",
         "accounts": "optional"
@@ -753,7 +763,6 @@
           "chat.search_conversations",
           "calendar.list_calendars",
           "calendar.list_events",
-          "drive.list_recent_files",
           "drive.search_files",
           "gmail.get_thread",
           "gmail.search_threads"
@@ -781,6 +790,13 @@
         "operations": [
           "drive.download_file_content",
           "drive.get_file_metadata"
+        ]
+      },
+      "doc_read": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "drive.read_file_content"
         ]
       },
       "tasks_list": {
@@ -1613,8 +1629,59 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
+            "pattern": "^[^\\s]+$",
             "required": true,
             "describe": "The Drive file id of the picture to read. On a host-authorised contractRead, the grant must name this exact file; ordinary direct calls check only the input.",
+            "binding": {
+              "kind": "scope",
+              "key": "file"
+            }
+          }
+        }
+      },
+      {
+        "id": "gws.doc",
+        "kind": "snapshot",
+        "category": "document",
+        "output": "note",
+        "method": "doc_read",
+        "input": {
+          "source": "doc"
+        },
+        "service": {
+          "id": "gws.docs",
+          "label": "Docs"
+        },
+        "operations": [
+          "drive.read_file_content"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536,
+        "urlHosts": [
+          "docs.google.com",
+          "drive.google.com"
+        ],
+        "scope": {
+          "keys": [
+            {
+              "key": "file",
+              "kind": "scalar",
+              "describe": "One exact Drive file id."
+            }
+          ],
+          "describe": "Which document to read: one exact Drive file id."
+        },
+        "params": {
+          "fileId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\s]+$",
+            "required": true,
+            "describe": "The Drive file id of the document (via drive.read_file_content). On a host-authorised contractRead, the grant must name this exact file.",
             "binding": {
               "kind": "scope",
               "key": "file"
@@ -1669,7 +1736,6 @@
           "label": "Drive"
         },
         "operations": [
-          "drive.list_recent_files",
           "drive.search_files"
         ],
         "scope": {

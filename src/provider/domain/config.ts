@@ -327,6 +327,30 @@ function profileFrom(
   }
 }
 
+export function resolveDynamicProfile(aliasName: string, rawProfile: unknown, config: Pick<PluginConfig, "redirect" | "connectorTokenEndpoint">): AccountProfile {
+  const checkedAlias = alias.safeParse(aliasName)
+  if (!checkedAlias.success) {
+    throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.error.issues[0]?.message ?? "invalid alias"}`, {
+      next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
+    })
+  }
+  const parsed = accountProfile.safeParse(rawProfile === undefined ? {} : rawProfile)
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`).join("; ")
+    throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
+      next: "Fix the account profile and call accounts_add again.",
+    })
+  }
+  try {
+    return profileFrom(parsed.data, aliasName, config.redirect, config.connectorTokenEndpoint)
+  } catch (error) {
+    if (error instanceof GwsError && error.code === "OPTIONS_INVALID") {
+      throw new GwsError("ACCOUNT_INVALID", error.detail, { next: error.next })
+    }
+    throw error
+  }
+}
+
 export function loadConfig(raw: unknown, env: Readonly<Record<string, string | undefined>> = process.env): PluginConfig {
   const result = configSchema.safeParse(raw ?? {})
   if (!result.success) {

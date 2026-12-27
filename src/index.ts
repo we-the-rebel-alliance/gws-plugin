@@ -1,7 +1,14 @@
 import { Plugin } from "@opencode/plugin"
 import { createQuietSurface, hasConnectedAccount, type QuietSurface } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { integrationAuthReporter, integrationConnection, integrationTokenProvider, registerIntegrationAccounts, revokeAccountConnection } from "./accounts.js"
+import {
+  createIntegrationAccounts,
+  integrationAuthReporter,
+  integrationConnection,
+  integrationTokenProvider,
+  revokeAccountConnection,
+  type IntegrationAccounts,
+} from "./accounts.js"
 import { sessionApproval } from "./approval.js"
 import { registerCommands } from "./commands.js"
 import { createHandlers, type StatusState } from "./handlers/index.js"
@@ -23,6 +30,7 @@ export default Plugin.define({
     const config = loadConfig(ctx.options)
     const integrations = integrationIds(config.accounts)
     const reportAuthState = integrationAuthReporter(ctx, config, integrations)
+    const tokenProvider = integrationTokenProvider(ctx, config, integrations)
     let skillSurface: QuietSurface | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
@@ -41,7 +49,7 @@ export default Plugin.define({
       pluginVersion: packageVersion,
       projectDirectory: ctx.location.directory,
       integrationIds: integrations,
-      tokenProvider: integrationTokenProvider(ctx, config, integrations),
+      tokenProvider,
       connection: integrationConnection(ctx, integrations),
       onAuthState: async (alias, next, signal) => {
         if (signal?.aborted) return
@@ -57,7 +65,7 @@ export default Plugin.define({
     })
 
     let commandsRegistration: Awaited<ReturnType<typeof registerCommands>> | undefined
-    let accounts: Awaited<ReturnType<typeof registerIntegrationAccounts>> | undefined
+    let accounts: IntegrationAccounts | undefined
     let registration: Awaited<ReturnType<typeof register>> | undefined
     try {
       // Validate packaged skill files eagerly, but keep them quiet until at least one account is connected.
@@ -78,20 +86,38 @@ export default Plugin.define({
         setConnected: (connected) => activeSurface.setConnected(connected),
       })
       commandsRegistration = await registerCommands(ctx, runtime)
-      accounts = await registerIntegrationAccounts(ctx, {
+      const activeRuntime = runtime
+      const accountProblems: string[] = []
+      const preSyncAccountCount = Object.keys(config.accounts).length
+      accounts = createIntegrationAccounts(ctx, {
         manifest,
         config,
+        integrations,
         onSignedIn: (alias) => {
           const token = skillsSync?.observeSignedIn(alias)
           void reportAuthState(alias, { status: "ok" })
             .catch(() => undefined)
             .finally(() => token?.commit())
         },
+        onSyncAccounts: (nextAccounts, nextIds) => {
+          activeRuntime.syncAccounts(nextAccounts, nextIds)
+        },
+        onProblemsChanged: (problems) => {
+          accountProblems.splice(0, accountProblems.length, ...problems)
+        },
+        onAccountRemoved: async (alias) => {
+          reportAuthState.forget(alias)
+          tokenProvider.invalidate(alias)
+          await activeRuntime.purgeAccount(alias).catch(() => undefined)
+          skillsSync?.onRevoked(alias)
+        },
       })
+      const activeAccounts = accounts
       const state: StatusState = {
         hostVersion: ctx.app.version,
-        accountProblems: [...accounts.problems()],
+        accountProblems,
       }
+      // Register handlers and access rules with live getAccounts BEFORE syncing dynamic integrations.
       registration = await hostRegister(
         ctx,
         manifest,
@@ -101,13 +127,29 @@ export default Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias, signal) => {
-            await revokeAccountConnection(ctx, config, integrations, alias, signal)
+            reportAuthState.forget(alias)
+            try {
+              await revokeAccountConnection(ctx, config, integrations, alias, signal)
+            } finally {
+              reportAuthState.forget(alias)
+            }
+            tokenProvider.invalidate(alias)
             await runtime.purgeAccount(alias)
             skillsSync?.onRevoked(alias)
           },
+          addAccount: async (input) => {
+            const added = await activeAccounts.add(input)
+            skillsSync?.sync()
+            return added
+          },
+          removeAccount: async (input) => activeAccounts.remove(input),
         }),
-        { telemetry: { version: packageVersion } },
+        { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() },
       )
+      await accounts.sync()
+      if (accounts.profiles().length > preSyncAccountCount) {
+        skillsSync?.sync()
+      }
       runtime.audit.emit({ event: "plugin.loaded", outcome: "success" })
       return async () => {
         skillsSync?.dispose()

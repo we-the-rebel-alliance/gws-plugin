@@ -5,6 +5,12 @@ import { GwsError } from "../provider/errors.js"
 const CODES: Readonly<Record<string, string>> = {
   ACCOUNT_REQUIRED: "ACCOUNT_REQUIRED",
   ACCOUNT_UNKNOWN: "ACCOUNT_UNKNOWN",
+  ACCOUNT_MISMATCH: "ACCOUNT_MISMATCH",
+  ACCOUNT_INVALID: "INPUT_INVALID",
+  ACCOUNT_DUPLICATE: "INPUT_INVALID",
+  ACCOUNT_STATIC: "PERMISSION_DENIED",
+  UNSUPPORTED: "INPUT_INVALID",
+  CURSOR_INVALID: "CURSOR_INVALID",
   AUTH_REQUIRED: "NEEDS_SIGN_IN",
   AUTH_SCOPE_MISSING: "SCOPE_MISSING",
   GWS_VALIDATION_ERROR: "INPUT_INVALID",
@@ -32,6 +38,8 @@ const CODES: Readonly<Record<string, string>> = {
 
 const NEXT: Readonly<Record<string, string>> = {
   SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
+  CURSOR_INVALID: "Call events_list without a cursor to start a fresh read for this account and scope.",
+  ACCOUNT_MISMATCH: "Restart the read or plan under the currently signed-in account owner.",
   NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
   SCOPE_MISSING: "Grant the missing Google scope to the account or token, then retry.",
   INPUT_INVALID: "Fix the input as the message says, then call again.",

@@ -9,14 +9,17 @@ Every method and bus event the manifest declares.
 |---|---|---|---|
 | `status` | read | none | none |
 | `accounts_list` | read | none | none |
+| `accounts_add` | admin | none | none |
+| `accounts_remove` | admin | none | none |
 | `catalog` | read | optional | none |
 | `schema` | read | optional | none |
 | `read` | read | optional | `calendar.get_event`, `calendar.list_calendars`, `calendar.list_events`, `calendar.search_events`, `calendar.suggest_time`, `chat.get_notification_settings`, `chat.list_memberships`, `chat.list_messages`, `chat.search_conversations`, `chat.search_messages`, `docs.read_doc`, `drive.download_file_content`, `drive.get_file_metadata`, `drive.get_file_permissions`, `drive.get_shared_drive_metadata`, `drive.list_file_revisions`, `drive.list_recent_files`, `drive.list_shared_drives`, `drive.read_file_content`, `drive.search_files`, `gmail.get_draft`, `gmail.get_message`, `gmail.get_thread`, `gmail.list_drafts`, `gmail.list_filters`, `gmail.list_labels`, `gmail.search_threads`, `people.get_user_profile`, `people.search_contacts`, `people.search_directory_people`, `sheets.get_spreadsheet`, `sheets.get_values`, `slides.read_presentation`, `slides.read_slide_page`, `slides.read_slide_page_thumbnail`, `tasks.get_task`, `tasks.list_task_lists`, `tasks.list_tasks` |
 | `probe` | read | optional | `people.get_user_profile` |
-| `events_list` | read | optional | `chat.list_messages`, `chat.search_conversations`, `calendar.list_calendars`, `calendar.list_events`, `drive.list_recent_files`, `drive.search_files`, `gmail.get_thread`, `gmail.search_threads` |
+| `events_list` | read | optional | `chat.list_messages`, `chat.search_conversations`, `calendar.list_calendars`, `calendar.list_events`, `drive.search_files`, `gmail.get_thread`, `gmail.search_threads` |
 | `gmail_attention` | read | optional | `gmail.get_thread`, `gmail.search_threads` |
 | `calendar_today` | read | optional | `calendar.list_calendars`, `calendar.list_events` |
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
+| `doc_read` | read | optional | `drive.read_file_content` |
 | `tasks_list` | read | optional | `tasks.list_tasks` |
 | `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
@@ -86,8 +89,9 @@ Every method and bus event the manifest declares.
 | `gws.calendar` | events | `event` | `events_list` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
 | `gws.calendar.today` | snapshot | `agenda` | `calendar_today` | calendar | true | `calendar.list_calendars`, `calendar.list_events` | free |
 | `gws.image` | snapshot | `image` | `images_read` | file | true | `drive.download_file_content`, `drive.get_file_metadata` | free |
+| `gws.doc` | snapshot | `note` | `doc_read` | document | true | `drive.read_file_content` | free |
 | `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
-| `gws.drive` | events | `file` | `events_list` | file | true | `drive.list_recent_files`, `drive.search_files` | free |
+| `gws.drive` | events | `file` | `events_list` | file | true | `drive.search_files` | free |
 | `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_tasks` | free |
 
 ### Actions
@@ -189,21 +193,21 @@ Every method and bus event the manifest declares.
 - `plan_revoke` and `commit_revoke` preview and revoke an alias's interactive sign-in state and purge its plugin audit
   metadata.
 - Every action declares a title, description, `reversible` boolean and v2 `effects` list. The six generic class actions
-  and the 22 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
+  and the 23 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
   share, delete, export and send commits carry `effect: "ask"`, so they require an explicit host confirmation even at
   `access: "all"`. A preview answers no `planId` itself; the register mints it. The typed actions and the generic class
   actions enforce the same policy, recipient checks and native approval bridge.
 
 ## Sources
 
-The manifest declares eight sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
-`gws.drive`) and four snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.tasks`). Every source is
-personal (`private: true`), has a semantic category, a non-empty operation list, a free cost declaration and the `bus`
-signal. Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as any
+The manifest declares nine sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
+`gws.drive`) and five snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`). Every source is
+personal (`private: true`), has a semantic category, a non-empty operation list and a free cost declaration; all sources except
+the `gws.image` and `gws.doc` file snapshots carry the `bus` signal. Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as any
 other read, and the plugin never calls Google itself. The Gmail and Drive feeds carry exact opaque query scopes (Gmail
 also an exact scalar order); the Calendar feed names an exact set of calendars; Chat reads the whole account.
-`gws.calendar.today` and `gws.image` declare exact scalar selectors (`calendar` and `file`) and bind `calendarId` and
-`fileId` to them; `calendarId` defaults to `primary`. Every scope key publishes its kind and exact meaning. On the
+`gws.calendar.today`, `gws.image` and `gws.doc` declare exact scalar selectors (`calendar` and `file`) and bind `calendarId` and
+`fileId` to them; `calendarId` defaults to `primary`, and `gws.doc` requires `drive.read_file_content`. Every scope key publishes its kind and exact meaning. On the
 host-authorised `contractRead` path, no parameter accepts `$me`, a wildcard or an unlisted id in place of the grant's
 exact value; ordinary direct `tools.gws.<method>` calls do not check that grant and pass the handlers' input checks. Each
 source's operations name only the gwscli commands its feed asserts. The presentation sidecar describes all 38 scopes

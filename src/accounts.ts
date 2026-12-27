@@ -1,5 +1,16 @@
 import type { Credential, Plugin } from "@opencode/plugin"
-import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import {
+  type AccountProfile as ContractAccountProfile,
+  type AccountStorage,
+  createDynamicAccountsManager,
+  type DynamicAccountAddInput,
+  type DynamicAccountAddOutput,
+  type DynamicAccountRemoveInput,
+  type DynamicAccountRemoveOutput,
+  type DynamicAccountsManager,
+  registerAccounts,
+  type AccountsRegistration,
+} from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import type { ConnectionView } from "./provider/auth/status.js"
@@ -8,8 +19,10 @@ import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/
 import { integrationIdFor, integrationIds, revokeGoogle, type OAuthCredential } from "./provider/auth/google.js"
 import type { AccountCredential } from "./provider/accounts.js"
 import { AuthStateTracker, type AuthState } from "./provider/domain/auth-state.js"
+import { resolveDynamicProfile } from "./provider/domain/config.js"
 import { Lifecycle } from "./provider/domain/lifecycle.js"
-import type { PluginConfig } from "./provider/domain/types.js"
+import { GwsError } from "./provider/errors.js"
+import type { AccountProfile, PluginConfig } from "./provider/domain/types.js"
 
 /**
  * Host wiring for the `integration` account mechanism (contract §5): one OpenCode integration per alias holds the
@@ -38,13 +51,21 @@ function connectionResolver(ctx: Plugin.Context, lifetime: Lifecycle) {
 function authFactory(
   ctx: Plugin.Context,
   config: PluginConfig,
+  staticAccounts: Readonly<Record<string, AccountProfile>>,
   options: { readonly onSignedIn?: (alias: string) => void; readonly activeFlows?: Set<() => Promise<void>> } = {},
-): (account: { readonly alias: string }, integrationID: string) => readonly { readonly integrationID: string; readonly [key: string]: unknown }[] {
+): (account: { readonly alias: string; readonly profile?: Readonly<Record<string, unknown>> }, integrationID: string) => readonly { readonly integrationID: string; readonly [key: string]: unknown }[] {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   return (account, integrationID) => {
-    const profile = config.accounts[account.alias]
-    if (profile === undefined || profile.mode !== "interactive") return []
+    let profile: AccountProfile | undefined = Object.hasOwn(staticAccounts, account.alias) ? staticAccounts[account.alias] : undefined
+    if (profile === undefined) {
+      try {
+        profile = resolveDynamicProfile(account.alias, account.profile === undefined ? {} : account.profile, config)
+      } catch {
+        return []
+      }
+    }
+    if (profile.mode !== "interactive") return []
     const definition: GoogleIntegrationDefinition = googleIntegration(account.alias, profile, integrationID, {
       pluginClient: config.oauthClient,
       redirect: config.redirect,
@@ -86,11 +107,238 @@ function authFactory(
   }
 }
 
-interface IntegrationAccounts {
+export interface IntegrationAccounts {
   readonly integrations: Map<string, string>
-  readonly registration: AccountsRegistration
+  registration(): AccountsRegistration | undefined
+  profiles(): readonly ContractAccountProfile[]
   problems(): readonly string[]
+  sync(): Promise<AccountsRegistration>
+  add(input?: DynamicAccountAddInput): Promise<DynamicAccountAddOutput>
+  remove(input: DynamicAccountRemoveInput): Promise<DynamicAccountRemoveOutput>
   dispose(): Promise<void>
+}
+
+function hostStorageOf(ctx: Plugin.Context): AccountStorage | undefined {
+  const candidate = (ctx as { readonly storage?: unknown }).storage
+  if (typeof candidate !== "object" || candidate === null) return undefined
+  const record = candidate as { get?: unknown; set?: unknown }
+  if (typeof record.get !== "function" || typeof record.set !== "function") return undefined
+  return candidate as AccountStorage
+}
+
+function strictAddOutput(value: DynamicAccountAddOutput): DynamicAccountAddOutput {
+  return {
+    alias: value.alias,
+    name: value.name,
+    addedAt: value.addedAt,
+    ...(value.label === undefined ? {} : { label: value.label }),
+    ...(value.ownerId === undefined ? {} : { ownerId: value.ownerId }),
+    problems: [...value.problems],
+  }
+}
+
+function strictRemoveOutput(value: DynamicAccountRemoveOutput): DynamicAccountRemoveOutput {
+  return {
+    alias: value.alias,
+    name: value.name,
+    removed: true,
+    problems: [...value.problems],
+  }
+}
+
+function applyProfilesToLiveState(
+  profiles: readonly ContractAccountProfile[],
+  staticAccounts: Readonly<Record<string, AccountProfile>>,
+  config: PluginConfig,
+  integrations: Map<string, string>,
+  onSync?: (accounts: Record<string, AccountProfile>, ids: ReadonlyMap<string, string>) => void,
+): readonly string[] {
+  const nextAccounts: Record<string, AccountProfile> = {}
+  const problems: string[] = []
+  for (const entry of profiles) {
+    const staticProfile = Object.hasOwn(staticAccounts, entry.alias) ? staticAccounts[entry.alias] : undefined
+    if (staticProfile !== undefined) {
+      nextAccounts[entry.alias] = staticProfile
+      continue
+    }
+    try {
+      nextAccounts[entry.alias] = resolveDynamicProfile(entry.alias, entry.profile, config)
+    } catch (error) {
+      problems.push(`accounts: dynamic account '${entry.alias}' skipped: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const nextIds = integrationIds(nextAccounts)
+  integrations.clear()
+  for (const [alias, id] of nextIds) integrations.set(alias, id)
+  config.accounts = nextAccounts
+  onSync?.(nextAccounts, integrations)
+  return problems
+}
+
+/**
+ * Create the integration accounts controller using `createDynamicAccountsManager` when the host provides
+ * `ctx.storage`. Call `profiles()` inside `register(..., { getAccounts })` BEFORE calling `sync()`.
+ */
+export function createIntegrationAccounts(
+  ctx: Plugin.Context,
+  request: {
+    readonly manifest: Manifest
+    readonly config: PluginConfig
+    readonly integrations: Map<string, string>
+    readonly onSignedIn?: (alias: string) => void
+    readonly onSyncAccounts?: (accounts: Record<string, AccountProfile>, ids: ReadonlyMap<string, string>) => void
+    readonly onAccountRemoved?: (alias: string) => void | Promise<void>
+    readonly onProblemsChanged?: (problems: readonly string[]) => void
+  },
+): IntegrationAccounts {
+  const staticAccounts: Record<string, AccountProfile> = { ...request.config.accounts }
+  const activeFlows = new Set<() => Promise<void>>()
+  const storage = hostStorageOf(ctx)
+  const auth = authFactory(ctx, request.config, staticAccounts, {
+    ...(request.onSignedIn === undefined ? {} : { onSignedIn: request.onSignedIn }),
+    activeFlows,
+  })
+  const manager: DynamicAccountsManager | undefined =
+    storage === undefined
+      ? undefined
+      : createDynamicAccountsManager(
+          {
+            integration: ctx.integration,
+            mcp: ctx.mcp,
+            storage,
+          },
+          {
+            manifest: request.manifest,
+            options: ctx.options as Readonly<Record<string, unknown>> | undefined,
+            auth,
+          },
+        )
+  let lastRegistration: AccountsRegistration | undefined
+  let lastProblems: string[] = []
+  let disposed = false
+  let queue: Promise<void> = Promise.resolve()
+  const runSerialized = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = queue.then(work, work)
+    queue = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+  const setProblems = (problems: readonly string[]) => {
+    lastProblems = [...problems]
+    request.onProblemsChanged?.(lastProblems)
+  }
+  const staticProfiles = (): readonly ContractAccountProfile[] =>
+    Object.keys(staticAccounts).map((alias) => ({ alias, profile: {} }))
+
+  const syncLive = (reg: AccountsRegistration): AccountsRegistration => {
+    lastRegistration = reg
+    const profileProblems =
+      manager === undefined
+        ? []
+        : applyProfilesToLiveState(manager.profiles(), staticAccounts, request.config, request.integrations, request.onSyncAccounts)
+    setProblems([...reg.problems, ...profileProblems])
+    return { ...reg, problems: [...lastProblems] }
+  }
+
+  return {
+    integrations: request.integrations,
+    registration: () => lastRegistration,
+    profiles: () => (manager === undefined ? staticProfiles() : manager.profiles()),
+    problems: () => lastProblems,
+    sync() {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        const reg =
+          manager !== undefined
+            ? await manager.sync()
+            : await registerAccounts(ctx, {
+                manifest: request.manifest,
+                options: ctx.options as Readonly<Record<string, unknown>> | undefined,
+                auth,
+              })
+        if (disposed) return reg
+        return syncLive(reg)
+      })
+    },
+    add(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        if (manager === undefined) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Configure accounts under options.accounts in opencode.json and reload.",
+          })
+        }
+        if (input?.alias === "default") {
+          throw new GwsError("ACCOUNT_INVALID", "account alias 'default' is reserved", {
+            next: "Omit alias to generate one, or choose a non-default alias.",
+          })
+        }
+        if (input?.profile !== undefined) {
+          const probeAlias = input.alias !== undefined ? input.alias : "a000000000000"
+          resolveDynamicProfile(probeAlias, input.profile, request.config)
+        }
+        const result = await manager.add(input)
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next })
+        }
+        if (disposed) return strictAddOutput({ ...result.value, problems: [...result.value.problems] })
+        const profileProblems = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts,
+        )
+        setProblems([...result.value.problems, ...profileProblems])
+        return strictAddOutput({ ...result.value, problems: lastProblems })
+      })
+    },
+    remove(input) {
+      return runSerialized(async () => {
+        if (disposed) {
+          throw new GwsError("UNAVAILABLE", "the account controller has already been disposed", {
+            next: "Reload the plugin and try again.",
+          })
+        }
+        if (manager === undefined) {
+          throw new GwsError("UNSUPPORTED", "this host does not provide persistent storage for dynamic accounts", {
+            next: "Remove static accounts from options.accounts in opencode.json and reload.",
+          })
+        }
+        const result = await manager.remove(input)
+        if (!result.ok) {
+          throw new GwsError(result.code, result.what, { next: result.next })
+        }
+        if (disposed) return strictRemoveOutput({ ...result.value, problems: [...result.value.problems] })
+        const profileProblems = applyProfilesToLiveState(
+          manager.profiles(),
+          staticAccounts,
+          request.config,
+          request.integrations,
+          request.onSyncAccounts,
+        )
+        setProblems([...result.value.problems, ...profileProblems])
+        await request.onAccountRemoved?.(result.value.alias)
+        return strictRemoveOutput({ ...result.value, problems: lastProblems })
+      })
+    },
+    async dispose() {
+      disposed = true
+      await queue
+      await Promise.allSettled([...activeFlows].map((cancel) => cancel()))
+      activeFlows.clear()
+    },
+  }
 }
 
 /** Register the integration mechanism and attach the plugin's Google sign-in to each interactive integration. */
@@ -102,26 +350,12 @@ export async function registerIntegrationAccounts(
     readonly onSignedIn?: (alias: string) => void
   },
 ): Promise<IntegrationAccounts> {
-  const integrations = integrationIds(request.config.accounts)
-  const activeFlows = new Set<() => Promise<void>>()
-  const registration = await registerAccounts(ctx, {
-    manifest: request.manifest,
-    options: ctx.options as Readonly<Record<string, unknown>> | undefined,
-    auth: authFactory(ctx, request.config, {
-      ...(request.onSignedIn === undefined ? {} : { onSignedIn: request.onSignedIn }),
-      activeFlows,
-    }),
+  const controller = createIntegrationAccounts(ctx, {
+    ...request,
+    integrations: integrationIds(request.config.accounts),
   })
-  const problems = [...registration.problems]
-  return {
-    integrations,
-    registration,
-    problems: () => problems,
-    async dispose() {
-      await Promise.allSettled([...activeFlows].map((cancel) => cancel()))
-      activeFlows.clear()
-    },
-  }
+  await controller.sync()
+  return controller
 }
 
 const BROKER_FORBIDDEN_METADATA_KEYS = ["clientSecret", "client_secret", "refresh_token", "refreshToken"] as const
@@ -145,13 +379,20 @@ export function integrationTokenProvider(
   ctx: Plugin.Context,
   config: PluginConfig,
   ids: ReadonlyMap<string, string>,
-): (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }) => Promise<AccountCredential | undefined> {
+): {
+  (account: string, signal?: AbortSignal, options?: { readonly forceRefresh?: boolean; readonly sessionID?: string }): Promise<AccountCredential | undefined>
+  invalidate(account: string): void
+} {
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   const broker = createBrokerCredentialCache({
     endpointFor: (account) => config.accounts[account]?.brokerEndpoint ?? config.connectorTokenEndpoint,
   })
-  return async (account, signal, callOptions) => {
+  const provider = async (
+    account: string,
+    signal?: AbortSignal,
+    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string },
+  ): Promise<AccountCredential | undefined> => {
     if (signal?.aborted) return undefined
     const profile = config.accounts[account]
     if (!profile) return undefined
@@ -188,6 +429,11 @@ export function integrationTokenProvider(
     const signIn = readSignIn(credential.metadata)
     return { access: credential.access, grantedScopes: signIn?.grantedScopes ?? [] }
   }
+  return Object.assign(provider, {
+    invalidate(account: string) {
+      broker.invalidate(account)
+    },
+  })
 }
 
 async function connectionDisplay(ctx: Plugin.Context, integrationID: string, connectionID: string): Promise<{ readonly needsAuth: boolean; readonly label?: string }> {
@@ -277,19 +523,24 @@ export function integrationAuthReporter(
   ctx: Plugin.Context,
   config: PluginConfig,
   ids: ReadonlyMap<string, string>,
-): (account: string, state: AuthState, signal?: AbortSignal) => Promise<void> {
+): {
+  (account: string, state: AuthState, signal?: AbortSignal): Promise<void>
+  forget(account: string): void
+} {
   const tracker = new AuthStateTracker()
   const lifetime = new Lifecycle()
   const queues = new Map<string, Promise<void>>()
-  return (account, state, signal) => {
+  const generations = new Map<string, number>()
+  const reportState = (account: string, state: AuthState, signal?: AbortSignal): Promise<void> => {
     if (signal?.aborted) return Promise.resolve()
     const integrationID = ids.get(account)
     if (!integrationID || config.accounts[account]?.mode !== "interactive" || !tracker.update(account, state)) return Promise.resolve()
+    const generation = generations.get(account) ?? 0
     const report = async (): Promise<void> => {
       try {
-        if (signal?.aborted) return
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return
         const connection = await lifetime.wait(() => ctx.integration.connection.active(integrationID), signal)
-        if (signal?.aborted) return
+        if (signal?.aborted || generation !== (generations.get(account) ?? 0)) return
         if (!connection) {
           tracker.forget(account)
           return
@@ -304,11 +555,20 @@ export function integrationAuthReporter(
           signal,
         )
       } catch {
-        tracker.forget(account)
+        if (generation === (generations.get(account) ?? 0)) tracker.forget(account)
       }
     }
     const next = (queues.get(account) ?? Promise.resolve()).then(report)
     queues.set(account, next)
+    void next.finally(() => {
+      if (queues.get(account) === next) queues.delete(account)
+    })
     return next
   }
+  return Object.assign(reportState, {
+    forget(account: string) {
+      generations.set(account, (generations.get(account) ?? 0) + 1)
+      tracker.forget(account)
+    },
+  })
 }

@@ -188,6 +188,19 @@ const sourceFixture = {
       },
     },
   },
+  "gws.doc": {
+    probe: { answer: { source: "doc", account: "work", owner: owner("work"), scopes: ["https://www.googleapis.com/auth/drive.readonly"], trust: "untrusted" } },
+    snapshot: {
+      input: { source: "doc", fileId: "doc-example", scope: { file: "doc-example" } },
+      answer: {
+        data: {
+          markdown: "# Quarterly plan\n\nSummary for review.",
+        },
+        asOf: AS_OF,
+        trust: "untrusted",
+      },
+    },
+  },
   "gws.chat": {
     cases: [
       { name: "every conversation", input: { source: "chat" }, expect: "page", answer: page({ source: "chat", account: "work", events: [chatEvent], cursor: chatCursor, more: true }) },

@@ -53,7 +53,7 @@ interface MailPreview<T> {
   readonly cost: string
   readonly trust: "untrusted"
   /** The private thread a commit re-reads; kept in the plan and never shown. */
-  readonly mail: { readonly threadId: string; readonly messageId?: string; readonly account: string }
+  readonly mail: { readonly threadId: string; readonly messageId?: string; readonly account: string; readonly ownerId?: string }
 }
 
 /** The plugin's own plan shape, kept private between the preview and its commit. */
@@ -61,6 +61,7 @@ interface MailPlan {
   readonly threadId: string
   readonly messageId?: string
   readonly account: string
+  readonly ownerId?: string
 }
 
 /** The most recipients one answer names, and the most characters each takes: the reply output's own bounds. */
@@ -81,7 +82,49 @@ function mailPlanOf(plan: unknown, method: string): MailPlan {
   if (threadId === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no thread", { next: "Plan the action again, then commit the new planId." })
   }
-  return { threadId, account, ...(typeof mail["messageId"] === "string" ? { messageId: mail["messageId"] } : {}) }
+  const rawMessageId = typeof mail["messageId"] === "string" ? mail["messageId"].trim() : ""
+  const ownerId = typeof mail["ownerId"] === "string" && mail["ownerId"] !== "" ? mail["ownerId"] : undefined
+  return {
+    threadId,
+    account,
+    ...(rawMessageId === "" ? {} : { messageId: rawMessageId }),
+    ...(ownerId === undefined ? {} : { ownerId }),
+  }
+}
+
+async function currentOwnerId(
+  runtime: Pick<Runtime, "read"> & Partial<Pick<Runtime, "ownerOf">>,
+  account: string,
+  ctx: CallContext,
+): Promise<string | undefined> {
+  if (runtime.ownerOf === undefined) return undefined
+  const owner = await runtime.ownerOf(account, ctx)
+  return owner?.id.startsWith("mailto:") ? owner.id : undefined
+}
+
+async function assertOwnerUnchanged(
+  runtime: Pick<Runtime, "read"> & Partial<Pick<Runtime, "ownerOf">>,
+  account: string,
+  plannedOwnerId: string | undefined,
+  ctx: CallContext,
+): Promise<void> {
+  if (plannedOwnerId === undefined || runtime.ownerOf === undefined) return
+  const current = await currentOwnerId(runtime, account, ctx)
+  if (current !== plannedOwnerId) {
+    throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+      next: "Plan the action again for the currently signed-in account.",
+    })
+  }
+}
+
+function assertReplannedOwner(account: string, planned: unknown, storedOwnerId: string | undefined): void {
+  if (storedOwnerId === undefined) return
+  const replannedOwnerId = recordOf((planned as { private?: unknown }).private)["ownerId"]
+  if (replannedOwnerId !== storedOwnerId) {
+    throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+      next: "Plan the action again for the currently signed-in account.",
+    })
+  }
 }
 
 /** The answer a stored plan carries, checked as the shape the preview built and this action's own. */
@@ -154,7 +197,7 @@ function replyThreadOf(value: unknown, threadId: string): { readonly id: string;
 }
 
 /** `gws.mail.reply`: preview one reply to a thread, then send exactly it. */
-export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
+export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit"> & Partial<Pick<Runtime, "ownerOf">>) {
   return {
     async plan(account: string, input: { threadId: string; body: string; replyAll?: boolean }, ctx: CallContext): Promise<MailPreview<ReplyOutput>> {
       const thread = replyThreadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
@@ -214,14 +257,15 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
         })
       }
       // A reply answers one message (`target`), and the commit sends it by that message's id and subject.
-      const messageId = target.id
-      if (messageId === undefined || messageId === "") {
+      const messageId = typeof target.id === "string" ? target.id.trim() : ""
+      if (messageId === "") {
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} carries no readable message id to reply to`, {
           next: "Open the thread in Gmail and reply there, or read it again once Gmail answers its messages' ids.",
         })
       }
       const subject = replySubject(target.subject)
       const output: ReplyOutput = { threadId: input.threadId, subject, to, body: input.body }
+      const ownerId = await currentOwnerId(runtime, account, ctx)
       // The preview checks the send through a plan, so policy, recipient rules and the flags decide before a person is
       // asked to confirm; the plan is discarded, and the commit plans again from the answer it stored.
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: input.body, to } }, ctx)
@@ -238,7 +282,7 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
           .slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account, messageId },
+        mail: { threadId: input.threadId, account, messageId, ...(ownerId === undefined ? {} : { ownerId }) },
       }
       // The body travels inside the plan, so a large multi-byte reply is refused here rather than crashing the
       // register's plan store after a person has already been shown a confirm.
@@ -252,15 +296,17 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
           next: "Plan the reply again for this account, then commit the new planId.",
         })
       }
+      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
       const output = outputOf<ReplyOutput>(plan, "reply_mail")
       if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." })
       }
       const messageId = stored.messageId
-      if (messageId === undefined) {
+      if (messageId === undefined || messageId === "") {
         throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." })
       }
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx)
+      assertReplannedOwner(account, planned, stored.ownerId)
       await runtime.commit(account, "send", planned, ctx)
       return { output, capabilities: ["gws.gmail"] }
     },
@@ -268,7 +314,7 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
 }
 
 /** `gws.mail.archive`: preview one thread leaving the inbox, then remove exactly it. */
-export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
+export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit"> & Partial<Pick<Runtime, "ownerOf">>) {
   return {
     async plan(account: string, input: { threadId: string }, ctx: CallContext): Promise<MailPreview<ArchiveOutput>> {
       const thread = threadOf(await readData({ runtime, account, operation: "gmail.get_thread", input: { threadId: input.threadId, messageFormat: "metadata" }, ctx }), input.threadId)
@@ -278,6 +324,7 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
         from: senderOf(thread.newest.from) ?? "(unknown sender)",
         url: threadUrl(input.threadId),
       }
+      const ownerId = await currentOwnerId(runtime, account, ctx)
       // The preview checks the change through a plan, so policy and the flags decide before a person is asked to confirm.
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: input.threadId, labelIds: ["INBOX"] } }, ctx)
       const answer: MailPreview<ArchiveOutput> = {
@@ -286,7 +333,7 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
         changes: [changeOf(`Remove the thread "${output.subject}" from the inbox.`), ...planned.changes.map(changeOf)].filter((sentence): sentence is string => sentence !== undefined).slice(0, MAX_CHANGES),
         cost: planned.cost,
         trust: "untrusted",
-        mail: { threadId: input.threadId, account },
+        mail: { threadId: input.threadId, account, ...(ownerId === undefined ? {} : { ownerId }) },
       }
       assertPlanBudget(answer, "plan_archive_mail")
       return answer
@@ -298,11 +345,13 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) 
           next: "Plan the archive again for this account, then commit the new planId.",
         })
       }
+      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
       const output = outputOf<ArchiveOutput>(plan, "archive_mail")
       if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." })
       }
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx)
+      assertReplannedOwner(account, planned, stored.ownerId)
       await runtime.commit(account, "write", planned, ctx)
       return { output, capabilities: ["gws.gmail"] }
     },

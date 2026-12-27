@@ -75,7 +75,14 @@ interface TypedPreview {
   readonly changes: string[]
   readonly cost: string
   readonly trust: "untrusted"
-  readonly action: { readonly id: string; readonly operation: string; readonly category: CommitCategory; readonly account: string; readonly flags: Record<string, unknown> }
+  readonly action: {
+    readonly id: string
+    readonly operation: string
+    readonly category: CommitCategory
+    readonly account: string
+    readonly flags: Record<string, unknown>
+    readonly ownerId?: string
+  }
 }
 
 /** Read a Calendar event's non-self guest emails so update/delete previews disclose whom Google mails. */
@@ -127,7 +134,7 @@ async function readCalendarGuests(
 }
 
 /** A stored plan's private data, checked. */
-function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; account: string; flags: Record<string, unknown> } {
+function typedPlanOf(plan: unknown, method: string): { id: string; operation: string; category: string; account: string; flags: Record<string, unknown>; ownerId?: string } {
   const stored = recordOf(plan)
   if (stored["method"] !== method) {
     throw new GwsError("PLAN_INVALID", `the stored plan is not the preview ${method} answered`, {
@@ -140,10 +147,16 @@ function typedPlanOf(plan: unknown, method: string): { id: string; operation: st
   const category = typeof action["category"] === "string" ? action["category"] : ""
   const account = typeof action["account"] === "string" ? action["account"] : ""
   const flags = recordOf(action["flags"])
+  const rawOwnerId = action["ownerId"]
+  if (rawOwnerId !== undefined && (typeof rawOwnerId !== "string" || !rawOwnerId.startsWith("mailto:") || rawOwnerId.length > 320 || /\s/u.test(rawOwnerId))) {
+    throw new GwsError("PLAN_INVALID", "the stored plan carries an invalid owner binding", {
+      next: "Plan the action again, then commit the new planId.",
+    })
+  }
   if (id === "" || operation === "" || category === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no action to run", { next: "Plan the action again, then commit the new planId." })
   }
-  return { id, operation, category, account, flags }
+  return { id, operation, category, account, flags, ...(rawOwnerId === undefined ? {} : { ownerId: rawOwnerId }) }
 }
 
 function isAbortError(error: unknown, ctx: CallContext): boolean {
@@ -652,7 +665,7 @@ function exactReaches(method: string, ...groups: readonly { id: string; label?: 
  * asked to confirm, and the confirm sentence and parties are the plan's plus the action's own.
  */
 export class TypedRunner {
-  constructor(private readonly runtime: Pick<Runtime, "read" | "plan" | "commit">) {}
+  constructor(private readonly runtime: Pick<Runtime, "read" | "plan" | "commit"> & Partial<Pick<Runtime, "ownerOf">>) {}
 
   async preview(action: TypedAction, method: string, input: Readonly<Record<string, unknown>>, account: string, ctx: CallContext): Promise<TypedPreview> {
     const flags = action.flags(input)
@@ -660,6 +673,11 @@ export class TypedRunner {
     // Describe and list only the normalized flags the runtime accepted and stored for the commit, never raw input.
     const privatePlan = recordOf((planned as { private?: unknown }).private)
     const normalized = privatePlan["input"] !== undefined ? recordOf(privatePlan["input"]) : flags
+    const rawOwnerId = privatePlan["ownerId"]
+    const ownerId =
+      typeof rawOwnerId === "string" && rawOwnerId.startsWith("mailto:") && rawOwnerId.length <= 320 && !/\s/u.test(rawOwnerId)
+        ? rawOwnerId
+        : undefined
     const prepared = action.prepare ? await action.prepare(this.runtime, account, normalized, ctx) : undefined
     const preparedActive = (prepared?.changes?.length ?? 0) > 0
     const organizerResolved = prepared?.reaches?.some((party) => party.label === "organiser" && party.id !== "the organiser") === true
@@ -692,7 +710,14 @@ export class TypedRunner {
       changes,
       cost: planned.cost,
       trust: "untrusted",
-      action: { id: action.id, operation: action.operation, category: action.category, account, flags: normalized },
+      action: {
+        id: action.id,
+        operation: action.operation,
+        category: action.category,
+        account,
+        flags: normalized,
+        ...(ownerId === undefined ? {} : { ownerId }),
+      },
     }
     // The action's own flags travel inside the plan, so a large multi-byte input is refused here rather than crashing
     // the register's plan store after a person has already been shown a confirm.
@@ -719,7 +744,23 @@ export class TypedRunner {
         next: "Plan the action again, then commit the new planId.",
       })
     }
+    if (stored.ownerId !== undefined && this.runtime.ownerOf !== undefined) {
+      const current = await this.runtime.ownerOf(account, ctx)
+      if (current?.id !== stored.ownerId) {
+        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+          next: "Plan the action again for the currently signed-in account.",
+        })
+      }
+    }
     const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx)
+    if (stored.ownerId !== undefined) {
+      const replannedOwnerId = recordOf((planned as { private?: unknown }).private)["ownerId"]
+      if (replannedOwnerId !== stored.ownerId) {
+        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+          next: "Plan the action again for the currently signed-in account.",
+        })
+      }
+    }
     const answer = await this.runtime.commit(account, category, planned, ctx)
     return {
       output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
