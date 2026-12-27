@@ -80,11 +80,32 @@ export function grantedScopes(value: unknown): string[] | undefined {
   return unique(value.trim().split(/\s+/))
 }
 
+/** Narrow single-purpose scopes that must not be added from `allScopes` when a command does not declare them in `scopes`. */
+const NARROW_ALL_SCOPES = new Set([
+  `${SCOPE_PREFIX}drive.file`,
+  `${SCOPE_PREFIX}drive.appdata`,
+  `${SCOPE_PREFIX}drive.meet.readonly`,
+  `${SCOPE_PREFIX}drive.photos.readonly`,
+  `${SCOPE_PREFIX}calendar.events.freebusy`,
+  `${SCOPE_PREFIX}calendar.freebusy`,
+  `${SCOPE_PREFIX}gmail.metadata`,
+  `${SCOPE_PREFIX}gmail.send.self`,
+  `${SCOPE_PREFIX}chat.memberships.readonly`,
+])
+
 /** The scopes that let one gwscli command run, as the pinned binary recommends. Empty when nothing is known. */
 export function acceptedScopes(operation: string): readonly string[] {
   const command = commandOf(operation)
   if (!command) return []
-  return command.scopes.length > 0 ? command.scopes : (command.allScopes ?? [])
+  const declared = new Set(command.scopes)
+  const gmailSendOnly = declared.has(`${SCOPE_PREFIX}gmail.send`) && !declared.has(`${SCOPE_PREFIX}gmail.modify`)
+  const extra = (command.allScopes ?? []).filter((scope) => {
+    if (declared.has(scope)) return false
+    if (NARROW_ALL_SCOPES.has(scope)) return false
+    if (gmailSendOnly && scope === `${SCOPE_PREFIX}gmail.modify`) return false
+    return true
+  })
+  return unique([...command.scopes, ...extra])
 }
 
 /** True when the grant includes one of the accepted scopes (or nothing is required). */

@@ -25,6 +25,7 @@ interface BrokerCredential extends AccountCredential {
   readonly email?: string
   readonly domain?: string
   readonly expiresAtMs?: number
+  readonly scopesReported?: boolean
 }
 
 interface BrokerResolveOptions {
@@ -116,15 +117,20 @@ async function resolveBrokerCredential(
     if (result.code === "PERMISSION_DENIED") {
       throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`)
     }
+    if (result.code === "INPUT_INVALID") {
+      throw new Error(`INPUT_INVALID: ${result.what}. Next step: ${result.next}`)
+    }
     throw new Error(`GWS_UNAVAILABLE: ${result.what}. Next step: ${result.next}`)
   }
 
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now())
-  const grantedScopes = result.value.grantedScopes !== undefined ? [...result.value.grantedScopes] : [...scopes]
+  const scopesReported = result.value.grantedScopes !== undefined
+  const grantedScopes = scopesReported ? [...result.value.grantedScopes!] : [...scopes]
 
   return {
     access: result.value.accessToken,
     grantedScopes,
+    scopesReported,
     ...(result.value.email === undefined ? {} : { email: result.value.email }),
     ...(result.value.domain === undefined ? {} : { domain: result.value.domain }),
     ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
@@ -145,6 +151,8 @@ function brokerCacheKey(alias: string, sessionID: string | undefined): string {
   return `${alias}\0${sessionID ?? ""}`
 }
 
+const MAX_CACHED_KEYS = 512
+
 /** In-memory cache of short-lived broker credentials per `(alias, sessionID)`, bounded by `expiresAtMs - 30s`. */
 export function createBrokerCredentialCache(options: {
   readonly endpointFor?: (alias: string) => string | undefined
@@ -156,8 +164,34 @@ export function createBrokerCredentialCache(options: {
 } = {}): BrokerCredentialCache {
   const cache = new Map<string, BrokerCredential>()
   const invalidated = new Set<string>()
-  const invalidatedAliases = new Set<string>()
+  const aliasGeneration = new Map<string, number>()
+  const keyGeneration = new Map<string, number>()
+  const inFlight = new Map<string, number>()
+  const keyAliasRefreshedGen = new Map<string, number>()
   const now = options.now ?? Date.now
+  const markInvalidated = (key: string) => {
+    invalidated.delete(key)
+    invalidated.add(key)
+    if (invalidated.size > MAX_CACHED_KEYS) {
+      for (const oldest of invalidated) {
+        if (!inFlight.has(oldest)) {
+          invalidated.delete(oldest)
+          if (invalidated.size <= MAX_CACHED_KEYS) break
+        }
+      }
+    }
+  }
+  const pruneCache = (ts: number) => {
+    if (cache.size <= MAX_CACHED_KEYS) return
+    for (const [k, v] of cache) {
+      if (v.expiresAtMs !== undefined && ts + REFRESH_MARGIN_MS >= v.expiresAtMs) cache.delete(k)
+    }
+    while (cache.size > MAX_CACHED_KEYS) {
+      const oldest = cache.keys().next().value
+      if (oldest === undefined) break
+      cache.delete(oldest)
+    }
+  }
   const resolve = async (
     alias: string,
     profile: AccountProfile,
@@ -166,11 +200,17 @@ export function createBrokerCredentialCache(options: {
   ): Promise<BrokerCredential> => {
     const sessionID = callOptions?.sessionID !== undefined && callOptions.sessionID !== "" ? callOptions.sessionID : undefined
     const key = brokerCacheKey(alias, sessionID)
-    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || invalidatedAliases.has(alias)
+    const startAliasGen = aliasGeneration.get(alias) ?? 0
+    const existingKeyGen = keyGeneration.get(key) ?? 0
+    const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen
+    if (callOptions?.forceRefresh === true) {
+      keyGeneration.set(key, startKeyGen)
+      markInvalidated(key)
+    }
+    const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey
     if (forceRefresh) {
       cache.delete(key)
-      invalidated.delete(key)
-      invalidatedAliases.delete(alias)
     } else {
       const cached = cache.get(key)
       if (cached !== undefined && (cached.expiresAtMs === undefined || now() + REFRESH_MARGIN_MS < cached.expiresAtMs)) {
@@ -180,36 +220,68 @@ export function createBrokerCredentialCache(options: {
     const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
     const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
     const kind = options.kindFor?.(alias) ?? profile.brokerConnectorKind
-    const fresh = await resolveBrokerCredential(
-      alias,
-      profile,
-      {
-        ...(kind === undefined ? {} : { kind }),
-        ...(orgId === undefined ? {} : { orgId }),
-        ...(sessionID === undefined ? {} : { sessionID }),
-        ...(endpoint === undefined ? {} : { endpoint }),
-        ...(options.env === undefined ? {} : { env: options.env }),
-        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-        ...(forceRefresh ? { forceRefresh: true } : {}),
-        now,
-      },
-      signal,
-    )
-    if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
-      cache.set(key, fresh)
-    } else {
-      cache.delete(key)
+    // Track active calls per key so keyGeneration entries stay pinned until the last in-flight call settles.
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
+    try {
+      const fresh = await resolveBrokerCredential(
+        alias,
+        profile,
+        {
+          ...(kind === undefined ? {} : { kind }),
+          ...(orgId === undefined ? {} : { orgId }),
+          ...(sessionID === undefined ? {} : { sessionID }),
+          ...(endpoint === undefined ? {} : { endpoint }),
+          ...(options.env === undefined ? {} : { env: options.env }),
+          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+          ...(forceRefresh ? { forceRefresh: true } : {}),
+          now,
+        },
+        signal,
+      )
+      const stillCurrent =
+        !signal?.aborted && (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
+      if (stillCurrent) {
+        invalidated.delete(key)
+        // Record the epoch so both cacheable and non-cacheable credentials refresh once per session after
+        // an alias-wide invalidation (LRU-bounded; an evicted session fails closed with one extra refresh).
+        if (startAliasGen > 0) {
+          keyAliasRefreshedGen.delete(key)
+          keyAliasRefreshedGen.set(key, startAliasGen)
+          if (keyAliasRefreshedGen.size > MAX_CACHED_KEYS) {
+            const oldest = keyAliasRefreshedGen.keys().next().value
+            if (oldest !== undefined) keyAliasRefreshedGen.delete(oldest)
+          }
+        }
+        const ts = now()
+        if (fresh.expiresAtMs !== undefined && ts + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+          cache.delete(key)
+          cache.set(key, fresh)
+          pruneCache(ts)
+        } else {
+          cache.delete(key)
+        }
+      }
+      return fresh
+    } finally {
+      const remaining = (inFlight.get(key) ?? 1) - 1
+      if (remaining <= 0) {
+        inFlight.delete(key)
+        keyGeneration.delete(key)
+      } else {
+        inFlight.set(key, remaining)
+      }
     }
-    return fresh
   }
   return Object.assign(resolve, {
     invalidate(alias: string, sessionID?: string) {
       if (sessionID !== undefined && sessionID !== "") {
         const key = brokerCacheKey(alias, sessionID)
+        if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
         cache.delete(key)
-        invalidated.add(key)
+        markInvalidated(key)
         return
       }
+      aliasGeneration.set(alias, (aliasGeneration.get(alias) ?? 0) + 1)
       const prefix = `${alias}\0`
       for (const existing of [...cache.keys()]) {
         if (existing.startsWith(prefix)) cache.delete(existing)
@@ -217,7 +289,12 @@ export function createBrokerCredentialCache(options: {
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing)
       }
-      invalidatedAliases.add(alias)
+      for (const existing of [...keyAliasRefreshedGen.keys()]) {
+        if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing)
+      }
+      for (const existing of [...keyGeneration.keys()]) {
+        if (existing.startsWith(prefix) && !inFlight.has(existing)) keyGeneration.delete(existing)
+      }
     },
   })
 }

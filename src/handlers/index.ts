@@ -39,7 +39,7 @@ export function createHandlers(input: {
       runtimeStatus: (sessionID) => runtime.status(undefined, sessionID),
       accountTelemetry,
     }),
-    accounts_list: accountsListHandler({ title: manifest.plugin.title, runtimeStatus: () => runtime.status() }),
+    accounts_list: accountsListHandler({ title: manifest.plugin.title, runtimeStatus: (sessionID) => runtime.status(undefined, sessionID) }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),

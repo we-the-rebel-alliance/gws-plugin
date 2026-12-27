@@ -8,7 +8,8 @@ import type { StatusState } from "./state.js"
 
 /**
  * The contract's `status` (contract §11): the plugin and host, one entry per alias, and the agents that lack the
- * generated access rules. It reads the provider's stored state and never calls Google.
+ * generated access rules. It reads stored state and probes the host connector-token broker when configured; it never
+ * calls Google APIs directly.
  */
 export function statusHandler(input: {
   readonly manifest: Manifest
@@ -24,7 +25,14 @@ export function statusHandler(input: {
     output: STATUS_OUTPUT,
     async run(_input, call) {
       const status = await input.runtimeStatus(call.sessionID)
-      const problems = [...input.state.accountProblems]
+      const brokerProblems = status.accounts
+        .filter((account) => account.brokerError === true)
+        .map((account) =>
+          account.nextStep === undefined
+            ? `Account '${account.alias}' broker check failed.`
+            : `Account '${account.alias}': ${account.nextStep}`,
+        )
+      const problems = [...input.state.accountProblems, ...brokerProblems]
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
@@ -52,6 +60,9 @@ function signalOf(account: AccountView): {
   shortfalls?: Shortfall[]
 } {
   const integrationID = account.integrationID === undefined ? {} : { integrationID: account.integrationID }
+  if (account.brokerError === true) {
+    return { state: "error", ...integrationID, ...(account.nextStep === undefined ? {} : { reason: account.nextStep }) }
+  }
   if (account.needsAuth === true || !account.connected) {
     return { state: "needs_sign_in", ...integrationID, ...(account.nextStep === undefined ? {} : { reason: account.nextStep }) }
   }

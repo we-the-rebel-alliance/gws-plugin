@@ -28739,10 +28739,29 @@ function grantedScopes(value) {
   if (typeof value !== "string" || !value.trim()) return void 0;
   return unique(value.trim().split(/\s+/));
 }
+var NARROW_ALL_SCOPES = /* @__PURE__ */ new Set([
+  `${SCOPE_PREFIX}drive.file`,
+  `${SCOPE_PREFIX}drive.appdata`,
+  `${SCOPE_PREFIX}drive.meet.readonly`,
+  `${SCOPE_PREFIX}drive.photos.readonly`,
+  `${SCOPE_PREFIX}calendar.events.freebusy`,
+  `${SCOPE_PREFIX}calendar.freebusy`,
+  `${SCOPE_PREFIX}gmail.metadata`,
+  `${SCOPE_PREFIX}gmail.send.self`,
+  `${SCOPE_PREFIX}chat.memberships.readonly`
+]);
 function acceptedScopes(operation) {
   const command = commandOf(operation);
   if (!command) return [];
-  return command.scopes.length > 0 ? command.scopes : command.allScopes ?? [];
+  const declared = new Set(command.scopes);
+  const gmailSendOnly = declared.has(`${SCOPE_PREFIX}gmail.send`) && !declared.has(`${SCOPE_PREFIX}gmail.modify`);
+  const extra = (command.allScopes ?? []).filter((scope3) => {
+    if (declared.has(scope3)) return false;
+    if (NARROW_ALL_SCOPES.has(scope3)) return false;
+    if (gmailSendOnly && scope3 === `${SCOPE_PREFIX}gmail.modify`) return false;
+    return true;
+  });
+  return unique([...command.scopes, ...extra]);
 }
 function grants(accepted, granted) {
   return accepted.length === 0 || accepted.some((scope3) => granted.includes(scope3));
@@ -35727,13 +35746,18 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
     if (result.code === "PERMISSION_DENIED") {
       throw new Error(`PERMISSION_DENIED: ${result.what}. Next step: ${result.next}`);
     }
+    if (result.code === "INPUT_INVALID") {
+      throw new Error(`INPUT_INVALID: ${result.what}. Next step: ${result.next}`);
+    }
     throw new Error(`GWS_UNAVAILABLE: ${result.what}. Next step: ${result.next}`);
   }
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now());
-  const grantedScopes2 = result.value.grantedScopes !== void 0 ? [...result.value.grantedScopes] : [...scopes];
+  const scopesReported = result.value.grantedScopes !== void 0;
+  const grantedScopes2 = scopesReported ? [...result.value.grantedScopes] : [...scopes];
   return {
     access: result.value.accessToken,
     grantedScopes: grantedScopes2,
+    scopesReported,
     ...result.value.email === void 0 ? {} : { email: result.value.email },
     ...result.value.domain === void 0 ? {} : { domain: result.value.domain },
     ...expiresAtMs === void 0 ? {} : { expiresAtMs }
@@ -35742,19 +35766,52 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
 function brokerCacheKey(alias2, sessionID) {
   return `${alias2}\0${sessionID ?? ""}`;
 }
+var MAX_CACHED_KEYS = 512;
 function createBrokerCredentialCache(options = {}) {
   const cache2 = /* @__PURE__ */ new Map();
   const invalidated = /* @__PURE__ */ new Set();
-  const invalidatedAliases = /* @__PURE__ */ new Set();
+  const aliasGeneration = /* @__PURE__ */ new Map();
+  const keyGeneration = /* @__PURE__ */ new Map();
+  const inFlight = /* @__PURE__ */ new Map();
+  const keyAliasRefreshedGen = /* @__PURE__ */ new Map();
   const now = options.now ?? Date.now;
+  const markInvalidated = (key) => {
+    invalidated.delete(key);
+    invalidated.add(key);
+    if (invalidated.size > MAX_CACHED_KEYS) {
+      for (const oldest of invalidated) {
+        if (!inFlight.has(oldest)) {
+          invalidated.delete(oldest);
+          if (invalidated.size <= MAX_CACHED_KEYS) break;
+        }
+      }
+    }
+  };
+  const pruneCache = (ts) => {
+    if (cache2.size <= MAX_CACHED_KEYS) return;
+    for (const [k, v] of cache2) {
+      if (v.expiresAtMs !== void 0 && ts + REFRESH_MARGIN_MS >= v.expiresAtMs) cache2.delete(k);
+    }
+    while (cache2.size > MAX_CACHED_KEYS) {
+      const oldest = cache2.keys().next().value;
+      if (oldest === void 0) break;
+      cache2.delete(oldest);
+    }
+  };
   const resolve6 = async (alias2, profile, signal, callOptions) => {
     const sessionID = callOptions?.sessionID !== void 0 && callOptions.sessionID !== "" ? callOptions.sessionID : void 0;
     const key = brokerCacheKey(alias2, sessionID);
-    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || invalidatedAliases.has(alias2);
+    const startAliasGen = aliasGeneration.get(alias2) ?? 0;
+    const existingKeyGen = keyGeneration.get(key) ?? 0;
+    const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen;
+    if (callOptions?.forceRefresh === true) {
+      keyGeneration.set(key, startKeyGen);
+      markInvalidated(key);
+    }
+    const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen;
+    const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
     if (forceRefresh) {
       cache2.delete(key);
-      invalidated.delete(key);
-      invalidatedAliases.delete(alias2);
     } else {
       const cached4 = cache2.get(key);
       if (cached4 !== void 0 && (cached4.expiresAtMs === void 0 || now() + REFRESH_MARGIN_MS < cached4.expiresAtMs)) {
@@ -35764,36 +35821,64 @@ function createBrokerCredentialCache(options = {}) {
     const endpoint = options.endpointFor?.(alias2) ?? profile.brokerEndpoint;
     const orgId = options.orgIdFor?.(alias2) ?? profile.brokerOrgId;
     const kind = options.kindFor?.(alias2) ?? profile.brokerConnectorKind;
-    const fresh = await resolveBrokerCredential(
-      alias2,
-      profile,
-      {
-        ...kind === void 0 ? {} : { kind },
-        ...orgId === void 0 ? {} : { orgId },
-        ...sessionID === void 0 ? {} : { sessionID },
-        ...endpoint === void 0 ? {} : { endpoint },
-        ...options.env === void 0 ? {} : { env: options.env },
-        ...options.fetch === void 0 ? {} : { fetch: options.fetch },
-        ...forceRefresh ? { forceRefresh: true } : {},
-        now
-      },
-      signal
-    );
-    if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
-      cache2.set(key, fresh);
-    } else {
-      cache2.delete(key);
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
+    try {
+      const fresh = await resolveBrokerCredential(
+        alias2,
+        profile,
+        {
+          ...kind === void 0 ? {} : { kind },
+          ...orgId === void 0 ? {} : { orgId },
+          ...sessionID === void 0 ? {} : { sessionID },
+          ...endpoint === void 0 ? {} : { endpoint },
+          ...options.env === void 0 ? {} : { env: options.env },
+          ...options.fetch === void 0 ? {} : { fetch: options.fetch },
+          ...forceRefresh ? { forceRefresh: true } : {},
+          now
+        },
+        signal
+      );
+      const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
+      if (stillCurrent) {
+        invalidated.delete(key);
+        if (startAliasGen > 0) {
+          keyAliasRefreshedGen.delete(key);
+          keyAliasRefreshedGen.set(key, startAliasGen);
+          if (keyAliasRefreshedGen.size > MAX_CACHED_KEYS) {
+            const oldest = keyAliasRefreshedGen.keys().next().value;
+            if (oldest !== void 0) keyAliasRefreshedGen.delete(oldest);
+          }
+        }
+        const ts = now();
+        if (fresh.expiresAtMs !== void 0 && ts + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+          cache2.delete(key);
+          cache2.set(key, fresh);
+          pruneCache(ts);
+        } else {
+          cache2.delete(key);
+        }
+      }
+      return fresh;
+    } finally {
+      const remaining = (inFlight.get(key) ?? 1) - 1;
+      if (remaining <= 0) {
+        inFlight.delete(key);
+        keyGeneration.delete(key);
+      } else {
+        inFlight.set(key, remaining);
+      }
     }
-    return fresh;
   };
   return Object.assign(resolve6, {
     invalidate(alias2, sessionID) {
       if (sessionID !== void 0 && sessionID !== "") {
         const key = brokerCacheKey(alias2, sessionID);
+        if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1);
         cache2.delete(key);
-        invalidated.add(key);
+        markInvalidated(key);
         return;
       }
+      aliasGeneration.set(alias2, (aliasGeneration.get(alias2) ?? 0) + 1);
       const prefix = `${alias2}\0`;
       for (const existing of [...cache2.keys()]) {
         if (existing.startsWith(prefix)) cache2.delete(existing);
@@ -35801,7 +35886,12 @@ function createBrokerCredentialCache(options = {}) {
       for (const existing of [...invalidated]) {
         if (existing.startsWith(prefix)) invalidated.delete(existing);
       }
-      invalidatedAliases.add(alias2);
+      for (const existing of [...keyAliasRefreshedGen.keys()]) {
+        if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing);
+      }
+      for (const existing of [...keyGeneration.keys()]) {
+        if (existing.startsWith(prefix) && !inFlight.has(existing)) keyGeneration.delete(existing);
+      }
     }
   });
 }
@@ -37588,8 +37678,8 @@ function accountsListHandler(input) {
     description: "List connected Google Workspace account aliases with email, name, granted scopes and active state. Inputs: none. Use for GWS accounts, not Slack, Notion, Telegram or Wispr Flow.",
     input: EMPTY_INPUT,
     output: ACCOUNTS_LIST_OUTPUT,
-    async run() {
-      const status = await input.runtimeStatus();
+    async run(_input, call) {
+      const status = await input.runtimeStatus(call.sessionID);
       const accounts = status.accounts.filter((account) => account.connected && account.needsAuth !== true).map((account) => ({
         account: account.alias,
         ...account.email === void 0 ? {} : { email: account.email },
@@ -40214,7 +40304,7 @@ function eventLabels(item2) {
   const attendees = recordsOf(item2["attendees"]);
   const self = attendees.find((attendee) => attendee["self"] === true);
   const response = self?.["responseStatus"];
-  if (typeof response === "string" && response !== "" && response !== "needsAction") labels.push(response.toLowerCase());
+  if (typeof response === "string" && response !== "") labels.push(response.toLowerCase());
   if (item2["eventType"] === "outOfOffice") labels.push("out-of-office");
   if (item2["eventType"] === "focusTime") labels.push("focus-time");
   return [...new Set(labels)].slice(0, EVENT_LIMITS.labels);
@@ -41788,7 +41878,10 @@ function statusHandler(input) {
     output: STATUS_OUTPUT,
     async run(_input, call) {
       const status = await input.runtimeStatus(call.sessionID);
-      const problems = [...input.state.accountProblems];
+      const brokerProblems = status.accounts.filter((account) => account.brokerError === true).map(
+        (account) => account.nextStep === void 0 ? `Account '${account.alias}' broker check failed.` : `Account '${account.alias}': ${account.nextStep}`
+      );
+      const problems = [...input.state.accountProblems, ...brokerProblems];
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]));
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
@@ -41809,6 +41902,9 @@ function statusHandler(input) {
 }
 function signalOf(account) {
   const integrationID = account.integrationID === void 0 ? {} : { integrationID: account.integrationID };
+  if (account.brokerError === true) {
+    return { state: "error", ...integrationID, ...account.nextStep === void 0 ? {} : { reason: account.nextStep } };
+  }
   if (account.needsAuth === true || !account.connected) {
     return { state: "needs_sign_in", ...integrationID, ...account.nextStep === void 0 ? {} : { reason: account.nextStep } };
   }
@@ -41835,7 +41931,7 @@ function createHandlers(input) {
       runtimeStatus: (sessionID) => runtime.status(void 0, sessionID),
       accountTelemetry
     }),
-    accounts_list: accountsListHandler({ title: manifest2.plugin.title, runtimeStatus: () => runtime.status() }),
+    accounts_list: accountsListHandler({ title: manifest2.plugin.title, runtimeStatus: (sessionID) => runtime.status(void 0, sessionID) }),
     catalog: catalogHandler(runtime),
     schema: schemaHandler(runtime),
     read: readHandler(runtime),
@@ -42252,7 +42348,9 @@ var Accounts = class {
     this.integrations = runtime.options.integrationIds ?? new Map(Object.keys(runtime.config.accounts).map((alias2) => [alias2, alias2 === "default" ? "gws" : `gws-${alias2}`]));
     this.names = integrationNames(runtime.config.accounts);
     this.broker = createBrokerCredentialCache({
-      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint
+      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
+      ...runtime.options.env === void 0 ? {} : { env: runtime.options.env },
+      ...runtime.options.fetchImpl === void 0 ? {} : { fetch: runtime.options.fetchImpl }
     });
   }
   runtime;
@@ -42315,11 +42413,101 @@ var Accounts = class {
         }
         if (profile.mode === "broker") {
           const endpoint = profile.brokerEndpoint ?? config3.connectorTokenEndpoint;
-          const connected2 = hasHostBroker(endpoint, this.env());
+          let connection = { connected: false, needsAuth: false };
+          let brokerError = false;
+          let scopesReported = true;
+          if (hasHostBroker(endpoint, this.env())) {
+            const timeoutController = new AbortController();
+            let timer;
+            const timedOut = new Promise((_, reject3) => {
+              timer = setTimeout(() => {
+                timeoutController.abort(new Error("broker status timeout"));
+                reject3(new Error("BROKER_TIMEOUT"));
+              }, BROKER_STATUS_TIMEOUT_MS);
+            });
+            try {
+              const cred = await this.runtime.wait(
+                (settled) => Promise.race([
+                  this.broker(alias2, profile, AbortSignal.any([settled, timeoutController.signal]), {
+                    ...sessionID === void 0 || sessionID === "" ? {} : { sessionID }
+                  }),
+                  timedOut
+                ]),
+                signal
+              );
+              this.runtime.assertActive(signal);
+              scopesReported = cred.scopesReported !== false;
+              connection = {
+                connected: true,
+                needsAuth: false,
+                signIn: {
+                  access: defaultAccess(profile),
+                  grantedScopes: [...cred.grantedScopes],
+                  ...cred.email === void 0 ? {} : { email: cred.email },
+                  ...cred.domain === void 0 ? {} : { domain: cred.domain }
+                }
+              };
+            } catch (error3) {
+              this.runtime.assertActive(signal);
+              const message2 = error3 instanceof Error ? error3.message : "";
+              const nextStep2 = extractNextStep(message2);
+              if (message2.startsWith("AUTH_REQUIRED:")) {
+                connection = { connected: false, needsAuth: true, ...nextStep2 === void 0 ? {} : { nextStep: nextStep2 } };
+              } else if (message2.startsWith("PERMISSION_DENIED:")) {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep2 ?? "Ask your workspace administrator to allow Google Workspace access for this account, then retry status."
+                };
+              } else if (message2.startsWith("INPUT_INVALID:")) {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep2 ?? "Check the broker account configuration and requested scopes, then retry status."
+                };
+              } else if (timeoutController.signal.aborted || message2 === "BROKER_TIMEOUT") {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker timed out after 5 seconds. Retry status in a moment."
+                };
+              } else {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker could not be reached. Retry status in a moment."
+                };
+              }
+            } finally {
+              if (timer !== void 0) clearTimeout(timer);
+            }
+          }
+          const signIn = accountSignInStatus({
+            alias: alias2,
+            name: this.names.get(alias2) ?? "Google Workspace",
+            integrationID,
+            profile,
+            connection,
+            env: this.env()
+          });
+          const shortfalls = signIn.connected && scopesReported && signIn.grantedScopes !== void 0 ? statusShortfalls(profile, signIn.grantedScopes) : [];
+          const nextStep = signIn.connected && shortfalls.length === 0 ? void 0 : signIn.nextStep;
           return {
             ...base,
-            connected: connected2,
-            ...connected2 ? {} : { nextStep: `Authorise Google Workspace for '${alias2}' in your workspace connector settings, then check status again.` }
+            integrationID,
+            connected: signIn.connected,
+            ...signIn.needsAuth ? { needsAuth: true } : {},
+            ...brokerError ? { brokerError: true } : {},
+            ...signIn.access === void 0 ? {} : { access: signIn.access },
+            ...scopesReported && signIn.grantedScopes !== void 0 ? { grantedScopes: signIn.grantedScopes } : {},
+            ...signIn.email === void 0 ? {} : { email: signIn.email },
+            ...signIn.domain === void 0 ? {} : { domain: signIn.domain },
+            ...nextStep === void 0 ? {} : { nextStep },
+            ...shortfalls.length === 0 ? {} : { shortfalls }
           };
         }
         const variable = profile.mode === "service_account" ? profile.credentialsFileEnv : profile.tokenEnv;
@@ -42417,20 +42605,11 @@ var Accounts = class {
     this.broker.invalidate(account);
   }
   async brokerCredential(account, profile, ctx, forceRefresh) {
-    const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint;
     const cred = await this.runtime.wait(
-      (settled) => this.broker(
-        account,
-        profile,
-        settled,
-        {
-          ...forceRefresh ? { forceRefresh: true } : {},
-          ...ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId },
-          ...this.runtime.options.env === void 0 ? {} : { env: this.runtime.options.env },
-          ...this.runtime.options.fetchImpl === void 0 ? {} : { fetch: this.runtime.options.fetchImpl },
-          ...endpoint === void 0 ? {} : { endpoint }
-        }
-      ),
+      (settled) => this.broker(account, profile, settled, {
+        ...forceRefresh ? { forceRefresh: true } : {},
+        ...ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }
+      }),
       ctx.signal
     );
     return { access: cred.access, grantedScopes: cred.grantedScopes };
@@ -42524,9 +42703,114 @@ function syncAgenticClientHint(profile, nextStep) {
   }
   return nextStep;
 }
+var BROKER_STATUS_TIMEOUT_MS = 5e3;
+var NEXT_STEP_MAX_CHARS = 240;
+function findStringTerminator(value, start, allowBel) {
+  let j = start;
+  while (j < value.length) {
+    const code = value.charCodeAt(j);
+    if (allowBel && code === 7) return j + 1;
+    if (code === 156) return j + 1;
+    if (code === 27 && value[j + 1] === "\\") return j + 2;
+    j += 1;
+  }
+  return value.length;
+}
+function skipCsiSequence(value, start) {
+  let j = start;
+  while (j < value.length) {
+    const code = value.charCodeAt(j);
+    if (code >= 64 && code <= 126) return j + 1;
+    if (code < 32 || code > 63) return j;
+    j += 1;
+  }
+  return value.length;
+}
+function stripTerminalEscapes(value) {
+  let out = "";
+  let i = 0;
+  while (i < value.length) {
+    const code = value.charCodeAt(i);
+    if (code === 27) {
+      const next = value[i + 1];
+      if (next === "[") {
+        out += " ";
+        i = skipCsiSequence(value, i + 2);
+        continue;
+      }
+      if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
+        out += " ";
+        i = findStringTerminator(value, i + 2, next === "]");
+        continue;
+      }
+      if (next !== void 0) {
+        const nextCode = next.charCodeAt(0);
+        if (nextCode >= 32 && nextCode <= 47) {
+          let j = i + 2;
+          while (j < value.length) {
+            const c = value.charCodeAt(j);
+            if (c >= 32 && c <= 47) {
+              j += 1;
+              continue;
+            }
+            if (c >= 48 && c <= 126) j += 1;
+            break;
+          }
+          out += " ";
+          i = j;
+          continue;
+        }
+        if (nextCode >= 48 && nextCode <= 126) {
+          out += " ";
+          i += 2;
+          continue;
+        }
+      }
+      out += " ";
+      i += 1;
+      continue;
+    }
+    if (code === 155) {
+      out += " ";
+      i = skipCsiSequence(value, i + 1);
+      continue;
+    }
+    if (code === 157 || code === 144 || code === 152 || code === 158 || code === 159) {
+      out += " ";
+      i = findStringTerminator(value, i + 1, code === 157);
+      continue;
+    }
+    out += value[i];
+    i += 1;
+  }
+  return out;
+}
+function stripControlChars(value) {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isBidiOrFormat = code === 173 || code === 1564 || code === 6158 || code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code >= 8288 && code <= 8292 || code >= 8294 && code <= 8297 || code === 65279 || code >= 65529 && code <= 65531 || code >= 917504 && code <= 917631;
+    out += code <= 31 || code >= 127 && code <= 159 || isBidiOrFormat ? " " : ch;
+  }
+  return out;
+}
+function extractNextStep(message2) {
+  const spacedMarker = " Next step: ";
+  const spacedIndex = message2.lastIndexOf(spacedMarker);
+  const fallbackMarker = "Next step:";
+  const raw = spacedIndex !== -1 ? message2.slice(spacedIndex + spacedMarker.length) : (() => {
+    const index = message2.lastIndexOf(fallbackMarker);
+    return index === -1 ? "" : message2.slice(index + fallbackMarker.length);
+  })();
+  const cleaned = stripControlChars(stripTerminalEscapes(raw)).replace(/\s+/gu, " ").trim();
+  if (cleaned === "") return void 0;
+  const points = Array.from(cleaned);
+  return points.length > NEXT_STEP_MAX_CHARS ? points.slice(0, NEXT_STEP_MAX_CHARS).join("").trimEnd() : cleaned;
+}
 function classifyFailure(text5, _operation, result) {
   const clean3 = stripAnsi(text5).replace(/\s+/gu, " ").trim();
-  const short = clean3.slice(0, 300);
+  const exitCode = result?.exitCode;
+  const exitNote = exitCode == null ? "" : ` (exit ${exitCode})`;
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean3)) {
     return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
       next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done."
@@ -42547,7 +42831,7 @@ function classifyFailure(text5, _operation, result) {
       next: "Sign in again and approve the scope, or mint a token with the scopes gwscli --show-scopes names."
     });
   }
-  if (/RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quota exceeded|429|Too Many Requests/i.test(clean3)) {
+  if (/RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quota exceeded|\b429\b|Too Many Requests/i.test(clean3)) {
     return new GwsError("RATE_LIMITED", "Google Workspace rate limit or quota was reached for this project or product", {
       next: "Wait for the quota window to reset, or review the project's Standard or Scaled Tier quota in Google Cloud console; retry with fewer requests."
     });
@@ -42557,22 +42841,25 @@ function classifyFailure(text5, _operation, result) {
       next: "Enable the product's API and its *mcp.googleapis.com service in Google Cloud, wait a minute, then retry."
     });
   }
-  if (/PERMISSION_DENIED|403|forbidden/i.test(clean3)) {
-    return new GwsError("PERMISSION_DENIED", short === "" ? "Google refused the action" : `Google refused the action: ${short}`, {
+  if (/PERMISSION_DENIED|\b403\b|forbidden/i.test(clean3)) {
+    const httpNote = /\b403\b/.test(clean3) ? " (HTTP 403)" : "";
+    return new GwsError("PERMISSION_DENIED", `Google refused the action${httpNote}`, {
       next: "Check the account's access to the resource and any Workspace administrator policy; do not work around a denial."
     });
   }
-  if (/NOT_FOUND|404/i.test(clean3)) {
-    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "the requested resource was not found" : `Google reported: ${short}`, {
+  if (/NOT_FOUND|\b404\b/i.test(clean3)) {
+    const httpNote = /\b404\b/.test(clean3) ? " (HTTP 404)" : "";
+    return new GwsError("GWS_VALIDATION_ERROR", `the requested resource was not found${httpNote}`, {
       next: "Check the ids and parameters with catalog and schema, then retry."
     });
   }
-  if (/INVALID_ARGUMENT|400|flag|unknown|required/i.test(clean3) && (result?.exitCode ?? 1) !== 0) {
-    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "gwscli rejected the arguments" : `gwscli rejected the arguments: ${short}`, {
+  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean3) && exitCode != null && exitCode !== 0) {
+    const detail2 = /\b400\b/.test(clean3) ? " (HTTP 400)" : exitNote;
+    return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail2}`, {
       next: "Check the operation's flags with schema, fix input, then retry."
     });
   }
-  return new GwsError("GWS_UNAVAILABLE", short === "" ? "gwscli exited with an error" : `gwscli failed: ${short}`, {
+  return new GwsError("GWS_UNAVAILABLE", `gwscli exited with an error${exitNote}`, {
     next: "Retry once; if it fails again, tell the person the command Google's gwscli reported failed."
   });
 }
