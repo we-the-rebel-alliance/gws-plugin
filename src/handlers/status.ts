@@ -1,4 +1,4 @@
-import { accountStatuses, statusAnswer, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountStatuses, redactReason, statusAnswer, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { AccountView, RuntimeStatus } from "../provider/accounts.js"
@@ -17,7 +17,7 @@ export function statusHandler(input: {
   readonly state: StatusState
   readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
-  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void | Promise<void>
+  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void
 }): MethodHandler {
   return {
     description:
@@ -38,7 +38,7 @@ export function statusHandler(input: {
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
       if (input.onAccountStates !== undefined) {
-        await Promise.resolve(input.onAccountStates(accounts)).catch(() => undefined)
+        input.onAccountStates(accounts)
       }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
@@ -53,9 +53,12 @@ export function statusHandler(input: {
         unguardedAgents: await call.unguardedAgents(),
       })
       const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker")
-      const brokerNextStep = status.accounts.find((account) => !account.connected && account.nextStep !== undefined)?.nextStep
+      const brokerNextStep = status.accounts.find((account) => !account.connected && account.brokerError !== true && account.nextStep !== undefined)?.nextStep
       if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== undefined) {
-        return { ...answer, nextStep: brokerNextStep }
+        const safeNextStep = redactReason(brokerNextStep)
+        if (safeNextStep !== undefined) {
+          return { ...answer, nextStep: safeNextStep }
+        }
       }
       return answer
     },

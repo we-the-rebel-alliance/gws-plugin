@@ -29569,7 +29569,8 @@ function hasBridgeSymbol() {
   }
 }
 function hasHostBroker(endpoint, env = process.env) {
-  const url2 = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
+  const trimmedEndpoint = endpoint?.trim();
+  const url2 = trimmedEndpoint !== void 0 && trimmedEndpoint !== "" ? trimmedEndpoint : env[CONNECTOR_TOKEN_URL_ENV]?.trim();
   return url2 !== void 0 && url2 !== "" || hasBridgeSymbol();
 }
 
@@ -36305,16 +36306,24 @@ function defaultServices() {
 }
 function defaultAccounts(autoBroker) {
   if (autoBroker) {
-    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "write", scopes: [] } };
+    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "read", scopes: [] } };
   }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } };
 }
-var INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth"];
-function shouldAutoBrokerAccount(rawProfile, hostHasBroker, pluginHasOAuthClient) {
-  if (!hostHasBroker || pluginHasOAuthClient) return false;
+function stripUndefinedKeys(value) {
+  const out = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== void 0) out[key] = entry;
+  }
+  return out;
+}
+var INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth", "broker"];
+function shouldAutoBrokerAccount(rawProfile, hostHasBroker, pluginHasInteractiveConfig) {
+  if (!hostHasBroker || pluginHasInteractiveConfig) return false;
   if (rawProfile === void 0) return true;
   if (typeof rawProfile !== "object" || rawProfile === null || Array.isArray(rawProfile)) return false;
-  return !INTERACTIVE_KEYS.some((key) => key in rawProfile);
+  const record4 = rawProfile;
+  return !INTERACTIVE_KEYS.some((key) => Object.hasOwn(record4, key) && record4[key] !== void 0);
 }
 function checkServices(services, where) {
   const known = new Set(catalogue().services);
@@ -36392,8 +36401,9 @@ function resolveDynamicProfile(aliasName, rawProfile, config3, env = process.env
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
     });
   }
-  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config3.connectorTokenEndpoint, env), config3.oauthClient !== void 0);
-  const effectiveRaw = autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile) ? { ...rawProfile, mode: "broker" } : autoBroker ? { mode: "broker" } : rawProfile === void 0 ? {} : rawProfile;
+  const pluginHasInteractiveConfig = config3.oauthClient !== void 0 || config3.redirect.redirectUri !== void 0 || config3.redirect.callbackPort !== void 0;
+  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config3.connectorTokenEndpoint, env), pluginHasInteractiveConfig);
+  const effectiveRaw = autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile) ? { ...stripUndefinedKeys(rawProfile), mode: "broker" } : autoBroker ? { mode: "broker" } : rawProfile === void 0 ? {} : rawProfile;
   const parsed = accountProfile.safeParse(effectiveRaw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "profile"}: ${issue3.message}`).join("; ");
@@ -36425,19 +36435,19 @@ function loadConfig(raw, env = process.env) {
     env
   );
   const hostHasBroker = hasHostBroker(parsed.connectorTokenEndpoint, env);
-  const pluginHasOAuthClient = parsed.oauthClient !== void 0;
+  const pluginHasInteractiveConfig = parsed.oauthClient !== void 0 || topRedirect.redirectUri !== void 0 || topRedirect.callbackPort !== void 0 || parsed.oauth !== void 0;
   const rawAccountsObj = raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof raw["accounts"] === "object" && raw["accounts"] !== null && !Array.isArray(raw["accounts"]) ? raw["accounts"] : void 0;
   const accounts = {};
   if (parsed.accounts === void 0) {
-    const autoDefault = shouldAutoBrokerAccount(void 0, hostHasBroker, pluginHasOAuthClient);
+    const autoDefault = shouldAutoBrokerAccount(void 0, hostHasBroker, pluginHasInteractiveConfig);
     for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault))) {
       accounts[aliasName] = profile;
     }
   } else {
     for (const [aliasName, rawProfile] of Object.entries(parsed.accounts)) {
       const origProfile = rawAccountsObj !== void 0 && Object.hasOwn(rawAccountsObj, aliasName) ? rawAccountsObj[aliasName] : void 0;
-      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasOAuthClient);
-      const effectiveProfile = autoBroker ? { ...rawProfile, mode: "broker" } : rawProfile;
+      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasInteractiveConfig);
+      const effectiveProfile = autoBroker ? { ...stripUndefinedKeys(rawProfile), mode: "broker" } : rawProfile;
       const built = profileFrom(effectiveProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint);
       accounts[aliasName] = autoBroker ? { ...built, autoBroker: true } : built;
     }
@@ -43687,7 +43697,7 @@ function statusHandler(input) {
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
       if (input.onAccountStates !== void 0) {
-        await Promise.resolve(input.onAccountStates(accounts)).catch(() => void 0);
+        input.onAccountStates(accounts);
       }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
@@ -43702,9 +43712,12 @@ function statusHandler(input) {
         unguardedAgents: await call.unguardedAgents()
       });
       const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker");
-      const brokerNextStep = status.accounts.find((account) => !account.connected && account.nextStep !== void 0)?.nextStep;
+      const brokerNextStep = status.accounts.find((account) => !account.connected && account.brokerError !== true && account.nextStep !== void 0)?.nextStep;
       if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0) {
-        return { ...answer, nextStep: brokerNextStep };
+        const safeNextStep = redactReason(brokerNextStep);
+        if (safeNextStep !== void 0) {
+          return { ...answer, nextStep: safeNextStep };
+        }
       }
       return answer;
     }
@@ -45682,80 +45695,6 @@ var Runtime = class _Runtime {
   }
 };
 
-// src/quiet-tools.ts
-async function createQuietToolsGate(input) {
-  const callbacks = [];
-  const activeRegistrations = /* @__PURE__ */ new Set();
-  let disposed = false;
-  const disposeAllActive = async () => {
-    const items = [...activeRegistrations];
-    activeRegistrations.clear();
-    for (const reg of items.reverse()) await reg.dispose().catch(() => void 0);
-  };
-  const surface = await createQuietSurface({
-    connected: input.connected,
-    register: async () => {
-      try {
-        for (const callback of callbacks) {
-          const reg = await input.tool.transform(callback);
-          if (disposed) {
-            await reg.dispose().catch(() => void 0);
-            return;
-          }
-          activeRegistrations.add(reg);
-        }
-      } catch (error3) {
-        await disposeAllActive();
-        throw error3;
-      }
-      return disposeAllActive;
-    }
-  });
-  const proxiedTool = new Proxy(input.tool, {
-    get(target, property, receiver) {
-      if (property !== "transform") return Reflect.get(target, property, receiver);
-      return async (callback) => {
-        callbacks.push(callback);
-        let ownReg;
-        if (!disposed && surface.active) {
-          ownReg = await target.transform(callback);
-          if (disposed || !surface.active) {
-            await ownReg.dispose().catch(() => void 0);
-            ownReg = void 0;
-          } else {
-            activeRegistrations.add(ownReg);
-          }
-        }
-        return {
-          async dispose() {
-            const index = callbacks.indexOf(callback);
-            if (index !== -1) callbacks.splice(index, 1);
-            if (ownReg !== void 0) {
-              activeRegistrations.delete(ownReg);
-              const reg = ownReg;
-              ownReg = void 0;
-              await reg.dispose().catch(() => void 0);
-            }
-          }
-        };
-      };
-    }
-  });
-  return {
-    tool: proxiedTool,
-    async setConnected(connected) {
-      if (disposed) return;
-      await surface.setConnected(connected);
-    },
-    async dispose() {
-      if (disposed) return;
-      disposed = true;
-      await surface.dispose();
-      await disposeAllActive();
-    }
-  };
-}
-
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readdirSync as readdirSync2, readFileSync as readFileSync10 } from "node:fs";
@@ -45918,16 +45857,17 @@ var index_default = Plugin.define({
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
     const tokenProvider = integrationTokenProvider(ctx, config3, integrations);
     let skillSurface;
-    let quietTools;
     let skillsSync;
     let runtime;
     const fetchAccountStatuses = async () => {
       if (runtime === void 0) return void 0;
       try {
         const view = await runtime.status(void 0);
-        return view.accounts.map((account) => ({
+        const statuses = view.accounts.map((account) => ({
           state: account.brokerError === true ? "error" : account.needsAuth === true || !account.connected ? "needs_sign_in" : "ready"
         }));
+        if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) return void 0;
+        return statuses;
       } catch {
         return void 0;
       }
@@ -45965,14 +45905,14 @@ var index_default = Plugin.define({
         }
       });
       const activeSurface = skillSurface;
-      const accountProfiles = Object.values(config3.accounts);
-      const allAutoBroker = accountProfiles.length > 0 && accountProfiles.every((profile) => profile.autoBroker === true);
-      if (allAutoBroker) {
-        quietTools = await createQuietToolsGate({ tool: ctx.tool, connected: initialConnected });
-      }
-      const activeQuietTools = quietTools;
+      const isAllAutoBroker = (accountsMap) => {
+        const profiles = Object.values(accountsMap);
+        return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true);
+      };
+      let allAutoBroker = isAllAutoBroker(config3.accounts);
       const applyConnected = async (connected) => {
-        await Promise.all([activeSurface.setConnected(connected), activeQuietTools?.setConnected(connected)]);
+        const toolsConnected = allAutoBroker ? connected : true;
+        await Promise.all([activeSurface.setConnected(connected), registration?.setConnected?.(toolsConnected)]);
       };
       skillsSync = createSkillsSync({
         initialConnected,
@@ -45992,7 +45932,11 @@ var index_default = Plugin.define({
           void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => token?.commit());
         },
         onSyncAccounts: (nextAccounts, nextIds) => {
+          const nextAllAutoBroker = isAllAutoBroker(nextAccounts);
+          const gateChanged = nextAllAutoBroker !== allAutoBroker;
+          allAutoBroker = nextAllAutoBroker;
           activeRuntime.syncAccounts(nextAccounts, nextIds);
+          if (gateChanged) skillsSync?.sync();
         },
         onProblemsChanged: (problems) => {
           accountProblems.splice(0, accountProblems.length, ...problems);
@@ -46009,14 +45953,8 @@ var index_default = Plugin.define({
         hostVersion: ctx.app.version,
         accountProblems
       };
-      const registerCtx = activeQuietTools === void 0 ? ctx : new Proxy(ctx, {
-        get(target, property, receiver) {
-          if (property === "tool") return activeQuietTools.tool;
-          return Reflect.get(target, property, receiver);
-        }
-      });
       registration = await hostRegister(
-        registerCtx,
+        ctx,
         manifest,
         createHandlers({
           runtime,
@@ -46040,11 +45978,15 @@ var index_default = Plugin.define({
             return added;
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          ...activeQuietTools === void 0 ? {} : {
-            onAccountStates: (states) => applyConnected(hasConnectedAccount(states))
+          onAccountStates: () => {
+            if (allAutoBroker) skillsSync?.sync();
           }
         }),
-        { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() }
+        {
+          telemetry: { version: packageVersion },
+          getAccounts: () => activeAccounts.profiles(),
+          connected: allAutoBroker ? initialConnected : true
+        }
       );
       await accounts.sync();
       if (accounts.profiles().length > preSyncAccountCount) {
@@ -46054,7 +45996,6 @@ var index_default = Plugin.define({
       return async () => {
         skillsSync?.dispose();
         await commandsRegistration?.dispose().catch(() => void 0);
-        await quietTools?.dispose().catch(() => void 0);
         await skillSurface?.dispose().catch(() => void 0);
         await registration?.dispose().catch(() => void 0);
         await accounts?.dispose().catch(() => void 0);
@@ -46063,7 +46004,6 @@ var index_default = Plugin.define({
     } catch (error3) {
       skillsSync?.dispose();
       await commandsRegistration?.dispose().catch(() => void 0);
-      await quietTools?.dispose().catch(() => void 0);
       await skillSurface?.dispose().catch(() => void 0);
       await registration?.dispose().catch(() => void 0);
       await accounts?.dispose().catch(() => void 0);

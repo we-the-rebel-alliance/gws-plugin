@@ -1,17 +1,20 @@
-import type { Plugin } from "@opencode/plugin"
 import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { DEFAULT_CONNECTOR_TOKEN_SYMBOL } from "@we-the-rebel-alliance/plugin-contract/credentials"
+import {
+  CONNECTOR_TOKEN_URL_ENV,
+  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
+  DEFAULT_RESOURCE_TOKEN_SYMBOL,
+} from "@we-the-rebel-alliance/plugin-contract/credentials"
 import { describe, expect, it } from "vitest"
 import { statusHandler } from "../../src/handlers/status.js"
 import { manifest, packageVersion } from "../../src/manifest.js"
+import { hasHostBroker } from "../../src/provider/auth/broker-detect.js"
 import { loadConfig, resolveDynamicProfile } from "../../src/provider/domain/config.js"
-import { createQuietToolsGate } from "../../src/quiet-tools.js"
 
-function withConnectorSymbol<T>(fn: () => T): T {
+function withSymbol<T>(name: string, value: unknown, fn: () => T): T {
   const store = globalThis as unknown as Record<symbol, unknown>
-  const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+  const sym = Symbol.for(name)
   const previous = store[sym]
-  store[sym] = async () => ({ ok: false, code: "NEEDS_SIGN_IN", what: "Not connected", next: "Connect Google Workspace in Settings." })
+  store[sym] = value
   try {
     return fn()
   } finally {
@@ -20,38 +23,81 @@ function withConnectorSymbol<T>(fn: () => T): T {
   }
 }
 
+function withConnectorSymbol<T>(fn: () => T): T {
+  return withSymbol(
+    DEFAULT_CONNECTOR_TOKEN_SYMBOL,
+    async () => ({ ok: false, code: "NEEDS_SIGN_IN", what: "Not connected", next: "Connect Google Workspace in Settings." }),
+    fn,
+  )
+}
+
 describe("automatic host connector-token mode", () => {
+  it("detects bridge symbols and trimmed connector-token env URLs", () => {
+    expect(hasHostBroker(undefined, {})).toBe(false)
+    expect(hasHostBroker("   ", {})).toBe(false)
+    expect(hasHostBroker("   ", { [CONNECTOR_TOKEN_URL_ENV]: "   " })).toBe(false)
+    expect(hasHostBroker(undefined, { [CONNECTOR_TOKEN_URL_ENV]: "https://broker.example/token" })).toBe(true)
+    expect(hasHostBroker("   ", { [CONNECTOR_TOKEN_URL_ENV]: "https://broker.example/token" })).toBe(true)
+
+    withSymbol(DEFAULT_CONNECTOR_TOKEN_SYMBOL, { connectorToken: async () => ({ ok: false }) }, () => {
+      expect(hasHostBroker(undefined, {})).toBe(true)
+    })
+    withSymbol(DEFAULT_RESOURCE_TOKEN_SYMBOL, { connectorToken: async () => ({ ok: false }) }, () => {
+      expect(hasHostBroker(undefined, {})).toBe(true)
+    })
+  })
+
   it("stays interactive when no host bridge exists", () => {
     const config = loadConfig({}, {})
     expect(config.accounts.default?.mode).toBe("interactive")
     expect(config.accounts.default?.autoBroker).toBeUndefined()
   })
 
-  it("selects broker mode without orgId when a host bridge exists and no client or mode is configured", () => {
+  it("selects read-only broker mode without orgId when a host bridge exists and no client, redirect or mode is configured", () => {
     withConnectorSymbol(() => {
       const config = loadConfig({}, {})
       expect(config.accounts.default?.mode).toBe("broker")
       expect(config.accounts.default?.autoBroker).toBe(true)
+      expect(config.accounts.default?.access).toBe("read")
       expect(config.accounts.default?.brokerOrgId).toBeUndefined()
 
       const named = loadConfig({ accounts: { work: {} } }, {})
       expect(named.accounts.work?.mode).toBe("broker")
       expect(named.accounts.work?.autoBroker).toBe(true)
+      expect(named.accounts.work?.access).toBe("read")
       expect(named.accounts.work?.brokerOrgId).toBeUndefined()
 
       const dynamic = resolveDynamicProfile("a0123456789ab", {}, config, {})
       expect(dynamic.mode).toBe("broker")
       expect(dynamic.autoBroker).toBe(true)
+      expect(dynamic.access).toBe("read")
       expect(dynamic.brokerOrgId).toBeUndefined()
+
+      // Explicit undefined fields do not opt out of auto-broker mode.
+      const withUndefined = resolveDynamicProfile("a0123456789ac", { oauthClient: undefined }, { redirect: {} }, {})
+      expect(withUndefined.mode).toBe("broker")
+      expect(withUndefined.autoBroker).toBe(true)
+
+      // Both loadConfig and resolveDynamicProfile reject { broker: ... } without mode: "broker".
+      expect(() => loadConfig({ accounts: { work: { broker: { orgId: "org_1" } } } }, {})).toThrow()
+      expect(() => resolveDynamicProfile("a0123456789ad", { broker: { orgId: "org_1" } }, { redirect: {} }, {})).toThrow()
     })
   })
 
-  it("respects explicit mode, oauthClient, or redirect configuration even when a host bridge exists", () => {
+  it("respects explicit mode, oauthClient, or top-level/per-account redirect config even when a host bridge exists", () => {
     withConnectorSymbol(() => {
       const client = { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "1"].join("-") }
       const withTopClient = loadConfig({ oauthClient: client }, {})
       expect(withTopClient.accounts.default?.mode).toBe("interactive")
       expect(withTopClient.accounts.default?.autoBroker).toBeUndefined()
+
+      const withTopRedirect = loadConfig({ redirectUri: "https://host.example/return", callbackPort: 4321 }, {})
+      expect(withTopRedirect.accounts.default?.mode).toBe("interactive")
+      expect(withTopRedirect.accounts.default?.autoBroker).toBeUndefined()
+
+      const withEnvRedirect = loadConfig({}, { GWS_OAUTH_REDIRECT_URI: "https://host.example/return", GWS_OAUTH_CALLBACK_PORT: "4321" })
+      expect(withEnvRedirect.accounts.default?.mode).toBe("interactive")
+      expect(withEnvRedirect.accounts.default?.autoBroker).toBeUndefined()
 
       const withExplicitMode = loadConfig({ accounts: { work: { mode: "interactive" } } }, {})
       expect(withExplicitMode.accounts.work?.mode).toBe("interactive")
@@ -72,52 +118,23 @@ describe("automatic host connector-token mode", () => {
       const dynamicWithClient = resolveDynamicProfile("a0123456789ab", { oauthClient: client }, { redirect: {} }, {})
       expect(dynamicWithClient.mode).toBe("interactive")
       expect(dynamicWithClient.autoBroker).toBeUndefined()
+
+      const dynamicWithRedirect = resolveDynamicProfile(
+        "a0123456789ab",
+        {},
+        { redirect: { redirectUri: "https://host.example/return", callbackPort: 4321 } },
+        {},
+      )
+      expect(dynamicWithRedirect.mode).toBe("interactive")
+      expect(dynamicWithRedirect.autoBroker).toBeUndefined()
     })
   })
 })
 
-describe("quiet tools gate", () => {
-  it("offers no tools while disconnected and toggles cleanly on connect, disconnect and dispose", async () => {
-    let activeCount = 0
-    const tool = {
-      async transform(callback: (editor: unknown) => void) {
-        callback({})
-        activeCount += 1
-        let disposed = false
-        return {
-          async dispose() {
-            if (!disposed) {
-              disposed = true
-              activeCount -= 1
-            }
-          },
-        }
-      },
-    } as unknown as Plugin.Context["tool"]
-
-    const gate = await createQuietToolsGate({ tool, connected: false })
-    await gate.tool.transform(() => undefined)
-    await gate.tool.transform(() => undefined)
-    expect(activeCount).toBe(0)
-
-    await gate.setConnected(true)
-    expect(activeCount).toBe(2)
-
-    await gate.setConnected(false)
-    expect(activeCount).toBe(0)
-
-    await gate.setConnected(true)
-    expect(activeCount).toBe(2)
-
-    await gate.dispose()
-    expect(activeCount).toBe(0)
-
-    await gate.setConnected(true)
-    expect(activeCount).toBe(0)
-  })
-
-  it("notifies onAccountStates when status runs", async () => {
+describe("auto-broker status reporting", () => {
+  it("redacts and caps broker nextStep, ignores brokerError for sign-in nextStep, and notifies onAccountStates", async () => {
     const seen: boolean[] = []
+    const leakyNext = `Connect Google Workspace at https://auth.example/start?code=secret123 Bearer tok_abc ${"x".repeat(200)}`
     const handler = statusHandler({
       manifest,
       version: packageVersion,
@@ -134,7 +151,7 @@ describe("quiet tools gate", () => {
             services: ["gmail"],
             connected: false,
             needsAuth: true,
-            nextStep: "Connect Google Workspace in Settings to use it.",
+            nextStep: leakyNext,
             integrationID: "gws",
           },
         ],
@@ -153,6 +170,49 @@ describe("quiet tools gate", () => {
     expect(seen).toEqual([false])
     expect(out.accounts[0]?.state).toBe("needs_sign_in")
     expect(out.state).toBe("needs_sign_in")
-    expect(out.nextStep).toContain("Connect Google Workspace in Settings")
+    expect(out.nextStep).not.toBeNull()
+    expect(out.nextStep!.length).toBeLessThanOrEqual(160)
+    expect(out.nextStep).not.toContain("secret123")
+    expect(out.nextStep).not.toContain("tok_abc")
+
+    // brokerError accounts stay in error state rather than supplying a sign-in nextStep.
+    const errHandler = statusHandler({
+      manifest,
+      version: packageVersion,
+      state: { hostVersion: "2.6.7", accountProblems: [] },
+      runtimeStatus: async () => ({
+        auditDegraded: false,
+        version: packageVersion,
+        binary: { path: "", version: "" },
+        services: ["gmail"],
+        accounts: [
+          {
+            alias: "a",
+            mode: "broker",
+            services: ["gmail"],
+            connected: false,
+            brokerError: true,
+            nextStep: "Temporary broker failure.",
+            integrationID: "gws-a",
+          },
+          {
+            alias: "b",
+            mode: "broker",
+            services: ["gmail"],
+            connected: false,
+            needsAuth: true,
+            nextStep: "Connect Google Workspace in Settings.",
+            integrationID: "gws-b",
+          },
+        ],
+      }),
+      accountTelemetry: createAccountTelemetry(manifest, { version: packageVersion }),
+    })
+    const errOut = (await errHandler.run({}, {
+      sessionID: "s-auto",
+      traceparent: "00-00000000000000000000000000000002-0000000000000001-01",
+      unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+    } as unknown as Parameters<typeof errHandler.run>[1])) as { state: string; nextStep: string | null }
+    expect(errOut.state).toBe("error")
   })
 })

@@ -16,7 +16,6 @@ import { manifest, packageVersion } from "./manifest.js"
 import { loadConfig } from "./provider/domain/config.js"
 import { integrationIds } from "./provider/auth/google.js"
 import { Runtime } from "./provider/index.js"
-import { createQuietToolsGate, type QuietToolsGate } from "./quiet-tools.js"
 import { readSkills, registerSkills } from "./skills.js"
 import { createSkillsSync, type SkillsSync } from "./skills-sync.js"
 
@@ -33,16 +32,21 @@ export default Plugin.define({
     const reportAuthState = integrationAuthReporter(ctx, config, integrations)
     const tokenProvider = integrationTokenProvider(ctx, config, integrations)
     let skillSurface: QuietSurface | undefined
-    let quietTools: QuietToolsGate | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
     const fetchAccountStatuses = async (): Promise<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined> => {
       if (runtime === undefined) return undefined
       try {
         const view = await runtime.status(undefined)
-        return view.accounts.map((account) => ({
-          state: account.brokerError === true ? "error" : account.needsAuth === true || !account.connected ? "needs_sign_in" : "ready",
+        const statuses = view.accounts.map((account) => ({
+          state: (account.brokerError === true ? "error" : account.needsAuth === true || !account.connected ? "needs_sign_in" : "ready") as
+            | "ready"
+            | "needs_sign_in"
+            | "error",
         }))
+        // Preserve already-active surfaces across transient broker errors instead of tearing tools down on a timeout/503.
+        if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) return undefined
+        return statuses
       } catch {
         return undefined
       }
@@ -82,14 +86,14 @@ export default Plugin.define({
         },
       })
       const activeSurface = skillSurface
-      const accountProfiles = Object.values(config.accounts)
-      const allAutoBroker = accountProfiles.length > 0 && accountProfiles.every((profile) => profile.autoBroker === true)
-      if (allAutoBroker) {
-        quietTools = await createQuietToolsGate({ tool: ctx.tool, connected: initialConnected })
+      const isAllAutoBroker = (accountsMap: Readonly<Record<string, { readonly autoBroker?: boolean }>>): boolean => {
+        const profiles = Object.values(accountsMap)
+        return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true)
       }
-      const activeQuietTools = quietTools
+      let allAutoBroker = isAllAutoBroker(config.accounts)
       const applyConnected = async (connected: boolean): Promise<void> => {
-        await Promise.all([activeSurface.setConnected(connected), activeQuietTools?.setConnected(connected)])
+        const toolsConnected = allAutoBroker ? connected : true
+        await Promise.all([activeSurface.setConnected(connected), registration?.setConnected?.(toolsConnected)])
       }
       skillsSync = createSkillsSync({
         initialConnected,
@@ -111,7 +115,11 @@ export default Plugin.define({
             .finally(() => token?.commit())
         },
         onSyncAccounts: (nextAccounts, nextIds) => {
+          const nextAllAutoBroker = isAllAutoBroker(nextAccounts)
+          const gateChanged = nextAllAutoBroker !== allAutoBroker
+          allAutoBroker = nextAllAutoBroker
           activeRuntime.syncAccounts(nextAccounts, nextIds)
+          if (gateChanged) skillsSync?.sync()
         },
         onProblemsChanged: (problems) => {
           accountProblems.splice(0, accountProblems.length, ...problems)
@@ -129,17 +137,9 @@ export default Plugin.define({
         accountProblems,
       }
       // Register handlers and access rules with live getAccounts BEFORE syncing dynamic integrations.
-      const registerCtx =
-        activeQuietTools === undefined
-          ? ctx
-          : new Proxy(ctx, {
-              get(target, property, receiver) {
-                if (property === "tool") return activeQuietTools.tool
-                return Reflect.get(target, property, receiver)
-              },
-            })
+      // Use contract beta.5's native `connected` gating so MCP guards on `ctx.tool` remain intact.
       registration = await hostRegister(
-        registerCtx,
+        ctx,
         manifest,
         createHandlers({
           runtime,
@@ -163,13 +163,15 @@ export default Plugin.define({
             return added
           },
           removeAccount: async (input) => activeAccounts.remove(input),
-          ...(activeQuietTools === undefined
-            ? {}
-            : {
-                onAccountStates: (states) => applyConnected(hasConnectedAccount(states)),
-              }),
+          onAccountStates: () => {
+            if (allAutoBroker) skillsSync?.sync()
+          },
         }),
-        { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() },
+        {
+          telemetry: { version: packageVersion },
+          getAccounts: () => activeAccounts.profiles(),
+          connected: allAutoBroker ? initialConnected : true,
+        },
       )
       await accounts.sync()
       if (accounts.profiles().length > preSyncAccountCount) {
@@ -179,7 +181,6 @@ export default Plugin.define({
       return async () => {
         skillsSync?.dispose()
         await commandsRegistration?.dispose().catch(() => undefined)
-        await quietTools?.dispose().catch(() => undefined)
         await skillSurface?.dispose().catch(() => undefined)
         await registration?.dispose().catch(() => undefined)
         await accounts?.dispose().catch(() => undefined)
@@ -188,7 +189,6 @@ export default Plugin.define({
     } catch (error) {
       skillsSync?.dispose()
       await commandsRegistration?.dispose().catch(() => undefined)
-      await quietTools?.dispose().catch(() => undefined)
       await skillSurface?.dispose().catch(() => undefined)
       await registration?.dispose().catch(() => undefined)
       await accounts?.dispose().catch(() => undefined)

@@ -21,6 +21,7 @@ function hasBridgeSymbol(): boolean {
 
 /** True when a host connector-token endpoint or global bridge is present for this account. */
 export function hasHostBroker(endpoint: string | undefined, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  const url = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim()
+  const trimmedEndpoint = endpoint?.trim()
+  const url = trimmedEndpoint !== undefined && trimmedEndpoint !== "" ? trimmedEndpoint : env[CONNECTOR_TOKEN_URL_ENV]?.trim()
   return (url !== undefined && url !== "") || hasBridgeSymbol()
 }

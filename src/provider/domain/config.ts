@@ -239,20 +239,29 @@ function defaultServices(): string[] {
   return [...catalogue().services]
 }
 
-function defaultAccounts(autoBroker: boolean): Record<string, { mode: "interactive" | "broker"; autoBroker?: true; enabledServices: string[]; access: "write"; scopes: string[] }> {
+function defaultAccounts(autoBroker: boolean): Record<string, { mode: "interactive" | "broker"; autoBroker?: true; enabledServices: string[]; access: "read" | "write"; scopes: string[] }> {
   if (autoBroker) {
-    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "write", scopes: [] } }
+    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "read", scopes: [] } }
   }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } }
 }
 
-const INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth"] as const
+function stripUndefinedKeys(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) out[key] = entry
+  }
+  return out
+}
 
-function shouldAutoBrokerAccount(rawProfile: unknown, hostHasBroker: boolean, pluginHasOAuthClient: boolean): boolean {
-  if (!hostHasBroker || pluginHasOAuthClient) return false
+const INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth", "broker"] as const
+
+function shouldAutoBrokerAccount(rawProfile: unknown, hostHasBroker: boolean, pluginHasInteractiveConfig: boolean): boolean {
+  if (!hostHasBroker || pluginHasInteractiveConfig) return false
   if (rawProfile === undefined) return true
   if (typeof rawProfile !== "object" || rawProfile === null || Array.isArray(rawProfile)) return false
-  return !INTERACTIVE_KEYS.some((key) => key in rawProfile)
+  const record = rawProfile as Record<string, unknown>
+  return !INTERACTIVE_KEYS.some((key) => Object.hasOwn(record, key) && record[key] !== undefined)
 }
 
 function checkServices(services: readonly string[], where: string): void {
@@ -352,10 +361,11 @@ export function resolveDynamicProfile(
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
     })
   }
-  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config.connectorTokenEndpoint, env), config.oauthClient !== undefined)
+  const pluginHasInteractiveConfig = config.oauthClient !== undefined || config.redirect.redirectUri !== undefined || config.redirect.callbackPort !== undefined
+  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config.connectorTokenEndpoint, env), pluginHasInteractiveConfig)
   const effectiveRaw =
     autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile)
-      ? { ...(rawProfile as Record<string, unknown>), mode: "broker" as const }
+      ? { ...stripUndefinedKeys(rawProfile as Record<string, unknown>), mode: "broker" as const }
       : autoBroker
         ? { mode: "broker" as const }
         : rawProfile === undefined
@@ -393,22 +403,26 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
     env,
   )
   const hostHasBroker = hasHostBroker(parsed.connectorTokenEndpoint, env)
-  const pluginHasOAuthClient = parsed.oauthClient !== undefined
+  const pluginHasInteractiveConfig =
+    parsed.oauthClient !== undefined ||
+    topRedirect.redirectUri !== undefined ||
+    topRedirect.callbackPort !== undefined ||
+    parsed.oauth !== undefined
   const rawAccountsObj =
     raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof (raw as Record<string, unknown>)["accounts"] === "object" && (raw as Record<string, unknown>)["accounts"] !== null && !Array.isArray((raw as Record<string, unknown>)["accounts"])
       ? ((raw as Record<string, unknown>)["accounts"] as Record<string, unknown>)
       : undefined
   const accounts: Record<string, AccountProfile> = {}
   if (parsed.accounts === undefined) {
-    const autoDefault = shouldAutoBrokerAccount(undefined, hostHasBroker, pluginHasOAuthClient)
+    const autoDefault = shouldAutoBrokerAccount(undefined, hostHasBroker, pluginHasInteractiveConfig)
     for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault))) {
       accounts[aliasName] = profile
     }
   } else {
     for (const [aliasName, rawProfile] of Object.entries(parsed.accounts)) {
       const origProfile = rawAccountsObj !== undefined && Object.hasOwn(rawAccountsObj, aliasName) ? rawAccountsObj[aliasName] : undefined
-      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasOAuthClient)
-      const effectiveProfile = autoBroker ? ({ ...rawProfile, mode: "broker" } as z.output<typeof accountProfile>) : rawProfile
+      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasInteractiveConfig)
+      const effectiveProfile = autoBroker ? ({ ...stripUndefinedKeys(rawProfile as Record<string, unknown>), mode: "broker" } as z.output<typeof accountProfile>) : rawProfile
       const built = profileFrom(effectiveProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint)
       accounts[aliasName] = autoBroker ? { ...built, autoBroker: true } : built
     }
