@@ -37654,7 +37654,7 @@ function authFactory(ctx, config3, staticAccounts, options = {}) {
   const lifetime = new Lifecycle();
   const resolve6 = connectionResolver(ctx, lifetime);
   return (account, integrationID) => {
-    let profile = staticAccounts[account.alias];
+    let profile = Object.hasOwn(staticAccounts, account.alias) ? staticAccounts[account.alias] : void 0;
     if (profile === void 0) {
       try {
         profile = resolveDynamicProfile(account.alias, account.profile === void 0 ? {} : account.profile, config3);
@@ -37731,7 +37731,7 @@ function applyProfilesToLiveState(profiles, staticAccounts, config3, integration
   const nextAccounts = {};
   const problems = [];
   for (const entry of profiles) {
-    const staticProfile = staticAccounts[entry.alias];
+    const staticProfile = Object.hasOwn(staticAccounts, entry.alias) ? staticAccounts[entry.alias] : void 0;
     if (staticProfile !== void 0) {
       nextAccounts[entry.alias] = staticProfile;
       continue;
@@ -37838,7 +37838,7 @@ function createIntegrationAccounts(ctx, request) {
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next });
         }
-        if (disposed) return strictAddOutput({ ...result.value, problems: lastProblems });
+        if (disposed) return strictAddOutput({ ...result.value, problems: [...result.value.problems] });
         const profileProblems2 = applyProfilesToLiveState(
           manager.profiles(),
           staticAccounts,
@@ -37866,7 +37866,7 @@ function createIntegrationAccounts(ctx, request) {
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next });
         }
-        if (disposed) return strictRemoveOutput({ ...result.value, problems: lastProblems });
+        if (disposed) return strictRemoveOutput({ ...result.value, problems: [...result.value.problems] });
         const profileProblems2 = applyProfilesToLiveState(
           manager.profiles(),
           staticAccounts,
@@ -40663,10 +40663,16 @@ function typedPlanOf(plan, method) {
   const category = typeof action2["category"] === "string" ? action2["category"] : "";
   const account = typeof action2["account"] === "string" ? action2["account"] : "";
   const flags = recordOf(action2["flags"]);
+  const rawOwnerId = action2["ownerId"];
+  if (rawOwnerId !== void 0 && (typeof rawOwnerId !== "string" || !rawOwnerId.startsWith("mailto:") || rawOwnerId.length > 320 || /\s/u.test(rawOwnerId))) {
+    throw new GwsError("PLAN_INVALID", "the stored plan carries an invalid owner binding", {
+      next: "Plan the action again, then commit the new planId."
+    });
+  }
   if (id2 === "" || operation === "" || category === "" || account === "") {
     throw new GwsError("PLAN_INVALID", "the stored plan carries no action to run", { next: "Plan the action again, then commit the new planId." });
   }
-  return { id: id2, operation, category, account, flags };
+  return { id: id2, operation, category, account, flags, ...rawOwnerId === void 0 ? {} : { ownerId: rawOwnerId } };
 }
 function isAbortError(error3, ctx) {
   return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError" || GwsError.from(error3)?.code === "CANCELLED";
@@ -41109,6 +41115,8 @@ var TypedRunner = class {
     const planned = await this.runtime.plan(account, action2.category, { operation: action2.operation, input: flags }, ctx);
     const privatePlan = recordOf(planned.private);
     const normalized = privatePlan["input"] !== void 0 ? recordOf(privatePlan["input"]) : flags;
+    const rawOwnerId = privatePlan["ownerId"];
+    const ownerId = typeof rawOwnerId === "string" && rawOwnerId.startsWith("mailto:") && rawOwnerId.length <= 320 && !/\s/u.test(rawOwnerId) ? rawOwnerId : void 0;
     const prepared = action2.prepare ? await action2.prepare(this.runtime, account, normalized, ctx) : void 0;
     const preparedActive = (prepared?.changes?.length ?? 0) > 0;
     const organizerResolved = prepared?.reaches?.some((party) => party.label === "organiser" && party.id !== "the organiser") === true;
@@ -41141,7 +41149,14 @@ var TypedRunner = class {
       changes,
       cost: planned.cost,
       trust: "untrusted",
-      action: { id: action2.id, operation: action2.operation, category: action2.category, account, flags: normalized }
+      action: {
+        id: action2.id,
+        operation: action2.operation,
+        category: action2.category,
+        account,
+        flags: normalized,
+        ...ownerId === void 0 ? {} : { ownerId }
+      }
     };
     assertPlanBudget(answer, method);
     return answer;
@@ -41165,7 +41180,23 @@ var TypedRunner = class {
         next: "Plan the action again, then commit the new planId."
       });
     }
+    if (stored.ownerId !== void 0 && this.runtime.ownerOf !== void 0) {
+      const current = await this.runtime.ownerOf(account, ctx);
+      if (current?.id !== stored.ownerId) {
+        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+          next: "Plan the action again for the currently signed-in account."
+        });
+      }
+    }
     const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx);
+    if (stored.ownerId !== void 0) {
+      const replannedOwnerId = recordOf(planned.private)["ownerId"];
+      if (replannedOwnerId !== stored.ownerId) {
+        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+          next: "Plan the action again for the currently signed-in account."
+        });
+      }
+    }
     const answer = await this.runtime.commit(account, category, planned, ctx);
     return {
       output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
@@ -42912,6 +42943,15 @@ async function assertOwnerUnchanged(runtime, account, plannedOwnerId, ctx) {
     });
   }
 }
+function assertReplannedOwner(account, planned, storedOwnerId) {
+  if (storedOwnerId === void 0) return;
+  const replannedOwnerId = recordOf(planned.private)["ownerId"];
+  if (replannedOwnerId !== storedOwnerId) {
+    throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+      next: "Plan the action again for the currently signed-in account."
+    });
+  }
+}
 function outputOf(plan, method) {
   const stored = recordOf(plan);
   const output = recordOf(stored["output"]);
@@ -43070,6 +43110,7 @@ function replyMail(runtime) {
         throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." });
       }
       const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx);
+      assertReplannedOwner(account, planned, stored.ownerId);
       await runtime.commit(account, "send", planned, ctx);
       return { output, capabilities: ["gws.gmail"] };
     }
@@ -43111,6 +43152,7 @@ function archiveMail(runtime) {
         throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." });
       }
       const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx);
+      assertReplannedOwner(account, planned, stored.ownerId);
       await runtime.commit(account, "write", planned, ctx);
       return { output, capabilities: ["gws.gmail"] };
     }
@@ -43364,9 +43406,9 @@ function docReadHandler(runtime) {
       try {
         sourceOf(input, "doc");
         const fileId = input["fileId"];
-        if (typeof fileId !== "string" || fileId.trim() === "") {
-          throw new GwsError("INPUT_INVALID", "doc_read needs the Drive file id of the document", {
-            next: "Pass the document's Drive file id as fileId."
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the document's exact Drive file id as fileId."
           });
         }
         const answer = await runtime.docRead(call.account, fileId, contextOf(call));
@@ -44038,7 +44080,8 @@ var Accounts = class {
     if (profile === void 0) return void 0;
     const mailtoOwner = (raw) => {
       const email4 = raw?.trim().toLowerCase();
-      return email4 !== void 0 && email4 !== "" ? { id: `mailto:${email4}`, label: email4 } : void 0;
+      if (email4 === void 0 || email4 === "" || email4.length > 200 || /\s/u.test(email4) || !email4.includes("@")) return void 0;
+      return { id: `mailto:${email4}`, label: email4 };
     };
     if (profile.mode === "interactive" && this.runtime.options.connection) {
       try {
@@ -45760,7 +45803,11 @@ var index_default = Plugin.define({
           state,
           revokeAccount: async (alias2, signal) => {
             reportAuthState.forget(alias2);
-            await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
+            try {
+              await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
+            } finally {
+              reportAuthState.forget(alias2);
+            }
             tokenProvider.invalidate(alias2);
             await runtime.purgeAccount(alias2);
             skillsSync?.onRevoked(alias2);

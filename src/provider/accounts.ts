@@ -270,7 +270,8 @@ export class Accounts {
     if (profile === undefined) return undefined
     const mailtoOwner = (raw: string | undefined): { id: string; label: string } | undefined => {
       const email = raw?.trim().toLowerCase()
-      return email !== undefined && email !== "" ? { id: `mailto:${email}`, label: email } : undefined
+      if (email === undefined || email === "" || email.length > 200 || /\s/u.test(email) || !email.includes("@")) return undefined
+      return { id: `mailto:${email}`, label: email }
     }
     if (profile.mode === "interactive" && this.runtime.options.connection) {
       try {

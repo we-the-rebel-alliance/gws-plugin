@@ -57,7 +57,7 @@ function authFactory(
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   return (account, integrationID) => {
-    let profile: AccountProfile | undefined = staticAccounts[account.alias]
+    let profile: AccountProfile | undefined = Object.hasOwn(staticAccounts, account.alias) ? staticAccounts[account.alias] : undefined
     if (profile === undefined) {
       try {
         profile = resolveDynamicProfile(account.alias, account.profile === undefined ? {} : account.profile, config)
@@ -156,7 +156,7 @@ function applyProfilesToLiveState(
   const nextAccounts: Record<string, AccountProfile> = {}
   const problems: string[] = []
   for (const entry of profiles) {
-    const staticProfile = staticAccounts[entry.alias]
+    const staticProfile = Object.hasOwn(staticAccounts, entry.alias) ? staticAccounts[entry.alias] : undefined
     if (staticProfile !== undefined) {
       nextAccounts[entry.alias] = staticProfile
       continue
@@ -291,7 +291,7 @@ export function createIntegrationAccounts(
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next })
         }
-        if (disposed) return strictAddOutput({ ...result.value, problems: lastProblems })
+        if (disposed) return strictAddOutput({ ...result.value, problems: [...result.value.problems] })
         const profileProblems = applyProfilesToLiveState(
           manager.profiles(),
           staticAccounts,
@@ -319,7 +319,7 @@ export function createIntegrationAccounts(
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next })
         }
-        if (disposed) return strictRemoveOutput({ ...result.value, problems: lastProblems })
+        if (disposed) return strictRemoveOutput({ ...result.value, problems: [...result.value.problems] })
         const profileProblems = applyProfilesToLiveState(
           manager.profiles(),
           staticAccounts,

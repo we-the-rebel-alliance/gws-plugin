@@ -129,9 +129,9 @@ export function docReadHandler(runtime: Runtime): MethodHandler {
       try {
         sourceOf(input, "doc")
         const fileId = input["fileId"]
-        if (typeof fileId !== "string" || fileId.trim() === "") {
-          throw new GwsError("INPUT_INVALID", "doc_read needs the Drive file id of the document", {
-            next: "Pass the document's Drive file id as fileId.",
+        if (typeof fileId !== "string" || fileId === "" || fileId.length > 200 || /\s/u.test(fileId)) {
+          throw new GwsError("INPUT_INVALID", "doc_read needs one non-empty Drive file id of at most 200 characters without whitespace", {
+            next: "Pass the document's exact Drive file id as fileId.",
           })
         }
         const answer = await runtime.docRead(call.account, fileId, contextOf(call))

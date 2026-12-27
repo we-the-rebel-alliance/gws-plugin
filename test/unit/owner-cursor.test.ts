@@ -4,6 +4,8 @@ import { calendarEvents } from "../../src/provider/sources/calendar-events.js"
 import { chatEvents } from "../../src/provider/sources/chat-events.js"
 import { driveEvents } from "../../src/provider/sources/drive-events.js"
 import { gmailEvents } from "../../src/provider/sources/gmail-events.js"
+import { CALENDAR_RSVP, TypedRunner } from "../../src/provider/actions.js"
+import { Operations } from "../../src/provider/operations.js"
 import { archiveMail, replyMail } from "../../src/provider/mail.js"
 import { gmailAttention } from "../../src/provider/sources/gmail-attention.js"
 import { threadFacts } from "../../src/provider/domain/gmail.js"
@@ -46,6 +48,7 @@ function makeRuntime(
       }
     },
     async plan(account: string, category: CommitCategory, request: { operation: string; input?: Record<string, unknown> }) {
+      const owner = await owners.ownerOf(account)
       return {
         method: `commit_${category}`,
         output: { operation: request.operation, service: "gmail", category, preview: { command: "gwscli", args: [] } },
@@ -53,7 +56,16 @@ function makeRuntime(
         changes: [`Planned ${request.operation}`],
         cost: "free",
         trust: "untrusted" as const,
-        private: { account, operation: request.operation, service: "gmail", category, input: request.input ?? {}, overwrite: false, files: [] },
+        private: {
+          account,
+          operation: request.operation,
+          service: "gmail",
+          category,
+          input: request.input ?? {},
+          overwrite: false,
+          files: [],
+          ...(owner === undefined ? {} : { ownerId: owner.id }),
+        },
       }
     },
     async commit(_account: string, category: CommitCategory) {
@@ -256,5 +268,123 @@ describe("Provider-issued owner.id, cross-account isolation, and owner-swap refu
     expect(await accounts.ownerOf("b", { sessionId: "s1" })).toEqual({ id: "mailto:alice@example.test", label: "alice@example.test" })
     expect(await accounts.ownerOf("s", { sessionId: "s1" })).toEqual({ id: "mailto:admin@example.test", label: "admin@example.test" })
     expect(await accounts.ownerOf("t", { sessionId: "s1" })).toBeUndefined()
+  })
+
+  it("refuses malformed or oversized emails in Accounts.ownerOf", async () => {
+    const oversized = `${"a".repeat(195)}@example.test`
+    const emails = new Map<string, string>([
+      ["space", "alice bob@example.test"],
+      ["noat", "not-an-email"],
+      ["long", oversized],
+    ])
+    const config = loadConfig({
+      accounts: {
+        space: { mode: "interactive" },
+        noat: { mode: "interactive" },
+        long: { mode: "interactive" },
+      },
+      audit: { enabled: false },
+    })
+    const accounts = new Accounts({
+      config,
+      options: {
+        env: {},
+        connection: async (alias: string) => ({
+          connected: true,
+          needsAuth: false,
+          signIn: { access: "read", grantedScopes: [], email: emails.get(alias) },
+        }),
+      },
+      binary: "gwscli",
+      version: "0.0.0",
+      wait: async (work: (settled: AbortSignal) => Promise<unknown>, signal?: AbortSignal) => work(signal ?? new AbortController().signal),
+      assertActive: () => undefined,
+      binaryFor: async () => "gwscli",
+    } as never)
+
+    expect(await accounts.ownerOf("space", { sessionId: "s1" })).toBeUndefined()
+    expect(await accounts.ownerOf("noat", { sessionId: "s1" })).toBeUndefined()
+    expect(await accounts.ownerOf("long", { sessionId: "s1" })).toBeUndefined()
+  })
+
+  it("binds ownerId in TypedRunner preview and refuses commit with ACCOUNT_MISMATCH on owner swap", async () => {
+    const owners = ownerMap({ work: "alice@example.test" })
+    let swapOnReplan = false
+    let commits = 0
+    const base = makeRuntime(owners, () => ({ id: "evt-1", organizer: { email: "org@example.test" } }))
+    const runtime = {
+      ...base,
+      async plan(account: string, category: CommitCategory, request: { operation: string; input?: Record<string, unknown> }) {
+        if (swapOnReplan) owners.map.set(account, "carol@example.test")
+        return base.plan(account, category, request)
+      },
+      async commit(_account: string, category: CommitCategory) {
+        commits += 1
+        return { ok: true as const, category, operation: "calendar.respond_to_event", service: "calendar", result: { ok: true }, trust: "untrusted" as const }
+      },
+    }
+    const runner = new TypedRunner(runtime)
+    const preview = await runner.preview(CALENDAR_RSVP, "plan_calendar_rsvp", { eventId: "evt-1", responseStatus: "accepted" }, "work", ctx)
+    expect(preview.action.ownerId).toBe("mailto:alice@example.test")
+
+    // Swap owner before commit
+    owners.map.set("work", "carol@example.test")
+    await expect(runner.commit("work", preview, "plan_calendar_rsvp", ctx)).rejects.toMatchObject({ code: "ACCOUNT_MISMATCH" })
+    expect(commits).toBe(0)
+
+    // Micro-TOCTOU: owner matches before re-plan, then swaps during re-plan
+    owners.map.set("work", "alice@example.test")
+    swapOnReplan = true
+    await expect(runner.commit("work", preview, "plan_calendar_rsvp", ctx)).rejects.toMatchObject({ code: "ACCOUNT_MISMATCH" })
+    expect(commits).toBe(0)
+
+    // Same owner passes
+    owners.map.set("work", "alice@example.test")
+    swapOnReplan = false
+    await runner.commit("work", preview, "plan_calendar_rsvp", ctx)
+    expect(commits).toBe(1)
+
+    // Invalid stored ownerId is rejected with PLAN_INVALID
+    await expect(
+      runner.commit("work", { ...preview, action: { ...preview.action, ownerId: "not-a-mailto" } }, "plan_calendar_rsvp", ctx),
+    ).rejects.toMatchObject({ code: "PLAN_INVALID" })
+  })
+
+  it("refuses Operations.commit directly with ACCOUNT_MISMATCH when owner swaps", async () => {
+    const config = loadConfig({ accounts: { work: { mode: "interactive" } }, audit: { enabled: false } })
+    let ownerEmail = "alice@example.test"
+    const operations = new Operations({
+      config,
+      accounts: {
+        ownerOf: async () => ({ id: `mailto:${ownerEmail}`, label: ownerEmail }),
+      } as never,
+      audit: { record: () => undefined } as never,
+      options: { env: {}, pluginVersion: "0.0.0" },
+      workDir: "/tmp",
+      assertActive: () => undefined,
+      requireBinary: () => "gwscli",
+      binaryFor: async () => "gwscli",
+      isVisible: () => true,
+    })
+    ownerEmail = "carol@example.test"
+    await expect(
+      operations.commit(
+        "work",
+        "write",
+        {
+          private: {
+            account: "work",
+            operation: "gmail.unlabel_thread",
+            service: "gmail",
+            category: "write",
+            input: { threadId: "t-1", labelIds: ["INBOX"] },
+            overwrite: false,
+            files: [],
+            ownerId: "mailto:alice@example.test",
+          },
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ code: "ACCOUNT_MISMATCH" })
   })
 })

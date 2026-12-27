@@ -128,7 +128,11 @@ export default Plugin.define({
           state,
           revokeAccount: async (alias, signal) => {
             reportAuthState.forget(alias)
-            await revokeAccountConnection(ctx, config, integrations, alias, signal)
+            try {
+              await revokeAccountConnection(ctx, config, integrations, alias, signal)
+            } finally {
+              reportAuthState.forget(alias)
+            }
             tokenProvider.invalidate(alias)
             await runtime.purgeAccount(alias)
             skillsSync?.onRevoked(alias)
