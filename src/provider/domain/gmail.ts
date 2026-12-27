@@ -62,16 +62,20 @@ interface MessageFacts {
   readonly secretKinds?: string[]
 }
 
+function headerText(direct: unknown, fallback: string | undefined): string | undefined {
+  return typeof direct === "string" && direct.trim() !== "" ? direct : fallback
+}
+
 /** One message's facts, or undefined when it carries no readable time. */
 export function messageFacts(message: Record<string, unknown>): MessageFacts | undefined {
   const headers = headersOf(message)
   const time = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
   if (time === undefined) return undefined
   const id = typeof message["id"] === "string" ? message["id"] : undefined
-  const subject = typeof message["subject"] === "string" ? message["subject"] : headers.get("subject")
-  const from = typeof message["from"] === "string" ? message["from"] : headers.get("from")
-  const to = typeof message["to"] === "string" ? message["to"] : headers.get("to")
-  const cc = typeof message["cc"] === "string" ? message["cc"] : headers.get("cc")
+  const subject = headerText(message["subject"], headers.get("subject"))
+  const from = headerText(message["from"], headers.get("from"))
+  const to = headerText(message["to"], headers.get("to"))
+  const cc = headerText(message["cc"], headers.get("cc"))
   const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
   const labels = stringsOf(message["labels"] ?? message["labelIds"])
   // Every text field is cut for the event schema, and a cut value ends with `…`: the raw text is screened first, so no
@@ -148,10 +152,10 @@ export function replyThreadFacts(value: unknown): { readonly id: string; readonl
     const time = timeOf(message["internalDate"]) ?? timeOf(message["date"]) ?? timeOf(message["receivedAt"])
     if (time === undefined) continue
     const msgId = typeof message["id"] === "string" ? message["id"] : undefined
-    const subject = typeof message["subject"] === "string" ? message["subject"] : headers.get("subject")
-    const from = typeof message["from"] === "string" ? message["from"] : headers.get("from")
-    const to = typeof message["to"] === "string" ? message["to"] : headers.get("to")
-    const cc = typeof message["cc"] === "string" ? message["cc"] : headers.get("cc")
+    const subject = headerText(message["subject"], headers.get("subject"))
+    const from = headerText(message["from"], headers.get("from"))
+    const to = headerText(message["to"], headers.get("to"))
+    const cc = headerText(message["cc"], headers.get("cc"))
     const snippet = typeof message["snippet"] === "string" ? message["snippet"] : undefined
     const labels = stringsOf(message["labels"] ?? message["labelIds"])
     const kinds = secretKindsOf(subject, from, to, cc, snippet)

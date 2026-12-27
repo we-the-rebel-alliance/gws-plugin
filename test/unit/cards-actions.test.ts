@@ -3,7 +3,7 @@ import { CALENDAR_PROPOSE_TIME, CALENDAR_RSVP, TypedRunner } from "../../src/pro
 import { planReplyMailHandler } from "../../src/handlers/mail.js"
 import { replyMail } from "../../src/provider/mail.js"
 import { manifest } from "../../src/manifest.js"
-import { messageFacts } from "../../src/provider/domain/gmail.js"
+import { messageFacts, replyThreadFacts } from "../../src/provider/domain/gmail.js"
 import type { CallContext } from "../../src/provider/accounts.js"
 import type { Runtime } from "../../src/provider/index.js"
 
@@ -104,6 +104,45 @@ describe("card actions", () => {
     expect(fallbackPreview.reaches).toEqual([{ id: "the organiser" }])
     expect(fallbackPreview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(true)
 
+    const mismatchedStub = makeStubRuntime({
+      readData: () => ({ id: "evt-other", organizer: { email: "wrong@example.test" } }),
+      planChanges: [unknownLine],
+    })
+    const mismatchedPreview = await new TypedRunner(mismatchedStub.runtime).preview(
+      CALENDAR_RSVP,
+      "plan_calendar_rsvp",
+      { eventId: "evt-1", responseStatus: "declined" },
+      "work",
+      ctx,
+    )
+    expect(mismatchedPreview.reaches).toEqual([{ id: "the organiser" }])
+    expect(mismatchedPreview.changes.some((line) => line.includes("Recipients unknown:"))).toBe(true)
+
+    const secretOrgStub = makeStubRuntime({
+      readData: () => ({ id: "evt-1", organizer: { email: `${["gh", "p"].join("")}_${"A1b2C3d4".repeat(5)}@example.test` } }),
+      planChanges: [unknownLine],
+    })
+    const secretOrgPreview = await new TypedRunner(secretOrgStub.runtime).preview(
+      CALENDAR_RSVP,
+      "plan_calendar_rsvp",
+      { eventId: "evt-1", responseStatus: "declined" },
+      "work",
+      ctx,
+    )
+    expect(secretOrgPreview.reaches).toEqual([{ id: "the organiser" }])
+
+    const longComment = `Start ${"note ".repeat(140)}End`
+    expect(longComment.length).toBeGreaterThan(600)
+    const longRsvpPreview = await runner.preview(
+      CALENDAR_RSVP,
+      "plan_calendar_rsvp",
+      { eventId: "evt-1", responseStatus: "accepted", responseComment: longComment },
+      "work",
+      ctx,
+    )
+    expect(longRsvpPreview.output["responseComment"]).toBe(longComment)
+    expect(longRsvpPreview.changes.some((line) => line.includes("full text in output"))).toBe(true)
+
     const abortErr = new Error("aborted")
     abortErr.name = "AbortError"
     const abortStub = makeStubRuntime({ readError: abortErr })
@@ -116,6 +155,19 @@ describe("card actions", () => {
         ctx,
       ),
     ).rejects.toThrow("aborted")
+
+    const controller = new AbortController()
+    controller.abort()
+    const signalStub = makeStubRuntime({ readError: new Error("cancelled by signal") })
+    await expect(
+      new TypedRunner(signalStub.runtime).preview(
+        CALENDAR_RSVP,
+        "plan_calendar_rsvp",
+        { eventId: "evt-1", responseStatus: "accepted" },
+        "work",
+        { ...ctx, signal: controller.signal },
+      ),
+    ).rejects.toThrow("cancelled by signal")
   })
 
   it("composes proposed-time comments, defaults to tentative, supports declined, validates fields, and refuses >1000 chars", async () => {
@@ -201,6 +253,66 @@ describe("card actions", () => {
       runner.preview(
         CALENDAR_PROPOSE_TIME,
         "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", note: "trailing\n" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("control characters")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29", endTime: "2026-12-29T10:30:00Z" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("same format")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00", endTime: "2026-12-29T10:30:00" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("explicit zone")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-30", endTime: "2026-12-29" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("precede startTime")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z\n", endTime: "2026-12-29T10:30:00Z" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("control characters")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
+        { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", timeZone: "UTC\n" },
+        "work",
+        ctx,
+      ),
+    ).rejects.toThrow("control characters")
+
+    await expect(
+      runner.preview(
+        CALENDAR_PROPOSE_TIME,
+        "plan_calendar_propose_time",
         { eventId: "evt-2", startTime: "2026-12-29T10:00:00Z", endTime: "2026-12-29T10:30:00Z", responseStatus: "accepted" },
         "work",
         ctx,
@@ -244,7 +356,90 @@ describe("card actions", () => {
     expect(screened?.secretKinds?.length).toBeGreaterThan(0)
     expect(screened?.cc).toBeUndefined()
 
+    const screenedReply = replyThreadFacts({
+      id: "thr-secret-cc",
+      messages: [
+        {
+          id: "m-secret",
+          internalDate: String(Date.now()),
+          subject: "Hi",
+          from: "a@example.test",
+          to: "b@example.test",
+          cc: `Bearer ${["gh", "p"].join("")}_${"A1b2C3d4".repeat(5)}`,
+          labels: ["INBOX"],
+        },
+      ],
+    })
+    expect(screenedReply?.newest.secretKinds?.length).toBeGreaterThan(0)
+    expect(screenedReply?.newest.cc).toBeUndefined()
+
     const now = Date.now()
+    const blankCcStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-blank",
+        messages: [
+          {
+            id: "m-blank",
+            internalDate: String(now),
+            subject: "No cc",
+            from: "alice@example.test",
+            to: "   ",
+            cc: "",
+            payload: { headers: [{ name: "To", value: "me@example.test" }] },
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    const blankReply = await replyMail(blankCcStub.runtime).plan("work", { threadId: "thr-blank", body: "Got it.", replyAll: true }, ctx)
+    expect(blankReply.output.to).toEqual(["alice@example.test", "me@example.test"])
+
+    const redactedTargetStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-redacted",
+        messages: [
+          {
+            id: "m-redacted",
+            internalDate: String(now),
+            subject: "With secret",
+            from: "alice@example.test",
+            to: "me@example.test",
+            cc: `Bearer ${["gh", "p"].join("")}_${"A1b2C3d4".repeat(5)}`,
+            labels: ["INBOX"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(redactedTargetStub.runtime).plan("work", { threadId: "thr-redacted", body: "Reply" }, ctx),
+    ).rejects.toThrow("secret screening")
+
+    const redactedSentStub = makeStubRuntime({
+      readData: () => ({
+        id: "thr-redacted-sent",
+        messages: [
+          {
+            id: "m-in",
+            internalDate: String(now - 60_000),
+            subject: "Thread",
+            from: "alice@example.test",
+            to: "me@example.test",
+            labels: ["INBOX"],
+          },
+          {
+            id: "m-sent-secret",
+            internalDate: String(now),
+            subject: `Bearer ${["gh", "p"].join("")}_${"A1b2C3d4".repeat(5)}`,
+            from: "me@example.test",
+            to: "alice@example.test",
+            labels: ["SENT"],
+          },
+        ],
+      }),
+    })
+    await expect(
+      replyMail(redactedSentStub.runtime).plan("work", { threadId: "thr-redacted-sent", body: "Reply all", replyAll: true }, ctx),
+    ).rejects.toThrow("sent message was withheld by secret screening")
     const stub = makeStubRuntime({
       readData: () => ({
         id: "thr-1",

@@ -23041,9 +23041,9 @@ function parseToken(token) {
   if (headerBytes === void 0) return malformed("the grant's header is not canonical base64url");
   if (payloadBytes === void 0) return malformed("the grant's claims are not canonical base64url");
   if (signature === void 0) return malformed("the grant's signature is not canonical base64url");
-  const headerText = decodeText(headerBytes);
-  if (headerText === void 0) return malformed("the grant's header is not UTF-8");
-  const headerJson = strictJson(headerText, "the grant's header");
+  const headerText2 = decodeText(headerBytes);
+  if (headerText2 === void 0) return malformed("the grant's header is not UTF-8");
+  const headerJson = strictJson(headerText2, "the grant's header");
   if (!headerJson.ok) return malformed(headerJson.reason);
   const headerValue = headerJson.value;
   if (!isPlainObject2(headerValue)) return malformed("the grant's header is not an object");
@@ -39460,13 +39460,6 @@ function typedPlanOf(plan, method) {
   }
   return { id: id2, operation, category, account, flags };
 }
-function hasControlChar2(text5) {
-  for (const ch of text5) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-}
 function isAbortError(error3, ctx) {
   return ctx.signal?.aborted === true || error3 instanceof Error && error3.name === "AbortError";
 }
@@ -39486,10 +39479,10 @@ async function readCalendarOrganizer(runtime, account, flags, ctx) {
       ctx
     );
     const event = recordOf(answer.data);
-    if (typeof event["id"] === "string" && event["id"] !== "") {
+    if (event["id"] === eventId2) {
       const organizer = recordOf(event["organizer"]);
       const rawEmail = typeof organizer["email"] === "string" ? organizer["email"].trim() : "";
-      if (rawEmail !== "" && rawEmail.length <= REACH_ID_MAX && !hasControlChar2(rawEmail) && secretKindsOf(rawEmail).length === 0) {
+      if (rawEmail !== "" && rawEmail.length <= REACH_ID_MAX && !hasControlChar(rawEmail) && secretKindsOf(rawEmail).length === 0) {
         const parsed = parseMailboxes(rawEmail);
         if (!parsed.unresolved && parsed.mailboxes.length === 1) {
           const email4 = parsed.mailboxes[0].address;
@@ -39512,11 +39505,30 @@ async function readCalendarOrganizer(runtime, account, flags, ctx) {
   };
 }
 function proposedTimeComment(input) {
-  const startTime2 = typeof input["startTime"] === "string" ? input["startTime"].trim() : "";
-  const endTime = typeof input["endTime"] === "string" ? input["endTime"].trim() : "";
-  const timeZone = typeof input["timeZone"] === "string" ? input["timeZone"].trim() : "";
-  const note2 = typeof input["note"] === "string" ? input["note"].trim() : "";
-  if (startTime2 === "" || endTime === "" || hasControlChar2(startTime2) || hasControlChar2(endTime)) {
+  const rawStart = input["startTime"];
+  const rawEnd = input["endTime"];
+  const rawZone = input["timeZone"];
+  const rawNote = input["note"];
+  if (typeof rawStart !== "string" || typeof rawEnd !== "string" || hasControlChar(rawStart) || hasControlChar(rawEnd)) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
+      next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again."
+    });
+  }
+  if (rawZone !== void 0 && (typeof rawZone !== "string" || hasControlChar(rawZone))) {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone without control characters", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone."
+    });
+  }
+  if (rawNote !== void 0 && (typeof rawNote !== "string" || hasControlChar(rawNote))) {
+    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+      next: "Write the note on a single line without control characters, then preview again."
+    });
+  }
+  const startTime2 = rawStart.trim();
+  const endTime = rawEnd.trim();
+  const timeZone = rawZone === void 0 ? "" : rawZone.trim();
+  const note2 = rawNote === void 0 ? "" : rawNote.trim();
+  if (startTime2 === "" || endTime === "") {
     throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
       next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again."
     });
@@ -39545,14 +39557,9 @@ function proposedTimeComment(input) {
       next: "Pass an endTime later than startTime, then preview again."
     });
   }
-  if (timeZone !== "" && (hasControlChar2(timeZone) || !knownZone(timeZone))) {
+  if (timeZone !== "" && !knownZone(timeZone)) {
     throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
       next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone."
-    });
-  }
-  if (hasControlChar2(note2)) {
-    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
-      next: "Write the note on a single line without control characters, then preview again."
     });
   }
   const zonePart = timeZone === "" ? "" : ` (${timeZone})`;
@@ -41129,15 +41136,18 @@ function timeOf2(value) {
   }
   return void 0;
 }
+function headerText(direct, fallback) {
+  return typeof direct === "string" && direct.trim() !== "" ? direct : fallback;
+}
 function messageFacts(message2) {
   const headers = headersOf(message2);
   const time4 = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
   if (time4 === void 0) return void 0;
   const id2 = typeof message2["id"] === "string" ? message2["id"] : void 0;
-  const subject = typeof message2["subject"] === "string" ? message2["subject"] : headers.get("subject");
-  const from = typeof message2["from"] === "string" ? message2["from"] : headers.get("from");
-  const to = typeof message2["to"] === "string" ? message2["to"] : headers.get("to");
-  const cc = typeof message2["cc"] === "string" ? message2["cc"] : headers.get("cc");
+  const subject = headerText(message2["subject"], headers.get("subject"));
+  const from = headerText(message2["from"], headers.get("from"));
+  const to = headerText(message2["to"], headers.get("to"));
+  const cc = headerText(message2["cc"], headers.get("cc"));
   const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
   const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
   const kinds = secretKindsOf(subject, from, to, cc, snippet);
@@ -41183,10 +41193,10 @@ function replyThreadFacts(value) {
     const time4 = timeOf2(message2["internalDate"]) ?? timeOf2(message2["date"]) ?? timeOf2(message2["receivedAt"]);
     if (time4 === void 0) continue;
     const msgId = typeof message2["id"] === "string" ? message2["id"] : void 0;
-    const subject = typeof message2["subject"] === "string" ? message2["subject"] : headers.get("subject");
-    const from = typeof message2["from"] === "string" ? message2["from"] : headers.get("from");
-    const to = typeof message2["to"] === "string" ? message2["to"] : headers.get("to");
-    const cc = typeof message2["cc"] === "string" ? message2["cc"] : headers.get("cc");
+    const subject = headerText(message2["subject"], headers.get("subject"));
+    const from = headerText(message2["from"], headers.get("from"));
+    const to = headerText(message2["to"], headers.get("to"));
+    const cc = headerText(message2["cc"], headers.get("cc"));
     const snippet = typeof message2["snippet"] === "string" ? message2["snippet"] : void 0;
     const labels = stringsOf(message2["labels"] ?? message2["labelIds"]);
     const kinds = secretKindsOf(subject, from, to, cc, snippet);
@@ -41656,18 +41666,31 @@ function replyMail(runtime) {
       const ownAddresses = /* @__PURE__ */ new Set();
       for (const message2 of byNewest) {
         if (!isSentMessage(message2)) continue;
-        for (const mailbox of parseMailboxes(message2.from).mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
+        if (input.replyAll === true && message2.secretKinds !== void 0) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead."
+          });
+        }
+        const parsedFrom = parseMailboxes(message2.from);
+        if (input.replyAll === true && parsedFrom.unresolved) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries an unreadable From header`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead."
+          });
+        }
+        for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase());
       }
       const target = isSentMessage(thread2.newest) ? byNewest.find((msg) => !isSentMessage(msg)) ?? thread2.newest : thread2.newest;
+      if (target.secretKinds !== void 0) {
+        throw new GwsError("INPUT_INVALID", `the message being answered in thread ${input.threadId} was withheld by secret screening`, {
+          next: "Open the thread in Gmail and reply there without copying secrets."
+        });
+      }
       const targetIsSent = isSentMessage(target);
-      const primary = dedupeAddresses(
-        targetIsSent ? strictAddresses(target.to, input.threadId, "To") : strictAddresses(target.from, input.threadId, "From")
-      );
-      const to = input.replyAll === true ? dedupeAddresses([
-        ...primary,
-        ...strictAddresses(target.to, input.threadId, "To"),
-        ...strictAddresses(target.cc, input.threadId, "Cc")
-      ]).filter((addr) => !ownAddresses.has(addr.toLowerCase())) : primary;
+      const toList = targetIsSent || input.replyAll === true ? strictAddresses(target.to, input.threadId, "To") : [];
+      const primary = dedupeAddresses(targetIsSent ? toList : strictAddresses(target.from, input.threadId, "From"));
+      const to = input.replyAll === true ? dedupeAddresses([...primary, ...toList, ...strictAddresses(target.cc, input.threadId, "Cc")]).filter(
+        (addr) => !ownAddresses.has(addr.toLowerCase())
+      ) : primary;
       if (to.length === 0) {
         const missing = targetIsSent || input.replyAll === true ? "recipient" : "sender";
         throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} names no ${missing} to reply to`, {

@@ -164,22 +164,33 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit">) {
       const ownAddresses = new Set<string>()
       for (const message of byNewest) {
         if (!isSentMessage(message)) continue
-        for (const mailbox of parseMailboxes(message.from).mailboxes) ownAddresses.add(mailbox.address.toLowerCase())
+        if (input.replyAll === true && message.secretKinds !== undefined) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message was withheld by secret screening`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead.",
+          })
+        }
+        const parsedFrom = parseMailboxes(message.from)
+        if (input.replyAll === true && parsedFrom.unresolved) {
+          throw new GwsError("INPUT_INVALID", `the thread ${input.threadId} cannot run reply-all because a sent message carries an unreadable From header`, {
+            next: "Open the thread in Gmail, or send a single-recipient reply instead.",
+          })
+        }
+        for (const mailbox of parsedFrom.mailboxes) ownAddresses.add(mailbox.address.toLowerCase())
       }
       const target = isSentMessage(thread.newest) ? (byNewest.find((msg) => !isSentMessage(msg)) ?? thread.newest) : thread.newest
+      if (target.secretKinds !== undefined) {
+        throw new GwsError("INPUT_INVALID", `the message being answered in thread ${input.threadId} was withheld by secret screening`, {
+          next: "Open the thread in Gmail and reply there without copying secrets.",
+        })
+      }
       const targetIsSent = isSentMessage(target)
-      const primary = dedupeAddresses(
-        targetIsSent
-          ? strictAddresses(target.to, input.threadId, "To")
-          : strictAddresses(target.from, input.threadId, "From"),
-      )
+      const toList = targetIsSent || input.replyAll === true ? strictAddresses(target.to, input.threadId, "To") : []
+      const primary = dedupeAddresses(targetIsSent ? toList : strictAddresses(target.from, input.threadId, "From"))
       const to =
         input.replyAll === true
-          ? dedupeAddresses([
-              ...primary,
-              ...strictAddresses(target.to, input.threadId, "To"),
-              ...strictAddresses(target.cc, input.threadId, "Cc"),
-            ]).filter((addr) => !ownAddresses.has(addr.toLowerCase()))
+          ? dedupeAddresses([...primary, ...toList, ...strictAddresses(target.cc, input.threadId, "Cc")]).filter(
+              (addr) => !ownAddresses.has(addr.toLowerCase()),
+            )
           : primary
       if (to.length === 0) {
         const missing = targetIsSent || input.replyAll === true ? "recipient" : "sender"

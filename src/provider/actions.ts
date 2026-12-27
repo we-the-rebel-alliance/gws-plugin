@@ -11,6 +11,7 @@ import {
   REACH_ID_MAX,
   docsUpdateDetails,
   driveShareDescription,
+  hasControlChar,
   labeledMailReaches,
   parseMailboxes,
   recipientGroupLines,
@@ -145,14 +146,6 @@ function typedPlanOf(plan: unknown, method: string): { id: string; operation: st
   return { id, operation, category, account, flags }
 }
 
-function hasControlChar(text: string): boolean {
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0
-    if (code < 32 || code === 127) return true
-  }
-  return false
-}
-
 function isAbortError(error: unknown, ctx: CallContext): boolean {
   return ctx.signal?.aborted === true || (error instanceof Error && error.name === "AbortError")
 }
@@ -179,7 +172,7 @@ async function readCalendarOrganizer(
       ctx,
     )
     const event = recordOf(answer.data)
-    if (typeof event["id"] === "string" && event["id"] !== "") {
+    if (event["id"] === eventId) {
       const organizer = recordOf(event["organizer"])
       const rawEmail = typeof organizer["email"] === "string" ? organizer["email"].trim() : ""
       if (rawEmail !== "" && rawEmail.length <= REACH_ID_MAX && !hasControlChar(rawEmail) && secretKindsOf(rawEmail).length === 0) {
@@ -208,11 +201,30 @@ async function readCalendarOrganizer(
 
 /** Compose the comment string for a comment-based Calendar time proposal without silently truncating. */
 function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
-  const startTime = typeof input["startTime"] === "string" ? input["startTime"].trim() : ""
-  const endTime = typeof input["endTime"] === "string" ? input["endTime"].trim() : ""
-  const timeZone = typeof input["timeZone"] === "string" ? input["timeZone"].trim() : ""
-  const note = typeof input["note"] === "string" ? input["note"].trim() : ""
-  if (startTime === "" || endTime === "" || hasControlChar(startTime) || hasControlChar(endTime)) {
+  const rawStart = input["startTime"]
+  const rawEnd = input["endTime"]
+  const rawZone = input["timeZone"]
+  const rawNote = input["note"]
+  if (typeof rawStart !== "string" || typeof rawEnd !== "string" || hasControlChar(rawStart) || hasControlChar(rawEnd)) {
+    throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
+      next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again.",
+    })
+  }
+  if (rawZone !== undefined && (typeof rawZone !== "string" || hasControlChar(rawZone))) {
+    throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone without control characters", {
+      next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone.",
+    })
+  }
+  if (rawNote !== undefined && (typeof rawNote !== "string" || hasControlChar(rawNote))) {
+    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
+      next: "Write the note on a single line without control characters, then preview again.",
+    })
+  }
+  const startTime = rawStart.trim()
+  const endTime = rawEnd.trim()
+  const timeZone = rawZone === undefined ? "" : rawZone.trim()
+  const note = rawNote === undefined ? "" : rawNote.trim()
+  if (startTime === "" || endTime === "") {
     throw new GwsError("INPUT_INVALID", "proposed startTime and endTime must be non-empty ISO dates or date-times without control characters", {
       next: "Pass a valid startTime and endTime (for example 2026-12-29T10:00:00Z), then preview again.",
     })
@@ -241,14 +253,9 @@ function proposedTimeComment(input: Readonly<Record<string, unknown>>): string {
       next: "Pass an endTime later than startTime, then preview again.",
     })
   }
-  if (timeZone !== "" && (hasControlChar(timeZone) || !knownZone(timeZone))) {
+  if (timeZone !== "" && !knownZone(timeZone)) {
     throw new GwsError("INPUT_INVALID", "proposed timeZone must be a valid IANA time zone", {
       next: "Pass a valid IANA time zone such as Europe/London or UTC, or omit timeZone.",
-    })
-  }
-  if (hasControlChar(note)) {
-    throw new GwsError("INPUT_INVALID", "proposed time note must not contain control characters or line breaks", {
-      next: "Write the note on a single line without control characters, then preview again.",
     })
   }
   const zonePart = timeZone === "" ? "" : ` (${timeZone})`
