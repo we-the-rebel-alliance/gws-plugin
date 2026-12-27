@@ -84,7 +84,7 @@ export function grantedScopes(value: unknown): string[] | undefined {
 export function acceptedScopes(operation: string): readonly string[] {
   const command = commandOf(operation)
   if (!command) return []
-  return command.scopes.length > 0 ? command.scopes : (command.allScopes ?? [])
+  return unique([...(command.allScopes ?? []), ...command.scopes])
 }
 
 /** True when the grant includes one of the accepted scopes (or nothing is required). */

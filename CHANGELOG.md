@@ -3,6 +3,15 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.4 (2026-12-27)
+
+- **Accepted scopes union:** `acceptedScopes()` now returns the deduplicated union of `allScopes` and `scopes` for each `gwscli` command, so narrow grants such as `calendar.events` satisfy Calendar write commands and `gmail.modify` satisfies Gmail commands while preserving scopes declared only in `scopes` (such as `chat.memberships.readonly`).
+- **Broker status:** `Accounts.status()` now probes the host connector-token broker (bounded to 5 seconds) through `accountSignInStatus()` instead of assuming a configured endpoint is authorised, reporting `connected`, `needsAuth`, `access`, `grantedScopes`, `email`, `domain`, `nextStep` and `shortfalls`. `Accounts` also forwards `env` and `fetchImpl` directly into `createBrokerCredentialCache()`.
+- **Calendar invitation labels:** `gws.calendar` now emits the `needsaction` label for unanswered invitations (`self.responseStatus === "needsAction"`).
+- **Bounded error messages:** `classifyFailure()` returns fixed, structured messages naming only the failure class and optional HTTP status code or exit code rather than copying raw `gwscli` stdout or stderr text.
+- **Version references:** updates `package.json`, `package-lock.json`, `fixtures/conformance.json`, `README.md`, `docs/getting-started/installation.md` and `docs/reference/contract.md` to `0.0.0-beta.4`.
+- **Tests:** adds `test/unit/beta4-item6.test.ts` covering `acceptedScopes()` union semantics, `needsaction` labels, broker `status()` grant state and `env`/`fetchImpl` forwarding, and `classifyFailure()` output scrubbing.
+
 ## 0.0.0-beta.3 (2026-12-27)
 
 - **Gmail search window:** `gws.gmail` now appends a server-side `after:` lower bound (wrapping `OR` and `|` queries so precedence stays intact) and stops walking `nextPageToken` once a non-empty newest-first page hydrates cleanly with zero dropped noise, unreadable, refused, or in-window items and every event strictly older than the lower-bound rounding buffer.

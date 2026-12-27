@@ -111,7 +111,7 @@ function eventLabels(item: Record<string, unknown>): string[] {
   const attendees = recordsOf(item["attendees"])
   const self = attendees.find((attendee) => attendee["self"] === true)
   const response = self?.["responseStatus"]
-  if (typeof response === "string" && response !== "" && response !== "needsAction") labels.push(response.toLowerCase())
+  if (typeof response === "string" && response !== "") labels.push(response.toLowerCase())
   if (item["eventType"] === "outOfOffice") labels.push("out-of-office")
   if (item["eventType"] === "focusTime") labels.push("focus-time")
   return [...new Set(labels)].slice(0, EVENT_LIMITS.labels)

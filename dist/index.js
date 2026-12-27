@@ -28742,7 +28742,7 @@ function grantedScopes(value) {
 function acceptedScopes(operation) {
   const command = commandOf(operation);
   if (!command) return [];
-  return command.scopes.length > 0 ? command.scopes : command.allScopes ?? [];
+  return unique([...command.allScopes ?? [], ...command.scopes]);
 }
 function grants(accepted, granted) {
   return accepted.length === 0 || accepted.some((scope3) => granted.includes(scope3));
@@ -40214,7 +40214,7 @@ function eventLabels(item2) {
   const attendees = recordsOf(item2["attendees"]);
   const self = attendees.find((attendee) => attendee["self"] === true);
   const response = self?.["responseStatus"];
-  if (typeof response === "string" && response !== "" && response !== "needsAction") labels.push(response.toLowerCase());
+  if (typeof response === "string" && response !== "") labels.push(response.toLowerCase());
   if (item2["eventType"] === "outOfOffice") labels.push("out-of-office");
   if (item2["eventType"] === "focusTime") labels.push("focus-time");
   return [...new Set(labels)].slice(0, EVENT_LIMITS.labels);
@@ -42252,7 +42252,9 @@ var Accounts = class {
     this.integrations = runtime.options.integrationIds ?? new Map(Object.keys(runtime.config.accounts).map((alias2) => [alias2, alias2 === "default" ? "gws" : `gws-${alias2}`]));
     this.names = integrationNames(runtime.config.accounts);
     this.broker = createBrokerCredentialCache({
-      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint
+      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
+      ...runtime.options.env === void 0 ? {} : { env: runtime.options.env },
+      ...runtime.options.fetchImpl === void 0 ? {} : { fetch: runtime.options.fetchImpl }
     });
   }
   runtime;
@@ -42315,11 +42317,61 @@ var Accounts = class {
         }
         if (profile.mode === "broker") {
           const endpoint = profile.brokerEndpoint ?? config3.connectorTokenEndpoint;
-          const connected2 = hasHostBroker(endpoint, this.env());
+          let connection = { connected: false, needsAuth: false };
+          if (hasHostBroker(endpoint, this.env())) {
+            const timeout = AbortSignal.timeout(BROKER_STATUS_TIMEOUT_MS);
+            const probeSignal = signal === void 0 ? timeout : AbortSignal.any([signal, timeout]);
+            try {
+              const cred = await this.broker(alias2, profile, probeSignal, {
+                ...sessionID === void 0 || sessionID === "" ? {} : { sessionID }
+              });
+              connection = {
+                connected: true,
+                needsAuth: false,
+                signIn: {
+                  access: defaultAccess(profile),
+                  grantedScopes: [...cred.grantedScopes],
+                  ...cred.email === void 0 ? {} : { email: cred.email },
+                  ...cred.domain === void 0 ? {} : { domain: cred.domain }
+                }
+              };
+            } catch (error3) {
+              this.runtime.assertActive(signal);
+              const message2 = error3 instanceof Error ? error3.message : "";
+              const nextStep = extractNextStep(message2);
+              if (message2.startsWith("AUTH_REQUIRED:")) {
+                connection = { connected: false, needsAuth: true, ...nextStep === void 0 ? {} : { nextStep } };
+              } else if (message2.startsWith("PERMISSION_DENIED:")) {
+                connection = { connected: false, needsAuth: false, ...nextStep === void 0 ? {} : { nextStep } };
+              } else {
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: "The host connector-token broker could not be reached. Retry status in a moment."
+                };
+              }
+            }
+          }
+          const signIn = accountSignInStatus({
+            alias: alias2,
+            name: this.names.get(alias2) ?? "Google Workspace",
+            integrationID,
+            profile,
+            connection,
+            env: this.env()
+          });
+          const shortfalls = signIn.connected && signIn.grantedScopes !== void 0 && signIn.grantedScopes.length > 0 ? statusShortfalls(profile, signIn.grantedScopes) : [];
           return {
             ...base,
-            connected: connected2,
-            ...connected2 ? {} : { nextStep: `Authorise Google Workspace for '${alias2}' in your workspace connector settings, then check status again.` }
+            integrationID,
+            connected: signIn.connected,
+            ...signIn.needsAuth ? { needsAuth: true } : {},
+            ...signIn.access === void 0 ? {} : { access: signIn.access },
+            ...signIn.grantedScopes === void 0 ? {} : { grantedScopes: signIn.grantedScopes },
+            ...signIn.email === void 0 ? {} : { email: signIn.email },
+            ...signIn.domain === void 0 ? {} : { domain: signIn.domain },
+            ...signIn.nextStep === void 0 ? {} : { nextStep: signIn.nextStep },
+            ...shortfalls.length === 0 ? {} : { shortfalls }
           };
         }
         const variable = profile.mode === "service_account" ? profile.credentialsFileEnv : profile.tokenEnv;
@@ -42417,20 +42469,11 @@ var Accounts = class {
     this.broker.invalidate(account);
   }
   async brokerCredential(account, profile, ctx, forceRefresh) {
-    const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint;
     const cred = await this.runtime.wait(
-      (settled) => this.broker(
-        account,
-        profile,
-        settled,
-        {
-          ...forceRefresh ? { forceRefresh: true } : {},
-          ...ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId },
-          ...this.runtime.options.env === void 0 ? {} : { env: this.runtime.options.env },
-          ...this.runtime.options.fetchImpl === void 0 ? {} : { fetch: this.runtime.options.fetchImpl },
-          ...endpoint === void 0 ? {} : { endpoint }
-        }
-      ),
+      (settled) => this.broker(account, profile, settled, {
+        ...forceRefresh ? { forceRefresh: true } : {},
+        ...ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }
+      }),
       ctx.signal
     );
     return { access: cred.access, grantedScopes: cred.grantedScopes };
@@ -42524,9 +42567,18 @@ function syncAgenticClientHint(profile, nextStep) {
   }
   return nextStep;
 }
+var BROKER_STATUS_TIMEOUT_MS = 5e3;
+function extractNextStep(message2) {
+  const marker = "Next step:";
+  const index = message2.indexOf(marker);
+  if (index === -1) return void 0;
+  const value = message2.slice(index + marker.length).trim();
+  return value === "" ? void 0 : value;
+}
 function classifyFailure(text5, _operation, result) {
   const clean3 = stripAnsi(text5).replace(/\s+/gu, " ").trim();
-  const short = clean3.slice(0, 300);
+  const exitCode = result?.exitCode;
+  const exitNote = exitCode === void 0 ? "" : ` (exit ${exitCode})`;
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean3)) {
     return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
       next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done."
@@ -42558,21 +42610,24 @@ function classifyFailure(text5, _operation, result) {
     });
   }
   if (/PERMISSION_DENIED|403|forbidden/i.test(clean3)) {
-    return new GwsError("PERMISSION_DENIED", short === "" ? "Google refused the action" : `Google refused the action: ${short}`, {
+    const httpNote = /\b403\b/.test(clean3) ? " (HTTP 403)" : "";
+    return new GwsError("PERMISSION_DENIED", `Google refused the action${httpNote}`, {
       next: "Check the account's access to the resource and any Workspace administrator policy; do not work around a denial."
     });
   }
   if (/NOT_FOUND|404/i.test(clean3)) {
-    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "the requested resource was not found" : `Google reported: ${short}`, {
+    const httpNote = /\b404\b/.test(clean3) ? " (HTTP 404)" : "";
+    return new GwsError("GWS_VALIDATION_ERROR", `the requested resource was not found${httpNote}`, {
       next: "Check the ids and parameters with catalog and schema, then retry."
     });
   }
-  if (/INVALID_ARGUMENT|400|flag|unknown|required/i.test(clean3) && (result?.exitCode ?? 1) !== 0) {
-    return new GwsError("GWS_VALIDATION_ERROR", short === "" ? "gwscli rejected the arguments" : `gwscli rejected the arguments: ${short}`, {
+  if (/INVALID_ARGUMENT|400|flag|unknown|required/i.test(clean3) && (exitCode ?? 1) !== 0) {
+    const detail2 = /\b400\b/.test(clean3) ? " (HTTP 400)" : exitNote;
+    return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail2}`, {
       next: "Check the operation's flags with schema, fix input, then retry."
     });
   }
-  return new GwsError("GWS_UNAVAILABLE", short === "" ? "gwscli exited with an error" : `gwscli failed: ${short}`, {
+  return new GwsError("GWS_UNAVAILABLE", `gwscli exited with an error${exitNote}`, {
     next: "Retry once; if it fails again, tell the person the command Google's gwscli reported failed."
   });
 }
