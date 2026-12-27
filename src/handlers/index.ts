@@ -37,8 +37,9 @@ export function createHandlers(input: {
   readonly revokeAccount?: (alias: string, signal?: AbortSignal) => Promise<void>
   readonly addAccount?: (request?: DynamicAccountAddInput) => Promise<DynamicAccountAddOutput>
   readonly removeAccount?: (request: DynamicAccountRemoveInput) => Promise<DynamicAccountRemoveOutput>
+  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[]) => void | Promise<void>
 }): HandlerTable {
-  const { runtime, manifest, version, state, revokeAccount, addAccount, removeAccount } = input
+  const { runtime, manifest, version, state, revokeAccount, addAccount, removeAccount, onAccountStates } = input
   const accountTelemetry = createAccountTelemetry(manifest, { version })
   return {
     status: statusHandler({
@@ -47,6 +48,7 @@ export function createHandlers(input: {
       state,
       runtimeStatus: (sessionID) => runtime.status(undefined, sessionID),
       accountTelemetry,
+      ...(onAccountStates === undefined ? {} : { onAccountStates }),
     }),
     accounts_list: accountsListHandler({ title: manifest.plugin.title, runtimeStatus: (sessionID) => runtime.status(undefined, sessionID) }),
     accounts_add: accountsAddHandler(addAccount),

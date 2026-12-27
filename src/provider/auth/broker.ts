@@ -1,12 +1,12 @@
 import {
-  CONNECTOR_TOKEN_URL_ENV,
   connectorToken,
-  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
-  DEFAULT_RESOURCE_TOKEN_SYMBOL,
 } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import type { AccountCredential } from "../accounts.js"
 import type { AccessLevel, AccountProfile } from "../domain/types.js"
+import { hasHostBroker } from "./broker-detect.js"
 import { signInScopes } from "./form.js"
+
+export { hasHostBroker }
 
 /**
  * Host-neutral connector-token broker client for `mode: "broker"` Google Workspace accounts.
@@ -18,8 +18,6 @@ import { signInScopes } from "./form.js"
  */
 
 const REFRESH_MARGIN_MS = 30_000
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
 interface BrokerCredential extends AccountCredential {
   readonly email?: string
@@ -56,25 +54,6 @@ function normalizeExpiryMs(expiresAt: number | undefined, expiresIn: number | un
     return nowMs + Math.max(0, Math.floor(expiresIn)) * 1000
   }
   return undefined
-}
-
-function hasBridgeSymbol(): boolean {
-  try {
-    const store = globalThis as unknown as Record<symbol, unknown>
-    const direct = store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)]
-    if (typeof direct === "function") return true
-    if (isRecord(direct) && (typeof direct["connectorToken"] === "function" || typeof direct["token"] === "function")) return true
-    const shared = store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
-    return isRecord(shared) && typeof shared["connectorToken"] === "function"
-  } catch {
-    return false
-  }
-}
-
-/** True when a host connector-token endpoint or global bridge is present for this account. */
-export function hasHostBroker(endpoint: string | undefined, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  const url = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim()
-  return (url !== undefined && url !== "") || hasBridgeSymbol()
 }
 
 /** Resolve one short-lived Google Workspace credential from `plugin-contract`'s `connectorToken`. */

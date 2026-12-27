@@ -7373,7 +7373,7 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VVU2WZ4S.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DFYMWDTB.js
 import { randomBytes } from "node:crypto";
 var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
 var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
@@ -7423,7 +7423,7 @@ function traceHeaders(trace) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YXJ5LHIM.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BVCL2PI2.js
 var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 var SHAPED = Object.freeze([
   // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
@@ -7545,14 +7545,14 @@ function secretKinds(text5) {
   return [...new Set(secretFindings(text5).map((finding) => finding.kind))];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-TQJJTWP3.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-IZKZASUD.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
   for (var name2 in all)
     __defProp2(target, name2, { get: all[name2], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-NSEP3N44.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AJP5IFD3.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -16177,7 +16177,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VJGF2H4N.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7VTTQ5UE.js
 var iso_exports = {};
 __export2(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -16933,7 +16933,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-D6JUMAGF.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YSHLZHMF.js
 import { createHash } from "node:crypto";
 function canonicalJson(value) {
   return write(value, /* @__PURE__ */ new Set());
@@ -17545,7 +17545,7 @@ function validator(name2, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-TONJ2WZD.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VN2GTSED.js
 import { createHash as createHash2 } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -18969,7 +18969,7 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GDKL7YLL.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5OYT5IZB.js
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
   if (!plain(spec)) return void 0;
@@ -18990,7 +18990,7 @@ function paramSchemaProblems(spec, what) {
   return [];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-K7YLYWAI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-TLI6LSYJ.js
 var MANIFEST_VERSION = 2;
 var OPENCODE_RANGE = "2.6.7";
 var TESTED_OPENCODE = OPENCODE_RANGE;
@@ -19037,7 +19037,7 @@ var SCOPE_KEY_KINDS = ["set", "scalar", "opaque"];
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
 var ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"];
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JKL7W3AY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4I2DIFY7.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
 var CURSOR_VERSION = 2;
@@ -19084,7 +19084,7 @@ function decodeBoundCursor(binding5, cursor) {
   return { ok: true, state };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YLYWFJEX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KW6MTGPI.js
 import { createHash as createHash4 } from "node:crypto";
 var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
 var URL_SCHEMES_MAX = 8;
@@ -19916,7 +19916,7 @@ function eventsListResult(identity, events2, cursor, more, extras = {}) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-P5LNAT5C.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ENQJDCAG.js
 var text2 = (max) => string2().max(max);
 var httpsUrl = string2().max(2048).refine((value) => {
   try {
@@ -20107,7 +20107,7 @@ function inlineOutputSchema(schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CKZQ7I6F.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KDSCXSZF.js
 var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 var ACCOUNT_ALIAS = /^[a-z][a-z0-9_]{0,31}$/;
 var KID = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -20159,7 +20159,7 @@ function hashProblem(value, what) {
   return typeof value === "string" && HASH.test(value) ? void 0 : `${what} is not a sha256:<64 lowercase hex digits> hash`;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JCDYFWGY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-IY5Z5NIB.js
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
@@ -21094,7 +21094,7 @@ var MANIFEST_SCHEMA = {
   }
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-R66UZ7MP.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-OSPN7BJT.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
@@ -21910,7 +21910,7 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MMAMJ6CG.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KS4AETGX.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
@@ -22419,7 +22419,7 @@ function createDynamicAccountsManager(context2, request) {
     }
     for (const field2 of Object.keys(raw)) {
       if (!ADD_KEYS.has(field2)) {
-        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts.add input`, next: "Pass only alias, profile, label and ownerId." };
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts_add input`, next: "Pass only alias, profile, label and ownerId." };
       }
     }
     const staticAliases = new Set(staticAccounts.map((account) => account.alias));
@@ -22567,7 +22567,7 @@ function createDynamicAccountsManager(context2, request) {
     }
     for (const field2 of Object.keys(input)) {
       if (!REMOVE_KEYS.has(field2)) {
-        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts.remove input`, next: "Pass only alias." };
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field2}" in accounts_remove input`, next: "Pass only alias." };
       }
     }
     if (!Object.hasOwn(input, "alias")) {
@@ -23202,14 +23202,14 @@ async function createQuietSurface(options) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6K6SAL2H.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HAX3YB7T.js
 var SEGMENT = "[A-Za-z0-9_$-]+(?:\\[\\])?";
 var PICK_PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT})*$`);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-T5YSUEKI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EYCYVCME.js
 var DAY_MINUTES = 24 * 60;
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-YKCWHMAO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KEC3T2QB.js
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain5(value)) return void 0;
@@ -23230,7 +23230,7 @@ function failure2(code, what, next, retryAfterSec) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UJSFHF5V.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-747MDYGM.js
 function evaluate(rules, action2, resource = "*") {
   return rules.findLast((rule) => wildcard(rule.action, action2) && wildcard(rule.resource, resource))?.effect ?? "ask";
 }
@@ -23306,7 +23306,7 @@ async function applyAccess(context2, request) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JNRBDXZN.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SLDBQ4WQ.js
 var plain6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function reject(code, what, next) {
   return { ok: false, code, what, next };
@@ -23468,7 +23468,7 @@ function parseHostCostCeiling(value) {
   return { ok: true, micros: value };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-N7ZC43DH.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AS3TAH7Y.js
 import { createHash as createHash5 } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -23609,7 +23609,7 @@ function canonicalScope2(scope3) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7PWPESDA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PITCKJUR.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -24040,7 +24040,7 @@ async function verify(request, requireStore) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BQB2HXSX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XKTWQVCJ.js
 import { createHash as createHash6, randomBytes as randomBytes3, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
@@ -25986,7 +25986,7 @@ async function authorizeHostExecution(provider, request) {
   return validateHostExecutionGrant(grant);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-FV4ULSRU.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XO2Y56Z2.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX2 = 160;
@@ -26064,9 +26064,11 @@ function checkBusData(name2, event, value) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/register.js
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { existsSync as existsSync3 } from "node:fs";
 import { randomUUID as randomUUID22 } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID32 } from "node:crypto";
 async function rejectPendingAsk(context2, call) {
@@ -27881,7 +27883,7 @@ function requestIdFrom(carriers, fallbackId) {
     const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
     if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized;
   }
-  return `req_${randomUUID4().replaceAll("-", "")}`;
+  return `req_${randomUUID5().replaceAll("-", "")}`;
 }
 function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
   const { traceparent, tracestate } = extractTraceFields(carriers);
@@ -29094,6 +29096,9 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context2, manifest2, accounts, options) {
+  const initialAliases = new Set(
+    manifest2.accounts === void 0 || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias)
+  );
   const knownAliases = /* @__PURE__ */ new Map();
   for (const account of accounts) knownAliases.set(account.alias, account);
   if (options.getAccounts !== void 0) {
@@ -29173,6 +29178,8 @@ async function installMcpGuard(context2, manifest2, accounts, options) {
     if (decision.forced || forcedScopes.has(scope3)) {
       event.effect = "ask";
       annotateForcedMetadata(event, matched.spending);
+    } else if (!options.localMachine && !matched.undeclared && !initialAliases.has(row.alias) && row.item.effect === "ask" && decision.effectiveClass === "write" && event.effect === "allow") {
+      event.effect = "ask";
     }
   };
   const hook = await context2.permission.hook("evaluate", (event) => evaluate2(event));
@@ -29333,6 +29340,58 @@ function assertNoSpoofedPrincipal(name2, wiring) {
 async function register(context2, manifest2, handlers, wiring = {}) {
   return registerWithCapability(context2, manifest2, handlers, wiring, void 0);
 }
+function createLazyExecutionJournal(open4, meta4) {
+  let inner;
+  let closed = false;
+  const ensure = () => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+    }
+    if (inner === void 0) inner = open4();
+    return inner;
+  };
+  return {
+    get path() {
+      return inner?.path ?? meta4.path;
+    },
+    get workerId() {
+      return inner?.workerId ?? meta4.workerId;
+    },
+    get now() {
+      return inner?.now ?? meta4.now;
+    },
+    grantStore: {
+      consume(claims) {
+        return ensure().grantStore.consume(claims);
+      }
+    },
+    recordPlan: (record4) => ensure().recordPlan(record4),
+    joinPlan: (record4, options) => ensure().joinPlan(record4, options),
+    planOwner: (planId) => ensure().planOwner(planId),
+    reserve: (planId, context2) => ensure().reserve(planId, context2),
+    accountOf: (planId) => ensure().accountOf(planId),
+    planHasSecret: (planId) => ensure().planHasSecret(planId),
+    check: (planId, context2) => ensure().check(planId, context2),
+    release: (reservation) => ensure().release(reservation),
+    claim: (reservation, options) => ensure().claim(reservation, options),
+    measurementRequest: (claim3, phase) => ensure().measurementRequest(claim3, phase),
+    beginDispatch: (claim3, options) => ensure().beginDispatch(claim3, options),
+    complete: (claim3, result, options) => ensure().complete(claim3, result, options),
+    fail: (claim3, error3, options) => ensure().fail(claim3, error3, options),
+    beginDirect: (record4) => ensure().beginDirect(record4),
+    consumeGrant: (claims) => ensure().consumeGrant(claims),
+    recover: (options) => ensure().recover(options),
+    status: (planId, context2) => ensure().status(planId, context2),
+    prune: (options) => ensure().prune(options),
+    close() {
+      closed = true;
+      if (inner !== void 0) {
+        inner.close();
+        inner = void 0;
+      }
+    }
+  };
+}
 async function registerWithCapability(context2, manifest2, handlers, wiring, hostCapability) {
   manifest2 = MANIFEST_SCHEMA.parse(manifest2);
   const name2 = manifest2.plugin.name;
@@ -29345,6 +29404,20 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
+  }
+  const classifyMcpCall = classifyMcpCallOf(wiring);
+  let mcpGuard;
+  try {
+    mcpGuard = await installMcpGuard(context2, manifest2, accounts, {
+      wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+      accessLevel: access.level,
+      localMachine,
+      ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+      ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
+    });
+  } catch (error3) {
+    await access.dispose().catch(() => void 0);
+    throw error3;
   }
   let journal;
   let ownsJournal = false;
@@ -29365,34 +29438,49 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
       journal = wiring.execution.journal;
     } else {
       const executionPath = wiring.execution?.path ?? defaultExecutionPath(name2);
-      try {
-        journal = openExecutionJournal({
-          path: executionPath,
-          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
-          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-        });
-        journal.prune();
-        if (wiring.execution?.recover !== false) journal.recover();
+      const workerId = wiring.execution?.workerId ?? randomUUID4();
+      const openDefaultJournal = () => {
+        let opened;
+        try {
+          opened = openExecutionJournal({
+            path: executionPath,
+            ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+            ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+            ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+            ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+            ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+            workerId
+          });
+          opened.prune();
+          if (wiring.execution?.recover !== false) opened.recover();
+          return opened;
+        } catch (openError) {
+          opened?.close();
+          const message2 = openError instanceof Error ? openError.message : String(openError);
+          const locked = /database is locked|SQLITE_BUSY/i.test(message2);
+          return openUnavailableExecutionJournal(
+            executionPath,
+            locked ? "another OpenCode window is using it, try again" : message2.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+            locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+          );
+        }
+      };
+      if (wiring.execution?.recover === true || existsSync3(executionPath)) {
+        journal = openDefaultJournal();
         ownsJournal = true;
-      } catch (openError) {
-        journal?.close();
-        journal = void 0;
-        const message2 = openError instanceof Error ? openError.message : String(openError);
-        const locked = /database is locked|SQLITE_BUSY/i.test(message2);
-        journal = openUnavailableExecutionJournal(
-          executionPath,
-          locked ? "another OpenCode window is using it, try again" : message2.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
-          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
-        );
+      } else {
+        journal = createLazyExecutionJournal(openDefaultJournal, {
+          path: executionPath,
+          workerId,
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now }
+        });
+        ownsJournal = true;
       }
     }
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error3) {
     closeJournal();
+    await mcpGuard.dispose().catch(() => void 0);
     await access.dispose().catch(() => void 0);
     throw error3;
   }
@@ -29400,11 +29488,11 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name2;
   const planSecrets = /* @__PURE__ */ new Map();
-  return withCleanup([() => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => {
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => access.dispose()], async () => {
+  }], async () => {
     const telemetry = createRegisterTelemetry(manifest2, wiring.telemetry);
     const toolList = context2.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context2.tool);
@@ -29433,31 +29521,56 @@ async function registerWithCapability(context2, manifest2, handlers, wiring, hos
     const rpc = await installRpc(context2, environment, access.level, wiring.grant, writer);
     bus = createBus(name2, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context2, environment, writer);
-      return withCleanup([() => tools.dispose()], async () => {
-        const classifyMcpCall = classifyMcpCallOf(wiring);
-        const mcpGuard = await installMcpGuard(context2, manifest2, accounts, {
-          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
-          accessLevel: access.level,
-          localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
-          ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
-        });
-        return {
+      const toolSurface = await createQuietSurface({
+        connected: wiring.connected !== false,
+        register: async () => {
+          const tools = await installTools(context2, environment, writer);
+          return () => tools.dispose();
+        }
+      });
+      return withCleanup([() => toolSurface.dispose()], async () => {
+        const registration = {
           name: name2,
           bus,
+          setConnected(connected) {
+            return toolSurface.setConnected(connected);
+          },
           async dispose() {
-            await mcpGuard.dispose().catch(() => void 0);
+            await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);
-            await tools.dispose().catch(() => void 0);
+            await mcpGuard.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
             clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };
+        Object.defineProperty(registration, "setConnected", {
+          value: (connected) => toolSurface.setConnected(connected),
+          enumerable: false
+        });
+        return registration;
       });
     });
   });
+}
+
+// src/provider/auth/broker-detect.ts
+var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function hasBridgeSymbol() {
+  try {
+    const store = globalThis;
+    const direct = store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)];
+    if (typeof direct === "function") return true;
+    if (isRecord4(direct) && (typeof direct["connectorToken"] === "function" || typeof direct["token"] === "function")) return true;
+    const shared = store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)];
+    return isRecord4(shared) && typeof shared["connectorToken"] === "function";
+  } catch {
+    return false;
+  }
+}
+function hasHostBroker(endpoint, env = process.env) {
+  const url2 = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
+  return url2 !== void 0 && url2 !== "" || hasBridgeSymbol();
 }
 
 // src/provider/catalogue.ts
@@ -36190,8 +36303,18 @@ function resolveRedirectOptions(scope3, flat, nested, env) {
 function defaultServices() {
   return [...catalogue().services];
 }
-function defaultAccounts() {
+function defaultAccounts(autoBroker) {
+  if (autoBroker) {
+    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "write", scopes: [] } };
+  }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } };
+}
+var INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth"];
+function shouldAutoBrokerAccount(rawProfile, hostHasBroker, pluginHasOAuthClient) {
+  if (!hostHasBroker || pluginHasOAuthClient) return false;
+  if (rawProfile === void 0) return true;
+  if (typeof rawProfile !== "object" || rawProfile === null || Array.isArray(rawProfile)) return false;
+  return !INTERACTIVE_KEYS.some((key) => key in rawProfile);
 }
 function checkServices(services, where) {
   const known = new Set(catalogue().services);
@@ -36262,14 +36385,16 @@ function profileFrom(raw, aliasName, topRedirect, topBrokerEndpoint) {
     ...raw.broker?.connectorKind === void 0 ? {} : { brokerConnectorKind: raw.broker.connectorKind }
   };
 }
-function resolveDynamicProfile(aliasName, rawProfile, config3) {
+function resolveDynamicProfile(aliasName, rawProfile, config3, env = process.env) {
   const checkedAlias = alias.safeParse(aliasName);
   if (!checkedAlias.success) {
     throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.error.issues[0]?.message ?? "invalid alias"}`, {
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
     });
   }
-  const parsed = accountProfile.safeParse(rawProfile === void 0 ? {} : rawProfile);
+  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config3.connectorTokenEndpoint, env), config3.oauthClient !== void 0);
+  const effectiveRaw = autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile) ? { ...rawProfile, mode: "broker" } : autoBroker ? { mode: "broker" } : rawProfile === void 0 ? {} : rawProfile;
+  const parsed = accountProfile.safeParse(effectiveRaw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "profile"}: ${issue3.message}`).join("; ");
     throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
@@ -36277,7 +36402,8 @@ function resolveDynamicProfile(aliasName, rawProfile, config3) {
     });
   }
   try {
-    return profileFrom(parsed.data, aliasName, config3.redirect, config3.connectorTokenEndpoint);
+    const profile = profileFrom(parsed.data, aliasName, config3.redirect, config3.connectorTokenEndpoint);
+    return autoBroker ? { ...profile, autoBroker: true } : profile;
   } catch (error3) {
     if (error3 instanceof GwsError && error3.code === "OPTIONS_INVALID") {
       throw new GwsError("ACCOUNT_INVALID", error3.detail, { next: error3.next });
@@ -36298,10 +36424,23 @@ function loadConfig(raw, env = process.env) {
     parsed.oauth,
     env
   );
-  const accountEntries = Object.entries(parsed.accounts ?? defaultAccounts());
+  const hostHasBroker = hasHostBroker(parsed.connectorTokenEndpoint, env);
+  const pluginHasOAuthClient = parsed.oauthClient !== void 0;
+  const rawAccountsObj = raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof raw["accounts"] === "object" && raw["accounts"] !== null && !Array.isArray(raw["accounts"]) ? raw["accounts"] : void 0;
   const accounts = {};
-  for (const [aliasName, rawProfile] of accountEntries) {
-    accounts[aliasName] = profileFrom(rawProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint);
+  if (parsed.accounts === void 0) {
+    const autoDefault = shouldAutoBrokerAccount(void 0, hostHasBroker, pluginHasOAuthClient);
+    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault))) {
+      accounts[aliasName] = profile;
+    }
+  } else {
+    for (const [aliasName, rawProfile] of Object.entries(parsed.accounts)) {
+      const origProfile = rawAccountsObj !== void 0 && Object.hasOwn(rawAccountsObj, aliasName) ? rawAccountsObj[aliasName] : void 0;
+      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasOAuthClient);
+      const effectiveProfile = autoBroker ? { ...rawProfile, mode: "broker" } : rawProfile;
+      const built = profileFrom(effectiveProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint);
+      accounts[aliasName] = autoBroker ? { ...built, autoBroker: true } : built;
+    }
   }
   if (parsed.services !== void 0) checkServices(parsed.services, "options.services");
   return {
@@ -36554,7 +36693,6 @@ function readAnswer(answer) {
 
 // src/provider/auth/broker.ts
 var REFRESH_MARGIN_MS = 3e4;
-var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function defaultBrokerAccess(profile) {
   if (typeof profile.access === "string") return profile.access;
   return Object.values(profile.access).includes("write") ? "write" : "read";
@@ -36570,22 +36708,6 @@ function normalizeExpiryMs(expiresAt, expiresIn, nowMs) {
     return nowMs + Math.max(0, Math.floor(expiresIn)) * 1e3;
   }
   return void 0;
-}
-function hasBridgeSymbol() {
-  try {
-    const store = globalThis;
-    const direct = store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)];
-    if (typeof direct === "function") return true;
-    if (isRecord4(direct) && (typeof direct["connectorToken"] === "function" || typeof direct["token"] === "function")) return true;
-    const shared = store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)];
-    return isRecord4(shared) && typeof shared["connectorToken"] === "function";
-  } catch {
-    return false;
-  }
-}
-function hasHostBroker(endpoint, env = process.env) {
-  const url2 = endpoint ?? env[CONNECTOR_TOKEN_URL_ENV]?.trim();
-  return url2 !== void 0 && url2 !== "" || hasBridgeSymbol();
 }
 async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   const env = options.env ?? process.env;
@@ -36825,7 +36947,7 @@ import { createServer } from "node:http";
 // src/callback-page.ts
 import { readFileSync as readFileSync6 } from "node:fs";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-NZJ5KLZZ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7WNCYSDL.js
 var messages = {
   review: ["Connect", "Review the requested access before continuing."],
   waiting: ["Waiting for approval", "Finish the steps in the window you opened."],
@@ -36959,7 +37081,7 @@ body{margin:0}.pc{min-height:100vh;min-height:100dvh;padding:20px;display:grid;a
 <body><main>${card(input, view)}</main></body></html>`;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LVTW4CSK.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AWWGKBCA.js
 var line = (max) => string2().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine((s) => s.trim() === s);
 var name = string2().regex(/^[a-z0-9]{1,31}$/);
 var scope2 = line(256).refine((key) => !["__proto__", "prototype", "constructor"].includes(key));
@@ -43564,11 +43686,14 @@ function statusHandler(input) {
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]));
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }));
       const accounts = accountStatuses(aliases, signals);
+      if (input.onAccountStates !== void 0) {
+        await Promise.resolve(input.onAccountStates(accounts)).catch(() => void 0);
+      }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
         ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
       });
-      return statusAnswer({
+      const answer = statusAnswer({
         manifest: input.manifest,
         version: input.version,
         hostVersion: input.state.hostVersion,
@@ -43576,6 +43701,12 @@ function statusHandler(input) {
         problems,
         unguardedAgents: await call.unguardedAgents()
       });
+      const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker");
+      const brokerNextStep = status.accounts.find((account) => !account.connected && account.nextStep !== void 0)?.nextStep;
+      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0) {
+        return { ...answer, nextStep: brokerNextStep };
+      }
+      return answer;
     }
   };
 }
@@ -43600,7 +43731,7 @@ function signalOf(account) {
 // src/handlers/index.ts
 var CATEGORIES2 = COMMIT_CATEGORIES;
 function createHandlers(input) {
-  const { runtime, manifest: manifest2, version: version3, state, revokeAccount, addAccount, removeAccount } = input;
+  const { runtime, manifest: manifest2, version: version3, state, revokeAccount, addAccount, removeAccount, onAccountStates } = input;
   const accountTelemetry = createAccountTelemetry(manifest2, { version: version3 });
   return {
     status: statusHandler({
@@ -43608,7 +43739,8 @@ function createHandlers(input) {
       version: version3,
       state,
       runtimeStatus: (sessionID) => runtime.status(void 0, sessionID),
-      accountTelemetry
+      accountTelemetry,
+      ...onAccountStates === void 0 ? {} : { onAccountStates }
     }),
     accounts_list: accountsListHandler({ title: manifest2.plugin.title, runtimeStatus: (sessionID) => runtime.status(void 0, sessionID) }),
     accounts_add: accountsAddHandler(addAccount),
@@ -44610,12 +44742,12 @@ function classifyFailure(text5, _operation, result) {
 }
 
 // src/provider/process/binary.ts
-import { existsSync as existsSync3, lstatSync, readFileSync as readFileSync8, realpathSync, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync4, lstatSync, readFileSync as readFileSync8, realpathSync, statSync as statSync3 } from "node:fs";
 import { dirname as dirname6, isAbsolute as isAbsolute4, join as join7, relative, resolve as resolve5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/provider/process/install.ts
-import { createHash as createHash15, randomUUID as randomUUID5 } from "node:crypto";
+import { createHash as createHash15, randomUUID as randomUUID6 } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { chmod as chmod2, mkdir, open as open3, readFile as readFile2, rename, rm as rm3, stat as stat2 } from "node:fs/promises";
 import { dirname as dirname5, join as join6 } from "node:path";
@@ -44781,7 +44913,7 @@ async function installNative(options) {
   } catch {
     fail2("NATIVE_WRITE_FAILED", `the cache folder ${dir} cannot be created`, options);
   }
-  const id2 = randomUUID5();
+  const id2 = randomUUID6();
   const asset = `${target}.${id2}.gz`;
   const exe = `${target}.${id2}.part`;
   try {
@@ -44875,7 +45007,7 @@ function isUnder(root, candidate) {
 }
 function assertTrusted(path, projectDirectory) {
   if (!isAbsolute4(path)) throw new Error(`BINARY_TRUST_FAILED: Binary path must be absolute: ${path}`);
-  if (!existsSync3(path)) throw new Error(`GWS_UNAVAILABLE: The binary.path option names a missing file: ${path}. Next step: ${OVERRIDE}.`);
+  if (!existsSync4(path)) throw new Error(`GWS_UNAVAILABLE: The binary.path option names a missing file: ${path}. Next step: ${OVERRIDE}.`);
   const real = realpathSync(path);
   const stat3 = statSync3(real);
   if (!stat3.isFile()) throw new Error(`BINARY_TRUST_FAILED: Not a regular file: ${real}`);
@@ -44918,7 +45050,7 @@ function describePlatform(platform) {
 function packageRoot(from) {
   let dir = dirname6(from.startsWith("file:") ? fileURLToPath(from) : from);
   for (; ; ) {
-    if (existsSync3(join7(dir, "package.json"))) return dir;
+    if (existsSync4(join7(dir, "package.json"))) return dir;
     const parent = dirname6(dir);
     if (parent === dir) throw new Error("GWS_UNAVAILABLE: The plugin's package folder was not found. Next step: Reinstall the plugin.");
     dir = parent;
@@ -45550,6 +45682,80 @@ var Runtime = class _Runtime {
   }
 };
 
+// src/quiet-tools.ts
+async function createQuietToolsGate(input) {
+  const callbacks = [];
+  const activeRegistrations = /* @__PURE__ */ new Set();
+  let disposed = false;
+  const disposeAllActive = async () => {
+    const items = [...activeRegistrations];
+    activeRegistrations.clear();
+    for (const reg of items.reverse()) await reg.dispose().catch(() => void 0);
+  };
+  const surface = await createQuietSurface({
+    connected: input.connected,
+    register: async () => {
+      try {
+        for (const callback of callbacks) {
+          const reg = await input.tool.transform(callback);
+          if (disposed) {
+            await reg.dispose().catch(() => void 0);
+            return;
+          }
+          activeRegistrations.add(reg);
+        }
+      } catch (error3) {
+        await disposeAllActive();
+        throw error3;
+      }
+      return disposeAllActive;
+    }
+  });
+  const proxiedTool = new Proxy(input.tool, {
+    get(target, property, receiver) {
+      if (property !== "transform") return Reflect.get(target, property, receiver);
+      return async (callback) => {
+        callbacks.push(callback);
+        let ownReg;
+        if (!disposed && surface.active) {
+          ownReg = await target.transform(callback);
+          if (disposed || !surface.active) {
+            await ownReg.dispose().catch(() => void 0);
+            ownReg = void 0;
+          } else {
+            activeRegistrations.add(ownReg);
+          }
+        }
+        return {
+          async dispose() {
+            const index = callbacks.indexOf(callback);
+            if (index !== -1) callbacks.splice(index, 1);
+            if (ownReg !== void 0) {
+              activeRegistrations.delete(ownReg);
+              const reg = ownReg;
+              ownReg = void 0;
+              await reg.dispose().catch(() => void 0);
+            }
+          }
+        };
+      };
+    }
+  });
+  return {
+    tool: proxiedTool,
+    async setConnected(connected) {
+      if (disposed) return;
+      await surface.setConnected(connected);
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      await surface.dispose();
+      await disposeAllActive();
+    }
+  };
+}
+
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readdirSync as readdirSync2, readFileSync as readFileSync10 } from "node:fs";
@@ -45712,6 +45918,7 @@ var index_default = Plugin.define({
     const reportAuthState = integrationAuthReporter(ctx, config3, integrations);
     const tokenProvider = integrationTokenProvider(ctx, config3, integrations);
     let skillSurface;
+    let quietTools;
     let skillsSync;
     let runtime;
     const fetchAccountStatuses = async () => {
@@ -45758,10 +45965,19 @@ var index_default = Plugin.define({
         }
       });
       const activeSurface = skillSurface;
+      const accountProfiles = Object.values(config3.accounts);
+      const allAutoBroker = accountProfiles.length > 0 && accountProfiles.every((profile) => profile.autoBroker === true);
+      if (allAutoBroker) {
+        quietTools = await createQuietToolsGate({ tool: ctx.tool, connected: initialConnected });
+      }
+      const activeQuietTools = quietTools;
+      const applyConnected = async (connected) => {
+        await Promise.all([activeSurface.setConnected(connected), activeQuietTools?.setConnected(connected)]);
+      };
       skillsSync = createSkillsSync({
         initialConnected,
         fetchStatuses: fetchAccountStatuses,
-        setConnected: (connected) => activeSurface.setConnected(connected)
+        setConnected: applyConnected
       });
       commandsRegistration = await registerCommands(ctx, runtime);
       const activeRuntime = runtime;
@@ -45793,8 +46009,14 @@ var index_default = Plugin.define({
         hostVersion: ctx.app.version,
         accountProblems
       };
+      const registerCtx = activeQuietTools === void 0 ? ctx : new Proxy(ctx, {
+        get(target, property, receiver) {
+          if (property === "tool") return activeQuietTools.tool;
+          return Reflect.get(target, property, receiver);
+        }
+      });
       registration = await hostRegister(
-        ctx,
+        registerCtx,
         manifest,
         createHandlers({
           runtime,
@@ -45817,7 +46039,10 @@ var index_default = Plugin.define({
             skillsSync?.sync();
             return added;
           },
-          removeAccount: async (input) => activeAccounts.remove(input)
+          removeAccount: async (input) => activeAccounts.remove(input),
+          ...activeQuietTools === void 0 ? {} : {
+            onAccountStates: (states) => applyConnected(hasConnectedAccount(states))
+          }
         }),
         { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() }
       );
@@ -45829,6 +46054,7 @@ var index_default = Plugin.define({
       return async () => {
         skillsSync?.dispose();
         await commandsRegistration?.dispose().catch(() => void 0);
+        await quietTools?.dispose().catch(() => void 0);
         await skillSurface?.dispose().catch(() => void 0);
         await registration?.dispose().catch(() => void 0);
         await accounts?.dispose().catch(() => void 0);
@@ -45837,6 +46063,7 @@ var index_default = Plugin.define({
     } catch (error3) {
       skillsSync?.dispose();
       await commandsRegistration?.dispose().catch(() => void 0);
+      await quietTools?.dispose().catch(() => void 0);
       await skillSurface?.dispose().catch(() => void 0);
       await registration?.dispose().catch(() => void 0);
       await accounts?.dispose().catch(() => void 0);

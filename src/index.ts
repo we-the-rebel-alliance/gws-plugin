@@ -16,6 +16,7 @@ import { manifest, packageVersion } from "./manifest.js"
 import { loadConfig } from "./provider/domain/config.js"
 import { integrationIds } from "./provider/auth/google.js"
 import { Runtime } from "./provider/index.js"
+import { createQuietToolsGate, type QuietToolsGate } from "./quiet-tools.js"
 import { readSkills, registerSkills } from "./skills.js"
 import { createSkillsSync, type SkillsSync } from "./skills-sync.js"
 
@@ -32,6 +33,7 @@ export default Plugin.define({
     const reportAuthState = integrationAuthReporter(ctx, config, integrations)
     const tokenProvider = integrationTokenProvider(ctx, config, integrations)
     let skillSurface: QuietSurface | undefined
+    let quietTools: QuietToolsGate | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
     const fetchAccountStatuses = async (): Promise<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined> => {
@@ -80,10 +82,19 @@ export default Plugin.define({
         },
       })
       const activeSurface = skillSurface
+      const accountProfiles = Object.values(config.accounts)
+      const allAutoBroker = accountProfiles.length > 0 && accountProfiles.every((profile) => profile.autoBroker === true)
+      if (allAutoBroker) {
+        quietTools = await createQuietToolsGate({ tool: ctx.tool, connected: initialConnected })
+      }
+      const activeQuietTools = quietTools
+      const applyConnected = async (connected: boolean): Promise<void> => {
+        await Promise.all([activeSurface.setConnected(connected), activeQuietTools?.setConnected(connected)])
+      }
       skillsSync = createSkillsSync({
         initialConnected,
         fetchStatuses: fetchAccountStatuses,
-        setConnected: (connected) => activeSurface.setConnected(connected),
+        setConnected: applyConnected,
       })
       commandsRegistration = await registerCommands(ctx, runtime)
       const activeRuntime = runtime
@@ -118,8 +129,17 @@ export default Plugin.define({
         accountProblems,
       }
       // Register handlers and access rules with live getAccounts BEFORE syncing dynamic integrations.
+      const registerCtx =
+        activeQuietTools === undefined
+          ? ctx
+          : new Proxy(ctx, {
+              get(target, property, receiver) {
+                if (property === "tool") return activeQuietTools.tool
+                return Reflect.get(target, property, receiver)
+              },
+            })
       registration = await hostRegister(
-        ctx,
+        registerCtx,
         manifest,
         createHandlers({
           runtime,
@@ -143,6 +163,11 @@ export default Plugin.define({
             return added
           },
           removeAccount: async (input) => activeAccounts.remove(input),
+          ...(activeQuietTools === undefined
+            ? {}
+            : {
+                onAccountStates: (states) => applyConnected(hasConnectedAccount(states)),
+              }),
         }),
         { telemetry: { version: packageVersion }, getAccounts: () => activeAccounts.profiles() },
       )
@@ -154,6 +179,7 @@ export default Plugin.define({
       return async () => {
         skillsSync?.dispose()
         await commandsRegistration?.dispose().catch(() => undefined)
+        await quietTools?.dispose().catch(() => undefined)
         await skillSurface?.dispose().catch(() => undefined)
         await registration?.dispose().catch(() => undefined)
         await accounts?.dispose().catch(() => undefined)
@@ -162,6 +188,7 @@ export default Plugin.define({
     } catch (error) {
       skillsSync?.dispose()
       await commandsRegistration?.dispose().catch(() => undefined)
+      await quietTools?.dispose().catch(() => undefined)
       await skillSurface?.dispose().catch(() => undefined)
       await registration?.dispose().catch(() => undefined)
       await accounts?.dispose().catch(() => undefined)
