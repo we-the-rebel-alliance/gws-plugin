@@ -175,7 +175,9 @@ export function createBrokerCredentialCache(options: {
     const sessionID = callOptions?.sessionID !== undefined && callOptions.sessionID !== "" ? callOptions.sessionID : undefined
     const key = brokerCacheKey(alias, sessionID)
     const startAliasGen = aliasGeneration.get(alias) ?? 0
-    const startKeyGen = keyGeneration.get(key) ?? 0
+    const existingKeyGen = keyGeneration.get(key) ?? 0
+    const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen
+    if (callOptions?.forceRefresh === true) keyGeneration.set(key, startKeyGen)
     const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey
     if (forceRefresh) {
@@ -208,10 +210,11 @@ export function createBrokerCredentialCache(options: {
       !signal?.aborted && (aliasGeneration.get(alias) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen
     if (stillCurrent) {
       invalidated.delete(key)
-      // Record the epoch only after an alias-wide invalidation so entries do not grow when none has occurred.
-      // New sessions created after an alias invalidation also refresh once in case the host broker caches per alias.
-      if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen)
-      if (fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+      const cacheable = fresh.expiresAtMs !== undefined && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs
+      if (cacheable) {
+        // Record the epoch only after an alias-wide invalidation and only for cached credentials to bound map size.
+        // New sessions created after an alias invalidation also refresh once in case the host broker caches per alias.
+        if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen)
         cache.set(key, fresh)
       } else {
         cache.delete(key)
@@ -238,6 +241,9 @@ export function createBrokerCredentialCache(options: {
       }
       for (const existing of [...keyAliasRefreshedGen.keys()]) {
         if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing)
+      }
+      for (const existing of [...keyGeneration.keys()]) {
+        if (existing.startsWith(prefix)) keyGeneration.delete(existing)
       }
     },
   })

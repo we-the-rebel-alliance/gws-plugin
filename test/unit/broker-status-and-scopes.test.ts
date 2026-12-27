@@ -166,6 +166,9 @@ describe("broker status reflects real grant state", () => {
         expect(
           extractNextStep("err. Next step: \u001bP1$rpayload\u001b\\Open \u009fsecret\u009c\u202eSettings\u200b Now."),
         ).toBe("Open Settings Now.")
+        expect(
+          extractNextStep("err. Next step: \u001b(B\u061cOpen\u2060\u00ad \u001b]8;;https://evil.test\u001b\\Settings\u001b_apc\u009c \u0090dcs\u0007still\u009cNow."),
+        ).toBe("Open Settings Now.")
         const surrogateCapped = extractNextStep(`err. Next step: ${"a".repeat(239)}😀tail`)
         expect(surrogateCapped).toBe(`${"a".repeat(239)}😀`)
         expect(Array.from(surrogateCapped ?? "").length).toBe(240)
@@ -202,7 +205,13 @@ describe("broker status reflects real grant state", () => {
         expect(ok.accounts[0]?.connected).toBe(true)
         expect(ok.accounts[0]?.email).toBe("ana.silva@example.test")
         expect(ok.accounts[0]?.domain).toBe("example.test")
-        expect(Array.isArray(ok.accounts[0]?.grantedScopes)).toBe(true)
+        expect(ok.accounts[0]?.grantedScopes).toEqual([
+          "openid",
+          "https://www.googleapis.com/auth/userinfo.email",
+          "https://www.googleapis.com/auth/gmail.modify",
+          "https://www.googleapis.com/auth/calendar.readonly",
+          "https://www.googleapis.com/auth/calendar.events",
+        ])
         expect(ok.accounts[0]?.shortfalls?.filter((s) => s.what.toLowerCase().includes("calendar"))).toEqual([])
         // Reuses cached credential on consecutive status() call until expiresAtMs - 30s.
         const okAgain = await runtime.status()
@@ -450,6 +459,42 @@ describe("broker status reflects real grant state", () => {
       expect(perKeyFlags[3]).toBe(true)
       expect(afterAbort.access).toBe("pk-4")
     }
+
+    // Concurrent forceRefresh: true without invalidate() must prevent an earlier cache-miss read from overwriting the fresh token.
+    {
+      let frCalls = 0
+      let releaseSlow: ((value: Response) => void) | undefined
+      const frCache = createBrokerCredentialCache({
+        env: { OPENCODE_CONNECTOR_TOKEN_URL: "https://broker-fr.example.test/token" },
+        fetch: (async () => {
+          frCalls += 1
+          if (frCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              releaseSlow = resolve
+            })
+          }
+          const accessToken = ["fr", String(frCalls)].join("-")
+          return new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }) as typeof globalThis.fetch,
+      })
+      const slowRead = frCache("work", profile, undefined, { sessionID: "s-fr" })
+      const forced = await frCache("work", profile, undefined, { sessionID: "s-fr", forceRefresh: true })
+      const accessToken = ["fr", "stale"].join("-")
+      releaseSlow?.(
+        new Response(JSON.stringify({ accessToken, grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresIn: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      await slowRead
+      const afterRace = await frCache("work", profile, undefined, { sessionID: "s-fr" })
+      expect(frCalls).toBe(2)
+      expect(afterRace.access).toBe(forced.access)
+      expect(afterRace.access).not.toBe(accessToken)
+    }
   })
 
   it("times out a hanging broker probe after 5 seconds and maps brokerError to account state error in statusHandler", async () => {
@@ -510,10 +555,11 @@ describe("broker status reflects real grant state", () => {
         traceparent: "00-00000000000000000000000000000001-0000000000000001-01",
         unguardedAgents: async () => [],
       } as unknown as Parameters<typeof handler.run>[1])) as {
-        accounts: { alias: string; state: string }[]
+        accounts: { alias: string; state: string; reason?: string }[]
       }
       expect(statusOut.accounts[0]?.alias).toBe("work")
       expect(statusOut.accounts[0]?.state).toBe("error")
+      expect(statusOut.accounts[0]?.reason).toContain("timed out")
     } finally {
       if (previous === undefined) delete store[sym]
       else store[sym] = previous
@@ -521,17 +567,29 @@ describe("broker status reflects real grant state", () => {
     }
   })
 
-  it("forwards sessionID from accounts_list to runtimeStatus", async () => {
+  it("forwards sessionID from accounts_list to runtimeStatus and omits brokerError accounts", async () => {
     const seen: (string | undefined)[] = []
     const handler = accountsListHandler({
       title: "Google Workspace",
       runtimeStatus: async (sessionID) => {
         seen.push(sessionID)
-        return { auditDegraded: false, version: packageVersion, binary: { path: "", version: "" }, services: [], accounts: [] }
+        return {
+          auditDegraded: false,
+          version: packageVersion,
+          binary: { path: "", version: "" },
+          services: ["gmail"],
+          accounts: [
+            { alias: "broken", mode: "broker", services: ["gmail"], connected: false, brokerError: true, access: "read", integrationID: "gws-broken" },
+            { alias: "healthy", mode: "broker", services: ["gmail"], connected: true, access: "read", integrationID: "gws-healthy" },
+          ],
+        }
       },
     })
-    await handler.run({}, { sessionID: "sess-123" } as Parameters<typeof handler.run>[1])
+    const out = (await handler.run({}, { sessionID: "sess-123" } as Parameters<typeof handler.run>[1])) as {
+      accounts: { account: string }[]
+    }
     expect(seen).toEqual(["sess-123"])
+    expect(out.accounts.map((a) => a.account)).toEqual(["healthy"])
   })
 })
 
@@ -545,13 +603,13 @@ describe("classifyFailure scrubs raw gwscli output", () => {
 const args = process.argv.slice(2);
 if (args[0] === "version") { console.log("gwscli version 1.0.24.1047115588"); process.exit(0); }
 const mode = process.env.FAIL_MODE;
-if (mode === "401") { process.stderr.write("HTTP 401 unauthorized: ${leaked}\\n"); process.exit(1); }
-if (mode === "429") { process.stderr.write("HTTP 429 rateLimitExceeded: ${leaked}\\n"); process.exit(1); }
+if (mode === "401") { process.stderr.write("HTTP 401: ${leaked}\\n"); process.exit(1); }
+if (mode === "429") { process.stderr.write("HTTP 429: ${leaked}\\n"); process.exit(1); }
 if (mode === "403") { process.stderr.write("HTTP 403 forbidden: ${leaked}\\n"); process.exit(1); }
 if (mode === "404") { process.stderr.write("HTTP 404 NOT_FOUND: ${leaked}\\n"); process.exit(1); }
 if (mode === "400") { process.stderr.write("HTTP 400 INVALID_ARGUMENT: ${leaked}\\n"); process.exit(2); }
-if (mode === "numeric") { process.stderr.write("failed for item 14039 on 20240401: ${leaked}\\n"); process.exit(3); }
-if (mode === "signal") { process.stderr.write("terminated: ${leaked}\\n"); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 1000); }
+if (mode === "numeric") { process.stderr.write("failed for items 14009 14019 14039 14299 on 20240401: ${leaked}\\n"); process.exit(3); }
+if (mode === "signal") { process.stderr.write("terminated: unknown signal ${leaked}\\n"); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 1000); }
 process.stderr.write("unexpected crash: ${leaked}\\n");
 process.stdout.write("stdout leak: ${leaked}\\n");
 process.exit(3);
@@ -588,8 +646,11 @@ process.exit(3);
           expect(message, mode).not.toContain(leaked)
           expect(message, mode).not.toContain("exit null")
           if (mode === "numeric") {
+            expect(message, mode).not.toContain("HTTP 400")
+            expect(message, mode).not.toContain("HTTP 401")
             expect(message, mode).not.toContain("HTTP 403")
             expect(message, mode).not.toContain("HTTP 404")
+            expect(message, mode).not.toContain("HTTP 429")
           }
           if (mode === "signal") {
             expect(message, mode).toContain("gwscli exited with an error.")

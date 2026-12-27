@@ -626,7 +626,22 @@ function stripTerminalEscapes(value: string): string {
       }
       if (next !== undefined) {
         const nextCode = next.charCodeAt(0)
-        if (nextCode >= 0x20 && nextCode <= 0x7e) {
+        if (nextCode >= 0x20 && nextCode <= 0x2f) {
+          let j = i + 2
+          while (j < value.length) {
+            const c = value.charCodeAt(j)
+            if (c >= 0x20 && c <= 0x2f) {
+              j += 1
+              continue
+            }
+            if (c >= 0x30 && c <= 0x7e) j += 1
+            break
+          }
+          out += " "
+          i = j
+          continue
+        }
+        if (nextCode >= 0x30 && nextCode <= 0x7e) {
           out += " "
           i += 2
           continue
@@ -657,7 +672,13 @@ function stripControlChars(value: string): string {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
     const isBidiOrFormat =
-      (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff
+      code === 0x00ad ||
+      code === 0x061c ||
+      (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      code === 0x2060 ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
     out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || isBidiOrFormat ? " " : value[i]
   }
   return out
@@ -728,7 +749,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Check the ids and parameters with catalog and schema, then retry.",
     })
   }
-  if (/INVALID_ARGUMENT|\b400\b|flag|unknown|required/i.test(clean) && (exitCode ?? 1) !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean) && exitCode !== null && exitCode !== 0) {
     const detail = /\b400\b/.test(clean) ? " (HTTP 400)" : exitNote
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail}`, {
       next: "Check the operation's flags with schema, fix input, then retry.",

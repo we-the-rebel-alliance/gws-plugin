@@ -35777,7 +35777,9 @@ function createBrokerCredentialCache(options = {}) {
     const sessionID = callOptions?.sessionID !== void 0 && callOptions.sessionID !== "" ? callOptions.sessionID : void 0;
     const key = brokerCacheKey(alias2, sessionID);
     const startAliasGen = aliasGeneration.get(alias2) ?? 0;
-    const startKeyGen = keyGeneration.get(key) ?? 0;
+    const existingKeyGen = keyGeneration.get(key) ?? 0;
+    const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen;
+    if (callOptions?.forceRefresh === true) keyGeneration.set(key, startKeyGen);
     const aliasInvalidatedForKey = (keyAliasRefreshedGen.get(key) ?? 0) < startAliasGen;
     const forceRefresh = callOptions?.forceRefresh === true || invalidated.has(key) || aliasInvalidatedForKey;
     if (forceRefresh) {
@@ -35809,8 +35811,9 @@ function createBrokerCredentialCache(options = {}) {
     const stillCurrent = !signal?.aborted && (aliasGeneration.get(alias2) ?? 0) === startAliasGen && (keyGeneration.get(key) ?? 0) === startKeyGen;
     if (stillCurrent) {
       invalidated.delete(key);
-      if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen);
-      if (fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs) {
+      const cacheable = fresh.expiresAtMs !== void 0 && now() + REFRESH_MARGIN_MS < fresh.expiresAtMs;
+      if (cacheable) {
+        if (startAliasGen > 0) keyAliasRefreshedGen.set(key, startAliasGen);
         cache2.set(key, fresh);
       } else {
         cache2.delete(key);
@@ -35837,6 +35840,9 @@ function createBrokerCredentialCache(options = {}) {
       }
       for (const existing of [...keyAliasRefreshedGen.keys()]) {
         if (existing.startsWith(prefix)) keyAliasRefreshedGen.delete(existing);
+      }
+      for (const existing of [...keyGeneration.keys()]) {
+        if (existing.startsWith(prefix)) keyGeneration.delete(existing);
       }
     }
   });
@@ -42688,7 +42694,22 @@ function stripTerminalEscapes(value) {
       }
       if (next !== void 0) {
         const nextCode = next.charCodeAt(0);
-        if (nextCode >= 32 && nextCode <= 126) {
+        if (nextCode >= 32 && nextCode <= 47) {
+          let j = i + 2;
+          while (j < value.length) {
+            const c = value.charCodeAt(j);
+            if (c >= 32 && c <= 47) {
+              j += 1;
+              continue;
+            }
+            if (c >= 48 && c <= 126) j += 1;
+            break;
+          }
+          out += " ";
+          i = j;
+          continue;
+        }
+        if (nextCode >= 48 && nextCode <= 126) {
           out += " ";
           i += 2;
           continue;
@@ -42717,7 +42738,7 @@ function stripControlChars(value) {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    const isBidiOrFormat = code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code >= 8294 && code <= 8297 || code === 65279;
+    const isBidiOrFormat = code === 173 || code === 1564 || code >= 8203 && code <= 8207 || code >= 8234 && code <= 8238 || code === 8288 || code >= 8294 && code <= 8297 || code === 65279;
     out += code <= 31 || code >= 127 && code <= 159 || isBidiOrFormat ? " " : value[i];
   }
   return out;
@@ -42781,7 +42802,7 @@ function classifyFailure(text5, _operation, result) {
       next: "Check the ids and parameters with catalog and schema, then retry."
     });
   }
-  if (/INVALID_ARGUMENT|\b400\b|flag|unknown|required/i.test(clean3) && (exitCode ?? 1) !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean3) && exitCode !== null && exitCode !== 0) {
     const detail2 = /\b400\b/.test(clean3) ? " (HTTP 400)" : exitNote;
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail2}`, {
       next: "Check the operation's flags with schema, fix input, then retry."
