@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import type { Accounts, CallContext, RuntimeOptions } from "./accounts.js"
 import type { Audit } from "./audit.js"
 import { commandOf, effectiveCategory, type CommandEntry, type FlagSpec } from "./catalogue.js"
+import { IDENTITY_SCOPES } from "./domain/scopes.js"
 import { calendarUpdateDetails } from "./domain/calendar.js"
 import {
   CHANGE_MAX,
@@ -668,7 +669,7 @@ export class Operations {
     const argv = buildArgv(command, {})
     const { stdout } = await this.runResolved(
       { account, profile, command, operation: command.id, input: {}, category: "read", overwrite: false },
-      ctx,
+      { ...ctx, brokerScopes: IDENTITY_SCOPES },
       argv,
     )
     const email = findEmail(parseOutput(stdout))

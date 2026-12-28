@@ -37648,6 +37648,12 @@ function defaultBrokerAccess(profile) {
 function defaultBrokerScopes(profile) {
   return signInScopes(profile, defaultBrokerAccess(profile));
 }
+function effectiveBrokerScopes(profile, requestedScopes2) {
+  const explicitScopes = normalizeRequestedScopes(requestedScopes2);
+  if (explicitScopes !== void 0) return explicitScopes;
+  if (profile.accessSpecified === true || profile.scopes.length > 0) return normalizeRequestedScopes(defaultBrokerScopes(profile));
+  return void 0;
+}
 function normalizeExpiryMs(expiresAt, expiresIn, nowMs) {
   if (expiresAt !== void 0 && Number.isFinite(expiresAt)) {
     return expiresAt > 1e12 ? expiresAt : expiresAt * 1e3;
@@ -37664,8 +37670,8 @@ function brokerEndpointFor(profile, fallback) {
 async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
-  const scopes = normalizeRequestedScopes(options.scopes) ?? defaultBrokerScopes(profile);
-  const scope3 = scopes.length > 0 ? scopes.join(" ") : void 0;
+  const scopes = effectiveBrokerScopes(profile, options.scopes);
+  const scope3 = scopes !== void 0 && scopes.length > 0 ? scopes.join(" ") : void 0;
   const isDynamic = profile.dynamic === true;
   const kind = options.kind ?? (isDynamic ? void 0 : profile.brokerConnectorKind) ?? "gws";
   const orgId = options.orgId ?? (isDynamic ? void 0 : profile.brokerOrgId);
@@ -37675,7 +37681,7 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
     ...orgId === void 0 ? {} : { orgId },
     ...options.sessionID === void 0 || options.sessionID === "" ? {} : { sessionID: options.sessionID },
     ...scope3 === void 0 ? {} : { scope: scope3 },
-    scopes,
+    ...scopes === void 0 ? {} : { scopes },
     ...endpoint === void 0 ? {} : { endpoint },
     env,
     ...options.fetch === void 0 ? {} : { fetch: options.fetch },
@@ -37702,7 +37708,7 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
   }
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now());
   const scopesReported = result.value.grantedScopes !== void 0;
-  const grantedScopes2 = scopesReported ? [...result.value.grantedScopes] : [...scopes];
+  const grantedScopes2 = scopesReported ? [...result.value.grantedScopes] : [...scopes ?? []];
   return {
     access: result.value.accessToken,
     grantedScopes: grantedScopes2,
@@ -37756,7 +37762,8 @@ function createBrokerCredentialCache(options = {}) {
   const resolve6 = async (alias2, profile, signal, callOptions) => {
     const sessionID = callOptions?.sessionID !== void 0 && callOptions.sessionID !== "" ? callOptions.sessionID : void 0;
     const scopes = normalizeRequestedScopes(callOptions?.scopes);
-    const key = brokerCacheKey(alias2, sessionID, scopes);
+    const cacheScopes = effectiveBrokerScopes(profile, callOptions?.scopes);
+    const key = brokerCacheKey(alias2, sessionID, cacheScopes);
     const startAliasGen = aliasGeneration.get(alias2) ?? 0;
     const existingKeyGen = keyGeneration.get(key) ?? 0;
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen;
@@ -41671,7 +41678,7 @@ var Operations = class {
     const argv = buildArgv(command, {});
     const { stdout } = await this.runResolved(
       { account, profile, command, operation: command.id, input: {}, category: "read", overwrite: false },
-      ctx,
+      { ...ctx, brokerScopes: IDENTITY_SCOPES },
       argv
     );
     const email4 = findEmail(parseOutput(stdout));
@@ -45307,13 +45314,13 @@ function connectStep(name2, integrationID) {
 function accountSignInStatus(input) {
   const { name: name2, integrationID, profile, connection } = input;
   if (profile.mode === "broker") {
-    const access2 = defaultAccess(profile);
+    const access2 = profile.accessSpecified === true ? defaultAccess(profile) : void 0;
     const signIn2 = connection?.signIn;
     if (!connection?.connected) {
       return {
         connected: false,
         ...connection?.needsAuth ? { needsAuth: true } : {},
-        access: access2,
+        ...access2 === void 0 ? {} : { access: access2 },
         nextStep: connection?.nextStep ?? `Authorise Google Workspace for '${input.alias}' in your workspace connector settings, then check status again.`
       };
     }
@@ -45321,19 +45328,16 @@ function accountSignInStatus(input) {
       return {
         connected: false,
         ...connection.needsAuth ? { needsAuth: true } : {},
-        access: signIn2?.access ?? access2,
+        ...access2 === void 0 ? {} : { access: signIn2?.access ?? access2 },
         ...signIn2 ? { grantedScopes: signIn2.grantedScopes, ...identityOf(signIn2) } : {},
         nextStep: connection.nextStep ?? `Re-authorise Google Workspace for '${input.alias}' in your workspace connector settings.`
       };
     }
-    const missing2 = signInScopes(profile, signIn2.access).filter((scope3) => !signIn2.grantedScopes.includes(scope3));
     return {
       connected: true,
-      access: signIn2.access,
+      ...access2 === void 0 ? {} : { access: signIn2.access },
       grantedScopes: signIn2.grantedScopes,
-      ...identityOf(signIn2),
-      missingScopes: missing2,
-      ...missing2.length > 0 ? { nextStep: `Grant the missing Google Workspace scopes for '${input.alias}' in your workspace connector settings.` } : {}
+      ...identityOf(signIn2)
     };
   }
   if (profile.mode !== "interactive") {
@@ -45581,7 +45585,8 @@ var Accounts = class {
         return void 0;
       }
       try {
-        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? void 0 : ctx.sessionId, ctx.brokerScopes);
+        const ownerScopes = ctx.brokerScopes?.some((entry) => entry.trim() !== "") ? ctx.brokerScopes : IDENTITY_SCOPES;
+        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? void 0 : ctx.sessionId, ownerScopes);
         if (resolved.timedOut) return void 0;
         return mailtoOwner(resolved.cred.email);
       } catch (error3) {
@@ -45655,7 +45660,7 @@ var Accounts = class {
           let scopesReported = true;
           if (hasHostBroker(endpoint, this.env())) {
             try {
-              const resolved = await this.brokerWithTimeout(alias2, profile, signal, sessionID);
+              const resolved = await this.brokerWithTimeout(alias2, profile, signal, sessionID, IDENTITY_SCOPES);
               this.runtime.assertActive(signal);
               if (resolved.timedOut) {
                 brokerError = true;
@@ -45723,8 +45728,8 @@ var Accounts = class {
             connection,
             env: this.env()
           });
-          const shortfalls = signIn.connected && scopesReported && signIn.grantedScopes !== void 0 ? statusShortfalls(profile, signIn.grantedScopes) : [];
-          const nextStep = signIn.connected && shortfalls.length === 0 ? void 0 : signIn.nextStep;
+          const shortfalls = [];
+          const nextStep = signIn.connected ? void 0 : signIn.nextStep;
           return {
             ...base,
             integrationID,

@@ -9,7 +9,7 @@ import { integrationNames } from "./auth/google.js"
 import { statusShortfalls } from "./auth/shortfall.js"
 import type { Audit } from "./audit.js"
 import type { AuthState } from "./domain/auth-state.js"
-import { requestedScopes } from "./domain/scopes.js"
+import { IDENTITY_SCOPES, requestedScopes } from "./domain/scopes.js"
 import type { AccountProfile, PluginConfig, ProcessResult, Shortfall } from "./domain/types.js"
 import { GwsError, throwIfCancelled } from "./errors.js"
 import { buildChildEnv } from "./process/env.js"
@@ -299,7 +299,11 @@ export class Accounts {
         return undefined
       }
       try {
-        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId, ctx.brokerScopes)
+        const ownerScopes =
+          ctx.brokerScopes?.some((entry) => entry.trim() !== "")
+            ? ctx.brokerScopes
+            : IDENTITY_SCOPES
+        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId, ownerScopes)
         if (resolved.timedOut) return undefined
         return mailtoOwner(resolved.cred.email)
       } catch (error) {
@@ -377,7 +381,7 @@ export class Accounts {
           let scopesReported = true
           if (hasHostBroker(endpoint, this.env())) {
             try {
-              const resolved = await this.brokerWithTimeout(alias, profile, signal, sessionID)
+              const resolved = await this.brokerWithTimeout(alias, profile, signal, sessionID, IDENTITY_SCOPES)
               this.runtime.assertActive(signal)
               if (resolved.timedOut) {
                 brokerError = true
@@ -448,8 +452,9 @@ export class Accounts {
             connection,
             env: this.env(),
           })
-          const shortfalls = signIn.connected && scopesReported && signIn.grantedScopes !== undefined ? statusShortfalls(profile, signIn.grantedScopes) : []
-          const nextStep = signIn.connected && shortfalls.length === 0 ? undefined : signIn.nextStep
+          // Broker status requests only IDENTITY_SCOPES, so do not invent shortfalls against the full service set.
+          const shortfalls: Shortfall[] = []
+          const nextStep = signIn.connected ? undefined : signIn.nextStep
           return {
             ...base,
             integrationID,

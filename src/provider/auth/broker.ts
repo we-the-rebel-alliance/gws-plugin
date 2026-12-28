@@ -66,6 +66,13 @@ function defaultBrokerScopes(profile: AccountProfile): string[] {
   return signInScopes(profile, defaultBrokerAccess(profile))
 }
 
+function effectiveBrokerScopes(profile: AccountProfile, requestedScopes: readonly string[] | undefined): string[] | undefined {
+  const explicitScopes = normalizeRequestedScopes(requestedScopes)
+  if (explicitScopes !== undefined) return explicitScopes
+  if (profile.accessSpecified === true || profile.scopes.length > 0) return normalizeRequestedScopes(defaultBrokerScopes(profile))
+  return undefined
+}
+
 function normalizeExpiryMs(expiresAt: number | undefined, expiresIn: number | undefined, nowMs: number): number | undefined {
   if (expiresAt !== undefined && Number.isFinite(expiresAt)) {
     return expiresAt > 1e12 ? expiresAt : expiresAt * 1000
@@ -90,8 +97,8 @@ async function resolveBrokerCredential(
 ): Promise<BrokerCredential> {
   const env = options.env ?? process.env
   const now = options.now ?? Date.now
-  const scopes = normalizeRequestedScopes(options.scopes) ?? defaultBrokerScopes(profile)
-  const scope = scopes.length > 0 ? scopes.join(" ") : undefined
+  const scopes = effectiveBrokerScopes(profile, options.scopes)
+  const scope = scopes !== undefined && scopes.length > 0 ? scopes.join(" ") : undefined
   const isDynamic = profile.dynamic === true
   const kind = options.kind ?? (isDynamic ? undefined : profile.brokerConnectorKind) ?? "gws"
   const orgId = options.orgId ?? (isDynamic ? undefined : profile.brokerOrgId)
@@ -102,7 +109,7 @@ async function resolveBrokerCredential(
     ...(orgId === undefined ? {} : { orgId }),
     ...(options.sessionID === undefined || options.sessionID === "" ? {} : { sessionID: options.sessionID }),
     ...(scope === undefined ? {} : { scope }),
-    scopes,
+    ...(scopes === undefined ? {} : { scopes }),
     ...(endpoint === undefined ? {} : { endpoint }),
     env,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -136,7 +143,7 @@ async function resolveBrokerCredential(
 
   const expiresAtMs = normalizeExpiryMs(result.value.expiresAt, result.value.expiresIn, now())
   const scopesReported = result.value.grantedScopes !== undefined
-  const grantedScopes = scopesReported ? [...result.value.grantedScopes!] : [...scopes]
+  const grantedScopes = scopesReported ? [...result.value.grantedScopes!] : [...(scopes ?? [])]
 
   return {
     access: result.value.accessToken,
@@ -219,7 +226,8 @@ export function createBrokerCredentialCache(options: {
   ): Promise<BrokerCredential> => {
     const sessionID = callOptions?.sessionID !== undefined && callOptions.sessionID !== "" ? callOptions.sessionID : undefined
     const scopes = normalizeRequestedScopes(callOptions?.scopes)
-    const key = brokerCacheKey(alias, sessionID, scopes)
+    const cacheScopes = effectiveBrokerScopes(profile, callOptions?.scopes)
+    const key = brokerCacheKey(alias, sessionID, cacheScopes)
     const startAliasGen = aliasGeneration.get(alias) ?? 0
     const existingKeyGen = keyGeneration.get(key) ?? 0
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen

@@ -228,7 +228,7 @@ describe("broker status reflects real grant state", () => {
           "https://www.googleapis.com/auth/calendar.readonly",
           "https://www.googleapis.com/auth/calendar.events",
         ])
-        expect(ok.accounts[0]?.shortfalls?.filter((s) => s.what.toLowerCase().includes("calendar"))).toEqual([])
+        expect(ok.accounts[0]?.shortfalls).toBeUndefined()
         // Reuses cached credential on consecutive status() call until expiresAtMs - 30s.
         const okAgain = await runtime.status()
         expect(okAgain.accounts[0]?.connected).toBe(true)
@@ -283,7 +283,8 @@ describe("broker status reflects real grant state", () => {
         const empty = await emptyRt.status()
         expect(empty.accounts[0]?.connected).toBe(true)
         expect(empty.accounts[0]?.grantedScopes).toEqual([])
-        expect((empty.accounts[0]?.shortfalls ?? []).length).toBeGreaterThan(0)
+        // Broker status requests only IDENTITY_SCOPES, so no shortfalls are invented against the full service set.
+        expect(empty.accounts[0]?.shortfalls).toBeUndefined()
       } finally {
         await emptyRt.close()
       }
