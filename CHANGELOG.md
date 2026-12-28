@@ -3,6 +3,10 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.9 (2026-12-28)
+
+- **Calendar default scope reads all owned, non-hidden calendars:** when `events_list` is called for `gws.calendar` without `scope.calendars`, it now lists the account's calendars (up to 5 pages of 100 entries, guarding against repeated page tokens) and walks all owned, non-hidden calendars (`accessRole === "owner"` and `hidden !== true`), sorted deterministically with the primary calendar first and capped at 64. When no calendar matches or `accessRole` is omitted, it falls back to `["primary"]`. Explicit `scope.calendars` stays unchanged, and forged, cross-account or owner-swapped cursors are validated before listing calendars. Adds `test/unit/calendar-default-scope.test.ts`.
+
 ## 0.0.0-beta.8 (2026-12-27)
 
 - **Contract `v0.0.0-beta.5`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.0.0-beta.5` and rebuilds `dist/index.js`.
