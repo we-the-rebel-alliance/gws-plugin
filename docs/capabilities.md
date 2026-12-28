@@ -149,7 +149,9 @@ Every method and bus event the manifest declares.
   a `since`, a `limit` and the source's `scope`. Gmail's scope is one exact opaque search `query` and one exact scalar
   `order` (`newest` or `oldest`); omitting the Gmail `query` excludes spam, trash, drafts, Promotions and Social, while
   Updates and Forums remain listed with their labels. Drive's is one exact opaque `query`; Calendar's is an exact
-  non-empty set of `calendars`; Chat reads the whole account and declares no scope. A changed value, narrower set unless
+  non-empty set of `calendars` (when omitted, `gws.calendar` discovers up to 5 pages of 100 calendar-list entries and
+  walks all owned, non-hidden calendars sorted primary-first in code-unit order, capped at 64, falling back to
+  `"primary"`); Chat reads the whole account and declares no scope. A changed value, narrower set unless
   declared independent, or unknown key is refused, and a whole grant does not add a scope. A cursor another account or
   scope issued is refused with `CURSOR_INVALID`; a thread holding a secret is refused for good in `refused[]`; a thread
   Google failed this time is `failed[]` and the page holds the caller's cursor back, on the first page and on a

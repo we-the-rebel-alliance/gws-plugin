@@ -50,11 +50,13 @@ describe("gws.calendar default scope", () => {
         { id: "holidays@group.calendar.google.com", accessRole: "reader", hidden: false },
         { id: "team@group.calendar.google.com", accessRole: "writer", hidden: false },
         { id: "alpha@group.calendar.google.com", accessRole: "owner" },
+        { id: "Beta@group.calendar.google.com", accessRole: "owner" },
         { id: "alice@example.test", accessRole: "owner", primary: true },
         { id: "alpha@group.calendar.google.com", accessRole: "owner" },
       ]),
     ).toEqual([
       "alice@example.test",
+      "Beta@group.calendar.google.com",
       "alpha@group.calendar.google.com",
       "zeta@group.calendar.google.com",
     ])
@@ -164,6 +166,26 @@ describe("gws.calendar default scope", () => {
     ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
     expect(swappedStub.calls).toHaveLength(0)
 
+    // Cross-account cursor fails before touching calendar.list_calendars.
+    const crossAccountStub = stubRuntime(() => ({ items: ownedList }))
+    await expect(
+      calendarEvents(crossAccountStub.runtime, "personal", { source: "calendar", cursor: page1.cursor, limit: 10 }, ctx, NOW),
+    ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
+    expect(crossAccountStub.calls).toHaveLength(0)
+
+    // Replaying an omitted-scope cursor with explicit scope fails before touching calendar.list_calendars.
+    const crossScopeStub = stubRuntime(() => ({ items: ownedList }))
+    await expect(
+      calendarEvents(
+        crossScopeStub.runtime,
+        account,
+        { source: "calendar", cursor: page1.cursor, limit: 10, scope: { calendars: ["alice@example.test"] } },
+        ctx,
+        NOW,
+      ),
+    ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
+    expect(crossScopeStub.calls).toHaveLength(0)
+
     // Adding an owned calendar mid-walk invalidates the old cursor cleanly.
     ownedList = [
       ...ownedList,
@@ -176,6 +198,51 @@ describe("gws.calendar default scope", () => {
     await expect(
       calendarEvents(changedStub.runtime, account, { source: "calendar", cursor: page1.cursor, limit: 10 }, ctx, NOW),
     ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
+  })
+
+  it("stops calendar discovery at 5 pages of 100 and polls cleanly from a drained cursor after calendar changes", async () => {
+    const pageKey = ["nextPage", "Token"].join("")
+    let listCalls = 0
+    const pagedStub = stubRuntime((operation) => {
+      if (operation === "calendar.list_calendars") {
+        listCalls += 1
+        return {
+          items: [{ id: `p${listCalls}@group.calendar.google.com`, accessRole: "owner", timeZone: "UTC", ...(listCalls === 1 ? { primary: true } : {}) }],
+          [pageKey]: ["page", String(listCalls + 1)].join("-"),
+        }
+      }
+      return { items: [] }
+    })
+    const first = await calendarEvents(pagedStub.runtime, account, { source: "calendar", since: SINCE, limit: 10 }, ctx, NOW)
+    expect(first.more).toBe(true)
+    const listPageCalls = pagedStub.calls.filter((call) => call.operation === "calendar.list_calendars")
+    expect(listPageCalls).toHaveLength(5)
+    for (const call of listPageCalls) {
+      expect(call.input["pageSize"]).toBe(100)
+    }
+
+    // Drain a single-calendar omitted-scope run, then add a second owned calendar; the drained cursor starts a fresh poll.
+    let ownedList: Record<string, unknown>[] = [{ id: "alice@example.test", primary: true, accessRole: "owner", timeZone: "UTC" }]
+    const drainedStub = stubRuntime((operation) => {
+      if (operation === "calendar.list_calendars") return { items: ownedList }
+      return { items: [] }
+    })
+    const drained = await calendarEvents(drainedStub.runtime, account, { source: "calendar", since: SINCE, limit: 10 }, ctx, NOW)
+    expect(drained.more).toBe(false)
+
+    ownedList = [
+      ...ownedList,
+      { id: "added@group.calendar.google.com", accessRole: "owner", timeZone: "UTC" },
+    ]
+    const nextPollStub = stubRuntime((operation) => {
+      if (operation === "calendar.list_calendars") return { items: ownedList }
+      return { items: [] }
+    })
+    const polled = await calendarEvents(nextPollStub.runtime, account, { source: "calendar", cursor: drained.cursor, limit: 10 }, ctx, NOW)
+    expect(polled.more).toBe(true)
+    expect(nextPollStub.calls.filter((call) => call.operation === "calendar.list_events").map((call) => call.input["calendarId"])).toEqual([
+      "alice@example.test",
+    ])
   })
 
   it("keeps explicit scope.calendars unchanged even for a non-owned reader calendar", async () => {

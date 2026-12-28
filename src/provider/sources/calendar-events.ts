@@ -124,7 +124,7 @@ export function defaultCalendarIds(listed: unknown): string[] {
   }
   if (seen.size === 0) return ["primary"]
   return [...seen.entries()]
-    .sort(([idA, primaryA], [idB, primaryB]) => (primaryA !== primaryB ? (primaryA ? -1 : 1) : idA.localeCompare(idB)))
+    .sort(([idA, primaryA], [idB, primaryB]) => (primaryA !== primaryB ? (primaryA ? -1 : 1) : idA < idB ? -1 : idA > idB ? 1 : 0))
     .slice(0, EVENT_LIMITS.scopeValues)
     .map(([id]) => id)
 }
@@ -330,7 +330,10 @@ export async function calendarEvents(
     }
   }
   const calendarList = scope.explicit ? scope.calendars : defaultCalendarIds(listedCalendars)
-  if (decoded !== undefined) assertCalendarScopeState(decoded, account, calendarList)
+  // Drained omitted-scope cursors always start a fresh poll window, so upgrading from beta.8 or adding/hiding an owned
+  // calendar between polls proceeds cleanly; mid-walk and explicit-scope cursors still verify the exact calendar digest.
+  const isDrainedDefaultPoll = !scope.explicit && decoded !== undefined && decoded.d === true
+  if (decoded !== undefined && !isDrainedDefaultPoll) assertCalendarScopeState(decoded, account, calendarList)
 
   // A drained cursor is a poll: start a fresh default window instead of answering empty forever.
   const isPoll = decoded !== undefined && (decoded.d === true || decoded.i >= calendarList.length)

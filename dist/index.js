@@ -39562,7 +39562,8 @@ function knownZone(zone) {
 function calendarZoneOf(calendars, selected2) {
   for (const entry of Array.isArray(calendars) ? calendars : []) {
     if (!isRecord6(entry)) continue;
-    const matches2 = selected2 === "primary" ? entry["primary"] === true || entry["id"] === "primary" : entry["id"] === selected2;
+    const entryId = typeof entry["id"] === "string" ? entry["id"].trim() : "";
+    const matches2 = selected2 === "primary" ? entry["primary"] === true || entryId === "primary" : entryId === selected2;
     if (matches2 && knownZone(entry["timeZone"])) return entry["timeZone"];
   }
   return "UTC";
@@ -41843,7 +41844,7 @@ function defaultCalendarIds(listed) {
     seen.set(id2, (seen.get(id2) ?? false) || isPrimary);
   }
   if (seen.size === 0) return ["primary"];
-  return [...seen.entries()].sort(([idA, primaryA], [idB, primaryB]) => primaryA !== primaryB ? primaryA ? -1 : 1 : idA.localeCompare(idB)).slice(0, EVENT_LIMITS.scopeValues).map(([id2]) => id2);
+  return [...seen.entries()].sort(([idA, primaryA], [idB, primaryB]) => primaryA !== primaryB ? primaryA ? -1 : 1 : idA < idB ? -1 : idA > idB ? 1 : 0).slice(0, EVENT_LIMITS.scopeValues).map(([id2]) => id2);
 }
 function eventLabels(item2) {
   const labels = [];
@@ -41993,7 +41994,8 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     }
   }
   const calendarList = scope3.explicit ? scope3.calendars : defaultCalendarIds(listedCalendars);
-  if (decoded !== void 0) assertCalendarScopeState(decoded, account, calendarList);
+  const isDrainedDefaultPoll = !scope3.explicit && decoded !== void 0 && decoded.d === true;
+  if (decoded !== void 0 && !isDrainedDefaultPoll) assertCalendarScopeState(decoded, account, calendarList);
   const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= calendarList.length);
   const started = isPoll ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
