@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path"
 import * as z from "zod"
 import { catalogue } from "../catalogue.js"
+import { hasHostBroker } from "../auth/broker-detect.js"
 import { GwsError } from "../errors.js"
 import { ACCESS_VALUES } from "./access.js"
 import { redirectProblem } from "./redirect.js"
@@ -65,7 +66,11 @@ const OAUTH_REDIRECT_ENV = "GWS_OAUTH_REDIRECT_URI"
 const OAUTH_PORT_ENV = "GWS_OAUTH_CALLBACK_PORT"
 
 const accountProfile = z.preprocess(
-  (value) => (value !== null && typeof value === "object" && !Array.isArray(value) && !("mode" in value) ? { ...value, mode: "interactive" } : value),
+  (value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value
+    const stripped = stripUndefinedKeys(value as Record<string, unknown>)
+    return "mode" in stripped ? stripped : { ...stripped, mode: "interactive" }
+  },
   z.discriminatedUnion("mode", [
     z.strictObject({
       mode: z.literal("interactive"),
@@ -238,8 +243,43 @@ function defaultServices(): string[] {
   return [...catalogue().services]
 }
 
-function defaultAccounts(): Record<string, { mode: "interactive"; enabledServices: string[]; access: "write"; scopes: string[] }> {
+function defaultAccounts(
+  autoBroker: boolean,
+  brokerEndpoint?: string,
+): Record<string, { mode: "interactive" | "broker"; autoBroker?: true; brokerEndpoint?: string; enabledServices: string[]; access: "read" | "write"; scopes: string[] }> {
+  if (autoBroker) {
+    return {
+      default: {
+        mode: "broker",
+        autoBroker: true,
+        ...(brokerEndpoint === undefined ? {} : { brokerEndpoint }),
+        enabledServices: defaultServices(),
+        access: "read",
+        scopes: [],
+      },
+    }
+  }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } }
+}
+
+function stripUndefinedKeys(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) {
+      Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return out
+}
+
+const INTERACTIVE_KEYS = ["mode", "oauthClient", "redirectUri", "callbackPort", "oauth", "broker"] as const
+
+function shouldAutoBrokerAccount(rawProfile: unknown, hostHasBroker: boolean, pluginHasInteractiveConfig: boolean): boolean {
+  if (!hostHasBroker || pluginHasInteractiveConfig) return false
+  if (rawProfile === undefined) return true
+  if (typeof rawProfile !== "object" || rawProfile === null || Array.isArray(rawProfile)) return false
+  const record = rawProfile as Record<string, unknown>
+  return !INTERACTIVE_KEYS.some((key) => Object.hasOwn(record, key) && record[key] !== undefined)
 }
 
 function checkServices(services: readonly string[], where: string): void {
@@ -327,14 +367,36 @@ function profileFrom(
   }
 }
 
-export function resolveDynamicProfile(aliasName: string, rawProfile: unknown, config: Pick<PluginConfig, "redirect" | "connectorTokenEndpoint">): AccountProfile {
+export function resolveDynamicProfile(
+  aliasName: string,
+  rawProfile: unknown,
+  config: Pick<PluginConfig, "redirect" | "connectorTokenEndpoint" | "oauthClient">,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): AccountProfile {
   const checkedAlias = alias.safeParse(aliasName)
   if (!checkedAlias.success) {
     throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.error.issues[0]?.message ?? "invalid alias"}`, {
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
     })
   }
-  const parsed = accountProfile.safeParse(rawProfile === undefined ? {} : rawProfile)
+  const hasEnvRedirect =
+    (env[OAUTH_REDIRECT_ENV]?.trim() ?? "") !== "" ||
+    (env[OAUTH_PORT_ENV]?.trim() ?? "") !== ""
+  const pluginHasInteractiveConfig =
+    config.oauthClient !== undefined ||
+    config.redirect.redirectUri !== undefined ||
+    config.redirect.callbackPort !== undefined ||
+    hasEnvRedirect
+  const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config.connectorTokenEndpoint, env), pluginHasInteractiveConfig)
+  const effectiveRaw =
+    autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile)
+      ? { ...stripUndefinedKeys(rawProfile as Record<string, unknown>), mode: "broker" as const }
+      : autoBroker
+        ? { mode: "broker" as const }
+        : rawProfile === undefined
+          ? {}
+          : rawProfile
+  const parsed = accountProfile.safeParse(effectiveRaw)
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`).join("; ")
     throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
@@ -342,7 +404,8 @@ export function resolveDynamicProfile(aliasName: string, rawProfile: unknown, co
     })
   }
   try {
-    return profileFrom(parsed.data, aliasName, config.redirect, config.connectorTokenEndpoint)
+    const profile = profileFrom(parsed.data, aliasName, config.redirect, config.connectorTokenEndpoint)
+    return autoBroker ? { ...profile, autoBroker: true } : profile
   } catch (error) {
     if (error instanceof GwsError && error.code === "OPTIONS_INVALID") {
       throw new GwsError("ACCOUNT_INVALID", error.detail, { next: error.next })
@@ -364,10 +427,29 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
     parsed.oauth,
     env,
   )
-  const accountEntries = Object.entries(parsed.accounts ?? defaultAccounts())
+  const hostHasBroker = hasHostBroker(parsed.connectorTokenEndpoint, env)
+  const pluginHasInteractiveConfig =
+    parsed.oauthClient !== undefined ||
+    topRedirect.redirectUri !== undefined ||
+    topRedirect.callbackPort !== undefined
+  const rawAccountsObj =
+    raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.hasOwn(raw, "accounts") && typeof (raw as Record<string, unknown>)["accounts"] === "object" && (raw as Record<string, unknown>)["accounts"] !== null && !Array.isArray((raw as Record<string, unknown>)["accounts"])
+      ? ((raw as Record<string, unknown>)["accounts"] as Record<string, unknown>)
+      : undefined
   const accounts: Record<string, AccountProfile> = {}
-  for (const [aliasName, rawProfile] of accountEntries) {
-    accounts[aliasName] = profileFrom(rawProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint)
+  if (parsed.accounts === undefined) {
+    const autoDefault = shouldAutoBrokerAccount(undefined, hostHasBroker, pluginHasInteractiveConfig)
+    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault, parsed.connectorTokenEndpoint))) {
+      accounts[aliasName] = profile
+    }
+  } else {
+    for (const [aliasName, rawProfile] of Object.entries(parsed.accounts)) {
+      const origProfile = rawAccountsObj !== undefined && Object.hasOwn(rawAccountsObj, aliasName) ? rawAccountsObj[aliasName] : undefined
+      const autoBroker = shouldAutoBrokerAccount(origProfile, hostHasBroker, pluginHasInteractiveConfig)
+      const effectiveProfile = autoBroker ? ({ ...stripUndefinedKeys(rawProfile as Record<string, unknown>), mode: "broker" } as z.output<typeof accountProfile>) : rawProfile
+      const built = profileFrom(effectiveProfile, aliasName, topRedirect, parsed.connectorTokenEndpoint)
+      accounts[aliasName] = autoBroker ? { ...built, autoBroker: true } : built
+    }
   }
   if (parsed.services !== undefined) checkServices(parsed.services, "options.services")
   return {

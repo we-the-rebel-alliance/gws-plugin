@@ -1,4 +1,4 @@
-import { accountStatuses, statusAnswer, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountStatuses, redactReason, statusAnswer, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { AccountView, RuntimeStatus } from "../provider/accounts.js"
@@ -11,12 +11,23 @@ import type { StatusState } from "./state.js"
  * generated access rules. It reads stored state and probes the host connector-token broker when configured; it never
  * calls Google APIs directly.
  */
+export interface StatusCheckToken {
+  readonly epoch: number
+  readonly seq: number
+}
+
 export function statusHandler(input: {
   readonly manifest: Manifest
   readonly version: string
   readonly state: StatusState
   readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
+  readonly beginStatusCheck?: () => StatusCheckToken
+  readonly onAccountStates?: (
+    states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[],
+    sessionID?: string,
+    startedToken?: StatusCheckToken,
+  ) => void | Promise<void>
 }): MethodHandler {
   return {
     description:
@@ -24,6 +35,7 @@ export function statusHandler(input: {
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {
+      const startedToken = input.beginStatusCheck?.()
       const status = await input.runtimeStatus(call.sessionID)
       const brokerProblems = status.accounts
         .filter((account) => account.brokerError === true)
@@ -36,11 +48,18 @@ export function statusHandler(input: {
       const signals = Object.fromEntries(status.accounts.map((account) => [account.alias, signalOf(account)]))
       const aliases = status.accounts.map((account) => ({ alias: account.alias, profile: {} }))
       const accounts = accountStatuses(aliases, signals)
+      if (input.onAccountStates !== undefined) {
+        try {
+          await input.onAccountStates(accounts, call.sessionID, startedToken)
+        } catch {
+          // Observer failures must not prevent status from returning.
+        }
+      }
       input.accountTelemetry.record(accounts, {
         traceparent: call.traceparent,
         ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
       })
-      return statusAnswer({
+      const answer = statusAnswer({
         manifest: input.manifest,
         version: input.version,
         hostVersion: input.state.hostVersion,
@@ -48,6 +67,15 @@ export function statusHandler(input: {
         problems,
         unguardedAgents: await call.unguardedAgents(),
       })
+      const allBroker = status.accounts.length > 0 && status.accounts.every((account) => account.mode === "broker")
+      const brokerNextStep = status.accounts.find(
+        (account) => !account.connected && account.brokerError !== true && account.nextStep !== undefined && account.nextStep.trim() !== "",
+      )?.nextStep
+      if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== undefined) {
+        const redacted = redactReason(brokerNextStep)
+        if (redacted.trim() !== "") return { ...answer, nextStep: redacted }
+      }
+      return answer
     },
   }
 }

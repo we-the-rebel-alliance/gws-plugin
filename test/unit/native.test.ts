@@ -264,7 +264,7 @@ describe("native runtime manifest handling", () => {
     expect(stable.tag).toBe("v0.1.1")
   })
 
-  it.each(["0.0.0-beta", "0.0.0-beta.2", "0.0.0-beta.3", "0.0.0-beta.4", "0.0.0-beta.5", "0.0.0-beta.6", "0.0.0-beta.7"])("allows version %s to use the v0.1.1 release manifest and enforces checksums, truncation and cache verification", async (version) => {
+  it.each(["0.0.0-beta", "0.0.0-beta.2", "0.0.0-beta.3", "0.0.0-beta.4", "0.0.0-beta.5", "0.0.0-beta.6", "0.0.0-beta.7", "0.0.0-beta.8"])("allows version %s to use the v0.1.1 release manifest and enforces checksums, truncation and cache verification", async (version) => {
     const root = mkdtempSync(join(scratch, "beta-v011-package-"))
     mkdirSync(join(root, "nested"), { recursive: true })
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@we-the-rebel-alliance/gws-plugin", version }))

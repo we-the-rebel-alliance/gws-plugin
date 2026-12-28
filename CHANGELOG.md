@@ -3,6 +3,11 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.8 (2026-12-27)
+
+- **Contract `v0.0.0-beta.5`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.0.0-beta.5` and rebuilds `dist/index.js`.
+- **Automatic host connector-token mode:** when a host exposes `Symbol.for("opencode.plugin.connectorToken")` (or `OPENCODE_CONNECTOR_TOKEN_URL`) and no OAuth client, redirect or explicit account mode is configured, `loadConfig()` and `resolveDynamicProfile()` default to `mode: "broker"` with `access: "read"` and without requiring an organisation ID. In automatic host connector-token mode (`allAutoBroker`, including empty `accounts: {}` when a host broker is present), `register(..., { connected })` / `registration.setConnected()` keeps tools unregistered while unconfigured or disconnected; `createQuietSurface` keeps skills unregistered whenever no account is connected. `status` remains reachable with one plain redacted next-step sentence, activating live on connect (including session-scoped brokers and leaving all-auto-broker mode during broker errors) and clearing on disconnect. Adds `test/unit/auto-broker.test.ts`.
+
 ## 0.0.0-beta.7 (2026-12-27)
 
 - **Dynamic accounts (`accounts_add` and `accounts_remove`):** switches integration registration to `createDynamicAccountsManager` when the host provides persistent storage, registers handlers with live `getAccounts` before calling `sync()`, declares `accounts_add` and `accounts_remove` on the primary `gws` RPC (`class: "admin"`, `effect: "ask"`, `accounts: "none"`) with `ACCOUNTS_ADD_SCHEMA` / `ACCOUNTS_REMOVE_SCHEMA` and strict outputs, validates dynamic profiles with `resolveDynamicProfile()`, keeps `config.accounts`, integration IDs and `Runtime` synced live without restarting, and removes only the named alias without disturbing siblings.

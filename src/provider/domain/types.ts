@@ -66,6 +66,8 @@ export interface AccountProfile {
   brokerEndpoint?: string
   brokerOrgId?: string
   brokerConnectorKind?: string
+  /** True when broker mode was chosen automatically from a host connector-token bridge. */
+  autoBroker?: true
 }
 
 export interface PolicyRule {
