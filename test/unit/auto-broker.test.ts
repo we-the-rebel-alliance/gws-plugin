@@ -790,6 +790,47 @@ describe("auto-broker status reporting", () => {
         )
         await flush()
         expect(multiCalls.at(-1)).toBe(false)
+        // A stale in-flight status("s-stale") started before revoke must not resurrect surfaces.
+        let releaseStale!: () => void
+        const staleGate = new Promise<void>((resolve) => {
+          releaseStale = resolve
+        })
+        let armedStale = false
+        const prevBridge = store[sym] as (kind: string, req?: { readonly sessionID?: string }) => Promise<unknown>
+        store[sym] = async (kind: string, req?: { readonly sessionID?: string }) => {
+          if (req?.sessionID === "s-stale" && !armedStale) {
+            armedStale = true
+            await staleGate
+            return {
+              accessToken: ["broker", "placeholder", "3"].join("-"),
+              expiresAt: Date.now() + 5_000,
+              scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+              email: "stale@example.test",
+            }
+          }
+          return prevBridge(kind, req)
+        }
+        const staleStatusPromise = multiHandlers!.status!.run({}, {
+          sessionID: "s-stale",
+          traceparent: "00-00000000000000000000000000000029-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+        await flush()
+        await multiHandlers!.commit_revoke!.run(
+          { planId: "plan-revoke-alpha-2" },
+          {
+            account: "alpha",
+            plan: { method: "commit_revoke", output: { account: "alpha", revoked: true } },
+            sessionID: "s-multi",
+            traceparent: "00-00000000000000000000000000000030-0000000000000001-01",
+          },
+        )
+        await flush()
+        releaseStale()
+        await staleStatusPromise
+        await flush()
+        store[sym] = prevBridge
+        expect(multiCalls.at(-1)).toBe(false)
       } finally {
         await disposeMulti?.()
       }

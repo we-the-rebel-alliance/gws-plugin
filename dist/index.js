@@ -43695,6 +43695,7 @@ function statusHandler(input) {
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {
+      const startedEpoch = input.beginStatusCheck?.();
       const status = await input.runtimeStatus(call.sessionID);
       const brokerProblems = status.accounts.filter((account) => account.brokerError === true).map(
         (account) => account.nextStep === void 0 ? `Account '${account.alias}' broker check failed.` : `Account '${account.alias}': ${account.nextStep}`
@@ -43705,7 +43706,7 @@ function statusHandler(input) {
       const accounts = accountStatuses(aliases, signals);
       if (input.onAccountStates !== void 0) {
         try {
-          await input.onAccountStates(accounts, call.sessionID);
+          await input.onAccountStates(accounts, call.sessionID, startedEpoch);
         } catch {
         }
       }
@@ -43753,7 +43754,7 @@ function signalOf(account) {
 // src/handlers/index.ts
 var CATEGORIES2 = COMMIT_CATEGORIES;
 function createHandlers(input) {
-  const { runtime, manifest: manifest2, version: version3, state, revokeAccount, addAccount, removeAccount, onAccountStates } = input;
+  const { runtime, manifest: manifest2, version: version3, state, revokeAccount, addAccount, removeAccount, beginStatusCheck, onAccountStates } = input;
   const accountTelemetry = createAccountTelemetry(manifest2, { version: version3 });
   return {
     status: statusHandler({
@@ -43762,6 +43763,7 @@ function createHandlers(input) {
       state,
       runtimeStatus: (sessionID) => runtime.status(void 0, sessionID),
       accountTelemetry,
+      ...beginStatusCheck === void 0 ? {} : { beginStatusCheck },
       ...onAccountStates === void 0 ? {} : { onAccountStates }
     }),
     accounts_list: accountsListHandler({ title: manifest2.plugin.title, runtimeStatus: (sessionID) => runtime.status(void 0, sessionID) }),
@@ -45982,10 +45984,12 @@ var index_default = Plugin.define({
         return profiles.every((profile) => profile.autoBroker === true);
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
+      let statusEpoch = 0;
       let gateChangeSeq = 0;
       let activationSeq = 0;
       let toolsActivationPending = false;
       let pendingToolsActivate;
+      let pendingGateDeactivate;
       const activateToolsNow = () => {
         if (registration?.setConnected === void 0) {
           toolsActivationPending = true;
@@ -46030,6 +46034,7 @@ var index_default = Plugin.define({
           allAutoBroker = nextAllAutoBroker;
           activeRuntime.syncAccounts(nextAccounts, nextIds);
           if (gateChanged) {
+            statusEpoch += 1;
             gateChangeSeq += 1;
             if (!allAutoBroker) {
               void activateToolsNow();
@@ -46038,7 +46043,7 @@ var index_default = Plugin.define({
               toolsActivationPending = false;
               pruneConnectedSessions();
               if (connectedSessions.size === 0) {
-                void Promise.resolve(registration?.setConnected?.(false)).catch(() => void 0);
+                pendingGateDeactivate = skillsSync?.applyStatuses([{ state: "needs_sign_in" }]);
               }
             }
             skillsSync?.sync();
@@ -46048,6 +46053,7 @@ var index_default = Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems);
         },
         onAccountRemoved: async (alias2) => {
+          statusEpoch += 1;
           dropConnectedAlias(alias2);
           reportAuthState.forget(alias2);
           tokenProvider.invalidate(alias2);
@@ -46069,11 +46075,13 @@ var index_default = Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias2, signal) => {
+            statusEpoch += 1;
             dropConnectedAlias(alias2);
             reportAuthState.forget(alias2);
             try {
               await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
             } finally {
+              statusEpoch += 1;
               reportAuthState.forget(alias2);
             }
             tokenProvider.invalidate(alias2);
@@ -46092,10 +46100,22 @@ var index_default = Plugin.define({
             }
             return added;
           },
-          removeAccount: async (input) => activeAccounts.remove(input),
-          onAccountStates: async (states, sessionID) => {
+          removeAccount: async (input) => {
+            const prevAllAutoBroker = allAutoBroker;
+            const removed = await activeAccounts.remove(input);
+            if (!prevAllAutoBroker && allAutoBroker) {
+              await pendingGateDeactivate;
+            }
+            return removed;
+          },
+          beginStatusCheck: () => statusEpoch,
+          onAccountStates: async (states, sessionID, startedEpoch) => {
             const sid = sessionID !== void 0 && sessionID !== "" ? sessionID : void 0;
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : void 0;
+            if (startedEpoch !== void 0 && startedEpoch !== statusEpoch) {
+              await activatePromise;
+              return;
+            }
             if (hasConnectedAccount(states)) {
               if (sid !== void 0) {
                 const readyBrokerAliases = states.filter((entry) => entry.state === "ready" && Object.hasOwn(currentAccounts2, entry.alias) && currentAccounts2[entry.alias]?.mode === "broker").map((entry) => entry.alias);
