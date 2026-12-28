@@ -199,7 +199,7 @@ describe("gmail search window bounds", () => {
     })
     const failedPage = await gmailEvents(failRuntime, account, { source: "gmail", since, limit: 50, scope: { query: "in:inbox", order: "newest" } }, ctx, NOW)
     expect(failedPage.more).toBe(true)
-    expect(failedPage.failed).toEqual([{ external_id: "flaky", code: "RATE_LIMITED" }])
+    expect(failedPage.failed).toEqual([{ external_id: "flaky", code: "RATE_LIMITED", kept: true }])
 
     // Strictly older than the rounding buffer (lowerBoundMs - 1) does stop cleanly.
     const { runtime: beforeRuntime } = stubRuntime((operation, input) => {
@@ -306,11 +306,15 @@ describe("gmail drained cursor advancement", () => {
     expect(parseAfterSeconds(String(calls.at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(futureSince))
   })
 
-  it("keeps the original since and walk start time across first-page and page-2 retryable failures", async () => {
+  it("advances drained walks with kept: true retry entries and still retries older threads directly", async () => {
     const since = NOW - 90 * DAY
     let failPage1 = true
-    const { runtime: p1Runtime, calls: p1Calls } = stubRuntime((operation) => {
-      if (operation === "gmail.search_threads") return { threads: [{ id: "thread-retry" }] }
+    const { runtime: p1Runtime, calls: p1Calls } = stubRuntime((operation, input) => {
+      if (operation === "gmail.search_threads") {
+        // After draining, the advanced after: bound excludes the 30-day-old thread from search results.
+        const after = parseAfterSeconds(String(input["query"] ?? "")) ?? 0
+        return after * 1000 <= NOW - 30 * DAY ? { threads: [{ id: "thread-retry" }] } : { threads: [] }
+      }
       if (failPage1) {
         failPage1 = false
         throw new GwsError("RATE_LIMITED", "synthetic rate limit")
@@ -319,19 +323,23 @@ describe("gmail drained cursor advancement", () => {
     })
 
     const p1Fail = await gmailEvents(p1Runtime, account, { source: "gmail", since, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW)
-    expect(p1Fail.failed).toEqual([{ external_id: "thread-retry", code: "RATE_LIMITED" }])
+    expect(p1Fail.failed).toEqual([{ external_id: "thread-retry", code: "RATE_LIMITED", kept: true }])
+    expect(p1Fail.more).toBe(false)
     const p1Retry = await gmailEvents(p1Runtime, account, { source: "gmail", cursor: p1Fail.cursor, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW + 5 * 60_000)
-    expect(parseAfterSeconds(String(p1Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(since))
+    expect(parseAfterSeconds(String(p1Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(NOW - OVERLAP_MS))
     expect(p1Retry.events.map((event) => event.external_id)).toEqual(["thread-retry"])
     expect(p1Retry.more).toBe(false)
     await gmailEvents(p1Runtime, account, { source: "gmail", cursor: p1Retry.cursor, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW + 10 * 60_000)
-    expect(parseAfterSeconds(String(p1Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(NOW - OVERLAP_MS))
+    expect(parseAfterSeconds(String(p1Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(NOW + 5 * 60_000 - OVERLAP_MS))
 
-    // Page-2 retry preserves t, a, and page-1 w.
+    // Page-2 retry drains with `kept: true` and delivers `t2` directly on the next poll.
     let failPage2 = true
     const { runtime: p2Runtime, calls: p2Calls } = stubRuntime((operation, input) => {
       if (operation === "gmail.search_threads") {
-        if (input["pageToken"] === undefined) return { threads: [mailThread("t1", NOW - DAY)], nextPageToken: "p2" }
+        if (input["pageToken"] === undefined) {
+          const after = parseAfterSeconds(String(input["query"] ?? "")) ?? 0
+          return after * 1000 <= NOW - DAY ? { threads: [mailThread("t1", NOW - DAY)], nextPageToken: "p2" } : { threads: [] }
+        }
         return { threads: [{ id: "t2" }] }
       }
       if (failPage2) {
@@ -342,12 +350,14 @@ describe("gmail drained cursor advancement", () => {
     })
     const first = await gmailEvents(p2Runtime, account, { source: "gmail", since, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW)
     const secondFail = await gmailEvents(p2Runtime, account, { source: "gmail", cursor: first.cursor, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW + 60_000)
-    expect(secondFail.cursor).toBe(first.cursor)
+    expect(secondFail.failed).toEqual([{ external_id: "t2", code: "RATE_LIMITED", kept: true }])
+    expect(secondFail.more).toBe(false)
+    expect(secondFail.cursor).not.toBe(first.cursor)
     const secondOk = await gmailEvents(p2Runtime, account, { source: "gmail", cursor: secondFail.cursor, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW + 120_000)
     expect(secondOk.events.map((event) => event.external_id)).toEqual(["t2"])
     expect(secondOk.more).toBe(false)
     await gmailEvents(p2Runtime, account, { source: "gmail", cursor: secondOk.cursor, limit: 50, scope: { query: "in:inbox" } }, ctx, NOW + 10 * 60_000)
-    expect(parseAfterSeconds(String(p2Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(NOW - OVERLAP_MS))
+    expect(parseAfterSeconds(String(p2Calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["query"] ?? ""))).toBe(expectedAfter(NOW + 120_000 - OVERLAP_MS))
   })
 })
 

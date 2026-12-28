@@ -97,25 +97,27 @@ describe("gmail events paging", () => {
     expect(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["pageToken"]).toBe(PAGES.gmail)
   })
 
-  it("holds the cursor on a retryable failure even on the first page, so the next call retries it", async () => {
+  it("records a retryable failure with kept: true in the cursor retry queue and retries it directly on the next call", async () => {
     let failing = true
     const entries = [{ id: "thread-good" }, { id: "thread-fails" }]
     const { runtime, calls } = stubRuntime((operation, input) => {
-      if (operation === "gmail.search_threads") return { threads: entries, nextPageToken: PAGES.gmail }
+      if (operation === "gmail.search_threads") {
+        return input["pageToken"] === undefined ? { threads: entries, nextPageToken: PAGES.gmail } : { threads: [{ id: "thread-page2" }] }
+      }
       const id = String(input["threadId"] ?? "")
       if (id === "thread-fails" && failing) {
         failing = false
         throw new GwsError("RATE_LIMITED", "synthetic rate limit")
       }
-      return thread(id, id === "thread-good" ? 1 : 2)
+      return thread(id, id === "thread-good" ? 1 : id === "thread-page2" ? 3 : 2)
     })
     const first = await gmailEvents(runtime, account, { source: "gmail", limit: 10, scope: { query: "in:inbox", order: "newest" } }, ctx, NOW)
-    expect(first.failed).toEqual([{ external_id: "thread-fails", code: "RATE_LIMITED" }])
+    expect(first.failed).toEqual([{ external_id: "thread-fails", code: "RATE_LIMITED", kept: true }])
     expect(first.cursor).toBeTypeOf("string")
     const second = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 10, scope: { query: "in:inbox", order: "newest" } }, ctx, NOW)
-    // The cursor stayed at the first provider page instead of advancing to the next token, and the retried thread is listed.
-    expect(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["pageToken"]).toBeUndefined()
-    expect(second.events.map((event) => event.external_id).sort()).toEqual(["thread-fails", "thread-good"])
+    // The walk advanced to page 2 while directly retrying thread-fails from the cursor retry queue.
+    expect(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["pageToken"]).toBe(PAGES.gmail)
+    expect(second.events.map((event) => event.external_id).sort()).toEqual(["thread-fails", "thread-page2"])
     expect(second.failed).toBeUndefined()
   })
 
@@ -130,7 +132,7 @@ describe("gmail events paging", () => {
     const scope = { query: "in:inbox", order: "newest" }
     const first = await gmailEvents(runtime, account, { source: "gmail", limit: 10, scope }, ctx, NOW)
     expect(first.events).toEqual([])
-    expect(first.failed).toEqual([{ external_id: "thread-wanted", code: "UNAVAILABLE" }])
+    expect(first.failed).toEqual([{ external_id: "thread-wanted", code: "UNAVAILABLE", kept: true }])
     mismatch = false
     const second = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 10, scope }, ctx, NOW)
     expect(calls.filter((call) => call.operation === "gmail.get_thread").at(-1)?.input["threadId"]).toBe("thread-wanted")
@@ -138,10 +140,12 @@ describe("gmail events paging", () => {
     expect(second.failed).toBeUndefined()
   })
 
-  it("records an unparseable hydrated thread as a retryable failure and holds the cursor", async () => {
+  it("records an unparseable hydrated thread as kept: true and retries it directly while advancing the page", async () => {
     let unreadable = true
     const { runtime, calls } = stubRuntime((operation, input) => {
-      if (operation === "gmail.search_threads") return { threads: [{ id: "thread-wanted" }], nextPageToken: PAGES.gmail }
+      if (operation === "gmail.search_threads") {
+        return input["pageToken"] === undefined ? { threads: [{ id: "thread-wanted" }], nextPageToken: PAGES.gmail } : { threads: [] }
+      }
       const id = String(input["threadId"] ?? "")
       if (unreadable) return { id }
       return thread(id, 1)
@@ -149,15 +153,15 @@ describe("gmail events paging", () => {
     const scope = { query: "in:inbox", order: "newest" }
     const first = await gmailEvents(runtime, account, { source: "gmail", limit: 10, scope }, ctx, NOW)
     expect(first.events).toEqual([])
-    expect(first.failed).toEqual([{ external_id: "thread-wanted", code: "UNAVAILABLE" }])
+    expect(first.failed).toEqual([{ external_id: "thread-wanted", code: "UNAVAILABLE", kept: true }])
     unreadable = false
     const second = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 10, scope }, ctx, NOW)
-    expect(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["pageToken"]).toBeUndefined()
+    expect(calls.filter((call) => call.operation === "gmail.search_threads").at(-1)?.input["pageToken"]).toBe(PAGES.gmail)
     expect(second.events.map((event) => event.external_id)).toEqual(["thread-wanted"])
     expect(second.failed).toBeUndefined()
   })
 
-  it("holds an incoming cursor unchanged when a trimmed page also has a retryable failure", async () => {
+  it("advances a trimmed page cursor with kept: true in the retry queue when a thread fails", async () => {
     let failSecond = false
     const entries = [{ id: "thread-1" }, { id: "thread-2" }, { id: "thread-3" }, { id: "thread-4" }]
     const { runtime } = stubRuntime((operation, input) => {
@@ -172,8 +176,13 @@ describe("gmail events paging", () => {
     expect(first.events.map((event) => event.external_id)).toEqual(["thread-1"])
     failSecond = true
     const second = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 1, scope }, ctx, NOW)
-    expect(second.failed).toEqual([{ external_id: "thread-2", code: "RATE_LIMITED" }])
-    expect(second.cursor).toBe(first.cursor)
+    expect(second.failed).toEqual([{ external_id: "thread-2", code: "RATE_LIMITED", kept: true }])
+    expect(second.cursor).not.toBe(first.cursor)
+    // Next call retries thread-2 directly and delivers it with no failures.
+    failSecond = false
+    const third = await gmailEvents(runtime, account, { source: "gmail", cursor: second.cursor, limit: 1, scope }, ctx, NOW)
+    expect(third.events.map((event) => event.external_id)).toEqual(["thread-2"])
+    expect(third.failed).toBeUndefined()
   })
 })
 

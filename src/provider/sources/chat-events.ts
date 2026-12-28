@@ -11,6 +11,7 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
+import { EVENT_SOURCE_READ_SCOPES } from "../domain/scopes.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
@@ -317,9 +318,10 @@ export async function chatEvents(
   ctx: CallContext,
   now = Date.now(),
 ): Promise<EventsListResult> {
+  const sourceCtx: CallContext = { ...ctx, brokerScopes: EVENT_SOURCE_READ_SCOPES.chat }
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
-    readData({ runtime, account, operation, input, ctx })
-  const owner = await resolveOwner(runtime, account, ctx)
+    readData({ runtime, account, operation, input, ctx: sourceCtx })
+  const owner = await resolveOwner(runtime, account, sourceCtx)
   const decoded = request.cursor === undefined ? undefined : chatStateOf(request.cursor, account)
   if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
   const h = ownerHash(owner.id)

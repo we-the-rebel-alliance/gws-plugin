@@ -13,6 +13,7 @@ import {
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
 import { calendarZoneOf, eventInstant, httpsLink, iso } from "../domain/calendar.js"
+import { EVENT_SOURCE_READ_SCOPES } from "../domain/scopes.js"
 import { GwsError } from "../errors.js"
 import { clip, recordOf, recordsOf, sharedEmail, stringsOf } from "../domain/text.js"
 import { type EventItem, secretRefusal, sortedItems } from "./event-item.js"
@@ -303,9 +304,10 @@ export async function calendarEvents(
   now = Date.now(),
 ): Promise<EventsListResult> {
   const scope = calendarScope(request)
+  const sourceCtx: CallContext = { ...ctx, brokerScopes: EVENT_SOURCE_READ_SCOPES.calendar }
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
-    readData({ runtime, account, operation, input, ctx })
-  const owner = await resolveOwner(runtime, account, ctx)
+    readData({ runtime, account, operation, input, ctx: sourceCtx })
+  const owner = await resolveOwner(runtime, account, sourceCtx)
   const decoded = request.cursor === undefined ? undefined : decodeCalendarCursor(request.cursor, account, request.scope)
   if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
   const h = ownerHash(owner.id)

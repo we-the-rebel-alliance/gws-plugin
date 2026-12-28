@@ -30,11 +30,18 @@ interface BrokerResolveOptions {
   readonly kind?: string
   readonly orgId?: string
   readonly sessionID?: string
+  readonly scopes?: readonly string[]
   readonly endpoint?: string
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly fetch?: typeof globalThis.fetch
   readonly now?: () => number
   readonly forceRefresh?: boolean
+}
+
+function normalizeRequestedScopes(scopes: readonly string[] | undefined): string[] | undefined {
+  if (scopes === undefined || scopes.length === 0) return undefined
+  const cleaned = [...new Set(scopes.map((entry) => entry.trim()).filter((entry) => entry !== ""))].sort()
+  return cleaned.length === 0 ? undefined : cleaned
 }
 
 function defaultBrokerAccess(profile: AccountProfile): AccessLevel {
@@ -65,7 +72,7 @@ async function resolveBrokerCredential(
 ): Promise<BrokerCredential> {
   const env = options.env ?? process.env
   const now = options.now ?? Date.now
-  const scopes = defaultBrokerScopes(profile)
+  const scopes = normalizeRequestedScopes(options.scopes) ?? defaultBrokerScopes(profile)
   const scope = scopes.length > 0 ? scopes.join(" ") : undefined
   const kind = options.kind ?? profile.brokerConnectorKind ?? "gws"
   const orgId = options.orgId ?? profile.brokerOrgId
@@ -121,18 +128,26 @@ interface BrokerCredentialCache {
     alias: string,
     profile: AccountProfile,
     signal?: AbortSignal,
-    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string },
+    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string; readonly scopes?: readonly string[] },
   ): Promise<BrokerCredential>
-  invalidate(alias: string, sessionID?: string): void
+  invalidate(alias: string, sessionID?: string, scopes?: readonly string[]): void
 }
 
-function brokerCacheKey(alias: string, sessionID: string | undefined): string {
-  return `${alias}\0${sessionID ?? ""}`
+function brokerAliasPrefix(alias: string): string {
+  return `[${JSON.stringify(alias)},`
+}
+
+function brokerSessionPrefix(alias: string, sessionID: string): string {
+  return `[${JSON.stringify(alias)},${JSON.stringify(sessionID)},`
+}
+
+function brokerCacheKey(alias: string, sessionID: string | undefined, scopes: readonly string[] | undefined): string {
+  return JSON.stringify([alias, sessionID ?? "", scopes ?? []])
 }
 
 const MAX_CACHED_KEYS = 512
 
-/** In-memory cache of short-lived broker credentials per `(alias, sessionID)`, bounded by `expiresAtMs - 30s`. */
+/** In-memory cache of short-lived broker credentials per `(alias, sessionID, scopes)`, bounded by `expiresAtMs - 30s`. */
 export function createBrokerCredentialCache(options: {
   readonly endpointFor?: (alias: string) => string | undefined
   readonly orgIdFor?: (alias: string) => string | undefined
@@ -175,10 +190,11 @@ export function createBrokerCredentialCache(options: {
     alias: string,
     profile: AccountProfile,
     signal?: AbortSignal,
-    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string },
+    callOptions?: { readonly forceRefresh?: boolean; readonly sessionID?: string; readonly scopes?: readonly string[] },
   ): Promise<BrokerCredential> => {
     const sessionID = callOptions?.sessionID !== undefined && callOptions.sessionID !== "" ? callOptions.sessionID : undefined
-    const key = brokerCacheKey(alias, sessionID)
+    const scopes = normalizeRequestedScopes(callOptions?.scopes)
+    const key = brokerCacheKey(alias, sessionID, scopes)
     const startAliasGen = aliasGeneration.get(alias) ?? 0
     const existingKeyGen = keyGeneration.get(key) ?? 0
     const startKeyGen = callOptions?.forceRefresh === true ? existingKeyGen + 1 : existingKeyGen
@@ -209,6 +225,7 @@ export function createBrokerCredentialCache(options: {
           ...(kind === undefined ? {} : { kind }),
           ...(orgId === undefined ? {} : { orgId }),
           ...(sessionID === undefined ? {} : { sessionID }),
+          ...(scopes === undefined ? {} : { scopes }),
           ...(endpoint === undefined ? {} : { endpoint }),
           ...(options.env === undefined ? {} : { env: options.env }),
           ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -252,16 +269,30 @@ export function createBrokerCredentialCache(options: {
     }
   }
   return Object.assign(resolve, {
-    invalidate(alias: string, sessionID?: string) {
+    invalidate(alias: string, sessionID?: string, scopes?: readonly string[]) {
       if (sessionID !== undefined && sessionID !== "") {
-        const key = brokerCacheKey(alias, sessionID)
-        if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
-        cache.delete(key)
-        markInvalidated(key)
+        const normalizedScopes = normalizeRequestedScopes(scopes)
+        if (normalizedScopes !== undefined) {
+          const key = brokerCacheKey(alias, sessionID, normalizedScopes)
+          if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
+          cache.delete(key)
+          markInvalidated(key)
+          return
+        }
+        const prefix = brokerSessionPrefix(alias, sessionID)
+        const matched = new Set<string>([brokerCacheKey(alias, sessionID, undefined)])
+        for (const existing of cache.keys()) if (existing.startsWith(prefix)) matched.add(existing)
+        for (const existing of inFlight.keys()) if (existing.startsWith(prefix)) matched.add(existing)
+        for (const existing of invalidated) if (existing.startsWith(prefix)) matched.add(existing)
+        for (const key of matched) {
+          if (inFlight.has(key)) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1)
+          cache.delete(key)
+          markInvalidated(key)
+        }
         return
       }
       aliasGeneration.set(alias, (aliasGeneration.get(alias) ?? 0) + 1)
-      const prefix = `${alias}\0`
+      const prefix = brokerAliasPrefix(alias)
       for (const existing of [...cache.keys()]) {
         if (existing.startsWith(prefix)) cache.delete(existing)
       }

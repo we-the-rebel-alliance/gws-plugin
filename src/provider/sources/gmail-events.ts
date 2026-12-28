@@ -5,6 +5,7 @@ import {
   type EventsListRequest,
   type EventsListResult,
   type FailedEvent,
+  type RefusedEvent,
   type SourceEvent,
   eventsListResult,
   makeEvent,
@@ -12,6 +13,7 @@ import {
   startTime,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
+import { EVENT_SOURCE_READ_SCOPES } from "../domain/scopes.js"
 import { GwsError } from "../errors.js"
 import { threadFacts, type ThreadFacts } from "../domain/gmail.js"
 import { threadUrl } from "../domain/mail.js"
@@ -37,10 +39,14 @@ import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData
  *   a server-side `after:` lower bound so older mailbox pages are never scanned, a page trimmed by `limit` continues
  *   where it stopped, a resumed walk keeps the original window, and once a walk drains the next call polls from
  *   `Math.max(since, w - 60_000)` instead of restarting from the initial window.
- * - A thread holding a secret is refused for good (`refused[]`, reason `secret`, by the contract's screening); a thread
- *   Gmail failed to answer this time (a rate limit, an outage or an unreadable hydrated answer) is `failed[]`, and the
- *   page holds the cursor back on a resumed page, a first page and a trimmed page alike, so the next call reads it
- *   again.
+ * - A thread holding a secret is refused for good (`refused[]`, reason `secret`, by the contract's screening). A thread
+ *   Gmail failed to answer this time (a rate limit, an outage or an unreadable hydrated answer) is recorded in the
+ *   bounded cursor retry queue (`r`, up to 10 entries) and reported with `kept: true` in `failed[]`, allowing the walk
+ *   and drained cursor to advance. Attempts 1 to 5 retry on each subsequent poll; further retries run once per day until
+ *   7 days after the first failure, after which the thread is removed from `r` and refused permanently with reason
+ *   `unreadable`. A direct retry returning `NOT_FOUND` drops the deleted thread from `r`. If `r` exceeds 10 entries or
+ *   the encoded cursor exceeds 1,024 characters, `kept` is stripped, the cursor is held back with `more: false` when
+ *   failures are present, or `GWS_UNAVAILABLE` is thrown when no failures are present.
  */
 
 /** The search a read without `scope.query` lists: mail excluding spam, trash, drafts, Promotions and Social. */
@@ -214,7 +220,21 @@ export function gmailEvent(thread: ThreadFacts, account: string): EventItem {
   }
 }
 
-/** The state a cursor holds: the search it belongs to, the page token it reached and its offset inside that page. */
+/** Maximum number of unreadable thread retry entries stored in a cursor. */
+const MAX_RETRY_ENTRIES = 10
+/** Number of immediate retries before switching to daily backoff. */
+const MAX_FAST_ATTEMPTS = 5
+/** Delay between retries once a thread reaches `MAX_FAST_ATTEMPTS`. */
+const DAILY_BACKOFF_MS = 24 * 60 * 60 * 1000
+/** Age after which a repeatedly unreadable thread is refused permanently. */
+const GIVE_UP_AGE_MS = 7 * 24 * 60 * 60 * 1000
+/** Permanent refusal detail emitted when a thread remains unreadable past the retry window. */
+const UNREADABLE_DETAIL = "Gmail could not return this thread after repeated retries over 7 days."
+
+/** Compact cursor entry: `[threadId, attempts, lastAttemptSec, firstAttemptSec]`. */
+type RetryEntry = readonly [threadId: string, attempts: number, lastAttemptSec: number, firstAttemptSec: number]
+
+/** The state a cursor holds: the search it belongs to, the page token it reached, its offset, and pending retries. */
 interface GmailState extends Record<string, unknown> {
   /** The digest of the search the token belongs to. */
   readonly q: string
@@ -226,10 +246,12 @@ interface GmailState extends Record<string, unknown> {
   readonly a: number
   /** When the current multi-page walk started in epoch milliseconds, so a drained walk never skips concurrent mail. */
   readonly w?: number
-  /** True once the walk drained; the next call polls from `a` instead of resuming a retry or an old page. */
+  /** True once the walk drained; the next call polls from `a` instead of resuming an old page. */
   readonly d?: boolean
   /** Digest of the account owner (`mailto:<email>`) that issued this cursor. */
   readonly h?: string
+  /** Bounded retry queue of temporarily unreadable threads, kept across cursor advances and drains. */
+  readonly r?: readonly RetryEntry[]
 }
 
 /** The cursor's binding: the plugin, the source, the account and the scope the call named. */
@@ -248,7 +270,70 @@ function cursorRefusal(account: string): GwsError {
   })
 }
 
-const GMAIL_STATE_KEYS = new Set(["q", "t", "o", "a", "w", "d", "h"])
+const GMAIL_STATE_KEYS = new Set(["q", "t", "o", "a", "w", "d", "h", "r"])
+
+/** True when `value` contains an ASCII control character (0x00..0x1f or 0x7f). */
+function hasAsciiControl(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+/** Validate the cursor retry queue strictly; any malformed, duplicate or oversized entry throws `CURSOR_INVALID`. */
+function parseRetryQueue(raw: unknown, account: string): RetryEntry[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length > MAX_RETRY_ENTRIES) throw cursorRefusal(account)
+  const seen = new Set<string>()
+  const entries: RetryEntry[] = []
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 4) throw cursorRefusal(account)
+    const [threadId, attempts, lastAttemptSec, firstAttemptSec] = item as unknown[]
+    if (
+      typeof threadId !== "string" ||
+      threadId === "" ||
+      threadId !== threadId.trim() ||
+      hasAsciiControl(threadId) ||
+      threadId.length > EVENT_LIMITS.externalId
+    ) {
+      throw cursorRefusal(account)
+    }
+    if (seen.has(threadId)) throw cursorRefusal(account)
+    if (typeof attempts !== "number" || !Number.isSafeInteger(attempts) || attempts < 1) throw cursorRefusal(account)
+    if (typeof lastAttemptSec !== "number" || !Number.isSafeInteger(lastAttemptSec) || lastAttemptSec < 0) throw cursorRefusal(account)
+    if (typeof firstAttemptSec !== "number" || !Number.isSafeInteger(firstAttemptSec) || firstAttemptSec < 0) throw cursorRefusal(account)
+    if (firstAttemptSec > lastAttemptSec) throw cursorRefusal(account)
+    seen.add(threadId)
+    entries.push([threadId, attempts, lastAttemptSec, firstAttemptSec])
+  }
+  return entries.length === 0 ? undefined : entries
+}
+
+/** True when a retry entry should be attempted on this poll. */
+function isRetryDue(entry: RetryEntry, nowMs: number): boolean {
+  const [, attempts, lastAttemptSec] = entry
+  return attempts < MAX_FAST_ATTEMPTS || nowMs - lastAttemptSec * 1000 >= DAILY_BACKOFF_MS
+}
+
+/** Record one retryable failure for a thread, returning either a permanent `unreadable` refusal or the updated queue entry. */
+function recordRetryFailure(
+  id: string,
+  existing: RetryEntry | undefined,
+  nowMs: number,
+  nowSec: number,
+): { readonly givenUp: true; readonly refused: RefusedEvent } | { readonly givenUp: false; readonly entry: RetryEntry } {
+  const attempts = existing === undefined ? 1 : existing[1] + 1
+  const firstAttemptSec = existing === undefined ? nowSec : existing[3]
+  const lastAttemptSec = existing === undefined ? nowSec : Math.max(existing[2], nowSec)
+  if (attempts >= MAX_FAST_ATTEMPTS && nowMs - firstAttemptSec * 1000 >= GIVE_UP_AGE_MS) {
+    return {
+      givenUp: true,
+      refused: { external_id: id, reason: "unreadable", detail: UNREADABLE_DETAIL },
+    }
+  }
+  return { givenUp: false, entry: [id, attempts, lastAttemptSec, firstAttemptSec] }
+}
 
 /** The state a cursor holds, when this account's search issued it. */
 function gmailStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], query: string): GmailState {
@@ -265,6 +350,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   const w = state["w"]
   const d = state["d"]
   const h = state["h"]
+  const r = parseRetryQueue(state["r"], account)
   if (typeof q !== "string" || q !== searchDigest(query)) throw cursorRefusal(account)
   if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
@@ -281,6 +367,7 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
     ...(typeof w === "number" ? { w } : {}),
     ...(d === true ? { d: true } : {}),
     ...(typeof h === "string" ? { h } : {}),
+    ...(r === undefined ? {} : { r }),
   }
 }
 
@@ -290,6 +377,70 @@ function retryable(error: unknown): FailedEvent["code"] | undefined {
   if (code === "RATE_LIMITED") return "RATE_LIMITED"
   if (code === "GWS_UNAVAILABLE" || code === "TIMEOUT") return "UNAVAILABLE"
   return undefined
+}
+
+/** Extract the thread identifier from a search entry. */
+function entryThreadId(entry: Record<string, unknown>): string {
+  const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : ""
+  const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : ""
+  return rawId !== "" ? rawId : rawThreadId
+}
+
+/** Hydrate one thread id directly from Gmail and convert it to an event or secret refusal. */
+async function hydrateThreadById(
+  read: (operation: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  id: string,
+  account: string,
+): Promise<EventItem> {
+  const hydrated = threadFacts(await read("gmail.get_thread", { threadId: id, messageFormat: "metadata" }))
+  if (hydrated === undefined) {
+    throw new GwsError("GWS_UNAVAILABLE", `Gmail answered no readable thread when ${id} was requested`, {
+      next: "Try the read again; if it keeps answering no readable thread, check the thread id with a Gmail search.",
+    })
+  }
+  if (hydrated.id !== id) {
+    throw new GwsError("GWS_UNAVAILABLE", `Gmail answered thread '${hydrated.id}' when ${id} was requested`, {
+      next: "Try the read again; if it keeps naming another thread, check the thread id with a Gmail search.",
+    })
+  }
+  if (isNoise(hydrated.newest.labels)) return undefined
+  return gmailEvent(hydrated, account)
+}
+
+/** Deduplicate events by `external_id`, excluding refused ids. */
+function uniqueEvents(events: readonly SourceEvent[], refusedIds: ReadonlySet<string>): SourceEvent[] {
+  const out: SourceEvent[] = []
+  const seen = new Set<string>()
+  for (const event of events) {
+    if (refusedIds.has(event.external_id) || seen.has(event.external_id)) continue
+    seen.add(event.external_id)
+    out.push(event)
+  }
+  return out
+}
+
+/** Deduplicate refusals by `external_id`. */
+function uniqueRefusals(refusals: readonly RefusedEvent[]): RefusedEvent[] {
+  const out: RefusedEvent[] = []
+  const seen = new Set<string>()
+  for (const entry of refusals) {
+    if (seen.has(entry.external_id)) continue
+    seen.add(entry.external_id)
+    out.push(entry)
+  }
+  return out
+}
+
+/** Deduplicate failed entries by `external_id`, excluding delivered and refused ids. */
+function uniqueFailed(failed: readonly FailedEvent[], excludedIds: ReadonlySet<string>): FailedEvent[] {
+  const out: FailedEvent[] = []
+  const seen = new Set<string>()
+  for (const entry of failed) {
+    if (excludedIds.has(entry.external_id) || seen.has(entry.external_id)) continue
+    seen.add(entry.external_id)
+    out.push(entry)
+  }
+  return out
 }
 
 /**
@@ -304,17 +455,25 @@ export async function gmailEvents(
   now = Date.now(),
 ): Promise<EventsListResult> {
   const scope = gmailScope(request)
+  const sourceCtx: CallContext = { ...ctx, brokerScopes: EVENT_SOURCE_READ_SCOPES.gmail }
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
-    readData({ runtime, account, operation, input, ctx })
-  const owner = await resolveOwner(runtime, account, ctx)
+    readData({ runtime, account, operation, input, ctx: sourceCtx })
+  const owner = await resolveOwner(runtime, account, sourceCtx)
   const decoded = request.cursor === undefined ? undefined : gmailStateOf(request.cursor, account, request.scope, scope.query)
   if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
   const h = ownerHash(owner.id)
-  // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk or retry cursor keeps its window.
+  // A drained cursor opens a fresh poll starting from its advanced `a`; a mid-walk cursor keeps its window.
+  // Pending retries in `r` are carried across drained cursors alike.
   const started = decoded?.d === true ? undefined : decoded
   const since = decoded?.d === true ? decoded.a : (started?.a ?? clampTimestamp(startTime(request, now)))
   const walkStartedAt = started?.w ?? clampTimestamp(now)
+  const nowSec = Math.max(0, Math.floor(now / 1000))
   const asOf = new Date(now).toISOString()
+
+  const incomingRetries = new Map<string, RetryEntry>()
+  for (const entry of decoded?.r ?? []) {
+    incomingRetries.set(entry[0], entry)
+  }
 
   const listed = await read("gmail.search_threads", {
     query: gmailQueryWithAfter(scope.query, since),
@@ -322,51 +481,100 @@ export async function gmailEvents(
     ...(queryNeedsTrash(scope.query) ? { includeTrash: true } : {}),
     ...(started?.t === undefined ? {} : { pageToken: started.t }),
   })
-  const entries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"])
+  const rawEntries = recordsOf(listed["threads"] ?? listed["items"] ?? listed["messages"])
   const morePage = typeof listed["nextPageToken"] === "string" && listed["nextPageToken"] !== "" ? listed["nextPageToken"] : undefined
 
+  // Deduplicate search entries by thread id so one poll never hydrates or increments retry count twice.
+  const entries: Record<string, unknown>[] = []
+  const seenSearchIds = new Set<string>()
+  for (const entry of rawEntries) {
+    const id = entryThreadId(entry)
+    if (id !== "") {
+      if (seenSearchIds.has(id)) continue
+      seenSearchIds.add(id)
+    }
+    entries.push(entry)
+  }
+
+  const nextRetries = new Map<string, RetryEntry>()
+  const givenUpRefusals: RefusedEvent[] = []
   const failed: FailedEvent[] = []
+  const searchFailedIds = new Set<string>()
+
   const fetched = await each(entries, FETCHES, async (entry): Promise<EventItem> => {
-    const rawId = typeof entry["id"] === "string" ? entry["id"].trim() : ""
-    const rawThreadId = typeof entry["threadId"] === "string" ? entry["threadId"].trim() : ""
-    const id = rawId !== "" ? rawId : rawThreadId
+    const id = entryThreadId(entry)
     try {
-      let thread = threadFacts(entry)
+      const thread = threadFacts(entry)
       if (thread === undefined && id !== "") {
-        const hydrated = threadFacts(await read("gmail.get_thread", { threadId: id, messageFormat: "metadata" }))
-        if (hydrated === undefined) {
-          throw new GwsError("GWS_UNAVAILABLE", `Gmail answered no readable thread when ${id} was requested`, {
-            next: "Try the read again; if it keeps answering no readable thread, check the thread id with a Gmail search.",
-          })
-        }
-        if (hydrated.id !== id) {
-          throw new GwsError("GWS_UNAVAILABLE", `Gmail answered thread '${hydrated.id}' when ${id} was requested`, {
-            next: "Try the read again; if it keeps naming another thread, check the thread id with a Gmail search.",
-          })
-        }
-        thread = hydrated
+        return await hydrateThreadById(read, id, account)
       }
       if (thread === undefined || isNoise(thread.newest.labels)) return undefined
       return gmailEvent(thread, account)
     } catch (error) {
       const code = retryable(error)
       if (code === undefined || id === "") throw error
-      failed.push({ external_id: id, code })
+      searchFailedIds.add(id)
+      const outcome = recordRetryFailure(id, incomingRetries.get(id), now, nowSec)
+      if (outcome.givenUp) {
+        givenUpRefusals.push(outcome.refused)
+      } else {
+        nextRetries.set(id, outcome.entry)
+        failed.push({ external_id: id, code, kept: true })
+      }
       return undefined
     }
   })
-  const { events: fromProvider, refused: fromScreening } = sortedItems(fetched)
+  const { events: fromProvider, refused: searchRefused } = sortedItems(fetched)
 
-  // A page is always oldest first; a `newest` read reverses the provider's newest-first order into that.
-  const ordered = oldestFirst(scope.order === "newest" ? fromProvider : [...fromProvider].reverse())
-  // The server-side `after:` bound already trims older threads; apply exact millisecond filtering here as well.
-  const bounded = ordered.filter((event) => Date.parse(event.occurred_at) >= since)
+  // Retry due entries from the incoming queue directly when the current search page did not already include them.
+  const dueRetries: RetryEntry[] = []
+  for (const [id, entry] of incomingRetries) {
+    if (seenSearchIds.has(id)) continue
+    if (!isRetryDue(entry, now)) {
+      nextRetries.set(id, entry)
+      continue
+    }
+    dueRetries.push(entry)
+  }
+  const retriedItems = await each(dueRetries, FETCHES, async (entry): Promise<EventItem> => {
+    const id = entry[0]
+    try {
+      return await hydrateThreadById(read, id, account)
+    } catch (error) {
+      if (GwsError.from(error)?.code === "NOT_FOUND") return undefined
+      const code = retryable(error)
+      if (code === undefined) throw error
+      const outcome = recordRetryFailure(id, entry, now, nowSec)
+      if (outcome.givenUp) {
+        givenUpRefusals.push(outcome.refused)
+      } else {
+        nextRetries.set(id, outcome.entry)
+        failed.push({ external_id: id, code, kept: true })
+      }
+      return undefined
+    }
+  })
+  const { events: retriedEvents, refused: retriedRefused } = sortedItems(retriedItems)
+
+  // Split events already tracked in `r` out of the normal search slice so a retried thread recovering mid-page
+  // cannot shift `startOffset` past itself and get skipped on a trimmed page.
+  const orderedSearch = oldestFirst(scope.order === "newest" ? fromProvider : [...fromProvider].reverse())
+  const searchMatchesWindow = orderedSearch.filter((event) => Date.parse(event.occurred_at) >= since)
+  const searchRetriedEvents = orderedSearch.filter((event) => incomingRetries.has(event.external_id))
+  const searchNormalBounded = orderedSearch.filter((event) => !incomingRetries.has(event.external_id) && Date.parse(event.occurred_at) >= since)
 
   // Every raw field a provider item cut was screened before the cut, so the events need no second screen.
-  const refused = fromScreening
+  const refused = uniqueRefusals([...searchRefused, ...retriedRefused, ...givenUpRefusals])
   const refusedIds = new Set(refused.map((entry) => entry.external_id))
-  const keptIds = new Set(bounded.map((event) => event.external_id))
-  const pageFailed = failed.filter((entry) => !keptIds.has(entry.external_id) && !refusedIds.has(entry.external_id))
+  const uniqueSearchBounded = uniqueEvents(searchNormalBounded, refusedIds)
+  const uniqueRetriedEvents = uniqueEvents([...searchRetriedEvents, ...retriedEvents], refusedIds)
+  const allEventIds = new Set([...uniqueSearchBounded, ...uniqueRetriedEvents].map((event) => event.external_id))
+  const excludedFromFailed = new Set([...allEventIds, ...refusedIds])
+  const pageFailed = uniqueFailed(failed, excludedFromFailed)
+
+  // Drop delivered or permanently refused threads from the retry queue; any retried event trimmed by limit/budget is restored below.
+  for (const id of excludedFromFailed) nextRetries.delete(id)
+
   // Stop walking `nextPageToken` on a newest-first page only when every listed entry hydrated cleanly with no noise,
   // no secret refusal and no retryable failure, and every thread predates the `after:` rounding buffer.
   const lowerBoundMs = afterBoundSeconds(since) * 1000
@@ -374,9 +582,9 @@ export async function gmailEvents(
     scope.order === "newest" &&
     entries.length > 0 &&
     fromProvider.length === entries.length &&
-    bounded.length === 0 &&
-    pageFailed.length === 0 &&
-    refused.length === 0 &&
+    searchMatchesWindow.length === 0 &&
+    searchFailedIds.size === 0 &&
+    searchRefused.length === 0 &&
     fromProvider.every((event) => Date.parse(event.occurred_at) < lowerBoundMs)
   const nextPage = pastWindow ? undefined : morePage
 
@@ -389,9 +597,11 @@ export async function gmailEvents(
       ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
     })
   const startOffset = started?.o ?? 0
+  const searchSlice = uniqueSearchBounded.slice(startOffset)
+  const candidates = uniqueEvents(oldestFirst([...uniqueRetriedEvents, ...searchSlice]), refusedIds)
   const rawStep = pageStep({
-    events: bounded,
-    offset: startOffset,
+    events: candidates,
+    offset: 0,
     limit: request.limit,
     ...(started?.t === undefined ? {} : { token: started?.t }),
     ...(nextPage === undefined ? {} : { next: nextPage }),
@@ -399,22 +609,38 @@ export async function gmailEvents(
     maxBytes: PAGE_MAX_BYTES,
   })
   // Never silently drop events when the page envelope cannot fit the next item, and never drain unread mail on limit: 0.
-  const stalled = rawStep.page.length === 0 && !rawStep.more && bounded.length > startOffset
+  const stalled = rawStep.page.length === 0 && !rawStep.more && candidates.length > 0
   if (stalled && request.limit > 0) {
     throw new GwsError("TOO_LARGE", `the page envelope cannot fit the next Gmail event within its ${PAGE_MAX_BYTES}-byte limit`, {
       next: "Narrow the Gmail query or retry with fewer refusals or failures on the page.",
     })
   }
+  const deliveredIds = new Set(rawStep.page.map((event) => event.external_id))
+  for (const event of uniqueRetriedEvents) {
+    if (!deliveredIds.has(event.external_id)) {
+      const prior = incomingRetries.get(event.external_id)
+      if (prior !== undefined) nextRetries.set(event.external_id, prior)
+    }
+  }
+  const nextRetryList = [...nextRetries.values()]
+  const searchDeliveredCount = searchSlice.filter((event) => deliveredIds.has(event.external_id)).length
+  const trimmed = searchDeliveredCount < searchSlice.length || uniqueRetriedEvents.some((event) => !deliveredIds.has(event.external_id))
   const token = started?.t
-  const step = stalled ? { page: [] as SourceEvent[], offset: startOffset, more: true, ...(token === undefined ? {} : { token }) } : rawStep
+  const step = stalled
+    ? { page: [] as SourceEvent[], offset: startOffset, more: true, ...(token === undefined ? {} : { token }) }
+    : trimmed
+      ? { page: rawStep.page, offset: startOffset + searchDeliveredCount, more: true, ...(token === undefined ? {} : { token }) }
+      : rawStep
 
-  const drained = !step.more && pageFailed.length === 0
+  const allKept = pageFailed.every((entry) => entry.kept === true)
+  const drained = !step.more && allKept
   const state: GmailState = drained
     ? {
         q: searchDigest(scope.query),
         a: Math.max(since, walkStartedAt - DRAIN_OVERLAP_MS),
         d: true,
         h,
+        ...(nextRetryList.length === 0 ? {} : { r: nextRetryList }),
       }
     : {
         q: searchDigest(scope.query),
@@ -423,20 +649,39 @@ export async function gmailEvents(
         a: since,
         w: walkStartedAt,
         h,
+        ...(nextRetryList.length === 0 ? {} : { r: nextRetryList }),
       }
-  // Any retryable failure holds the cursor back: an incoming cursor is returned unchanged, and a first call answers
-  // a cursor for the start of its window so the next call reads the same provider page again.
+
+  // Keep `r` bounded to MAX_RETRY_ENTRIES and within EVENT_LIMITS.cursor. On overflow, fall back to outage semantics:
+  // strip `kept` from `failed[]` and hold the cursor back so the consumer retries this page on the next call.
+  let encodedCursor: string | undefined
+  if (nextRetryList.length <= MAX_RETRY_ENTRIES) {
+    try {
+      const candidate = encodeBoundCursor(binding(account, request.scope), state)
+      if (candidate.length <= EVENT_LIMITS.cursor) encodedCursor = candidate
+    } catch {
+      encodedCursor = undefined
+    }
+  }
+  const overflowed = encodedCursor === undefined
+  const finalFailed: FailedEvent[] = overflowed ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed
+  if (overflowed && finalFailed.length === 0) {
+    throw new GwsError("GWS_UNAVAILABLE", "Gmail retry state could not fit in the cursor limit", {
+      next: "Retry the poll later.",
+    })
+  }
   const cursor =
-    pageFailed.length === 0
-      ? encodeBoundCursor(binding(account, request.scope), state)
+    encodedCursor !== undefined
+      ? encodedCursor
       : request.cursor !== undefined
         ? request.cursor
         : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt, h })
-  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, step.more, {
+  const more = overflowed ? false : step.more
+  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),
     ...(refused.length === 0 ? {} : { refused }),
-    ...(pageFailed.length === 0 ? {} : { failed: pageFailed }),
+    ...(finalFailed.length === 0 ? {} : { failed: finalFailed }),
   })
 }

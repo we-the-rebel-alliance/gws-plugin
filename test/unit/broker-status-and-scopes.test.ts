@@ -234,7 +234,7 @@ describe("broker status reflects real grant state", () => {
             return { ok: false, code: "PERMISSION_DENIED", what: "Workspace policy blocked access", next: "Ask your workspace administrator." }
           }
           if (nextMode === "invalid") {
-            return { ok: false, code: "INPUT_INVALID", what: "Invalid scope request", next: "Check the configured scopes." }
+            return { ok: false, code: "INPUT_INVALID", what: "HTTP 400: scope exceeds 256 bytes", next: "Check the configured scopes." }
           }
           return { ok: false, code: "UNAVAILABLE", what: "broker unreachable", next: "Retry later." }
         }
@@ -248,6 +248,9 @@ describe("broker status reflects real grant state", () => {
           expect(result.accounts[0]?.needsAuth, nextMode).toBeUndefined()
           expect(result.accounts[0]?.brokerError, nextMode).toBe(true)
           expect(result.accounts[0]?.nextStep ?? "", nextMode).toContain(expectedHint)
+          if (nextMode === "invalid") {
+            expect(result.accounts[0]?.nextStep ?? "", nextMode).toContain("HTTP 400: scope exceeds 256 bytes")
+          }
         } finally {
           await rt.close()
         }

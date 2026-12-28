@@ -23,7 +23,7 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.9
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.10
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
@@ -36,7 +36,7 @@ listed in `manifest/native.json` and `native/pins.json`, and verifies both the d
 
 | What | From | Pin |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.5, at commit `3081bcae078bbaa07cdee097e6dc96427004bce5` |
+| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.8, at commit `e8a2dbce6b531a683e8015b1d7c0f1b91029b831` |
 | OpenCode | OpenCode | exact `2.6.7`, through `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7 |
 | Official Google Workspace CLI | Google | `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`, pinned by SHA-256 and size in `native/provenance.json` and `manifest/native.json` |
 

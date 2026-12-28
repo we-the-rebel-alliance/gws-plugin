@@ -1,6 +1,7 @@
 import { createHash, createSign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { redactReason } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/status.js"
 import { createBrokerCredentialCache, hasHostBroker } from "./auth/broker.js"
 import { defaultAccess } from "./auth/form.js"
@@ -30,6 +31,7 @@ export interface CallContext {
   caller?: "rpc"
   readonly traceparent?: string
   readonly tracestate?: string
+  readonly brokerScopes?: readonly string[]
   mayDownload?: () => Promise<void>
 }
 
@@ -227,6 +229,7 @@ export class Accounts {
     profile: AccountProfile,
     signal: AbortSignal | undefined,
     sessionID: string | undefined,
+    scopes?: readonly string[],
   ): Promise<{
     readonly cred: Awaited<ReturnType<Accounts["broker"]>>
     readonly timedOut: false
@@ -248,6 +251,7 @@ export class Accounts {
           Promise.race([
             this.broker(account, profile, AbortSignal.any([settled, timeoutController.signal]), {
               ...(sessionID === undefined || sessionID === "" ? {} : { sessionID }),
+              ...(scopes === undefined || scopes.length === 0 ? {} : { scopes }),
             }),
             timedOut,
           ]),
@@ -265,7 +269,7 @@ export class Accounts {
   }
 
   /** Resolve the provider-issued owner (`mailto:<email>`) for one account when available, without calling Google APIs. */
-  async ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId">): Promise<{ id: string; label: string } | undefined> {
+  async ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId" | "brokerScopes">): Promise<{ id: string; label: string } | undefined> {
     const profile = this.runtime.config.accounts[account]
     if (profile === undefined) return undefined
     const mailtoOwner = (raw: string | undefined): { id: string; label: string } | undefined => {
@@ -295,7 +299,7 @@ export class Accounts {
         return undefined
       }
       try {
-        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId)
+        const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId, ctx.brokerScopes)
         if (resolved.timedOut) return undefined
         return mailtoOwner(resolved.cred.email)
       } catch {
@@ -413,7 +417,10 @@ export class Accounts {
                 connection = {
                   connected: false,
                   needsAuth: false,
-                  nextStep: nextStep ?? "Check the broker account configuration and requested scopes, then retry status.",
+                  nextStep:
+                    extractInputInvalidStep(message) ??
+                    nextStep ??
+                    "Check the broker account configuration and requested scopes, then retry status.",
                 }
               } else {
                 brokerError = true
@@ -556,6 +563,7 @@ export class Accounts {
         this.broker(account, profile, settled, {
           ...(forceRefresh ? { forceRefresh: true } : {}),
           ...(ctx.sessionId === "" ? {} : { sessionID: ctx.sessionId }),
+          ...(ctx.brokerScopes === undefined || ctx.brokerScopes.length === 0 ? {} : { scopes: ctx.brokerScopes }),
         }),
       ctx.signal,
     )
@@ -762,6 +770,27 @@ function stripControlChars(value: string): string {
     out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || isBidiOrFormat ? " " : ch
   }
   return out
+}
+
+/** Extract both redacted `what` detail and `next` hint from an `INPUT_INVALID:` broker error message. */
+function extractInputInvalidStep(message: string): string | undefined {
+  const prefix = "INPUT_INVALID:"
+  if (!message.startsWith(prefix)) return undefined
+  const next = extractNextStep(message)
+  const spacedMarker = " Next step: "
+  const markerIndex = message.lastIndexOf(spacedMarker)
+  const rawWhat = (markerIndex === -1 ? message.slice(prefix.length) : message.slice(prefix.length, markerIndex))
+  const cleanWhat = redactReason(stripControlChars(stripTerminalEscapes(rawWhat)).replace(/\s+/gu, " ").trim().replace(/[.\s]+$/u, "")).trim()
+  if (cleanWhat === "") return next
+  if (next === undefined) return cleanWhat
+  if (next.includes(cleanWhat)) return next
+  const separator = ". "
+  const nextPoints = Array.from(next)
+  const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - separator.length
+  if (maxWhatPoints <= 0) return next
+  const whatPoints = Array.from(cleanWhat)
+  const boundedWhat = whatPoints.length > maxWhatPoints ? whatPoints.slice(0, maxWhatPoints).join("").trimEnd() : cleanWhat
+  return `${boundedWhat}${separator}${next}`
 }
 
 /** Extract the broker's structured remediation sentence, stripped of control characters and bounded in length. */

@@ -34,7 +34,7 @@ export function sourceOwner(account: string): { id: string; label: string } {
 export async function resolveOwner(
   runtime: SourceRuntime,
   account: string,
-  ctx: Pick<CallContext, "signal" | "sessionId">,
+  ctx: Pick<CallContext, "signal" | "sessionId" | "brokerScopes">,
 ): Promise<{ id: string; label: string }> {
   if (runtime.ownerOf === undefined) return sourceOwner(account)
   const resolved = await runtime.ownerOf(account, ctx)
