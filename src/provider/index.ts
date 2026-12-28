@@ -233,7 +233,7 @@ export class Runtime {
   }
 
   /** Resolve one account's provider-issued owner (`mailto:<email>`) when known. */
-  ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId">): Promise<{ id: string; label: string } | undefined> {
+  ownerOf(account: string, ctx: Pick<CallContext, "signal" | "sessionId" | "brokerScopes">): Promise<{ id: string; label: string } | undefined> {
     return this.accounts.ownerOf(account, ctx)
   }
 

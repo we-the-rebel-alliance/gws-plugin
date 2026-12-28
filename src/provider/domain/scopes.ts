@@ -5,6 +5,18 @@ import type { AccessLevel } from "./types.js"
 const SCOPE_PREFIX = "https://www.googleapis.com/auth/"
 export const IDENTITY_SCOPES: readonly string[] = ["openid", `${SCOPE_PREFIX}userinfo.email`, `${SCOPE_PREFIX}userinfo.profile`]
 
+/** Read-only OAuth scopes requested from the host broker for each events source. */
+export const EVENT_SOURCE_READ_SCOPES: Readonly<Record<"gmail" | "calendar" | "drive" | "chat", readonly string[]>> = {
+  gmail: [`${SCOPE_PREFIX}gmail.readonly`],
+  calendar: [`${SCOPE_PREFIX}calendar.readonly`],
+  drive: [`${SCOPE_PREFIX}drive.readonly`],
+  chat: [
+    `${SCOPE_PREFIX}chat.spaces.readonly`,
+    `${SCOPE_PREFIX}chat.memberships.readonly`,
+    `${SCOPE_PREFIX}chat.messages.readonly`,
+  ],
+}
+
 interface ServiceScopes {
   readonly read: readonly string[]
   readonly write: readonly string[]
