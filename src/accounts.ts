@@ -12,7 +12,7 @@ import {
   type AccountsRegistration,
 } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
+import { brokerEndpointFor, createBrokerCredentialCache, hasHostBroker } from "./provider/auth/broker.js"
 import type { ConnectionView } from "./provider/auth/status.js"
 import { readSignIn, renewableSignIn, signInClient, type SignIn } from "./provider/auth/credential.js"
 import { googleIntegration, type GoogleIntegrationDefinition } from "./provider/auth/integration.js"
@@ -59,8 +59,9 @@ function authFactory(
   return (account, integrationID) => {
     let profile: AccountProfile | undefined = Object.hasOwn(staticAccounts, account.alias) ? staticAccounts[account.alias] : undefined
     if (profile === undefined) {
+      const policyConfig = { ...config, accounts: staticAccounts }
       try {
-        profile = resolveDynamicProfile(account.alias, account.profile === undefined ? {} : account.profile, config)
+        profile = resolveDynamicProfile(account.alias, account.profile === undefined ? {} : account.profile, policyConfig)
       } catch {
         return []
       }
@@ -155,6 +156,7 @@ function applyProfilesToLiveState(
 ): readonly string[] {
   const nextAccounts: Record<string, AccountProfile> = {}
   const problems: string[] = []
+  const policyConfig = { ...config, accounts: staticAccounts }
   for (const entry of profiles) {
     const staticProfile = Object.hasOwn(staticAccounts, entry.alias) ? staticAccounts[entry.alias] : undefined
     if (staticProfile !== undefined) {
@@ -162,7 +164,7 @@ function applyProfilesToLiveState(
       continue
     }
     try {
-      nextAccounts[entry.alias] = resolveDynamicProfile(entry.alias, entry.profile, config)
+      nextAccounts[entry.alias] = resolveDynamicProfile(entry.alias, entry.profile, policyConfig)
     } catch (error) {
       problems.push(`accounts: dynamic account '${entry.alias}' skipped: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -283,10 +285,9 @@ export function createIntegrationAccounts(
             next: "Omit alias to generate one, or choose a non-default alias.",
           })
         }
-        if (input?.profile !== undefined) {
-          const probeAlias = input.alias !== undefined ? input.alias : "a000000000000"
-          resolveDynamicProfile(probeAlias, input.profile, request.config)
-        }
+        const probeAlias = input?.alias !== undefined ? input.alias : "a000000000000"
+        const policyConfig = { ...request.config, accounts: staticAccounts }
+        resolveDynamicProfile(probeAlias, input?.profile === undefined ? {} : input.profile, policyConfig)
         const result = await manager.add(input)
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next })
@@ -386,7 +387,7 @@ export function integrationTokenProvider(
   const lifetime = new Lifecycle()
   const resolve = connectionResolver(ctx, lifetime)
   const broker = createBrokerCredentialCache({
-    endpointFor: (account) => config.accounts[account]?.brokerEndpoint ?? config.connectorTokenEndpoint,
+    endpointFor: (account) => brokerEndpointFor(config.accounts[account], config.connectorTokenEndpoint),
   })
   const provider = async (
     account: string,
@@ -397,7 +398,7 @@ export function integrationTokenProvider(
     const profile = config.accounts[account]
     if (!profile) return undefined
     if (profile.mode === "broker") {
-      const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
+      const endpoint = brokerEndpointFor(profile, config.connectorTokenEndpoint)
       try {
         const cred = await lifetime.wait((settled) => broker(account, profile, settled, callOptions), signal)
         return { access: cred.access, grantedScopes: cred.grantedScopes }

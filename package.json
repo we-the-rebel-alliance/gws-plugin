@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/gws-plugin",
-  "version": "0.0.0-beta.12",
+  "version": "0.1.2",
   "description": "Official Google Workspace CLI (gwscli) for OpenCode: Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks and People with plans and commits.",
   "type": "module",
   "license": "MIT",
@@ -60,7 +60,7 @@
     "@opencode/plugin": "2.6.7",
     "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.8",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.1",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5",
@@ -104,6 +104,40 @@
       "via": "integration",
       "profile": {
         "$ref": "#/options/properties/accounts/additionalProperties"
+      },
+      "dynamicProfile": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "broker"
+            ],
+            "default": "interactive",
+            "description": "interactive signs in through OpenCode and holds the OAuth grant; broker fetches short-lived tokens from the host connector-token broker."
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "default": "read",
+            "description": "Access level for the added account, bounded by the first configured account."
+          },
+          "scopes": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "description": "Optional subset of scopes allowed on the first configured account."
+          }
+        }
       },
       "owner": "mailto"
     },

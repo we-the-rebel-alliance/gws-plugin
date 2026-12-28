@@ -41,4 +41,4 @@ provider credential. Run `npx plugin-kit record --check` to check its redaction 
 
 ## The contract pin
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.8`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.1`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.

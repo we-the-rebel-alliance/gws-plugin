@@ -76,6 +76,11 @@ function normalizeExpiryMs(expiresAt: number | undefined, expiresIn: number | un
   return undefined
 }
 
+export function brokerEndpointFor(profile: AccountProfile | undefined, fallback: string | undefined): string | undefined {
+  if (profile === undefined) return fallback
+  return profile.dynamic === true ? fallback : (profile.brokerEndpoint ?? fallback)
+}
+
 /** Resolve one short-lived Google Workspace credential from `plugin-contract`'s `connectorToken`. */
 async function resolveBrokerCredential(
   alias: string,
@@ -87,9 +92,10 @@ async function resolveBrokerCredential(
   const now = options.now ?? Date.now
   const scopes = normalizeRequestedScopes(options.scopes) ?? defaultBrokerScopes(profile)
   const scope = scopes.length > 0 ? scopes.join(" ") : undefined
-  const kind = options.kind ?? profile.brokerConnectorKind ?? "gws"
-  const orgId = options.orgId ?? profile.brokerOrgId
-  const endpoint = options.endpoint ?? profile.brokerEndpoint
+  const isDynamic = profile.dynamic === true
+  const kind = options.kind ?? (isDynamic ? undefined : profile.brokerConnectorKind) ?? "gws"
+  const orgId = options.orgId ?? (isDynamic ? undefined : profile.brokerOrgId)
+  const endpoint = options.endpoint ?? (isDynamic ? undefined : profile.brokerEndpoint)
 
   const result = await connectorToken(kind, {
     account: alias,
@@ -231,9 +237,10 @@ export function createBrokerCredentialCache(options: {
         return cached
       }
     }
-    const endpoint = options.endpointFor?.(alias) ?? profile.brokerEndpoint
-    const orgId = options.orgIdFor?.(alias) ?? profile.brokerOrgId
-    const kind = options.kindFor?.(alias) ?? profile.brokerConnectorKind
+    const isDynamic = profile.dynamic === true
+    const endpoint = options.endpointFor?.(alias) ?? (isDynamic ? undefined : profile.brokerEndpoint)
+    const orgId = options.orgIdFor?.(alias) ?? (isDynamic ? undefined : profile.brokerOrgId)
+    const kind = options.kindFor?.(alias) ?? (isDynamic ? undefined : profile.brokerConnectorKind)
     // Track active calls per key so keyGeneration entries stay pinned until the last in-flight call settles.
     inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
     try {

@@ -3,6 +3,14 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.2 (2026-12-28)
+
+- **Contract `v0.8.1`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.8.1` (`ac7885054679c116c4df5633dfd6a258063fd324`).
+- **Limit what an added account may set:** adds a closed `capabilities.accounts.dynamicProfile` schema and runtime validation for `accounts_add` and stored dynamic profiles (`mode` limited to `"interactive"` or `"broker"`, `access` limited to `"read"` or `"write"` and bounded by the first configured account, `scopes` limited to a subset of the first configured account, rejecting URLs, templates, paths, and bare `host:port` values). Stored entries that fail validation are skipped and reported without being deleted from storage.
+- **Inherit first account defaults on omitted fields:** dynamically added accounts that omit `access` resolve to read-only with `accessSpecified: true` so the sign-in form offers only read access, inherit `enabledServices` from the first configured account, and request no extra scopes beyond the first account.
+- **Broker endpoint guard:** keeps broker endpoint configuration exclusively in static host settings and ignores any broker endpoint fields on dynamically added accounts.
+- **Release metadata:** updates `package.json`, `package-lock.json`, `manifest/native.json`, `fixtures/conformance.json`, docs, and tests to `0.1.2`, and rebuilds `dist/index.js`.
+
 ## 0.0.0-beta.12 (2026-12-28)
 
 - **Host connector-token rate-limit mapping (`RATE_LIMITED`):** adds `isBrokerRateLimited()` in `src/provider/auth/broker.ts` to recognise `code: "RATE_LIMITED"` and HTTP 429 or explicit rate-limit phrases on `UNAVAILABLE` broker failures, throwing `RATE_LIMITED` with the next step `"Rate limit reached; wait for the limit window to reset and retry."` instead of `GWS_UNAVAILABLE`. Non-rate-limit failures such as HTTP `500`, `502`, `503`, `401`, `403`, `400`, DNS and timeout errors continue to map to their existing codes.

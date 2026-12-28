@@ -137,14 +137,14 @@ function originalStaging() {
 }
 
 describe("native metadata pins", () => {
-  it("keeps the checked-in manifest pinned to v0.1.1 and matching the original four pins", () => {
+  it("keeps the checked-in manifest pinned to v0.1.2 and matching the original four pins", () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, "manifest", "native.json"), "utf8"))
     expect(manifest.mode).toBeUndefined()
-    expect(manifest.tag).toBe("v0.1.1")
+    expect(manifest.tag).toBe("v0.1.2")
     expect(verifyReleaseManifestData(manifest).targets).toBe(4)
     const result = verifyCheckedIn()
     expect(result.manifest.targets).toBe(4)
-    expect((result.manifest as { tag?: string }).tag).toBe("v0.1.1")
+    expect((result.manifest as { tag?: string }).tag).toBe("v0.1.2")
     expect(result.provenance.targets).toBe(4)
     expect(result.pins.targets).toBe(4)
   })
@@ -242,9 +242,9 @@ function betaReleaseManifest(attestation: Record<string, any>) {
 }
 
 describe("native runtime manifest handling", () => {
-  it("accepts the v0.1.1 release manifest and beta tags, and keeps engineering-only failing closed", () => {
+  it("accepts the v0.1.2 release manifest and beta tags, and keeps engineering-only failing closed", () => {
     const checkedIn = JSON.parse(readFileSync(join(ROOT, "manifest", "native.json"), "utf8"))
-    expect(parseNativeManifest(checkedIn).tag).toBe("v0.1.1")
+    expect(parseNativeManifest(checkedIn).tag).toBe("v0.1.2")
     const syntheticEngineering = syntheticMetadata().manifest
     expect(() => parseNativeManifest(syntheticEngineering)).toThrow("NATIVE_MANIFEST_INVALID")
     expect(releaseTagForVersion("0.1.1")).toBe("v0.1.1")
@@ -269,7 +269,7 @@ describe("native runtime manifest handling", () => {
     mkdirSync(join(root, "nested"), { recursive: true })
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@we-the-rebel-alliance/gws-plugin", version }))
     mkdirSync(join(root, "manifest"), { recursive: true })
-    writeFileSync(join(root, "manifest", "native.json"), JSON.stringify(originalManifest))
+    writeFileSync(join(root, "manifest", "native.json"), JSON.stringify(legacyReleaseManifest()))
     const target = "linux-x64-gnu"
     const pinnedBytes = originalManifest.modules.gwscli[target].bytes as number
     const platform = { os: "linux", cpu: "x64", glibc: true }

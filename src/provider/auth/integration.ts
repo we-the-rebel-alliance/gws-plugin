@@ -1,6 +1,6 @@
 import { resolveClient, type ClientChoice } from "./client.js"
 import { readSignIn } from "./credential.js"
-import { readAnswer, signInForm, signInScopes, type SignInForm } from "./form.js"
+import { offersWrite, readAnswer, signInForm, signInScopes, type SignInForm } from "./form.js"
 import { GOOGLE_METHOD_ID, authorizeGoogle, refreshGoogle, revokeGoogle, type GoogleAuthOptions, type GoogleOAuthAuthorization, type OAuthCredential } from "./google.js"
 import { resolveRedirect } from "../domain/redirect.js"
 import type { AccountProfile, OAuthClient, RedirectConfig } from "../domain/types.js"
@@ -50,6 +50,11 @@ export function googleIntegration(
     },
     authorize: async (answer) => {
       const { pasted, access, redirect: entered } = readAnswer(answer)
+      if (access === "write" && !offersWrite(profile)) {
+        throw new Error(
+          `PERMISSION_DENIED: Account '${alias}' is configured read-only, so Read and write sign-in is not allowed. Next step: Choose Read-only${profile.dynamic === true ? "." : `, or update accounts.${alias}.access in opencode.json.`}`,
+        )
+      }
       // Each field the host filled in wins over its option, which is only the field's default.
       const redirect = resolveRedirect({
         redirectUri: entered.redirectUri ?? accountRedirect?.redirectUri,
