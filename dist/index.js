@@ -43415,9 +43415,17 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const givenUpRefusals = [];
   const failed = [];
   const searchFailedIds = /* @__PURE__ */ new Set();
+  let normalSearchFailed = false;
   let invalidRetryId = false;
   const fetched = await each(entries, FETCHES, async (entry) => {
     const id2 = entryThreadId(entry);
+    if (id2 !== "") {
+      const priorRetry = incomingRetries.get(id2);
+      if (priorRetry !== void 0 && !isRetryDue(priorRetry, now)) {
+        nextRetries.set(id2, priorRetry);
+        return void 0;
+      }
+    }
     try {
       const thread2 = threadFacts(entry);
       if (thread2 === void 0 && id2 !== "") {
@@ -43429,6 +43437,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       const code = retryable(error3);
       if (code === void 0 || id2 === "") throw error3;
       searchFailedIds.add(id2);
+      if (!incomingRetries.has(id2)) normalSearchFailed = true;
       if (!isValidRetryId(id2)) {
         invalidRetryId = true;
         failed.push({ external_id: id2, code });
@@ -43552,11 +43561,12 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     }
   }
   const overflowed = encodedCursor === void 0;
-  const resumedSearchFailure = startOffset > 0 && searchFailedIds.size > 0;
+  const resumedSearchFailure = startOffset > 0 && normalSearchFailed;
   const holdBack = overflowed || invalidRetryId || resumedSearchFailure;
   const finalFailed = holdBack ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed;
   if (holdBack && finalFailed.length === 0) {
-    throw new GwsError("GWS_UNAVAILABLE", "Gmail retry state could not fit in the cursor limit", {
+    const detail2 = overflowed ? "Gmail retry state could not fit in the cursor limit" : invalidRetryId ? "Gmail returned an invalid thread id on a failed read" : "Gmail failed a resumed page without a retryable failure entry";
+    throw new GwsError("GWS_UNAVAILABLE", detail2, {
       next: "Retry the poll later."
     });
   }

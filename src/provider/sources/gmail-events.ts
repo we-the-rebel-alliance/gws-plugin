@@ -509,10 +509,18 @@ export async function gmailEvents(
   const givenUpRefusals: RefusedEvent[] = []
   const failed: FailedEvent[] = []
   const searchFailedIds = new Set<string>()
+  let normalSearchFailed = false
   let invalidRetryId = false
 
   const fetched = await each(entries, FETCHES, async (entry): Promise<EventItem> => {
     const id = entryThreadId(entry)
+    if (id !== "") {
+      const priorRetry = incomingRetries.get(id)
+      if (priorRetry !== undefined && !isRetryDue(priorRetry, now)) {
+        nextRetries.set(id, priorRetry)
+        return undefined
+      }
+    }
     try {
       const thread = threadFacts(entry)
       if (thread === undefined && id !== "") {
@@ -524,6 +532,7 @@ export async function gmailEvents(
       const code = retryable(error)
       if (code === undefined || id === "") throw error
       searchFailedIds.add(id)
+      if (!incomingRetries.has(id)) normalSearchFailed = true
       if (!isValidRetryId(id)) {
         invalidRetryId = true
         failed.push({ external_id: id, code })
@@ -679,11 +688,16 @@ export async function gmailEvents(
     }
   }
   const overflowed = encodedCursor === undefined
-  const resumedSearchFailure = startOffset > 0 && searchFailedIds.size > 0
+  const resumedSearchFailure = startOffset > 0 && normalSearchFailed
   const holdBack = overflowed || invalidRetryId || resumedSearchFailure
   const finalFailed: FailedEvent[] = holdBack ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed
   if (holdBack && finalFailed.length === 0) {
-    throw new GwsError("GWS_UNAVAILABLE", "Gmail retry state could not fit in the cursor limit", {
+    const detail = overflowed
+      ? "Gmail retry state could not fit in the cursor limit"
+      : invalidRetryId
+        ? "Gmail returned an invalid thread id on a failed read"
+        : "Gmail failed a resumed page without a retryable failure entry"
+    throw new GwsError("GWS_UNAVAILABLE", detail, {
       next: "Retry the poll later.",
     })
   }

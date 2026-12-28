@@ -566,4 +566,95 @@ describe("gmail retry queue (r) and kept: true", () => {
     expect(call2.more).toBe(false)
     expect(call2.failed).toBeUndefined()
   })
+
+  it("does not stall a resumed trimmed page when a thread already in r fails again or gives up after 7 days", async () => {
+    const nowSec = Math.floor(NOW / 1000)
+    const since = NOW - 2 * DAY
+    const makeCursor = (r: unknown[]) =>
+      encodeBoundCursor(
+        { plugin: "gws", source: "gmail", account: ACCOUNT, scope: SCOPE },
+        { q: queryDigest(SCOPE.query), a: since, w: NOW - 1_000, o: 1, r },
+      )
+    const { runtime } = freshRuntime((operation, input) => {
+      if (operation === "gmail.search_threads") {
+        return { threads: [{ id: "t2" }, { id: "t1" }, { id: "tracked" }] }
+      }
+      const id = String(input["threadId"] ?? "")
+      if (id === "tracked") throw new GwsError("RATE_LIMITED", "still failing")
+      return mailThread(id, NOW - (id === "t1" ? 2_000 : 1_000))
+    })
+
+    // Already in `r` with attempts=1: keeps retrying with kept: true and delivers remaining page cleanly.
+    const stillRetrying = await gmailEvents(
+      runtime,
+      ACCOUNT,
+      { source: "gmail", cursor: makeCursor([["tracked", 1, nowSec - 10, nowSec - 10]]), limit: 10, scope: SCOPE },
+      CTX,
+      NOW,
+    )
+    expect(stillRetrying.events.map((event) => event.external_id)).toEqual(["t2"])
+    expect(stillRetrying.failed).toEqual([{ external_id: "tracked", code: "RATE_LIMITED", kept: true }])
+    expect(stillRetrying.more).toBe(false)
+    expect(decodeCursor(stillRetrying.cursor)["r"]).toEqual([["tracked", 2, nowSec, nowSec - 10]])
+
+    // Crossing the 7-day threshold on a resumed page gives up into refused[] without throwing GWS_UNAVAILABLE.
+    const eightDaysAgoSec = nowSec - 8 * 24 * 60 * 60
+    const givenUp = await gmailEvents(
+      runtime,
+      ACCOUNT,
+      { source: "gmail", cursor: makeCursor([["tracked", 5, eightDaysAgoSec, eightDaysAgoSec]]), limit: 10, scope: SCOPE },
+      CTX,
+      NOW,
+    )
+    expect(givenUp.events.map((event) => event.external_id)).toEqual(["t2"])
+    expect(givenUp.failed).toBeUndefined()
+    expect(givenUp.refused).toEqual([
+      {
+        external_id: "tracked",
+        reason: "unreadable",
+        detail: "Gmail could not return this thread after repeated retries over 7 days.",
+      },
+    ])
+    expect(decodeCursor(givenUp.cursor)["r"]).toBeUndefined()
+  })
+
+  it("honours 24h daily backoff when a non-due queued thread reappears on a search page", async () => {
+    const nowSec = Math.floor(NOW / 1000)
+    const since = NOW - 2 * DAY
+    const incomingCursor = encodeBoundCursor(
+      { plugin: "gws", source: "gmail", account: ACCOUNT, scope: SCOPE },
+      { q: queryDigest(SCOPE.query), a: since, d: true, r: [["backing-off", 5, nowSec - 60, nowSec - 3_600]] },
+    )
+    const { runtime, calls } = freshRuntime((operation, input) => {
+      if (operation === "gmail.search_threads") {
+        return { threads: [{ id: "backing-off" }, { id: "fresh" }] }
+      }
+      if (input["threadId"] === "backing-off") throw new Error("should not hydrate non-due thread")
+      return mailThread("fresh", NOW - 1_000)
+    })
+
+    const result = await gmailEvents(runtime, ACCOUNT, { source: "gmail", cursor: incomingCursor, limit: 10, scope: SCOPE }, CTX, NOW)
+    expect(result.events.map((event) => event.external_id)).toEqual(["fresh"])
+    expect(result.failed).toBeUndefined()
+    expect(calls.some((call) => call.operation === "gmail.get_thread" && call.input["threadId"] === "backing-off")).toBe(false)
+    expect(decodeCursor(result.cursor)["r"]).toEqual([["backing-off", 5, nowSec - 60, nowSec - 3_600]])
+  })
+
+  it("holds back without kept: true when a live search-page failure carries an invalid retry id", async () => {
+    const incomingCursor = encodeBoundCursor(
+      { plugin: "gws", source: "gmail", account: ACCOUNT, scope: SCOPE },
+      { q: queryDigest(SCOPE.query), a: NOW - DAY, w: NOW - 1_000 },
+    )
+    for (const badId of ["bad\nid", "x".repeat(EVENT_LIMITS.externalId + 1)]) {
+      const { runtime } = freshRuntime((operation) => {
+        if (operation === "gmail.search_threads") return { threads: [{ id: badId }] }
+        throw new GwsError("RATE_LIMITED", "bad id failed")
+      })
+      const result = await gmailEvents(runtime, ACCOUNT, { source: "gmail", cursor: incomingCursor, limit: 10, scope: SCOPE }, CTX, NOW)
+      expect(result.more).toBe(false)
+      expect(result.cursor).toBe(incomingCursor)
+      expect(result.failed).toEqual([{ external_id: badId, code: "RATE_LIMITED" }])
+      expect(decodeCursor(result.cursor)["r"]).toBeUndefined()
+    }
+  })
 })
