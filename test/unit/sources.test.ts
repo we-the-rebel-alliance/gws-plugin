@@ -374,10 +374,10 @@ describe("snapshot sources", () => {
 })
 
 describe("the runtime as a source read path", () => {
-  it("runs no gwscli process at construction and refuses an unknown service", async () => {
+  it("runs no gwscli process at construction and refuses a disabled event source", async () => {
     const runtime = await makeRuntime(["gmail"])
     try {
-      await expect(runtime.eventsList("work", { source: "drive", limit: 10 }, ctx)).rejects.toMatchObject({ code: "POLICY_DENIED" })
+      await expect(runtime.eventsList("work", { source: "drive", limit: 10 }, ctx)).rejects.toMatchObject({ code: "SOURCE_DISABLED" })
     } finally {
       await runtime.close()
     }

@@ -17,6 +17,7 @@ const CODES: Readonly<Record<string, string>> = {
   INPUT_INVALID: "INPUT_INVALID",
   OPERATION_UNKNOWN: "INPUT_INVALID",
   SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
+  SOURCE_DISABLED: "SOURCE_DISABLED",
   UPLOAD_INVALID: "INPUT_INVALID",
   UPLOAD_LIMIT: "INPUT_INVALID",
   DOWNLOAD_EXISTS: "INPUT_INVALID",
@@ -38,6 +39,7 @@ const CODES: Readonly<Record<string, string>> = {
 
 const NEXT: Readonly<Record<string, string>> = {
   SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
+  SOURCE_DISABLED: "Enable this service in the account's enabledServices option, or skip the source.",
   CURSOR_INVALID: "Call events_list without a cursor to start a fresh read for this account and scope.",
   ACCOUNT_MISMATCH: "Restart the read or plan under the currently signed-in account owner.",
   NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
