@@ -6,7 +6,7 @@ import { GwsError } from "../errors.js"
 import { ACCESS_VALUES } from "./access.js"
 import { redirectProblem } from "./redirect.js"
 import { scopeUrl } from "./scopes.js"
-import type { AccountProfile, PluginConfig } from "./types.js"
+import type { AccessLevel, AccountProfile, PluginConfig } from "./types.js"
 
 const absolutePath = z.string().min(1).refine((value) => isAbsolute(value), { message: "must be an absolute path" })
 
@@ -367,18 +367,186 @@ function profileFrom(
   }
 }
 
+/** Closed list of top-level fields allowed on a dynamically added account profile. */
+export const DYNAMIC_ACCOUNT_PROFILE_FIELDS = [
+  "access",
+  "mode",
+  "scopes",
+] as const
+
+const ALLOWED_DYNAMIC_PROFILE_FIELDS: ReadonlySet<string> = new Set(DYNAMIC_ACCOUNT_PROFILE_FIELDS)
+const DYNAMIC_ALLOWED_MODES: ReadonlySet<string> = new Set(["interactive", "broker"])
+
+const RESERVED_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
+const BARE_HOST_PORT_RE = /^\[[^\]]+\](?::\d+)?$|^[a-z0-9._-]+:\d*$/i
+const ENV_TEMPLATE_RE = /\{env:|\$\{/i
+const IDENTIFIER_BAD_RE = /[/\\?#@\s:]/
+const SCOPE_BAD_RE = /[/\\?#@\s:]|^[a-z][a-z0-9+.-]*:\/\//i
+const MAX_IDENTIFIER_LEN = 256
+const MAX_SCOPE_LEN = 256
+const MAX_LIST_ITEMS = 64
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return true
+    }
+  }
+  return false
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function enumValueProblem(value: unknown, where: string): string | undefined {
+  if (typeof value !== "string") return `${where}: must be a string`
+  if (value.trim().length === 0) return `${where}: must not be empty`
+  if (value.length > MAX_IDENTIFIER_LEN) return `${where}: must be at most ${MAX_IDENTIFIER_LEN} characters`
+  if (hasControlChar(value)) return `${where}: must not contain control characters`
+  if (ENV_TEMPLATE_RE.test(value)) return `${where}: must not reference an environment variable`
+  if (URL_SCHEME_RE.test(value) || BARE_HOST_PORT_RE.test(value) || value.includes("://") || IDENTIFIER_BAD_RE.test(value)) {
+    return `${where}: must be a fixed option name, not a URL, host or path`
+  }
+  return undefined
+}
+
+function scopeValueProblem(value: unknown, where: string): string | undefined {
+  if (typeof value !== "string") return `${where}: must be a string`
+  if (value.trim().length === 0) return `${where}: must not be empty`
+  if (value.length > MAX_SCOPE_LEN) return `${where}: must be at most ${MAX_SCOPE_LEN} characters`
+  if (hasControlChar(value)) return `${where}: must not contain control characters`
+  if (ENV_TEMPLATE_RE.test(value)) return `${where}: must not reference an environment variable`
+  if (value.includes("://") || SCOPE_BAD_RE.test(value)) {
+    return `${where}: must be a plain scope name, not a URL or path`
+  }
+  return undefined
+}
+
+function accessCeilingProblem(
+  requested: AccessLevel,
+  base: AccessLevel | Readonly<Record<string, AccessLevel>>,
+  where: string,
+): string | undefined {
+  if (requested === "read") return undefined
+  if (typeof base === "string") {
+    return base === "write" ? undefined : `${where}: "${requested}" exceeds the rights of the first account ("${base}")`
+  }
+  const denied = defaultServices().find((service) => (Object.hasOwn(base, service) ? base[service] : "read") !== "write")
+  if (denied !== undefined) {
+    return `${where}: "${requested}" exceeds the rights of the first account for service "${denied}" ("${Object.hasOwn(base, denied) ? base[denied] : "read"}")`
+  }
+  return undefined
+}
+
+function dynamicProfileProblems(raw: unknown, baseAccount: AccountProfile | undefined, prefix = "profile"): string[] {
+  if (!isPlainObject(raw)) {
+    return [`${prefix}: must be a plain object`]
+  }
+  const problems: string[] = []
+  let requestedAccess: AccessLevel | undefined
+  for (const key of Object.getOwnPropertyNames(raw)) {
+    if (!ALLOWED_DYNAMIC_PROFILE_FIELDS.has(key)) {
+      problems.push(`${prefix}.${key}: is not allowed on a dynamically added account`)
+      continue
+    }
+    const value = raw[key]
+    if (value === undefined) continue
+    if (key === "mode") {
+      const issue = enumValueProblem(value, `${prefix}.mode`)
+      if (issue !== undefined) {
+        problems.push(issue)
+      } else if (!DYNAMIC_ALLOWED_MODES.has(value as string)) {
+        problems.push(`${prefix}.mode: "${String(value)}" is not allowed on a dynamically added account`)
+      }
+      continue
+    }
+    if (key === "access") {
+      if (typeof value === "string") {
+        const issue = enumValueProblem(value, `${prefix}.access`)
+        if (issue !== undefined) {
+          problems.push(issue)
+        } else if (value !== "read" && value !== "write") {
+          problems.push(`${prefix}.access: must be "read" or "write"`)
+        } else {
+          requestedAccess = value
+        }
+      } else {
+        problems.push(`${prefix}.access: must be "read" or "write"`)
+      }
+      continue
+    }
+    if (key === "scopes") {
+      if (!Array.isArray(value)) {
+        problems.push(`${prefix}.scopes: must be an array of scope names`)
+        continue
+      }
+      if (value.length > MAX_LIST_ITEMS) {
+        problems.push(`${prefix}.scopes: must contain at most ${MAX_LIST_ITEMS} items`)
+        continue
+      }
+      const allowedScopes = baseAccount !== undefined ? new Set(baseAccount.scopes) : undefined
+      for (let i = 0; i < value.length; i += 1) {
+        const issue = scopeValueProblem(value[i], `${prefix}.scopes[${i}]`)
+        if (issue !== undefined) {
+          problems.push(issue)
+          continue
+        }
+        if (allowedScopes !== undefined) {
+          let canonical = value[i] as string
+          try {
+            canonical = scopeUrl(canonical)
+          } catch {
+            // Let checkScopes surface the canonicalisation error below.
+          }
+          if (!allowedScopes.has(canonical)) {
+            problems.push(`${prefix}.scopes: "${value[i] as string}" exceeds the scopes allowed on the first account`)
+          }
+        }
+      }
+    }
+  }
+  if (requestedAccess !== undefined && baseAccount !== undefined) {
+    const issue = accessCeilingProblem(requestedAccess, baseAccount.access, `${prefix}.access`)
+    if (issue !== undefined) problems.push(issue)
+  }
+  return problems
+}
+
 export function resolveDynamicProfile(
   aliasName: string,
   rawProfile: unknown,
-  config: Pick<PluginConfig, "redirect" | "connectorTokenEndpoint" | "oauthClient">,
+  config: Pick<PluginConfig, "redirect" | "connectorTokenEndpoint" | "oauthClient"> & {
+    readonly accounts?: Readonly<Record<string, AccountProfile>>
+  },
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): AccountProfile {
   const checkedAlias = alias.safeParse(aliasName)
-  if (!checkedAlias.success) {
-    throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.error.issues[0]?.message ?? "invalid alias"}`, {
+  if (!checkedAlias.success || RESERVED_KEYS.has(aliasName)) {
+    throw new GwsError("ACCOUNT_INVALID", `account alias '${aliasName}': ${checkedAlias.success ? "reserved alias" : (checkedAlias.error.issues[0]?.message ?? "invalid alias")}`, {
       next: "Use a lowercase letter followed by up to 31 lowercase letters or digits.",
     })
   }
+  const input = rawProfile === undefined ? {} : rawProfile
+  const firstStatic = config.accounts !== undefined ? Object.values(config.accounts)[0] : undefined
+  const baseAccount: AccountProfile = firstStatic ?? {
+    mode: "interactive",
+    enabledServices: defaultServices(),
+    access: "read",
+    accessSpecified: true,
+    scopes: [],
+  }
+  const policyIssues = dynamicProfileProblems(input, baseAccount)
+  if (policyIssues.length > 0) {
+    throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${policyIssues.join("; ")})`, {
+      next: "Fix the account profile and call accounts_add again.",
+    })
+  }
+  const record = input as Record<string, unknown>
   const hasEnvRedirect =
     (env[OAUTH_REDIRECT_ENV]?.trim() ?? "") !== "" ||
     (env[OAUTH_PORT_ENV]?.trim() ?? "") !== ""
@@ -388,29 +556,50 @@ export function resolveDynamicProfile(
     config.redirect.callbackPort !== undefined ||
     hasEnvRedirect
   const autoBroker = shouldAutoBrokerAccount(rawProfile, hasHostBroker(config.connectorTokenEndpoint, env), pluginHasInteractiveConfig)
-  const effectiveRaw =
-    autoBroker && rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile)
-      ? { ...stripUndefinedKeys(rawProfile as Record<string, unknown>), mode: "broker" as const }
-      : autoBroker
-        ? { mode: "broker" as const }
-        : rawProfile === undefined
-          ? {}
-          : rawProfile
-  const parsed = accountProfile.safeParse(effectiveRaw)
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`).join("; ")
-    throw new GwsError("ACCOUNT_INVALID", `The account profile for '${aliasName}' is not valid (${issues})`, {
-      next: "Fix the account profile and call accounts_add again.",
-    })
-  }
+  const ownMode = Object.hasOwn(record, "mode") ? record["mode"] : undefined
+  const mode: "interactive" | "broker" =
+    ownMode === "broker"
+      ? "broker"
+      : ownMode === "interactive"
+        ? "interactive"
+        : autoBroker
+          ? "broker"
+          : "interactive"
+  const rawAccess = Object.hasOwn(record, "access") ? record["access"] : undefined
+  // A dynamic profile that omits `access` resolves to "read" and must never fall through to `offersWrite()`'s omitted-option default.
+  const accessSpecified = true
+  const access: AccessLevel = rawAccess === "write" ? "write" : "read"
+  const rawScopes = (Object.hasOwn(record, "scopes") ? (record["scopes"] as readonly string[] | undefined) : undefined) ?? []
+  let scopes: string[]
   try {
-    const profile = profileFrom(parsed.data, aliasName, config.redirect, config.connectorTokenEndpoint)
-    return autoBroker ? { ...profile, autoBroker: true } : profile
+    scopes = checkScopes(rawScopes, `options.accounts.${aliasName}.scopes`)
   } catch (error) {
     if (error instanceof GwsError && error.code === "OPTIONS_INVALID") {
       throw new GwsError("ACCOUNT_INVALID", error.detail, { next: error.next })
     }
     throw error
+  }
+  const enabledServices = [...baseAccount.enabledServices]
+  if (mode === "interactive") {
+    return {
+      mode: "interactive",
+      dynamic: true,
+      enabledServices,
+      access,
+      ...(accessSpecified ? { accessSpecified: true } : {}),
+      scopes,
+      ...(config.redirect.redirectUri === undefined && config.redirect.callbackPort === undefined ? {} : { redirect: config.redirect }),
+    }
+  }
+  return {
+    mode: "broker",
+    dynamic: true,
+    enabledServices,
+    access,
+    ...(accessSpecified ? { accessSpecified: true } : {}),
+    scopes,
+    ...(config.connectorTokenEndpoint === undefined ? {} : { brokerEndpoint: config.connectorTokenEndpoint }),
+    ...(autoBroker ? { autoBroker: true } : {}),
   }
 }
 

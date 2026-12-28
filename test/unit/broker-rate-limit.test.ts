@@ -232,12 +232,11 @@ describe("broker HTTP 429 and bridge rate-limit mapping", () => {
       endpointFor: () => BROKER_URL,
       fetch: async () => new Response("", { status: 429 }),
     })
-    await expect(cache("work", ACCOUNT_PROFILE)).rejects.toThrow(`RATE_LIMITED: the host connector token endpoint answered 429. Next step: ${RATE_LIMIT_NEXT}`)
+    await expect(cache("work", ACCOUNT_PROFILE)).rejects.toThrow(`RATE_LIMITED: the host rate-limited connector token requests for gws. Next step: ${RATE_LIMIT_NEXT}`)
   })
 
   it("maps connectorToken RATE_LIMITED and bridge UNAVAILABLE HTTP 429 responses to RATE_LIMITED", async () => {
-    // plugin-contract v0.0.0-beta.8 drops unknown bridge codes (including RATE_LIMITED) before returning to callers,
-    // so exercise the direct RATE_LIMITED contract result that a newer plugin-contract release will pass through.
+    // Exercise the direct RATE_LIMITED contract result returned by plugin-contract v0.8.1.
     connectorOverride.current = async () => ({
       ok: false,
       code: "RATE_LIMITED",
@@ -303,7 +302,7 @@ describe("broker HTTP 429 and bridge rate-limit mapping", () => {
       )
     })
     await expect(rateLimitedAccounts.ownerOf("work", { sessionId: "sess-rate-limit" })).rejects.toThrow(
-      `RATE_LIMITED: the host connector token endpoint answered 429: identity host connector token rate limit reached. Next step: ${RATE_LIMIT_NEXT}`,
+      `RATE_LIMITED: the host rate-limited connector token requests for gws. Next step: ${RATE_LIMIT_NEXT}`,
     )
     expect(rateLimitCalls).toBe(1)
 

@@ -68,6 +68,8 @@ export interface AccountProfile {
   brokerConnectorKind?: string
   /** True when broker mode was chosen automatically from a host connector-token bridge. */
   autoBroker?: true
+  /** True when resolved from a runtime-added account profile. */
+  dynamic?: true
 }
 
 export interface PolicyRule {

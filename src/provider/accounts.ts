@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { redactReason } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { accountSignInStatus, connectStep, type ConnectionView } from "./auth/status.js"
-import { createBrokerCredentialCache, hasHostBroker } from "./auth/broker.js"
+import { brokerEndpointFor, createBrokerCredentialCache, hasHostBroker } from "./auth/broker.js"
 import { defaultAccess } from "./auth/form.js"
 import { integrationNames } from "./auth/google.js"
 import { statusShortfalls } from "./auth/shortfall.js"
@@ -212,7 +212,7 @@ export class Accounts {
     this.integrations = new Map(runtime.options.integrationIds ?? Object.keys(runtime.config.accounts).map((alias) => [alias, alias === "default" ? "gws" : `gws-${alias}`]))
     this.names = integrationNames(runtime.config.accounts)
     this.broker = createBrokerCredentialCache({
-      endpointFor: (account) => runtime.config.accounts[account]?.brokerEndpoint ?? runtime.config.connectorTokenEndpoint,
+      endpointFor: (account) => brokerEndpointFor(runtime.config.accounts[account], runtime.config.connectorTokenEndpoint),
       ...(runtime.options.env === undefined ? {} : { env: runtime.options.env }),
       ...(runtime.options.fetchImpl === undefined ? {} : { fetch: runtime.options.fetchImpl }),
     })
@@ -287,7 +287,7 @@ export class Accounts {
       return undefined
     }
     if (profile.mode === "broker") {
-      const endpoint = profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint
+      const endpoint = brokerEndpointFor(profile, this.runtime.config.connectorTokenEndpoint)
       if (!hasHostBroker(endpoint, this.env())) {
         if (!this.runtime.options.connection) return undefined
         try {
@@ -371,7 +371,7 @@ export class Accounts {
           }
         }
         if (profile.mode === "broker") {
-          const endpoint = profile.brokerEndpoint ?? config.connectorTokenEndpoint
+          const endpoint = brokerEndpointFor(profile, config.connectorTokenEndpoint)
           let connection: ConnectionView = { connected: false, needsAuth: false }
           let brokerError = false
           let scopesReported = true
@@ -499,7 +499,7 @@ export class Accounts {
                 ctx.signal,
               )
       } catch (error) {
-        if (profile.mode === "broker" && error instanceof Error && error.message.startsWith("AUTH_REQUIRED:") && !hasHostBroker(profile.brokerEndpoint ?? this.runtime.config.connectorTokenEndpoint, this.env())) {
+        if (profile.mode === "broker" && error instanceof Error && error.message.startsWith("AUTH_REQUIRED:") && !hasHostBroker(brokerEndpointFor(profile, this.runtime.config.connectorTokenEndpoint), this.env())) {
           const integrationID = this.integrationId(account)
           throw new GwsError("AUTH_REQUIRED", `'${account}' is configured in broker mode and the host connector-token broker is unavailable`, {
             next: `Authorise Google Workspace for '${account}' in your workspace connector settings, or sign in through ${connectStep(this.names.get(account) ?? "Google Workspace", integrationID)}.`,

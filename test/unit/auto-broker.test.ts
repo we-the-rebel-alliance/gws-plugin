@@ -92,27 +92,27 @@ describe("automatic host connector-token mode", () => {
       expect(dynamic.access).toBe("read")
       expect(dynamic.brokerOrgId).toBeUndefined()
 
-      // Explicit undefined fields do not opt out of auto-broker mode in either loadConfig or resolveDynamicProfile.
-      const withUndefined = resolveDynamicProfile("a0123456789ac", { oauthClient: undefined, mode: undefined, broker: undefined }, { redirect: {} }, {})
+      // Explicit undefined allowed fields do not opt out of auto-broker mode in either loadConfig or resolveDynamicProfile.
+      const withUndefined = resolveDynamicProfile("a0123456789ac", { mode: undefined, access: undefined, scopes: undefined }, { redirect: {} }, {})
       expect(withUndefined.mode).toBe("broker")
       expect(withUndefined.autoBroker).toBe(true)
+      expect(() => resolveDynamicProfile("a0123456789ac", { mode: undefined, oauth: undefined }, { redirect: {} }, {})).toThrow()
+      expect(() => resolveDynamicProfile("a0123456789ac", { oauthClient: undefined, mode: undefined, broker: undefined }, { redirect: {} }, {})).toThrow()
 
       const loadedUndefined = loadConfig({ accounts: { work: { oauthClient: undefined, mode: undefined, broker: undefined } } }, {})
       expect(loadedUndefined.accounts.work?.mode).toBe("broker")
       expect(loadedUndefined.accounts.work?.autoBroker).toBe(true)
 
-      // Empty oauth: {} has no redirect configured, matching resolveDynamicProfile().
+      // Empty oauth: {} has no redirect configured.
       const loadedEmptyOauth = loadConfig({ oauth: {} }, {})
       expect(loadedEmptyOauth.accounts.default?.mode).toBe("broker")
       expect(loadedEmptyOauth.accounts.default?.autoBroker).toBe(true)
 
-      // Per-account empty oauth: {} opts out of auto-broker in both loadConfig and resolveDynamicProfile.
+      // Per-account empty oauth: {} opts out of auto-broker in static loadConfig and is rejected in dynamic profiles.
       const loadedPerAccountEmptyOauth = loadConfig({ accounts: { work: { oauth: {} } } }, {})
       expect(loadedPerAccountEmptyOauth.accounts.work?.mode).toBe("interactive")
       expect(loadedPerAccountEmptyOauth.accounts.work?.autoBroker).toBeUndefined()
-      const dynamicPerAccountEmptyOauth = resolveDynamicProfile("a0123456789af", { oauth: {} }, { redirect: {} }, {})
-      expect(dynamicPerAccountEmptyOauth.mode).toBe("interactive")
-      expect(dynamicPerAccountEmptyOauth.autoBroker).toBeUndefined()
+      expect(() => resolveDynamicProfile("a0123456789af", { oauth: {} }, { redirect: {} }, {})).toThrow()
 
       // Own "__proto__" keys from JSON.parse stay own properties and are rejected by strictObject.
       const protoPayload = JSON.parse('{"__proto__": {"polluted": true}}') as Record<string, unknown>
@@ -160,9 +160,10 @@ describe("automatic host connector-token mode", () => {
       expect(withExplicitBroker.accounts.work?.mode).toBe("broker")
       expect(withExplicitBroker.accounts.work?.autoBroker).toBeUndefined()
 
-      const dynamicWithClient = resolveDynamicProfile("a0123456789ab", { oauthClient: client }, { redirect: {} }, {})
-      expect(dynamicWithClient.mode).toBe("interactive")
-      expect(dynamicWithClient.autoBroker).toBeUndefined()
+      const dynamicWithExplicitMode = resolveDynamicProfile("a0123456789ab", { mode: "interactive" }, { redirect: {} }, {})
+      expect(dynamicWithExplicitMode.mode).toBe("interactive")
+      expect(dynamicWithExplicitMode.autoBroker).toBeUndefined()
+      expect(() => resolveDynamicProfile("a0123456789ab", { oauthClient: client }, { redirect: {} }, {})).toThrow()
 
       const dynamicWithRedirect = resolveDynamicProfile(
         "a0123456789ab",
@@ -572,7 +573,6 @@ describe("auto-broker status reporting", () => {
           {
             profile: {
               mode: "interactive",
-              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "8"].join("-") },
             },
           },
           { sessionID: "s1", traceparent: "00-00000000000000000000000000000013-0000000000000001-01" },
@@ -602,7 +602,6 @@ describe("auto-broker status reporting", () => {
           {
             profile: {
               mode: "interactive",
-              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "9"].join("-") },
             },
           },
           { sessionID: "s1", traceparent: "00-00000000000000000000000000000011-0000000000000001-01" },
@@ -933,7 +932,6 @@ describe("auto-broker status reporting", () => {
           {
             profile: {
               mode: "interactive",
-              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "10"].join("-") },
             },
           },
           { sessionID: "s-gate", traceparent: "00-00000000000000000000000000000031-0000000000000001-01" },

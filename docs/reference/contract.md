@@ -23,12 +23,12 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.0.0-beta.12
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.2
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
 (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com`,
-`native.json` and `native-provenance.json`. The beta release reuses the four pinned `gwscli` files from release `v0.1.1`,
+`native.json` and `native-provenance.json`. The pinned `gwscli` files for release `v0.1.2` are
 listed in `manifest/native.json` and `native/pins.json`, and verifies both the downloaded archive and the executable
 (including cached copies) against their SHA-256 digests and byte sizes.
 
@@ -36,7 +36,7 @@ listed in `manifest/native.json` and `native/pins.json`, and verifies both the d
 
 | What | From | Pin |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.8, at commit `e8a2dbce6b531a683e8015b1d7c0f1b91029b831` |
+| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.8.1, at commit `ac7885054679c116c4df5633dfd6a258063fd324` |
 | OpenCode | OpenCode | exact `2.6.7`, through `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7 |
 | Official Google Workspace CLI | Google | `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`, pinned by SHA-256 and size in `native/provenance.json` and `manifest/native.json` |
 

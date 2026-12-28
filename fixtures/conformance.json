@@ -131,6 +131,62 @@
               "query": "in:inbox"
             }
           }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "gmail"
+          },
+          "expect": "page",
+          "answer": {
+            "source": "gmail",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "gmail",
+                "account": "work",
+                "external_id": "18f0a1b2c3d4e5f6",
+                "kind": "message",
+                "occurred_at": "2026-11-20T08:42:00.000Z",
+                "thread": "gmail-thread:18f0a1b2c3d4e5f6",
+                "actors": [
+                  {
+                    "role": "from",
+                    "id": "mailto:<redacted:email>"
+                  },
+                  {
+                    "role": "to",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly plan",
+                "text": "The quarterly plan is ready for review.",
+                "url": "https://mail.google.com/mail/u/0/#all/18f0a1b2c3d4e5f6",
+                "labels": [
+                  "inbox",
+                  "unread"
+                ],
+                "ids": {
+                  "threadId": "18f0a1b2c3d4e5f6",
+                  "messageId": "message-example"
+                },
+                "hash": "sha256:74d2b57556aa687fc854c8cff4fe3f9e3422407e335460c2eb6952f6f99c65d3"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiZ21haWwiLCJiIjoiYjU5N2ZjMzcwMWMwNWQ1YyIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTE2NDEyMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "order": "newest",
+              "query": "in:inbox"
+            }
+          }
         }
       ],
       "probe": {
@@ -268,6 +324,63 @@
             "events": [],
             "cursor": "eyJ2IjoyLCJzIjoiY2FsZW5kYXIiLCJiIjoiMGJlZjJhYjI1NzJmMGZiZiIsImMiOiIwMDAwMDAwMDAwMDAwMDAwIiwidyI6MTc5NDYxNDQwMDAwMH0",
             "more": false,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "calendars": [
+                "primary"
+              ]
+            }
+          }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "calendar"
+          },
+          "expect": "page",
+          "answer": {
+            "source": "calendar",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "calendar",
+                "account": "work",
+                "external_id": "primary:evt-7f3c9a",
+                "kind": "event",
+                "occurred_at": "2026-11-20T10:00:00.000Z",
+                "thread": null,
+                "actors": [
+                  {
+                    "role": "organizer",
+                    "id": "mailto:<redacted:email>"
+                  },
+                  {
+                    "role": "attendee",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly review",
+                "text": "Review the plan and the budget.",
+                "url": "https://www.google.com/calendar/event?eid=evt-7f3c9a",
+                "labels": [
+                  "confirmed",
+                  "accepted"
+                ],
+                "ids": {
+                  "calendarId": "primary",
+                  "eventId": "evt-7f3c9a"
+                },
+                "hash": "sha256:f22f27ff0e0c2182c62fae0147d73a381f791b71525ec3e0f0ea2c5e938bd6bb"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiY2FsZW5kYXIiLCJiIjoiMGJlZjJhYjI1NzJmMGZiZiIsImMiOiIwMDAwMDAwMDAwMDAwMDAwIiwidyI6MTc5NDYxNDQwMDAwMH0",
+            "more": true,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/gws-plugin",
             "asOf": "2026-11-20T09:00:00.000Z",
@@ -568,6 +681,55 @@
               "query": "mimeType = 'application/pdf'"
             }
           }
+        },
+        {
+          "name": "<redacted:personal>",
+          "input": {
+            "source": "drive"
+          },
+          "expect": "page",
+          "answer": {
+            "source": "drive",
+            "account": "work",
+            "owner": {
+              "id": "gws:work",
+              "label": "Google Workspace work"
+            },
+            "events": [
+              {
+                "source": "drive",
+                "account": "work",
+                "external_id": "file-example",
+                "kind": "file",
+                "occurred_at": "2026-11-19T15:30:00.000Z",
+                "thread": null,
+                "actors": [
+                  {
+                    "role": "owner",
+                    "id": "mailto:<redacted:email>"
+                  }
+                ],
+                "title": "Quarterly plan.pdf",
+                "text": "The plan as a PDF.",
+                "url": "https://drive.google.com/file/d/file-example/view",
+                "labels": [
+                  "pdf"
+                ],
+                "ids": {
+                  "fileId": "file-example"
+                },
+                "hash": "sha256:68f74bbcc778ffcbd58bd907b80dd9a0c95bded660e8cf5bbdc2c5ca00efb203"
+              }
+            ],
+            "cursor": "eyJ2IjoyLCJzIjoiZHJpdmUiLCJiIjoiZmI4YjQxZTk1NjRjMGJmZiIsInEiOiIwMDAwMDAwMDAwMDAwMDAwIiwiYSI6MTc5NTEwMjIwMDAwMH0",
+            "more": true,
+            "trust": "untrusted",
+            "plugin": "@we-the-rebel-alliance/gws-plugin",
+            "asOf": "2026-11-20T09:00:00.000Z",
+            "scope": {
+              "query": "mimeType = 'application/pdf'"
+            }
+          }
         }
       ],
       "probe": {
@@ -625,7 +787,7 @@
     ],
     "status": {
       "name": "gws",
-      "version": "0.0.0-beta.12",
+      "version": "0.1.2",
       "host": {
         "version": "2.6.7",
         "range": "2.6.7",
