@@ -889,8 +889,7 @@ describe("auto-broker status reporting", () => {
           { alias: dynA.alias },
           { sessionID: "s-rm", traceparent: "00-00000000000000000000000000000028-0000000000000001-01" },
         )
-        await flush()
-        expect(rmCalls.at(-1)).toBe(false)
+        await expect.poll(() => rmCalls.at(-1)).toBe(false)
       } finally {
         await disposeRm?.()
       }

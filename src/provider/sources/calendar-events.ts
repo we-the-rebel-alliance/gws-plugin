@@ -29,7 +29,8 @@ import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData
  *   today is skipped. Google bounds `timeMin` by an event's end and `timeMax` by its start, so a recurring series is
  *   expanded only into each chunk, never years ahead.
  * - `scope.calendars` names the calendars to read: one or more ids, or `primary`. Repeats are dropped, so a scope never
- *   reads one calendar twice. A call without it reads the account's primary calendar only.
+ *   reads one calendar twice. A call without it reads all owned, non-hidden calendars (up to 64, primary first, sorted
+ *   deterministically), falling back to the account's primary calendar when none match or `accessRole` is absent.
  * - The event id is the calendar id and the Google event id, joined, so two calendars that share an event id never
  *   collide; a cancelled instance is listed with the `cancelled` label and no text or actors, so a consumer retracts it.
  * - The cursor is the contract's version 2, bound to (gws, calendar, account, scope). It names the current chunk start
@@ -78,28 +79,54 @@ const PAGE_SIZE = 100
 /** The most bytes of one meeting's description an event carries. */
 const TEXT_MAX = 2_000
 
-/** What a call narrows the source to: the calendars it reads. */
+/** Maximum `calendar.list_calendars` pages read when resolving default owned calendars. */
+const MAX_CALENDAR_LIST_PAGES = 5
+
+/** What a call narrows the source to: the calendars it reads, and whether they were explicitly named. */
 interface CalendarScope {
   readonly calendars: readonly string[]
+  readonly explicit: boolean
 }
 
-/** The calendars a call names, checked and deduplicated. A call without them reads the primary calendar. */
+/** The calendars a call names, checked and deduplicated. A call without them resolves owned, non-hidden calendars at read time. */
 export function calendarScope(request: EventsListRequest): CalendarScope {
   const named = recordOf(request.scope)
   const value = named["calendars"]
-  if (value === undefined) return { calendars: ["primary"] }
+  if (value === undefined) return { calendars: ["primary"], explicit: false }
   const calendars = [...new Set(stringsOf(value).map((id) => id.trim()).filter((id) => id !== ""))]
   if (calendars.length === 0) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
-      next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.',
+      next: 'Pass one calendar id, "primary", or leave scope out to read all owned, non-hidden calendars.',
     })
   }
   if (calendars.length > EVENT_LIMITS.scopeValues) {
     throw new GwsError("INPUT_INVALID", `scope.calendars names more than ${EVENT_LIMITS.scopeValues} calendars`, {
-      next: "Read fewer calendars in one call, or leave the scope out to read the primary calendar.",
+      next: "Read fewer calendars in one call, or leave the scope out to read all owned, non-hidden calendars.",
     })
   }
-  return { calendars }
+  return { calendars, explicit: true }
+}
+
+/**
+ * Select all owned, non-hidden calendar ids from a `calendar.list_calendars` list, sorted deterministically with the
+ * primary calendar first and bounded to `EVENT_LIMITS.scopeValues` (64). Falls back to `["primary"]` when no entry
+ * reports `accessRole === "owner"` and `hidden !== true`.
+ */
+export function defaultCalendarIds(listed: unknown): string[] {
+  const seen = new Map<string, boolean>()
+  for (const entry of recordsOf(listed)) {
+    const id = typeof entry["id"] === "string" ? entry["id"].trim() : ""
+    if (id === "") continue
+    if (entry["hidden"] === true) continue
+    if (entry["accessRole"] !== "owner") continue
+    const isPrimary = entry["primary"] === true || id === "primary"
+    seen.set(id, (seen.get(id) ?? false) || isPrimary)
+  }
+  if (seen.size === 0) return ["primary"]
+  return [...seen.entries()]
+    .sort(([idA, primaryA], [idB, primaryB]) => (primaryA !== primaryB ? (primaryA ? -1 : 1) : idA < idB ? -1 : idA > idB ? 1 : 0))
+    .slice(0, EVENT_LIMITS.scopeValues)
+    .map(([id]) => id)
 }
 
 /** An event's labels: its Google state and the person's response to it. */
@@ -210,8 +237,10 @@ function cursorRefusal(account: string): GwsError {
 
 const CALENDAR_STATE_KEYS = new Set(["c", "w", "e", "l", "i", "t", "o", "d", "h"])
 
-/** The state a cursor holds, when this account's window issued it. */
-function calendarStateOf(cursor: string, account: string, scope: EventsListRequest["scope"], calendars: readonly string[]): CalendarState {
+const SCOPE_DIGEST_RE = /^[0-9a-f]{16}$/
+
+/** Decode and structurally verify a cursor before listing calendars, without checking `c` against resolved ids yet. */
+function decodeCalendarCursor(cursor: string, account: string, scope: EventsListRequest["scope"]): CalendarState {
   const decoded = decodeBoundCursor(binding(account, scope), cursor)
   if (!decoded.ok) throw cursorRefusal(account)
   const state = decoded.state
@@ -227,16 +256,15 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   const o = state["o"]
   const d = state["d"]
   const h = state["h"]
-  if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account)
+  if (typeof c !== "string" || !SCOPE_DIGEST_RE.test(c)) throw cursorRefusal(account)
   if (!isTimestamp(w)) throw cursorRefusal(account)
   if (e !== undefined && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account)
   if (l !== undefined && (!isTimestamp(l) || l > w)) throw cursorRefusal(account)
-  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account)
+  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > EVENT_LIMITS.scopeValues) throw cursorRefusal(account)
   if (t !== undefined && (typeof t !== "string" || t === "")) throw cursorRefusal(account)
   if (o !== undefined && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account)
   if (d !== undefined && d !== true) throw cursorRefusal(account)
-  if (d === true && (i !== calendars.length || t !== undefined || o !== undefined)) throw cursorRefusal(account)
-  if (i === calendars.length && (t !== undefined || o !== undefined)) throw cursorRefusal(account)
+  if (d === true && (t !== undefined || o !== undefined)) throw cursorRefusal(account)
   if (h !== undefined && !isOwnerHash(h)) throw cursorRefusal(account)
   return {
     c,
@@ -251,6 +279,17 @@ function calendarStateOf(cursor: string, account: string, scope: EventsListReque
   }
 }
 
+/** Verify decoded cursor state against the resolved deduplicated calendar list. */
+function assertCalendarScopeState(state: CalendarState, account: string, calendars: readonly string[]): void {
+  if (state.c !== scopeDigest(calendars)) throw cursorRefusal(account)
+  if (state.i > calendars.length) throw cursorRefusal(account)
+  if (state.d === true && state.i !== calendars.length) throw cursorRefusal(account)
+  if (state.i === calendars.length && (state.t !== undefined || state.o !== undefined)) throw cursorRefusal(account)
+}
+
+function calendarItemsOf(answer: Record<string, unknown>): Record<string, unknown>[] {
+  return recordsOf(answer["calendars"] ?? answer["items"] ?? answer)
+}
 
 /**
  * Lists the meetings of `account`'s calendars inside the request's window. `runtime.read` runs each read under the
@@ -267,23 +306,48 @@ export async function calendarEvents(
   const read = (operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> =>
     readData({ runtime, account, operation, input, ctx })
   const owner = await resolveOwner(runtime, account, ctx)
-  const decoded = request.cursor === undefined ? undefined : calendarStateOf(request.cursor, account, request.scope, scope.calendars)
+  const decoded = request.cursor === undefined ? undefined : decodeCalendarCursor(request.cursor, account, request.scope)
   if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
   const h = ownerHash(owner.id)
+
+  const listedCalendars: Record<string, unknown>[] = []
+  if (scope.explicit) {
+    const page = await read("calendar.list_calendars", { pageSize: 50 })
+    listedCalendars.push(...calendarItemsOf(page))
+  } else {
+    const seenTokens = new Set<string>()
+    let pageToken: string | undefined
+    for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
+      const page = await read("calendar.list_calendars", {
+        pageSize: 100,
+        ...(pageToken === undefined ? {} : { pageToken }),
+      })
+      listedCalendars.push(...calendarItemsOf(page))
+      const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : undefined
+      if (next === undefined || seenTokens.has(next)) break
+      seenTokens.add(next)
+      pageToken = next
+    }
+  }
+  const calendarList = scope.explicit ? scope.calendars : defaultCalendarIds(listedCalendars)
+  // Drained omitted-scope cursors always start a fresh poll window, so upgrading from beta.8 or adding/hiding an owned
+  // calendar between polls proceeds cleanly; mid-walk and explicit-scope cursors still verify the exact calendar digest.
+  const isDrainedDefaultPoll = !scope.explicit && decoded !== undefined && decoded.d === true
+  if (decoded !== undefined && !isDrainedDefaultPoll) assertCalendarScopeState(decoded, account, calendarList)
+
   // A drained cursor is a poll: start a fresh default window instead of answering empty forever.
-  const isPoll = decoded !== undefined && (decoded.d === true || decoded.i >= scope.calendars.length)
+  const isPoll = decoded !== undefined && (decoded.d === true || decoded.i >= calendarList.length)
   const started = isPoll ? undefined : decoded
   const asOf = new Date(now).toISOString()
 
-  const startIndex = Math.min(started?.i ?? 0, scope.calendars.length)
-  const calendar = scope.calendars[startIndex]
+  const startIndex = Math.min(started?.i ?? 0, calendarList.length)
+  const calendar = calendarList[startIndex]
   if (calendar === undefined) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
-      next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.',
+      next: 'Pass one calendar id, "primary", or leave scope out to read all owned, non-hidden calendars.',
     })
   }
-  const calendars = await read("calendar.list_calendars", { pageSize: 50 })
-  const zone = calendarZoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars, calendar)
+  const zone = calendarZoneOf(listedCalendars, calendar)
   const safeNow = clampTimestamp(now)
   const walkStart = started !== undefined ? (started.l ?? started.w) : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow))
   const chunkStart = started !== undefined ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart
@@ -331,12 +395,12 @@ export async function calendarEvents(
   // so sub-second rounding in `iso()` never issues a zero-width chunk.
   const chunkDone = !step.more && step.offset === 0 && step.token === undefined
   const nextCalendar = startIndex + 1
-  const moreCalendars = nextCalendar < scope.calendars.length
+  const moreCalendars = nextCalendar < calendarList.length
   const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart)
   const endProp = chunkEnd > chunkStart ? { e: chunkEnd } : {}
   const state: CalendarState = !chunkDone
     ? {
-        c: scopeDigest(scope.calendars),
+        c: scopeDigest(calendarList),
         w: chunkStart,
         ...endProp,
         l: walkStart,
@@ -346,17 +410,17 @@ export async function calendarEvents(
         h,
       }
     : moreCalendars
-      ? { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h }
+      ? { c: scopeDigest(calendarList), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h }
       : moreChunks
         ? {
-            c: scopeDigest(scope.calendars),
+            c: scopeDigest(calendarList),
             w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
             e: chunkStart,
             l: walkStart,
             i: 0,
             h,
           }
-        : { c: scopeDigest(scope.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope.calendars.length, d: true, h }
+        : { c: scopeDigest(calendarList), w: chunkStart, ...endProp, l: walkStart, i: calendarList.length, d: true, h }
   const more = step.more || !chunkDone || moreCalendars || moreChunks
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,

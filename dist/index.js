@@ -39562,7 +39562,8 @@ function knownZone(zone) {
 function calendarZoneOf(calendars, selected2) {
   for (const entry of Array.isArray(calendars) ? calendars : []) {
     if (!isRecord6(entry)) continue;
-    const matches2 = selected2 === "primary" ? entry["primary"] === true || entry["id"] === "primary" : entry["id"] === selected2;
+    const entryId = typeof entry["id"] === "string" ? entry["id"].trim() : "";
+    const matches2 = selected2 === "primary" ? entry["primary"] === true || entryId === "primary" : entryId === selected2;
     if (matches2 && knownZone(entry["timeZone"])) return entry["timeZone"];
   }
   return "UTC";
@@ -41814,22 +41815,36 @@ var CHUNK_DAYS = 7;
 var FIRST_RUN_MS = FIRST_RUN_HOURS * 60 * 60 * 1e3;
 var PAGE_SIZE = 100;
 var TEXT_MAX = 2e3;
+var MAX_CALENDAR_LIST_PAGES = 5;
 function calendarScope(request) {
   const named = recordOf(request.scope);
   const value = named["calendars"];
-  if (value === void 0) return { calendars: ["primary"] };
+  if (value === void 0) return { calendars: ["primary"], explicit: false };
   const calendars = [...new Set(stringsOf(value).map((id2) => id2.trim()).filter((id2) => id2 !== ""))];
   if (calendars.length === 0) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
-      next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.'
+      next: 'Pass one calendar id, "primary", or leave scope out to read all owned, non-hidden calendars.'
     });
   }
   if (calendars.length > EVENT_LIMITS.scopeValues) {
     throw new GwsError("INPUT_INVALID", `scope.calendars names more than ${EVENT_LIMITS.scopeValues} calendars`, {
-      next: "Read fewer calendars in one call, or leave the scope out to read the primary calendar."
+      next: "Read fewer calendars in one call, or leave the scope out to read all owned, non-hidden calendars."
     });
   }
-  return { calendars };
+  return { calendars, explicit: true };
+}
+function defaultCalendarIds(listed) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const entry of recordsOf(listed)) {
+    const id2 = typeof entry["id"] === "string" ? entry["id"].trim() : "";
+    if (id2 === "") continue;
+    if (entry["hidden"] === true) continue;
+    if (entry["accessRole"] !== "owner") continue;
+    const isPrimary = entry["primary"] === true || id2 === "primary";
+    seen.set(id2, (seen.get(id2) ?? false) || isPrimary);
+  }
+  if (seen.size === 0) return ["primary"];
+  return [...seen.entries()].sort(([idA, primaryA], [idB, primaryB]) => primaryA !== primaryB ? primaryA ? -1 : 1 : idA < idB ? -1 : idA > idB ? 1 : 0).slice(0, EVENT_LIMITS.scopeValues).map(([id2]) => id2);
 }
 function eventLabels(item2) {
   const labels = [];
@@ -41904,7 +41919,8 @@ function cursorRefusal(account) {
   });
 }
 var CALENDAR_STATE_KEYS = /* @__PURE__ */ new Set(["c", "w", "e", "l", "i", "t", "o", "d", "h"]);
-function calendarStateOf(cursor, account, scope3, calendars) {
+var SCOPE_DIGEST_RE = /^[0-9a-f]{16}$/;
+function decodeCalendarCursor(cursor, account, scope3) {
   const decoded = decodeBoundCursor(binding(account, scope3), cursor);
   if (!decoded.ok) throw cursorRefusal(account);
   const state = decoded.state;
@@ -41920,16 +41936,15 @@ function calendarStateOf(cursor, account, scope3, calendars) {
   const o = state["o"];
   const d = state["d"];
   const h = state["h"];
-  if (typeof c !== "string" || c !== scopeDigest(calendars)) throw cursorRefusal(account);
+  if (typeof c !== "string" || !SCOPE_DIGEST_RE.test(c)) throw cursorRefusal(account);
   if (!isTimestamp(w)) throw cursorRefusal(account);
   if (e !== void 0 && (!isTimestamp(e) || e <= w)) throw cursorRefusal(account);
   if (l !== void 0 && (!isTimestamp(l) || l > w)) throw cursorRefusal(account);
-  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > calendars.length) throw cursorRefusal(account);
+  if (typeof i !== "number" || !Number.isSafeInteger(i) || i < 0 || i > EVENT_LIMITS.scopeValues) throw cursorRefusal(account);
   if (t !== void 0 && (typeof t !== "string" || t === "")) throw cursorRefusal(account);
   if (o !== void 0 && (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0)) throw cursorRefusal(account);
   if (d !== void 0 && d !== true) throw cursorRefusal(account);
-  if (d === true && (i !== calendars.length || t !== void 0 || o !== void 0)) throw cursorRefusal(account);
-  if (i === calendars.length && (t !== void 0 || o !== void 0)) throw cursorRefusal(account);
+  if (d === true && (t !== void 0 || o !== void 0)) throw cursorRefusal(account);
   if (h !== void 0 && !isOwnerHash(h)) throw cursorRefusal(account);
   return {
     c,
@@ -41943,25 +41958,55 @@ function calendarStateOf(cursor, account, scope3, calendars) {
     ...typeof h === "string" ? { h } : {}
   };
 }
+function assertCalendarScopeState(state, account, calendars) {
+  if (state.c !== scopeDigest(calendars)) throw cursorRefusal(account);
+  if (state.i > calendars.length) throw cursorRefusal(account);
+  if (state.d === true && state.i !== calendars.length) throw cursorRefusal(account);
+  if (state.i === calendars.length && (state.t !== void 0 || state.o !== void 0)) throw cursorRefusal(account);
+}
+function calendarItemsOf(answer) {
+  return recordsOf(answer["calendars"] ?? answer["items"] ?? answer);
+}
 async function calendarEvents(runtime, account, request, ctx, now = Date.now()) {
   const scope3 = calendarScope(request);
   const read = (operation, input) => readData({ runtime, account, operation, input, ctx });
   const owner = await resolveOwner(runtime, account, ctx);
-  const decoded = request.cursor === void 0 ? void 0 : calendarStateOf(request.cursor, account, request.scope, scope3.calendars);
+  const decoded = request.cursor === void 0 ? void 0 : decodeCalendarCursor(request.cursor, account, request.scope);
   if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
   const h = ownerHash(owner.id);
-  const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= scope3.calendars.length);
+  const listedCalendars = [];
+  if (scope3.explicit) {
+    const page = await read("calendar.list_calendars", { pageSize: 50 });
+    listedCalendars.push(...calendarItemsOf(page));
+  } else {
+    const seenTokens = /* @__PURE__ */ new Set();
+    let pageToken;
+    for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
+      const page = await read("calendar.list_calendars", {
+        pageSize: 100,
+        ...pageToken === void 0 ? {} : { pageToken }
+      });
+      listedCalendars.push(...calendarItemsOf(page));
+      const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : void 0;
+      if (next === void 0 || seenTokens.has(next)) break;
+      seenTokens.add(next);
+      pageToken = next;
+    }
+  }
+  const calendarList = scope3.explicit ? scope3.calendars : defaultCalendarIds(listedCalendars);
+  const isDrainedDefaultPoll = !scope3.explicit && decoded !== void 0 && decoded.d === true;
+  if (decoded !== void 0 && !isDrainedDefaultPoll) assertCalendarScopeState(decoded, account, calendarList);
+  const isPoll = decoded !== void 0 && (decoded.d === true || decoded.i >= calendarList.length);
   const started = isPoll ? void 0 : decoded;
   const asOf = new Date(now).toISOString();
-  const startIndex = Math.min(started?.i ?? 0, scope3.calendars.length);
-  const calendar = scope3.calendars[startIndex];
+  const startIndex = Math.min(started?.i ?? 0, calendarList.length);
+  const calendar = calendarList[startIndex];
   if (calendar === void 0) {
     throw new GwsError("INPUT_INVALID", "scope.calendars names no calendar", {
-      next: 'Pass one calendar id, "primary", or leave scope out to read the primary calendar.'
+      next: 'Pass one calendar id, "primary", or leave scope out to read all owned, non-hidden calendars.'
     });
   }
-  const calendars = await read("calendar.list_calendars", { pageSize: 50 });
-  const zone = calendarZoneOf(calendars["calendars"] ?? calendars["items"] ?? calendars, calendar);
+  const zone = calendarZoneOf(listedCalendars, calendar);
   const safeNow = clampTimestamp(now);
   const walkStart = started !== void 0 ? started.l ?? started.w : clampTimestamp(isPoll ? safeNow - FIRST_RUN_MS : startTime(request, safeNow));
   const chunkStart = started !== void 0 ? started.w : walkStart < safeNow - DAY_MS ? Math.max(walkStart, safeNow - DAY_MS) : walkStart;
@@ -42002,11 +42047,11 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const step = stalled ? { page: [], offset: startOffset, more: true, ...token === void 0 ? {} : { token } } : rawStep;
   const chunkDone = !step.more && step.offset === 0 && step.token === void 0;
   const nextCalendar = startIndex + 1;
-  const moreCalendars = nextCalendar < scope3.calendars.length;
+  const moreCalendars = nextCalendar < calendarList.length;
   const moreChunks = floorSeconds(chunkStart) > floorSeconds(walkStart);
   const endProp = chunkEnd > chunkStart ? { e: chunkEnd } : {};
   const state = !chunkDone ? {
-    c: scopeDigest(scope3.calendars),
+    c: scopeDigest(calendarList),
     w: chunkStart,
     ...endProp,
     l: walkStart,
@@ -42014,14 +42059,14 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
     ...step.token === void 0 ? {} : { t: step.token },
     ...step.offset === 0 ? {} : { o: step.offset },
     h
-  } : moreCalendars ? { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h } : moreChunks ? {
-    c: scopeDigest(scope3.calendars),
+  } : moreCalendars ? { c: scopeDigest(calendarList), w: chunkStart, ...endProp, l: walkStart, i: nextCalendar, h } : moreChunks ? {
+    c: scopeDigest(calendarList),
     w: Math.max(walkStart, chunkStart - CHUNK_DAYS * DAY_MS),
     e: chunkStart,
     l: walkStart,
     i: 0,
     h
-  } : { c: scopeDigest(scope3.calendars), w: chunkStart, ...endProp, l: walkStart, i: scope3.calendars.length, d: true, h };
+  } : { c: scopeDigest(calendarList), w: chunkStart, ...endProp, l: walkStart, i: calendarList.length, d: true, h };
   const more = step.more || !chunkDone || moreCalendars || moreChunks;
   return eventsListResult({ source: CALENDAR_SOURCE, account, owner }, step.page, encodeBoundCursor(binding(account, request.scope), state), more, {
     plugin: PLUGIN_PACKAGE,

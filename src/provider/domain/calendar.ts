@@ -90,7 +90,8 @@ export function knownZone(zone: unknown): zone is string {
 export function calendarZoneOf(calendars: unknown, selected: string): string {
   for (const entry of Array.isArray(calendars) ? calendars : []) {
     if (!isRecord(entry)) continue
-    const matches = selected === "primary" ? entry["primary"] === true || entry["id"] === "primary" : entry["id"] === selected
+    const entryId = typeof entry["id"] === "string" ? entry["id"].trim() : ""
+    const matches = selected === "primary" ? entry["primary"] === true || entryId === "primary" : entryId === selected
     if (matches && knownZone(entry["timeZone"])) return entry["timeZone"]
   }
   return "UTC"
