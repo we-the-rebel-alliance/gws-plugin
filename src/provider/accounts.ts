@@ -302,8 +302,9 @@ export class Accounts {
         const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? undefined : ctx.sessionId, ctx.brokerScopes)
         if (resolved.timedOut) return undefined
         return mailtoOwner(resolved.cred.email)
-      } catch {
+      } catch (error) {
         this.runtime.assertActive(ctx.signal)
+        if (error instanceof Error && error.message.startsWith("RATE_LIMITED:")) throw error
       }
       return undefined
     }
@@ -421,6 +422,13 @@ export class Accounts {
                     extractInputInvalidStep(message) ??
                     nextStep ??
                     "Check the broker account configuration and requested scopes, then retry status.",
+                }
+              } else if (message.startsWith("RATE_LIMITED:")) {
+                brokerError = true
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep ?? "Rate limit reached; wait for the limit window to reset and retry.",
                 }
               } else {
                 brokerError = true

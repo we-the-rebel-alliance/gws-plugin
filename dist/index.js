@@ -37024,6 +37024,17 @@ function readAnswer(answer) {
 
 // src/provider/auth/broker.ts
 var REFRESH_MARGIN_MS = 3e4;
+var BROKER_RATE_LIMITED_NEXT = "Rate limit reached; wait for the limit window to reset and retry.";
+var BROKER_RATE_LIMIT_PATTERNS = [
+  /\b(?:answered|status|http)\s*429\b/iu,
+  /\brate\s*[- ]?limit(?:ed|\s+reached|\s+exceeded)\b/iu,
+  /\bhourly host token ceiling\s+(?:reached|exceeded)\b/iu
+];
+function isBrokerRateLimited(code, what) {
+  if (code === "RATE_LIMITED") return true;
+  if (code !== "UNAVAILABLE") return false;
+  return BROKER_RATE_LIMIT_PATTERNS.some((pattern2) => pattern2.test(what));
+}
 function normalizeRequestedScopes(scopes) {
   if (scopes === void 0 || scopes.length === 0) return void 0;
   const cleaned = [...new Set(scopes.map((entry) => entry.trim()).filter((entry) => entry !== ""))].sort();
@@ -37066,6 +37077,10 @@ async function resolveBrokerCredential(alias2, profile, options = {}, signal) {
     ...signal === void 0 ? {} : { signal }
   });
   if (!result.ok) {
+    if (isBrokerRateLimited(result.code, result.what)) {
+      const what = result.what.replace(/[.\s]+$/u, "").trim() || `The host connector-token broker rate limit was reached for '${alias2}'`;
+      throw new Error(`RATE_LIMITED: ${what}. Next step: ${BROKER_RATE_LIMITED_NEXT}`);
+    }
     if (result.code === "NEEDS_SIGN_IN") {
       const what = result.what.replace(/[.\s]+$/u, "").trim() || `'${alias2}' is not authorised in the host connector-token broker`;
       const next = result.next.trim() !== "" ? result.next : "Authorise Google Workspace in your workspace connector settings and try again.";
@@ -44956,8 +44971,9 @@ var Accounts = class {
         const resolved = await this.brokerWithTimeout(account, profile, ctx.signal, ctx.sessionId === "" ? void 0 : ctx.sessionId, ctx.brokerScopes);
         if (resolved.timedOut) return void 0;
         return mailtoOwner(resolved.cred.email);
-      } catch {
+      } catch (error3) {
         this.runtime.assertActive(ctx.signal);
+        if (error3 instanceof Error && error3.message.startsWith("RATE_LIMITED:")) throw error3;
       }
       return void 0;
     }
@@ -45068,6 +45084,13 @@ var Accounts = class {
                   connected: false,
                   needsAuth: false,
                   nextStep: extractInputInvalidStep(message2) ?? nextStep2 ?? "Check the broker account configuration and requested scopes, then retry status."
+                };
+              } else if (message2.startsWith("RATE_LIMITED:")) {
+                brokerError = true;
+                connection = {
+                  connected: false,
+                  needsAuth: false,
+                  nextStep: nextStep2 ?? "Rate limit reached; wait for the limit window to reset and retry."
                 };
               } else {
                 brokerError = true;

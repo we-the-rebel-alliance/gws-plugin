@@ -18,6 +18,19 @@ export { hasHostBroker }
  */
 
 const REFRESH_MARGIN_MS = 30_000
+const BROKER_RATE_LIMITED_NEXT = "Rate limit reached; wait for the limit window to reset and retry."
+const BROKER_RATE_LIMIT_PATTERNS = [
+  /\b(?:answered|status|http)\s*429\b/iu,
+  /\brate\s*[- ]?limit(?:ed|\s+reached|\s+exceeded)\b/iu,
+  /\bhourly host token ceiling\s+(?:reached|exceeded)\b/iu,
+] as const
+
+/** True when a connector-token broker failure represents a rate limit or HTTP 429 response. */
+export function isBrokerRateLimited(code: string, what: string): boolean {
+  if (code === "RATE_LIMITED") return true
+  if (code !== "UNAVAILABLE") return false
+  return BROKER_RATE_LIMIT_PATTERNS.some((pattern) => pattern.test(what))
+}
 
 interface BrokerCredential extends AccountCredential {
   readonly email?: string
@@ -92,6 +105,12 @@ async function resolveBrokerCredential(
   })
 
   if (!result.ok) {
+    if (isBrokerRateLimited(result.code, result.what)) {
+      const what =
+        result.what.replace(/[.\s]+$/u, "").trim() ||
+        `The host connector-token broker rate limit was reached for '${alias}'`
+      throw new Error(`RATE_LIMITED: ${what}. Next step: ${BROKER_RATE_LIMITED_NEXT}`)
+    }
     if (result.code === "NEEDS_SIGN_IN") {
       const what = result.what.replace(/[.\s]+$/u, "").trim() || `'${alias}' is not authorised in the host connector-token broker`
       const next =
