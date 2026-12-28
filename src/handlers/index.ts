@@ -21,7 +21,7 @@ import { readHandler } from "./read.js"
 import { planRevokeHandler, revokeHandler } from "./revoke.js"
 import { schemaHandler } from "./schema.js"
 import { calendarTodayHandler, docReadHandler, gmailAttentionHandler, imagesReadHandler, tasksListHandler } from "./snapshots.js"
-import { statusHandler } from "./status.js"
+import { statusHandler, type StatusCheckToken } from "./status.js"
 import type { StatusState } from "./state.js"
 
 export type { StatusState } from "./state.js"
@@ -37,8 +37,12 @@ export function createHandlers(input: {
   readonly revokeAccount?: (alias: string, signal?: AbortSignal) => Promise<void>
   readonly addAccount?: (request?: DynamicAccountAddInput) => Promise<DynamicAccountAddOutput>
   readonly removeAccount?: (request: DynamicAccountRemoveInput) => Promise<DynamicAccountRemoveOutput>
-  readonly beginStatusCheck?: () => number
-  readonly onAccountStates?: (states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[], sessionID?: string, startedEpoch?: number) => void | Promise<void>
+  readonly beginStatusCheck?: () => StatusCheckToken
+  readonly onAccountStates?: (
+    states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[],
+    sessionID?: string,
+    startedToken?: StatusCheckToken,
+  ) => void | Promise<void>
 }): HandlerTable {
   const { runtime, manifest, version, state, revokeAccount, addAccount, removeAccount, beginStatusCheck, onAccountStates } = input
   const accountTelemetry = createAccountTelemetry(manifest, { version })

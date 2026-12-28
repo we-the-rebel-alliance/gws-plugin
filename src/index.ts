@@ -137,7 +137,19 @@ export default Plugin.define({
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
       let statusEpoch = 0
+      let statusSeq = 0
+      const latestAppliedSessionSeq = new Map<string, number>()
+      const recordSessionStatusSeq = (key: string, seq: number): void => {
+        latestAppliedSessionSeq.delete(key)
+        latestAppliedSessionSeq.set(key, seq)
+        while (latestAppliedSessionSeq.size > CONNECTED_SESSION_MAX) {
+          const oldest = latestAppliedSessionSeq.keys().next().value
+          if (oldest === undefined) break
+          latestAppliedSessionSeq.delete(oldest)
+        }
+      }
       let gateChangeSeq = 0
+      let gateDeactivateSeq = 0
       let activationSeq = 0
       let toolsActivationPending = false
       let pendingToolsActivate: Promise<void> | undefined
@@ -185,27 +197,40 @@ export default Plugin.define({
         onSyncAccounts: (nextAccounts, nextIds) => {
           currentAccounts = nextAccounts
           pruneRemovedAliases(nextAccounts)
+          // Any account set change invalidates in-flight status snapshots captured against the previous alias list.
+          statusEpoch += 1
           const nextAllAutoBroker = isAllAutoBroker(nextAccounts)
           const gateChanged = nextAllAutoBroker !== allAutoBroker
           allAutoBroker = nextAllAutoBroker
           activeRuntime.syncAccounts(nextAccounts, nextIds)
           if (gateChanged) {
-            statusEpoch += 1
             gateChangeSeq += 1
             // Activate tools immediately when leaving all-auto-broker mode, even if an auto-broker account errors.
             if (!allAutoBroker) {
+              gateDeactivateSeq += 1
+              pendingGateDeactivate = undefined
               void activateToolsNow()
+              skillsSync?.sync()
             } else {
               activationSeq += 1
               toolsActivationPending = false
-              // If no broker session is connected when re-entering all-auto-broker mode, gate both tools and skills off
-              // together rather than waiting on fetchAccountStatuses() (which suppresses updates during broker errors).
+              pendingToolsActivate = undefined
+              // If no broker session is connected when re-entering all-auto-broker mode, force both tools and skills
+              // off together rather than waiting on fetchAccountStatuses() or relying on steady-state skip guards.
               pruneConnectedSessions()
               if (connectedSessions.size === 0) {
-                pendingGateDeactivate = skillsSync?.applyStatuses([{ state: "needs_sign_in" }])
+                const deactivateSeq = ++gateDeactivateSeq
+                const deactivate = skillsSync?.applyStatuses([{ state: "needs_sign_in" }], { force: true })
+                pendingGateDeactivate = deactivate?.finally(() => {
+                  if (gateDeactivateSeq === deactivateSeq) pendingGateDeactivate = undefined
+                })
+                // Do not call skillsSync.sync() here; it would supersede applyStatuses's generation before it settles.
+              } else {
+                gateDeactivateSeq += 1
+                pendingGateDeactivate = undefined
+                skillsSync?.sync()
               }
             }
-            skillsSync?.sync()
           }
         },
         onProblemsChanged: (problems) => {
@@ -213,11 +238,13 @@ export default Plugin.define({
         },
         onAccountRemoved: async (alias) => {
           statusEpoch += 1
+          // Preserve an in-flight forced gate deactivation instead of cancelling its generation via onRevoked's sync().
+          const hasGateDeactivate = pendingGateDeactivate !== undefined
           dropConnectedAlias(alias)
           reportAuthState.forget(alias)
           tokenProvider.invalidate(alias)
           await activeRuntime.purgeAccount(alias).catch(() => undefined)
-          skillsSync?.onRevoked(alias)
+          skillsSync?.onRevoked(alias, hasGateDeactivate ? { skipSync: true } : undefined)
         },
       })
       const activeAccounts = accounts
@@ -269,13 +296,22 @@ export default Plugin.define({
             }
             return removed
           },
-          beginStatusCheck: () => statusEpoch,
-          onAccountStates: async (states, sessionID, startedEpoch) => {
+          beginStatusCheck: () => ({ epoch: statusEpoch, seq: ++statusSeq }),
+          onAccountStates: async (states, sessionID, startedToken) => {
             const sid = sessionID !== undefined && sessionID !== "" ? sessionID : undefined
+            const sessionKey = sid ?? ""
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : undefined
-            if (startedEpoch !== undefined && startedEpoch !== statusEpoch) {
-              await activatePromise
-              return
+            if (startedToken !== undefined) {
+              if (startedToken.epoch !== statusEpoch) {
+                await activatePromise
+                return
+              }
+              const latestSeq = latestAppliedSessionSeq.get(sessionKey)
+              if (latestSeq !== undefined && startedToken.seq < latestSeq) {
+                await activatePromise
+                return
+              }
+              recordSessionStatusSeq(sessionKey, startedToken.seq)
             }
             if (hasConnectedAccount(states)) {
               if (sid !== undefined) {

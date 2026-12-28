@@ -78,6 +78,11 @@ describe("automatic host connector-token mode", () => {
       const named = loadConfig({ accounts: { work: {} } }, {})
       expect(named.accounts.work?.mode).toBe("broker")
       expect(named.accounts.work?.autoBroker).toBe(true)
+
+      const withEndpoint = loadConfig({ connectorTokenEndpoint: "https://broker.example/token" }, {})
+      expect(withEndpoint.accounts.default?.mode).toBe("broker")
+      expect(withEndpoint.accounts.default?.autoBroker).toBe(true)
+      expect(withEndpoint.accounts.default?.brokerEndpoint).toBe("https://broker.example/token")
       expect(named.accounts.work?.access).toBe("read")
       expect(named.accounts.work?.brokerOrgId).toBeUndefined()
 
@@ -888,6 +893,104 @@ describe("auto-broker status reporting", () => {
         expect(rmCalls.at(-1)).toBe(false)
       } finally {
         await disposeRm?.()
+      }
+
+      // 4. Re-entering allAutoBroker when skillsSync already settled at false + broker error still forces tools off
+      //    and awaits deactivation before accounts_remove returns.
+      storage.clear()
+      const gateCalls: boolean[] = []
+      let gateHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
+      let gateBrokerMode: "needs_sign_in" | "error" | "ready" = "needs_sign_in"
+      const savedBridge = store[sym]
+      store[sym] = async () => {
+        if (gateBrokerMode === "ready") {
+          return {
+            accessToken: ["broker", "placeholder", "4"].join("-"),
+            expiresAt: Date.now() + 5_000,
+            scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+            email: "gate@example.test",
+          }
+        }
+        if (gateBrokerMode === "error") {
+          throw new Error("503 upstream timeout")
+        }
+        throw Object.assign(new Error("NEEDS_SIGN_IN: Connect Google Workspace in Settings."), { code: "NEEDS_SIGN_IN" })
+      }
+      const disposeGate = await setup(
+        makeCtx({}),
+        async (_ctx: unknown, _m: unknown, handlers: typeof gateHandlers) => {
+          gateHandlers = handlers
+          return {
+            dispose: async () => undefined,
+            setConnected: async (connected: boolean) => {
+              gateCalls.push(connected)
+            },
+          }
+        },
+      )
+      try {
+        // Add an unauthenticated interactive account while broker is needs_sign_in (so skillsSync settles false, pendingRetry=false).
+        const interactive = (await gateHandlers!.accounts_add!.run(
+          {
+            profile: {
+              mode: "interactive",
+              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "10"].join("-") },
+            },
+          },
+          { sessionID: "s-gate", traceparent: "00-00000000000000000000000000000031-0000000000000001-01" },
+        )) as { alias: string }
+        await flush()
+        expect(gateCalls.at(-1)).toBe(true)
+
+        // Broker enters error before removing the interactive account; accounts_remove must still force tools off and await it.
+        gateBrokerMode = "error"
+        await gateHandlers!.accounts_remove!.run(
+          { alias: interactive.alias },
+          { sessionID: "s-gate", traceparent: "00-00000000000000000000000000000032-0000000000000001-01" },
+        )
+        // Assert immediately (before flush) that deactivation was awaited inside accounts_remove.
+        expect(gateCalls.at(-1)).toBe(false)
+
+        // 5. Overlapping status("s-overlap") calls: an older needs_sign_in resolving after a newer ready must not tear down.
+        let overlapCount = 0
+        let releaseFirst!: () => void
+        const firstGate = new Promise<void>((resolve) => {
+          releaseFirst = resolve
+        })
+        store[sym] = async () => {
+          overlapCount += 1
+          if (overlapCount === 1) {
+            await firstGate
+            throw Object.assign(new Error("NEEDS_SIGN_IN: Connect Google Workspace in Settings."), { code: "NEEDS_SIGN_IN" })
+          }
+          return {
+            accessToken: ["broker", "placeholder", "5"].join("-"),
+            expiresAt: Date.now() + 5_000,
+            scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+            email: "overlap@example.test",
+          }
+        }
+        const firstStatus = gateHandlers!.status!.run({}, {
+          sessionID: "s-overlap",
+          traceparent: "00-00000000000000000000000000000033-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+        await flush()
+        await gateHandlers!.status!.run({}, {
+          sessionID: "s-overlap",
+          traceparent: "00-00000000000000000000000000000034-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+        expect(gateCalls.at(-1)).toBe(true)
+        const callsAfterNewerReady = gateCalls.length
+        releaseFirst()
+        await firstStatus
+        await flush()
+        expect(gateCalls.length).toBe(callsAfterNewerReady)
+        expect(gateCalls.at(-1)).toBe(true)
+      } finally {
+        store[sym] = savedBridge
+        await disposeGate?.()
       }
     } finally {
       if (previous === undefined) delete store[sym]

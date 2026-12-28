@@ -11,14 +11,23 @@ import type { StatusState } from "./state.js"
  * generated access rules. It reads stored state and probes the host connector-token broker when configured; it never
  * calls Google APIs directly.
  */
+export interface StatusCheckToken {
+  readonly epoch: number
+  readonly seq: number
+}
+
 export function statusHandler(input: {
   readonly manifest: Manifest
   readonly version: string
   readonly state: StatusState
   readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
-  readonly beginStatusCheck?: () => number
-  readonly onAccountStates?: (states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[], sessionID?: string, startedEpoch?: number) => void | Promise<void>
+  readonly beginStatusCheck?: () => StatusCheckToken
+  readonly onAccountStates?: (
+    states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[],
+    sessionID?: string,
+    startedToken?: StatusCheckToken,
+  ) => void | Promise<void>
 }): MethodHandler {
   return {
     description:
@@ -26,7 +35,7 @@ export function statusHandler(input: {
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {
-      const startedEpoch = input.beginStatusCheck?.()
+      const startedToken = input.beginStatusCheck?.()
       const status = await input.runtimeStatus(call.sessionID)
       const brokerProblems = status.accounts
         .filter((account) => account.brokerError === true)
@@ -41,7 +50,7 @@ export function statusHandler(input: {
       const accounts = accountStatuses(aliases, signals)
       if (input.onAccountStates !== undefined) {
         try {
-          await input.onAccountStates(accounts, call.sessionID, startedEpoch)
+          await input.onAccountStates(accounts, call.sessionID, startedToken)
         } catch {
           // Observer failures must not prevent status from returning.
         }
@@ -63,7 +72,8 @@ export function statusHandler(input: {
         (account) => !account.connected && account.brokerError !== true && account.nextStep !== undefined && account.nextStep.trim() !== "",
       )?.nextStep
       if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== undefined) {
-        return { ...answer, nextStep: redactReason(brokerNextStep) }
+        const redacted = redactReason(brokerNextStep)
+        if (redacted.trim() !== "") return { ...answer, nextStep: redacted }
       }
       return answer
     },

@@ -15,10 +15,10 @@ export interface SkillsSync {
   sync(): void
   /**
    * Apply already-fetched account statuses directly without re-probing `runtime.status()`.
-   * Preserves active surfaces when an `error` entry appears with no `ready` account, ignores steady-state duplicates,
-   * and supersedes older in-flight `sync()` calls via the generation counter.
+   * Preserves active surfaces when an `error` entry appears with no `ready` account, ignores steady-state duplicates
+   * unless `options.force` is true, and supersedes older in-flight `sync()` calls via the generation counter.
    */
-  applyStatuses(statuses: readonly AccountStatusState[]): Promise<void>
+  applyStatuses(statuses: readonly AccountStatusState[], options?: { readonly force?: boolean }): Promise<void>
   /**
    * Synchronously record an auth observation for `alias`. Returns a `SyncToken` to commit after host status has been
    * updated, or `undefined` when no transition occurred (so duplicate steady-state calls do not probe or supersede an
@@ -30,8 +30,8 @@ export interface SkillsSync {
    * has been cleared so concurrent `observeAuthState` or `onRevoked` calls cannot be overwritten by a late sign-in.
    */
   observeSignedIn(alias: string): SyncToken
-  /** Record explicit account revocation, supersede prior observations for `alias`, and refresh immediately. */
-  onRevoked(alias: string): void
+  /** Record explicit account revocation, supersede prior observations for `alias`, and refresh unless `options.skipSync` is true. */
+  onRevoked(alias: string, options?: { readonly skipSync?: boolean }): void
   /** Ignore any in-flight status refreshes and tokens after plugin teardown. */
   dispose(): void
 }
@@ -83,7 +83,7 @@ export function createSkillsSync(input: {
       })
   }
 
-  const issueToken = (alias: string, previous: AuthState["status"] | undefined, next: AuthState["status"]): SyncToken => {
+  const issueToken = (alias: string, previous: AuthState["status"] | undefined, next: AuthState["status"], skipSync = false): SyncToken => {
     const epoch = (epochs.get(alias) ?? 0) + 1
     epochs.set(alias, epoch)
     lastAuthStatus.set(alias, next)
@@ -94,7 +94,7 @@ export function createSkillsSync(input: {
         if (settled || disposed || epochs.get(alias) !== epoch) return
         settled = true
         inFlight.delete(alias)
-        sync()
+        if (!skipSync) sync()
       },
       cancel() {
         if (settled || disposed || epochs.get(alias) !== epoch) return
@@ -108,7 +108,7 @@ export function createSkillsSync(input: {
     }
   }
 
-  const applyStatuses = async (statuses: readonly AccountStatusState[]): Promise<void> => {
+  const applyStatuses = async (statuses: readonly AccountStatusState[], options?: { readonly force?: boolean }): Promise<void> => {
     if (disposed) return
     if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
       generation += 1
@@ -117,8 +117,8 @@ export function createSkillsSync(input: {
       return
     }
     const nextConnected = hasConnectedAccount(statuses)
-    // Only skip when both settled state and any in-flight target already agree with this observation.
-    if (nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return
+    // Only skip when both settled state and any in-flight target already agree with this observation, unless forced.
+    if (options?.force !== true && nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return
     const seq = ++generation
     targetConnected = nextConnected
     try {
@@ -151,10 +151,10 @@ export function createSkillsSync(input: {
       const previous = lastAuthStatus.get(alias)
       return issueToken(alias, previous, "ok")
     },
-    onRevoked(alias) {
+    onRevoked(alias, options) {
       if (disposed) return
       const previous = lastAuthStatus.get(alias)
-      issueToken(alias, previous, "needs_auth").commit()
+      issueToken(alias, previous, "needs_auth", options?.skipSync === true).commit()
     },
     dispose() {
       disposed = true

@@ -243,9 +243,21 @@ function defaultServices(): string[] {
   return [...catalogue().services]
 }
 
-function defaultAccounts(autoBroker: boolean): Record<string, { mode: "interactive" | "broker"; autoBroker?: true; enabledServices: string[]; access: "read" | "write"; scopes: string[] }> {
+function defaultAccounts(
+  autoBroker: boolean,
+  brokerEndpoint?: string,
+): Record<string, { mode: "interactive" | "broker"; autoBroker?: true; brokerEndpoint?: string; enabledServices: string[]; access: "read" | "write"; scopes: string[] }> {
   if (autoBroker) {
-    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "read", scopes: [] } }
+    return {
+      default: {
+        mode: "broker",
+        autoBroker: true,
+        ...(brokerEndpoint === undefined ? {} : { brokerEndpoint }),
+        enabledServices: defaultServices(),
+        access: "read",
+        scopes: [],
+      },
+    }
   }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } }
 }
@@ -427,7 +439,7 @@ export function loadConfig(raw: unknown, env: Readonly<Record<string, string | u
   const accounts: Record<string, AccountProfile> = {}
   if (parsed.accounts === undefined) {
     const autoDefault = shouldAutoBrokerAccount(undefined, hostHasBroker, pluginHasInteractiveConfig)
-    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault))) {
+    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault, parsed.connectorTokenEndpoint))) {
       accounts[aliasName] = profile
     }
   } else {

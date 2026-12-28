@@ -36308,9 +36308,18 @@ function resolveRedirectOptions(scope3, flat, nested, env) {
 function defaultServices() {
   return [...catalogue().services];
 }
-function defaultAccounts(autoBroker) {
+function defaultAccounts(autoBroker, brokerEndpoint2) {
   if (autoBroker) {
-    return { default: { mode: "broker", autoBroker: true, enabledServices: defaultServices(), access: "read", scopes: [] } };
+    return {
+      default: {
+        mode: "broker",
+        autoBroker: true,
+        ...brokerEndpoint2 === void 0 ? {} : { brokerEndpoint: brokerEndpoint2 },
+        enabledServices: defaultServices(),
+        access: "read",
+        scopes: []
+      }
+    };
   }
   return { default: { mode: "interactive", enabledServices: defaultServices(), access: "write", scopes: [] } };
 }
@@ -36447,7 +36456,7 @@ function loadConfig(raw, env = process.env) {
   const accounts = {};
   if (parsed.accounts === void 0) {
     const autoDefault = shouldAutoBrokerAccount(void 0, hostHasBroker, pluginHasInteractiveConfig);
-    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault))) {
+    for (const [aliasName, profile] of Object.entries(defaultAccounts(autoDefault, parsed.connectorTokenEndpoint))) {
       accounts[aliasName] = profile;
     }
   } else {
@@ -43695,7 +43704,7 @@ function statusHandler(input) {
     input: { type: "object", properties: {}, additionalProperties: false },
     output: STATUS_OUTPUT,
     async run(_input, call) {
-      const startedEpoch = input.beginStatusCheck?.();
+      const startedToken = input.beginStatusCheck?.();
       const status = await input.runtimeStatus(call.sessionID);
       const brokerProblems = status.accounts.filter((account) => account.brokerError === true).map(
         (account) => account.nextStep === void 0 ? `Account '${account.alias}' broker check failed.` : `Account '${account.alias}': ${account.nextStep}`
@@ -43706,7 +43715,7 @@ function statusHandler(input) {
       const accounts = accountStatuses(aliases, signals);
       if (input.onAccountStates !== void 0) {
         try {
-          await input.onAccountStates(accounts, call.sessionID, startedEpoch);
+          await input.onAccountStates(accounts, call.sessionID, startedToken);
         } catch {
         }
       }
@@ -43727,7 +43736,8 @@ function statusHandler(input) {
         (account) => !account.connected && account.brokerError !== true && account.nextStep !== void 0 && account.nextStep.trim() !== ""
       )?.nextStep;
       if (allBroker && answer.state === "needs_sign_in" && brokerNextStep !== void 0) {
-        return { ...answer, nextStep: redactReason(brokerNextStep) };
+        const redacted = redactReason(brokerNextStep);
+        if (redacted.trim() !== "") return { ...answer, nextStep: redacted };
       }
       return answer;
     }
@@ -45808,7 +45818,7 @@ function createSkillsSync(input) {
       if (!disposed && seq === generation) pendingRetry = true;
     });
   };
-  const issueToken = (alias2, previous, next) => {
+  const issueToken = (alias2, previous, next, skipSync = false) => {
     const epoch = (epochs.get(alias2) ?? 0) + 1;
     epochs.set(alias2, epoch);
     lastAuthStatus.set(alias2, next);
@@ -45819,7 +45829,7 @@ function createSkillsSync(input) {
         if (settled || disposed || epochs.get(alias2) !== epoch) return;
         settled = true;
         inFlight.delete(alias2);
-        sync();
+        if (!skipSync) sync();
       },
       cancel() {
         if (settled || disposed || epochs.get(alias2) !== epoch) return;
@@ -45831,7 +45841,7 @@ function createSkillsSync(input) {
       }
     };
   };
-  const applyStatuses = async (statuses) => {
+  const applyStatuses = async (statuses, options) => {
     if (disposed) return;
     if (statuses.some((entry) => entry.state === "error") && !hasConnectedAccount(statuses)) {
       generation += 1;
@@ -45840,7 +45850,7 @@ function createSkillsSync(input) {
       return;
     }
     const nextConnected = hasConnectedAccount(statuses);
-    if (nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return;
+    if (options?.force !== true && nextConnected === lastConnected && nextConnected === targetConnected && !pendingRetry) return;
     const seq = ++generation;
     targetConnected = nextConnected;
     try {
@@ -45870,10 +45880,10 @@ function createSkillsSync(input) {
       const previous = lastAuthStatus.get(alias2);
       return issueToken(alias2, previous, "ok");
     },
-    onRevoked(alias2) {
+    onRevoked(alias2, options) {
       if (disposed) return;
       const previous = lastAuthStatus.get(alias2);
-      issueToken(alias2, previous, "needs_auth").commit();
+      issueToken(alias2, previous, "needs_auth", options?.skipSync === true).commit();
     },
     dispose() {
       disposed = true;
@@ -45985,7 +45995,19 @@ var index_default = Plugin.define({
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
       let statusEpoch = 0;
+      let statusSeq = 0;
+      const latestAppliedSessionSeq = /* @__PURE__ */ new Map();
+      const recordSessionStatusSeq = (key, seq) => {
+        latestAppliedSessionSeq.delete(key);
+        latestAppliedSessionSeq.set(key, seq);
+        while (latestAppliedSessionSeq.size > CONNECTED_SESSION_MAX) {
+          const oldest = latestAppliedSessionSeq.keys().next().value;
+          if (oldest === void 0) break;
+          latestAppliedSessionSeq.delete(oldest);
+        }
+      };
       let gateChangeSeq = 0;
+      let gateDeactivateSeq = 0;
       let activationSeq = 0;
       let toolsActivationPending = false;
       let pendingToolsActivate;
@@ -46029,24 +46051,35 @@ var index_default = Plugin.define({
         onSyncAccounts: (nextAccounts, nextIds) => {
           currentAccounts2 = nextAccounts;
           pruneRemovedAliases(nextAccounts);
+          statusEpoch += 1;
           const nextAllAutoBroker = isAllAutoBroker(nextAccounts);
           const gateChanged = nextAllAutoBroker !== allAutoBroker;
           allAutoBroker = nextAllAutoBroker;
           activeRuntime.syncAccounts(nextAccounts, nextIds);
           if (gateChanged) {
-            statusEpoch += 1;
             gateChangeSeq += 1;
             if (!allAutoBroker) {
+              gateDeactivateSeq += 1;
+              pendingGateDeactivate = void 0;
               void activateToolsNow();
+              skillsSync?.sync();
             } else {
               activationSeq += 1;
               toolsActivationPending = false;
+              pendingToolsActivate = void 0;
               pruneConnectedSessions();
               if (connectedSessions.size === 0) {
-                pendingGateDeactivate = skillsSync?.applyStatuses([{ state: "needs_sign_in" }]);
+                const deactivateSeq = ++gateDeactivateSeq;
+                const deactivate = skillsSync?.applyStatuses([{ state: "needs_sign_in" }], { force: true });
+                pendingGateDeactivate = deactivate?.finally(() => {
+                  if (gateDeactivateSeq === deactivateSeq) pendingGateDeactivate = void 0;
+                });
+              } else {
+                gateDeactivateSeq += 1;
+                pendingGateDeactivate = void 0;
+                skillsSync?.sync();
               }
             }
-            skillsSync?.sync();
           }
         },
         onProblemsChanged: (problems) => {
@@ -46054,11 +46087,12 @@ var index_default = Plugin.define({
         },
         onAccountRemoved: async (alias2) => {
           statusEpoch += 1;
+          const hasGateDeactivate = pendingGateDeactivate !== void 0;
           dropConnectedAlias(alias2);
           reportAuthState.forget(alias2);
           tokenProvider.invalidate(alias2);
           await activeRuntime.purgeAccount(alias2).catch(() => void 0);
-          skillsSync?.onRevoked(alias2);
+          skillsSync?.onRevoked(alias2, hasGateDeactivate ? { skipSync: true } : void 0);
         }
       });
       const activeAccounts = accounts;
@@ -46108,13 +46142,22 @@ var index_default = Plugin.define({
             }
             return removed;
           },
-          beginStatusCheck: () => statusEpoch,
-          onAccountStates: async (states, sessionID, startedEpoch) => {
+          beginStatusCheck: () => ({ epoch: statusEpoch, seq: ++statusSeq }),
+          onAccountStates: async (states, sessionID, startedToken) => {
             const sid = sessionID !== void 0 && sessionID !== "" ? sessionID : void 0;
+            const sessionKey = sid ?? "";
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : void 0;
-            if (startedEpoch !== void 0 && startedEpoch !== statusEpoch) {
-              await activatePromise;
-              return;
+            if (startedToken !== void 0) {
+              if (startedToken.epoch !== statusEpoch) {
+                await activatePromise;
+                return;
+              }
+              const latestSeq = latestAppliedSessionSeq.get(sessionKey);
+              if (latestSeq !== void 0 && startedToken.seq < latestSeq) {
+                await activatePromise;
+                return;
+              }
+              recordSessionStatusSeq(sessionKey, startedToken.seq);
             }
             if (hasConnectedAccount(states)) {
               if (sid !== void 0) {
