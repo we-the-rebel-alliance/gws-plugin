@@ -29948,6 +29948,11 @@ var EVENT_SOURCE_READ_SCOPES = {
 function unique(values) {
   return [...new Set(values)];
 }
+var CANONICAL_READ_SCOPES = {
+  gmail: `${SCOPE_PREFIX}gmail.readonly`,
+  calendar: `${SCOPE_PREFIX}calendar.readonly`,
+  drive: `${SCOPE_PREFIX}drive.readonly`
+};
 var table2;
 function build() {
   const catalog = catalogue();
@@ -29955,12 +29960,19 @@ function build() {
   for (const service of catalog.services) {
     const read = [];
     const write4 = [];
+    const readCommands = [];
     for (const command of catalog.commands) {
       if (command.service !== service) continue;
       write4.push(...command.scopes);
-      if (command.category === "read") read.push(...command.scopes);
+      if (command.category === "read") {
+        read.push(...command.scopes);
+        readCommands.push(command);
+      }
     }
-    entries[service] = { read: unique(read), write: unique(write4) };
+    const readScopes = unique(read);
+    const canonicalRead = CANONICAL_READ_SCOPES[service];
+    const coversAllReads = canonicalRead !== void 0 && readScopes.includes(canonicalRead) && readCommands.every((command) => command.scopes.includes(canonicalRead) || (command.allScopes ?? []).includes(canonicalRead));
+    entries[service] = { read: coversAllReads ? [canonicalRead] : readScopes, write: unique(write4) };
   }
   return entries;
 }
@@ -38627,6 +38639,7 @@ var CODES = {
   INPUT_INVALID: "INPUT_INVALID",
   OPERATION_UNKNOWN: "INPUT_INVALID",
   SOURCE_UNKNOWN: "SOURCE_UNKNOWN",
+  SOURCE_DISABLED: "SOURCE_DISABLED",
   UPLOAD_INVALID: "INPUT_INVALID",
   UPLOAD_LIMIT: "INPUT_INVALID",
   DOWNLOAD_EXISTS: "INPUT_INVALID",
@@ -38647,6 +38660,7 @@ var CODES = {
 };
 var NEXT = {
   SOURCE_UNKNOWN: "Name a source the plugin declares, such as gmail, calendar, chat, drive or tasks, or its snapshot.",
+  SOURCE_DISABLED: "Enable this service in the account's enabledServices option, or skip the source.",
   CURSOR_INVALID: "Call events_list without a cursor to start a fresh read for this account and scope.",
   ACCOUNT_MISMATCH: "Restart the read or plan under the currently signed-in account owner.",
   NEEDS_SIGN_IN: "Sign the account in or refresh its token, then call again.",
@@ -42136,6 +42150,70 @@ var FIRST_RUN_MS = FIRST_RUN_HOURS * 60 * 60 * 1e3;
 var PAGE_SIZE = 100;
 var TEXT_MAX = 2e3;
 var MAX_CALENDAR_LIST_PAGES = 5;
+var CALENDAR_LIST_CACHE_TTL_MS = 5 * 60 * 1e3;
+var CALENDAR_LIST_CACHE_MAX_ENTRIES = 64;
+var calendarListCaches = /* @__PURE__ */ new WeakMap();
+function isFreshCalendarListEntry(entry, now) {
+  return Number.isFinite(now) && now >= entry.fetchedAtMs && now - entry.fetchedAtMs < CALENDAR_LIST_CACHE_TTL_MS;
+}
+function calendarListCacheKey(account, h, explicit) {
+  return JSON.stringify([account, h, explicit]);
+}
+function readCalendarListCache(runtime, account, h, explicit, now) {
+  const cache2 = calendarListCaches.get(runtime);
+  if (cache2 === void 0) return void 0;
+  const key = calendarListCacheKey(account, h, explicit);
+  const direct = cache2.get(key);
+  if (direct !== void 0) {
+    if (isFreshCalendarListEntry(direct, now)) return direct.listedCalendars;
+    cache2.delete(key);
+  }
+  if (explicit) {
+    const fullKey = calendarListCacheKey(account, h, false);
+    const full = cache2.get(fullKey);
+    if (full !== void 0) {
+      if (isFreshCalendarListEntry(full, now)) return full.listedCalendars;
+      cache2.delete(fullKey);
+    }
+  }
+  return void 0;
+}
+function writeCalendarListCache(runtime, account, h, explicit, listedCalendars, now) {
+  if (!Number.isFinite(now)) return;
+  let cache2 = calendarListCaches.get(runtime);
+  if (cache2 === void 0) {
+    cache2 = /* @__PURE__ */ new Map();
+    calendarListCaches.set(runtime, cache2);
+  }
+  const key = calendarListCacheKey(account, h, explicit);
+  cache2.delete(key);
+  if (cache2.size >= CALENDAR_LIST_CACHE_MAX_ENTRIES) {
+    for (const [entryKey, entry] of cache2) {
+      if (!isFreshCalendarListEntry(entry, now)) cache2.delete(entryKey);
+    }
+    while (cache2.size >= CALENDAR_LIST_CACHE_MAX_ENTRIES) {
+      const oldest = cache2.keys().next().value;
+      if (oldest === void 0) break;
+      cache2.delete(oldest);
+    }
+  }
+  cache2.set(key, {
+    account,
+    listedCalendars: listedCalendars.map((entry) => ({ ...entry })),
+    fetchedAtMs: now
+  });
+}
+function clearCalendarListCache(runtime, account) {
+  const cache2 = calendarListCaches.get(runtime);
+  if (cache2 === void 0) return;
+  if (account === void 0) {
+    cache2.clear();
+    return;
+  }
+  for (const [key, entry] of cache2) {
+    if (entry.account === account) cache2.delete(key);
+  }
+}
 function calendarScope(request) {
   const named = recordOf(request.scope);
   const value = named["calendars"];
@@ -42295,24 +42373,32 @@ async function calendarEvents(runtime, account, request, ctx, now = Date.now()) 
   const decoded = request.cursor === void 0 ? void 0 : decodeCalendarCursor(request.cursor, account, request.scope);
   if (decoded !== void 0) assertCursorOwner(decoded.h, owner, account);
   const h = ownerHash(owner.id);
-  const listedCalendars = [];
-  if (scope3.explicit) {
-    const page = await read("calendar.list_calendars", { pageSize: 50 });
-    listedCalendars.push(...calendarItemsOf(page));
+  let listedCalendars;
+  const cachedCalendars = readCalendarListCache(runtime, account, h, scope3.explicit, now);
+  if (cachedCalendars !== void 0) {
+    listedCalendars = cachedCalendars;
   } else {
-    const seenTokens = /* @__PURE__ */ new Set();
-    let pageToken;
-    for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
-      const page = await read("calendar.list_calendars", {
-        pageSize: 100,
-        ...pageToken === void 0 ? {} : { pageToken }
-      });
-      listedCalendars.push(...calendarItemsOf(page));
-      const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : void 0;
-      if (next === void 0 || seenTokens.has(next)) break;
-      seenTokens.add(next);
-      pageToken = next;
+    const fetchedCalendars = [];
+    if (scope3.explicit) {
+      const page = await read("calendar.list_calendars", { pageSize: 50 });
+      fetchedCalendars.push(...calendarItemsOf(page));
+    } else {
+      const seenTokens = /* @__PURE__ */ new Set();
+      let pageToken;
+      for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
+        const page = await read("calendar.list_calendars", {
+          pageSize: 100,
+          ...pageToken === void 0 ? {} : { pageToken }
+        });
+        fetchedCalendars.push(...calendarItemsOf(page));
+        const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : void 0;
+        if (next === void 0 || seenTokens.has(next)) break;
+        seenTokens.add(next);
+        pageToken = next;
+      }
     }
+    writeCalendarListCache(runtime, account, h, scope3.explicit, fetchedCalendars, now);
+    listedCalendars = fetchedCalendars;
   }
   const calendarList = scope3.explicit ? scope3.calendars : defaultCalendarIds(listedCalendars);
   const isDrainedDefaultPoll = !scope3.explicit && decoded !== void 0 && decoded.d === true;
@@ -43612,6 +43698,14 @@ function eventsRequest(input) {
   if (!parsed.ok) throw new GwsError("INPUT_INVALID", parsed.problems.join("; "));
   return { source: source2, request: parsed.value };
 }
+function assertSourceEnabled(runtime, account, sourceId) {
+  const profile = Object.hasOwn(runtime.config.accounts, account) ? runtime.config.accounts[account] : void 0;
+  if (profile !== void 0 && !profile.enabledServices.includes(sourceId)) {
+    throw new GwsError("SOURCE_DISABLED", `service '${sourceId}' is not enabled for '${account}'`, {
+      next: `Enable '${sourceId}' in accounts.${account}.enabledServices to read this source.`
+    });
+  }
+}
 
 // src/handlers/events-list.ts
 function eventsListHandler(runtime) {
@@ -43622,6 +43716,7 @@ function eventsListHandler(runtime) {
     async run(input, call) {
       try {
         const { source: source2, request } = eventsRequest(input);
+        assertSourceEnabled(runtime, call.account, source2.id);
         return await source2.run(runtime, call.account, request, {
           sessionId: call.sessionID,
           agentId: call.agent,
@@ -46279,6 +46374,7 @@ var Runtime = class _Runtime {
   async eventsList(account, input, ctx) {
     return this.invocation(ctx, (control) => {
       const { source: source2, request } = eventsRequest(input);
+      assertSourceEnabled(this, account, source2.id);
       return source2.run(this, account, request, { ...ctx, ...control });
     });
   }
@@ -46298,6 +46394,7 @@ var Runtime = class _Runtime {
   syncAccounts(accounts, integrationIdsMap) {
     this.config.accounts = accounts;
     this.visible = void 0;
+    clearCalendarListCache(this);
     this.accounts.syncAccounts(accounts, integrationIdsMap);
   }
   /** Read one picture snapshot. */
@@ -46314,6 +46411,7 @@ var Runtime = class _Runtime {
   }
   /** Forget in-memory tokens and delete audit metadata for one alias after revocation. */
   async purgeAccount(account) {
+    clearCalendarListCache(this, account);
     this.accounts.forget(account);
     await this.audit.purgeAccount(account).catch(() => void 0);
   }

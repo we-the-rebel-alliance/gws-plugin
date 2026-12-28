@@ -26,6 +26,13 @@ function unique(values: Iterable<string>): string[] {
   return [...new Set(values)]
 }
 
+/** Canonical `.readonly` scope when one scope already covers every `category === "read"` command for a service. */
+const CANONICAL_READ_SCOPES: Readonly<Record<string, string>> = {
+  gmail: `${SCOPE_PREFIX}gmail.readonly`,
+  calendar: `${SCOPE_PREFIX}calendar.readonly`,
+  drive: `${SCOPE_PREFIX}drive.readonly`,
+}
+
 let table: Readonly<Record<string, ServiceScopes>> | undefined
 
 function build(): Readonly<Record<string, ServiceScopes>> {
@@ -34,12 +41,22 @@ function build(): Readonly<Record<string, ServiceScopes>> {
   for (const service of catalog.services) {
     const read: string[] = []
     const write: string[] = []
+    const readCommands = []
     for (const command of catalog.commands) {
       if (command.service !== service) continue
       write.push(...command.scopes)
-      if (command.category === "read") read.push(...command.scopes)
+      if (command.category === "read") {
+        read.push(...command.scopes)
+        readCommands.push(command)
+      }
     }
-    entries[service] = { read: unique(read), write: unique(write) }
+    const readScopes = unique(read)
+    const canonicalRead = CANONICAL_READ_SCOPES[service]
+    const coversAllReads =
+      canonicalRead !== undefined &&
+      readScopes.includes(canonicalRead) &&
+      readCommands.every((command) => command.scopes.includes(canonicalRead) || (command.allScopes ?? []).includes(canonicalRead))
+    entries[service] = { read: coversAllReads ? [canonicalRead] : readScopes, write: unique(write) }
   }
   return entries
 }

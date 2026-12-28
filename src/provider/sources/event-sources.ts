@@ -1,5 +1,6 @@
 import { type EventsListRequest, type EventsListResult, SOURCE_PATTERN, parseEventsListInput } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { CallContext } from "../accounts.js"
+import type { PluginConfig } from "../domain/types.js"
 import type { SourceRuntime } from "./read.js"
 import { GwsError } from "../errors.js"
 import { CALENDAR_SCOPE_KEY_LIST, calendarEvents } from "./calendar-events.js"
@@ -49,4 +50,21 @@ export function eventsRequest(input: unknown): { source: EventSource; request: E
   const parsed = parseEventsListInput(input, { scopeKeys: source.scopeKeys })
   if (!parsed.ok) throw new GwsError("INPUT_INVALID", parsed.problems.join("; "))
   return { source, request: parsed.value }
+}
+
+/**
+ * Refuse an event source that is disabled for `account` before resolving the account owner,
+ * requesting broker tokens, listing calendars or reading data.
+ */
+export function assertSourceEnabled(
+  runtime: { readonly config: Pick<PluginConfig, "accounts"> },
+  account: string,
+  sourceId: string,
+): void {
+  const profile = Object.hasOwn(runtime.config.accounts, account) ? runtime.config.accounts[account] : undefined
+  if (profile !== undefined && !profile.enabledServices.includes(sourceId)) {
+    throw new GwsError("SOURCE_DISABLED", `service '${sourceId}' is not enabled for '${account}'`, {
+      next: `Enable '${sourceId}' in accounts.${account}.enabledServices to read this source.`,
+    })
+  }
 }

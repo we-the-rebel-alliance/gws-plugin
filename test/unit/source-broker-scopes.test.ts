@@ -69,11 +69,11 @@ function makeAccounts(env: Record<string, string> = {}) {
     },
     env,
   )
-  const audit = new Audit({ enabled: false, path: "/tmp/gws-test-audit.jsonl" }, "0.0.0-beta.10")
+  const audit = new Audit({ enabled: false, path: "/tmp/gws-test-audit.jsonl" }, "0.0.0-beta.11")
   const controller = new AbortController()
   const accounts = new Accounts({
     config,
-    options: { pluginVersion: "0.0.0-beta.10", env },
+    options: { pluginVersion: "0.0.0-beta.11", env },
     binary: "",
     version: "unknown",
     requireBinary: () => "",

@@ -83,6 +83,100 @@ const TEXT_MAX = 2_000
 /** Maximum `calendar.list_calendars` pages read when resolving default owned calendars. */
 const MAX_CALENDAR_LIST_PAGES = 5
 
+/** How long a cached `calendar.list_calendars` response stays fresh per runtime, account, owner and scope mode. */
+const CALENDAR_LIST_CACHE_TTL_MS = 5 * 60 * 1000
+/** Maximum cached `calendar.list_calendars` entries retained per runtime. */
+const CALENDAR_LIST_CACHE_MAX_ENTRIES = 64
+
+interface CalendarListCacheEntry {
+  readonly account: string
+  readonly listedCalendars: readonly Record<string, unknown>[]
+  readonly fetchedAtMs: number
+}
+
+const calendarListCaches = new WeakMap<SourceRuntime, Map<string, CalendarListCacheEntry>>()
+
+function isFreshCalendarListEntry(entry: CalendarListCacheEntry, now: number): boolean {
+  return Number.isFinite(now) && now >= entry.fetchedAtMs && now - entry.fetchedAtMs < CALENDAR_LIST_CACHE_TTL_MS
+}
+
+function calendarListCacheKey(account: string, h: string, explicit: boolean): string {
+  return JSON.stringify([account, h, explicit])
+}
+
+function readCalendarListCache(
+  runtime: SourceRuntime,
+  account: string,
+  h: string,
+  explicit: boolean,
+  now: number,
+): readonly Record<string, unknown>[] | undefined {
+  const cache = calendarListCaches.get(runtime)
+  if (cache === undefined) return undefined
+  const key = calendarListCacheKey(account, h, explicit)
+  const direct = cache.get(key)
+  if (direct !== undefined) {
+    if (isFreshCalendarListEntry(direct, now)) return direct.listedCalendars
+    cache.delete(key)
+  }
+  // An explicit-scope call may reuse a fresh full (!explicit) list, never the reverse.
+  if (explicit) {
+    const fullKey = calendarListCacheKey(account, h, false)
+    const full = cache.get(fullKey)
+    if (full !== undefined) {
+      if (isFreshCalendarListEntry(full, now)) return full.listedCalendars
+      cache.delete(fullKey)
+    }
+  }
+  return undefined
+}
+
+function writeCalendarListCache(
+  runtime: SourceRuntime,
+  account: string,
+  h: string,
+  explicit: boolean,
+  listedCalendars: readonly Record<string, unknown>[],
+  now: number,
+): void {
+  if (!Number.isFinite(now)) return
+  let cache = calendarListCaches.get(runtime)
+  if (cache === undefined) {
+    cache = new Map()
+    calendarListCaches.set(runtime, cache)
+  }
+  const key = calendarListCacheKey(account, h, explicit)
+  cache.delete(key)
+  if (cache.size >= CALENDAR_LIST_CACHE_MAX_ENTRIES) {
+    for (const [entryKey, entry] of cache) {
+      if (!isFreshCalendarListEntry(entry, now)) cache.delete(entryKey)
+    }
+    while (cache.size >= CALENDAR_LIST_CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest === undefined) break
+      cache.delete(oldest)
+    }
+  }
+  cache.set(key, {
+    account,
+    listedCalendars: listedCalendars.map((entry) => ({ ...entry })),
+    fetchedAtMs: now,
+  })
+}
+
+/** Drop cached `calendar.list_calendars` entries for `runtime`, optionally narrowed to one `account`. */
+export function clearCalendarListCache(runtime: SourceRuntime, account?: string): void {
+  const cache = calendarListCaches.get(runtime)
+  if (cache === undefined) return
+  if (account === undefined) {
+    cache.clear()
+    return
+  }
+  for (const [key, entry] of cache) {
+    if (entry.account === account) cache.delete(key)
+  }
+}
+
 /** What a call narrows the source to: the calendars it reads, and whether they were explicitly named. */
 interface CalendarScope {
   readonly calendars: readonly string[]
@@ -312,24 +406,32 @@ export async function calendarEvents(
   if (decoded !== undefined) assertCursorOwner(decoded.h, owner, account)
   const h = ownerHash(owner.id)
 
-  const listedCalendars: Record<string, unknown>[] = []
-  if (scope.explicit) {
-    const page = await read("calendar.list_calendars", { pageSize: 50 })
-    listedCalendars.push(...calendarItemsOf(page))
+  let listedCalendars: readonly Record<string, unknown>[]
+  const cachedCalendars = readCalendarListCache(runtime, account, h, scope.explicit, now)
+  if (cachedCalendars !== undefined) {
+    listedCalendars = cachedCalendars
   } else {
-    const seenTokens = new Set<string>()
-    let pageToken: string | undefined
-    for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
-      const page = await read("calendar.list_calendars", {
-        pageSize: 100,
-        ...(pageToken === undefined ? {} : { pageToken }),
-      })
-      listedCalendars.push(...calendarItemsOf(page))
-      const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : undefined
-      if (next === undefined || seenTokens.has(next)) break
-      seenTokens.add(next)
-      pageToken = next
+    const fetchedCalendars: Record<string, unknown>[] = []
+    if (scope.explicit) {
+      const page = await read("calendar.list_calendars", { pageSize: 50 })
+      fetchedCalendars.push(...calendarItemsOf(page))
+    } else {
+      const seenTokens = new Set<string>()
+      let pageToken: string | undefined
+      for (let pageNum = 0; pageNum < MAX_CALENDAR_LIST_PAGES; pageNum += 1) {
+        const page = await read("calendar.list_calendars", {
+          pageSize: 100,
+          ...(pageToken === undefined ? {} : { pageToken }),
+        })
+        fetchedCalendars.push(...calendarItemsOf(page))
+        const next = typeof page["nextPageToken"] === "string" && page["nextPageToken"] !== "" ? page["nextPageToken"] : undefined
+        if (next === undefined || seenTokens.has(next)) break
+        seenTokens.add(next)
+        pageToken = next
+      }
     }
+    writeCalendarListCache(runtime, account, h, scope.explicit, fetchedCalendars, now)
+    listedCalendars = fetchedCalendars
   }
   const calendarList = scope.explicit ? scope.calendars : defaultCalendarIds(listedCalendars)
   // Drained omitted-scope cursors always start a fresh poll window, so upgrading from beta.8 or adding/hiding an owned

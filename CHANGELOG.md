@@ -3,6 +3,13 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.11 (2026-12-28)
+
+- **`SOURCE_DISABLED` for disabled event sources:** maps `SOURCE_DISABLED` in `src/handlers/errors.ts` with a next step message and adds `assertSourceEnabled()` so both `eventsListHandler` and `Runtime.eventsList` refuse sources excluded from `accounts.<alias>.enabledServices` before resolving the account owner, requesting broker tokens, listing calendars or reading data. Generic `read`, `plan` and `commit` calls continue to return `POLICY_DENIED`.
+- **Calendar list caching:** caches `calendar.list_calendars` responses in a per-runtime `WeakMap` keyed by `(account, ownerHash, explicit)` for 5 minutes (`CALENDAR_LIST_CACHE_TTL_MS`), allowing explicit-scope requests to reuse a fresh full list without letting a truncated explicit page satisfy an omitted-scope request. Treats backward clock skew as expired, bounds each runtime cache to 64 entries (pruning expired entries before evicting the oldest entry), stores shallow copies, never caches failed calls, and exports `clearCalendarListCache()` (called from `Runtime.purgeAccount()` and `Runtime.syncAccounts()`).
+- **Minimal read scopes for Gmail, Calendar and Drive:** `serviceScopes().read` now emits only the canonical `.readonly` scope when it already covers every read command in `manifest/generated.json` (`gmail.readonly`, `calendar.readonly`, `drive.readonly`), shortening `requestedScopes(["gmail", "calendar"], "read")` from 366 characters to 199 characters while leaving `write`, `EVENT_SOURCE_READ_SCOPES`, `acceptedScopes()` and the remaining services unchanged.
+- **Version references and tests:** updates `package.json`, `package-lock.json` (keeping `plugin-contract` pinned at `v0.0.0-beta.8`), `fixtures/conformance.json`, `README.md`, `docs/getting-started/installation.md`, `docs/reference/contract.md`, `test/unit/native.test.ts` and `test/unit/source-broker-scopes.test.ts` to `0.0.0-beta.11`, updates `test/unit/sources.test.ts` to expect `SOURCE_DISABLED` for disabled event sources, adds `test/unit/beta11-changes.test.ts`, and rebuilds `dist/index.js`.
+
 ## 0.0.0-beta.10 (2026-12-28)
 
 - **Contract `v0.0.0-beta.8`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.0.0-beta.8` (`e8a2dbce6b531a683e8015b1d7c0f1b91029b831`) and rebuilds `dist/index.js`.

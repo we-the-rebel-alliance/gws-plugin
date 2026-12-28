@@ -14,7 +14,8 @@ import { pluginPaths, type PluginPaths } from "./process/paths.js"
 import { runProcess } from "./process/run.js"
 import { createWorkDir, removeStaleWorkDirs } from "./process/workdir.js"
 import { docRead } from "./sources/doc.js"
-import { eventsRequest } from "./sources/event-sources.js"
+import { assertSourceEnabled, eventsRequest } from "./sources/event-sources.js"
+import { clearCalendarListCache } from "./sources/calendar-events.js"
 import { calendarToday } from "./sources/calendar.js"
 import { gmailAttention } from "./sources/gmail-attention.js"
 import { imagesRead } from "./sources/images.js"
@@ -218,6 +219,7 @@ export class Runtime {
   async eventsList(account: string, input: Record<string, unknown>, ctx: CallContext) {
     return this.invocation(ctx, (control) => {
       const { source, request } = eventsRequest(input)
+      assertSourceEnabled(this, account, source.id)
       return source.run(this, account, request, { ...ctx, ...control })
     })
   }
@@ -241,6 +243,7 @@ export class Runtime {
   syncAccounts(accounts: Record<string, PluginConfig["accounts"][string]>, integrationIdsMap: ReadonlyMap<string, string>): void {
     this.config.accounts = accounts
     this.visible = undefined
+    clearCalendarListCache(this)
     this.accounts.syncAccounts(accounts, integrationIdsMap)
   }
 
@@ -261,6 +264,7 @@ export class Runtime {
 
   /** Forget in-memory tokens and delete audit metadata for one alias after revocation. */
   async purgeAccount(account: string): Promise<void> {
+    clearCalendarListCache(this, account)
     this.accounts.forget(account)
     await this.audit.purgeAccount(account).catch(() => undefined)
   }
