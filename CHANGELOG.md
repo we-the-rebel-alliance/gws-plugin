@@ -3,6 +3,12 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.0-beta.12 (2026-12-28)
+
+- **Host connector-token rate-limit mapping (`RATE_LIMITED`):** adds `isBrokerRateLimited()` in `src/provider/auth/broker.ts` to recognise `code: "RATE_LIMITED"` and HTTP 429 or explicit rate-limit phrases on `UNAVAILABLE` broker failures, throwing `RATE_LIMITED` with the next step `"Rate limit reached; wait for the limit window to reset and retry."` instead of `GWS_UNAVAILABLE`. Non-rate-limit failures such as HTTP `500`, `502`, `503`, `401`, `403`, `400`, DNS and timeout errors continue to map to their existing codes.
+- **Status reporting and fail-fast owner lookup:** updates `Accounts.status()` in `src/provider/accounts.ts` to report `RATE_LIMITED:` broker failures with `brokerError: true`, `connected: false`, `needsAuth: false` and the rate-limit next step (never reporting `"could not be reached"` or `"sign in again"`), and updates `Accounts.ownerOf()` to re-throw `RATE_LIMITED:` errors in broker mode so `events_list`, `mail`, `actions` and `operations` fail in a single broker call during a rate-limit window.
+- **Version references and tests:** updates `package.json`, `package-lock.json` (keeping `plugin-contract` pinned at `v0.0.0-beta.8`), `fixtures/conformance.json`, `README.md`, `docs/getting-started/installation.md`, `docs/reference/contract.md`, `test/unit/native.test.ts` and `test/unit/source-broker-scopes.test.ts` to `0.0.0-beta.12`, adds `test/unit/broker-rate-limit.test.ts`, and rebuilds `dist/index.js`.
+
 ## 0.0.0-beta.11 (2026-12-28)
 
 - **`SOURCE_DISABLED` for disabled event sources:** maps `SOURCE_DISABLED` in `src/handlers/errors.ts` with a next step message and adds `assertSourceEnabled()` so both `eventsListHandler` and `Runtime.eventsList` refuse sources excluded from `accounts.<alias>.enabledServices` before resolving the account owner, requesting broker tokens, listing calendars or reading data. Generic `read`, `plan` and `commit` calls continue to return `POLICY_DENIED`.
