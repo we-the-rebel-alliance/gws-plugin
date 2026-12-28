@@ -45892,12 +45892,13 @@ var index_default = Plugin.define({
     let skillSurface;
     let skillsSync;
     let runtime;
+    let currentAccounts2 = config3.accounts;
     const CONNECTED_SESSION_TTL_MS = 10 * 6e4;
     const CONNECTED_SESSION_MAX = 256;
     const connectedSessions = /* @__PURE__ */ new Map();
     const pruneConnectedSessions = (now = Date.now()) => {
-      for (const [id2, seenAt] of connectedSessions) {
-        if (now - seenAt > CONNECTED_SESSION_TTL_MS) connectedSessions.delete(id2);
+      for (const [id2, entry] of connectedSessions) {
+        if (now - entry.seenAt > CONNECTED_SESSION_TTL_MS || entry.aliases.size === 0) connectedSessions.delete(id2);
       }
       while (connectedSessions.size > CONNECTED_SESSION_MAX) {
         const oldest = connectedSessions.keys().next().value;
@@ -45905,10 +45906,26 @@ var index_default = Plugin.define({
         connectedSessions.delete(oldest);
       }
     };
-    const recordConnectedSession = (sid, now = Date.now()) => {
+    const recordConnectedSession = (sid, brokerAliases, now = Date.now()) => {
       connectedSessions.delete(sid);
-      connectedSessions.set(sid, now);
+      if (brokerAliases.length > 0) {
+        connectedSessions.set(sid, { seenAt: now, aliases: new Set(brokerAliases) });
+      }
       pruneConnectedSessions(now);
+    };
+    const dropConnectedAlias = (alias2) => {
+      for (const [id2, entry] of connectedSessions) {
+        entry.aliases.delete(alias2);
+        if (entry.aliases.size === 0) connectedSessions.delete(id2);
+      }
+    };
+    const pruneRemovedAliases = (nextAccounts) => {
+      for (const [id2, entry] of connectedSessions) {
+        for (const alias2 of entry.aliases) {
+          if (!Object.hasOwn(nextAccounts, alias2) || nextAccounts[alias2]?.mode !== "broker") entry.aliases.delete(alias2);
+        }
+        if (entry.aliases.size === 0) connectedSessions.delete(id2);
+      }
     };
     const fetchAccountStatuses = async () => {
       if (runtime === void 0) return void 0;
@@ -45960,7 +45977,8 @@ var index_default = Plugin.define({
       const activeSurface = skillSurface;
       const isAllAutoBroker = (accountsMap) => {
         const profiles = Object.values(accountsMap);
-        return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true);
+        if (profiles.length === 0) return hasHostBroker(config3.connectorTokenEndpoint);
+        return profiles.every((profile) => profile.autoBroker === true);
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
       let gateChangeSeq = 0;
@@ -46004,13 +46022,14 @@ var index_default = Plugin.define({
           void reportAuthState(alias2, { status: "ok" }).catch(() => void 0).finally(() => token?.commit());
         },
         onSyncAccounts: (nextAccounts, nextIds) => {
+          currentAccounts2 = nextAccounts;
+          pruneRemovedAliases(nextAccounts);
           const nextAllAutoBroker = isAllAutoBroker(nextAccounts);
           const gateChanged = nextAllAutoBroker !== allAutoBroker;
           allAutoBroker = nextAllAutoBroker;
           activeRuntime.syncAccounts(nextAccounts, nextIds);
           if (gateChanged) {
             gateChangeSeq += 1;
-            connectedSessions.clear();
             if (!allAutoBroker) {
               void activateToolsNow();
             } else {
@@ -46024,7 +46043,7 @@ var index_default = Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems);
         },
         onAccountRemoved: async (alias2) => {
-          if ((accounts?.profiles().length ?? 0) === 0) connectedSessions.clear();
+          dropConnectedAlias(alias2);
           reportAuthState.forget(alias2);
           tokenProvider.invalidate(alias2);
           await activeRuntime.purgeAccount(alias2).catch(() => void 0);
@@ -46045,7 +46064,7 @@ var index_default = Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias2, signal) => {
-            if (activeAccounts.profiles().length <= 1) connectedSessions.clear();
+            dropConnectedAlias(alias2);
             reportAuthState.forget(alias2);
             try {
               await revokeAccountConnection(ctx, config3, integrations, alias2, signal);
@@ -46073,7 +46092,10 @@ var index_default = Plugin.define({
             const sid = sessionID !== void 0 && sessionID !== "" ? sessionID : void 0;
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : void 0;
             if (hasConnectedAccount(states)) {
-              if (sid !== void 0) recordConnectedSession(sid);
+              if (sid !== void 0) {
+                const readyBrokerAliases = states.filter((entry) => entry.state === "ready" && currentAccounts2[entry.alias]?.mode === "broker").map((entry) => entry.alias);
+                recordConnectedSession(sid, readyBrokerAliases);
+              }
               await Promise.all([activatePromise, skillsSync?.applyStatuses(states)]);
               return;
             }

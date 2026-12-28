@@ -14,6 +14,8 @@ import { registerCommands } from "./commands.js"
 import { createHandlers, type StatusState } from "./handlers/index.js"
 import { manifest, packageVersion } from "./manifest.js"
 import { loadConfig } from "./provider/domain/config.js"
+import type { AccountProfile } from "./provider/domain/types.js"
+import { hasHostBroker } from "./provider/auth/broker-detect.js"
 import { integrationIds } from "./provider/auth/google.js"
 import { Runtime } from "./provider/index.js"
 import { readSkills, registerSkills } from "./skills.js"
@@ -34,12 +36,13 @@ export default Plugin.define({
     let skillSurface: QuietSurface | undefined
     let skillsSync: SkillsSync | undefined
     let runtime: Runtime | undefined
+    let currentAccounts: Readonly<Record<string, AccountProfile>> = config.accounts
     const CONNECTED_SESSION_TTL_MS = 10 * 60_000
     const CONNECTED_SESSION_MAX = 256
-    const connectedSessions = new Map<string, number>()
+    const connectedSessions = new Map<string, { seenAt: number; aliases: Set<string> }>()
     const pruneConnectedSessions = (now = Date.now()): void => {
-      for (const [id, seenAt] of connectedSessions) {
-        if (now - seenAt > CONNECTED_SESSION_TTL_MS) connectedSessions.delete(id)
+      for (const [id, entry] of connectedSessions) {
+        if (now - entry.seenAt > CONNECTED_SESSION_TTL_MS || entry.aliases.size === 0) connectedSessions.delete(id)
       }
       while (connectedSessions.size > CONNECTED_SESSION_MAX) {
         const oldest = connectedSessions.keys().next().value
@@ -47,10 +50,26 @@ export default Plugin.define({
         connectedSessions.delete(oldest)
       }
     }
-    const recordConnectedSession = (sid: string, now = Date.now()): void => {
+    const recordConnectedSession = (sid: string, brokerAliases: readonly string[], now = Date.now()): void => {
       connectedSessions.delete(sid)
-      connectedSessions.set(sid, now)
+      if (brokerAliases.length > 0) {
+        connectedSessions.set(sid, { seenAt: now, aliases: new Set(brokerAliases) })
+      }
       pruneConnectedSessions(now)
+    }
+    const dropConnectedAlias = (alias: string): void => {
+      for (const [id, entry] of connectedSessions) {
+        entry.aliases.delete(alias)
+        if (entry.aliases.size === 0) connectedSessions.delete(id)
+      }
+    }
+    const pruneRemovedAliases = (nextAccounts: Readonly<Record<string, AccountProfile>>): void => {
+      for (const [id, entry] of connectedSessions) {
+        for (const alias of entry.aliases) {
+          if (!Object.hasOwn(nextAccounts, alias) || nextAccounts[alias]?.mode !== "broker") entry.aliases.delete(alias)
+        }
+        if (entry.aliases.size === 0) connectedSessions.delete(id)
+      }
     }
     const fetchAccountStatuses = async (): Promise<readonly { readonly state: "ready" | "needs_sign_in" | "error" }[] | undefined> => {
       if (runtime === undefined) return undefined
@@ -109,7 +128,8 @@ export default Plugin.define({
       const activeSurface = skillSurface
       const isAllAutoBroker = (accountsMap: Readonly<Record<string, { readonly autoBroker?: boolean }>>): boolean => {
         const profiles = Object.values(accountsMap)
-        return profiles.length > 0 && profiles.every((profile) => profile.autoBroker === true)
+        if (profiles.length === 0) return hasHostBroker(config.connectorTokenEndpoint)
+        return profiles.every((profile) => profile.autoBroker === true)
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
       let gateChangeSeq = 0
@@ -157,13 +177,14 @@ export default Plugin.define({
             .finally(() => token?.commit())
         },
         onSyncAccounts: (nextAccounts, nextIds) => {
+          currentAccounts = nextAccounts
+          pruneRemovedAliases(nextAccounts)
           const nextAllAutoBroker = isAllAutoBroker(nextAccounts)
           const gateChanged = nextAllAutoBroker !== allAutoBroker
           allAutoBroker = nextAllAutoBroker
           activeRuntime.syncAccounts(nextAccounts, nextIds)
           if (gateChanged) {
             gateChangeSeq += 1
-            connectedSessions.clear()
             // Activate tools immediately when leaving all-auto-broker mode, even if an auto-broker account errors.
             if (!allAutoBroker) {
               void activateToolsNow()
@@ -178,7 +199,7 @@ export default Plugin.define({
           accountProblems.splice(0, accountProblems.length, ...problems)
         },
         onAccountRemoved: async (alias) => {
-          if ((accounts?.profiles().length ?? 0) === 0) connectedSessions.clear()
+          dropConnectedAlias(alias)
           reportAuthState.forget(alias)
           tokenProvider.invalidate(alias)
           await activeRuntime.purgeAccount(alias).catch(() => undefined)
@@ -201,7 +222,7 @@ export default Plugin.define({
           version: packageVersion,
           state,
           revokeAccount: async (alias, signal) => {
-            if (activeAccounts.profiles().length <= 1) connectedSessions.clear()
+            dropConnectedAlias(alias)
             reportAuthState.forget(alias)
             try {
               await revokeAccountConnection(ctx, config, integrations, alias, signal)
@@ -229,7 +250,12 @@ export default Plugin.define({
             const sid = sessionID !== undefined && sessionID !== "" ? sessionID : undefined
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : undefined
             if (hasConnectedAccount(states)) {
-              if (sid !== undefined) recordConnectedSession(sid)
+              if (sid !== undefined) {
+                const readyBrokerAliases = states
+                  .filter((entry) => entry.state === "ready" && currentAccounts[entry.alias]?.mode === "broker")
+                  .map((entry) => entry.alias)
+                recordConnectedSession(sid, readyBrokerAliases)
+              }
               await Promise.all([activatePromise, skillsSync?.applyStatuses(states)])
               return
             }

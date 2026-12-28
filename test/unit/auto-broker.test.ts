@@ -509,7 +509,7 @@ describe("auto-broker status reporting", () => {
 
       const toolConnectedCalls: boolean[] = []
       let initialConnectedArg: boolean | undefined
-      let failNextToolActivation = false
+      let blockToolActivation = false
       let capturedHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
 
       const fakeRegister = async (
@@ -524,12 +524,16 @@ describe("auto-broker status reporting", () => {
           dispose: async () => undefined,
           setConnected: async (connected: boolean) => {
             toolConnectedCalls.push(connected)
-            if (connected && failNextToolActivation) {
-              failNextToolActivation = false
+            if (connected && blockToolActivation) {
               throw new Error("host transient setConnected failure")
             }
           },
         }
+      }
+
+      const flush = async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 15))
       }
 
       const setup = plugin.setup as unknown as (context: unknown, hostRegister: unknown) => Promise<(() => Promise<void>) | undefined>
@@ -557,14 +561,38 @@ describe("auto-broker status reporting", () => {
         await capturedHandlers!.status!.run({}, statusCall(undefined))
         expect(toolConnectedCalls.length).toBe(countAfterS1)
 
+        // Adding an unauthenticated interactive account while s1 is connected must NOT tear down s1's skills.
+        const skillsBeforeAdd = skillCalls.length
+        const addedLive = (await capturedHandlers!.accounts_add!.run(
+          {
+            profile: {
+              mode: "interactive",
+              oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "8"].join("-") },
+            },
+          },
+          { sessionID: "s1", traceparent: "00-00000000000000000000000000000013-0000000000000001-01" },
+        )) as { alias: string }
+        await flush()
+        expect(skillCalls.slice(skillsBeforeAdd)).not.toContain("dispose")
+
+        // Removing that interactive account while s1 is still connected preserves s1's tools and skills.
+        await capturedHandlers!.accounts_remove!.run(
+          { alias: addedLive.alias },
+          { sessionID: "s1", traceparent: "00-00000000000000000000000000000014-0000000000000001-01" },
+        )
+        await flush()
+        expect(skillCalls.slice(skillsBeforeAdd)).not.toContain("dispose")
+        expect(toolConnectedCalls.at(-1)).toBe(true)
+
         // Disconnecting s1 itself tears down surfaces cleanly.
         sessionStates.set("s1", "needs_sign_in")
         await capturedHandlers!.status!.run({}, statusCall("s1"))
         expect(toolConnectedCalls.at(-1)).toBe(false)
+        expect(skillCalls.at(-1)).toBe("dispose")
 
         // Leaving allAutoBroker mode during a broker error activates tools, and retries on next status after rejection.
         sessionStates.set("s1", "error")
-        failNextToolActivation = true
+        blockToolActivation = true
         const added = (await capturedHandlers!.accounts_add!.run(
           {
             profile: {
@@ -574,21 +602,233 @@ describe("auto-broker status reporting", () => {
           },
           { sessionID: "s1", traceparent: "00-00000000000000000000000000000011-0000000000000001-01" },
         )) as { alias: string }
-        // First activation attempt failed; subsequent status retries and succeeds.
-        expect(toolConnectedCalls.at(-1)).toBe(true)
+        await flush()
+        // Activation remained pending while blocked; clearing the block lets the next status retry and succeed.
+        blockToolActivation = false
         const afterFailedAdd = toolConnectedCalls.length
         await capturedHandlers!.status!.run({}, statusCall("s1"))
-        expect(toolConnectedCalls.length).toBe(afterFailedAdd + 1)
+        expect(toolConnectedCalls.length).toBeGreaterThanOrEqual(afterFailedAdd + 1)
         expect(toolConnectedCalls.at(-1)).toBe(true)
 
-        // Removing the interactive account re-enters allAutoBroker mode cleanly.
+        // Removing the interactive account while s1 is disconnected re-enters allAutoBroker mode and tears down surfaces.
+        sessionStates.set("s1", "needs_sign_in")
+        const skillsBeforeRemove = skillCalls.length
         await capturedHandlers!.accounts_remove!.run(
           { alias: added.alias },
           { sessionID: "s1", traceparent: "00-00000000000000000000000000000012-0000000000000001-01" },
         )
-        expect(skillCalls.some((entry) => entry.startsWith("add:"))).toBe(true)
+        await flush()
+        expect(toolConnectedCalls.at(-1)).toBe(false)
+        expect(skillCalls.slice(skillsBeforeRemove)).not.toContain("add:1")
       } finally {
         await dispose?.()
+      }
+    } finally {
+      if (previous === undefined) delete store[sym]
+      else store[sym] = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("multi-account auto-broker removal of the only connected alias tears down immediately, and empty accounts stay gated", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gws-auto-broker-empty-"))
+    const sym = Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const previous = store[sym]
+    let brokerState: "ready" | "needs_sign_in" = "needs_sign_in"
+    store[sym] = async () => {
+      if (brokerState === "ready") {
+        return {
+          accessToken: ["broker", "placeholder", "2"].join("-"),
+          expiresAt: Date.now() + 5_000,
+          scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+          email: "bob@example.test",
+        }
+      }
+      throw Object.assign(new Error("NEEDS_SIGN_IN: Connect Google Workspace in Settings."), { code: "NEEDS_SIGN_IN" })
+    }
+    try {
+      const storage = new Map<string, unknown>()
+      const makeCtx = (options: Record<string, unknown>) => ({
+        app: { version: "2.6.7" },
+        location: { directory: dir },
+        options,
+        tool: { transform: async () => ({ dispose: async () => undefined }) },
+        storage: {
+          get: async (key: string) => storage.get(key),
+          set: async (key: string, value: unknown) => {
+            storage.set(key, value)
+          },
+          delete: async (key: string) => {
+            storage.delete(key)
+          },
+          list: async (prefix = "") => [...storage.keys()].filter((key) => key.startsWith(prefix)),
+        },
+        skill: {
+          transform: async () => ({ dispose: async () => undefined }),
+        },
+        command: { transform: async () => ({ dispose: async () => undefined }) },
+        agent: {
+          list: async () => ({ data: [] }),
+          transform: async () => ({ dispose: async () => undefined }),
+          get: async () => ({ data: undefined }),
+        },
+        session: { get: async () => ({ data: undefined }) },
+        permission: {
+          assert: async () => undefined,
+          hook: async () => ({ dispose: async () => undefined }),
+        },
+        rpc: { register: async () => ({ dispose: async () => undefined }) },
+        mcp: { list: async () => ({ data: [] }) },
+        integration: {
+          get: async () => ({ data: { methods: [] } }),
+          transform: async () => ({ dispose: async () => undefined }),
+          connection: {
+            active: async () => undefined,
+            resolve: async () => undefined,
+            status: async () => undefined,
+          },
+        },
+      })
+      const flush = async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 15))
+      }
+
+      // 1. Empty accounts: {} with host broker stays gated off before add and after removing the last auto-broker account.
+      const emptyCalls: boolean[] = []
+      let emptyInitial: boolean | undefined
+      let emptyHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
+      const setup = plugin.setup as unknown as (context: unknown, hostRegister: unknown) => Promise<(() => Promise<void>) | undefined>
+      const disposeEmpty = await setup(makeCtx({ accounts: {} }), async (_ctx: unknown, _m: unknown, handlers: typeof emptyHandlers, opts: { connected?: boolean }) => {
+        emptyHandlers = handlers
+        emptyInitial = opts.connected
+        return {
+          dispose: async () => undefined,
+          setConnected: async (connected: boolean) => {
+            emptyCalls.push(connected)
+          },
+        }
+      })
+      try {
+        expect(emptyInitial).toBe(false)
+        const added = (await emptyHandlers!.accounts_add!.run(
+          { profile: {} },
+          { sessionID: "s-empty", traceparent: "00-00000000000000000000000000000020-0000000000000001-01" },
+        )) as { alias: string }
+        await flush()
+        await emptyHandlers!.accounts_remove!.run(
+          { alias: added.alias },
+          { sessionID: "s-empty", traceparent: "00-00000000000000000000000000000021-0000000000000001-01" },
+        )
+        await flush()
+        expect(emptyCalls).not.toContain(true)
+      } finally {
+        await disposeEmpty?.()
+      }
+
+      // 2. Multi-account broker: revoking the only connected alias tears down immediately despite a disconnected sibling.
+      storage.clear()
+      const multiCalls: boolean[] = []
+      let multiHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
+      const disposeMulti = await setup(
+        makeCtx({ accounts: { alpha: {} } }),
+        async (_ctx: unknown, _m: unknown, handlers: typeof multiHandlers) => {
+          multiHandlers = handlers
+          return {
+            dispose: async () => undefined,
+            setConnected: async (connected: boolean) => {
+              multiCalls.push(connected)
+            },
+          }
+        },
+      )
+      try {
+        brokerState = "ready"
+        await multiHandlers!.status!.run({}, {
+          sessionID: "s-multi",
+          traceparent: "00-00000000000000000000000000000022-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+        expect(multiCalls.at(-1)).toBe(true)
+
+        // Add a sibling auto-broker account that has not been connected in s-multi.
+        brokerState = "needs_sign_in"
+        await multiHandlers!.accounts_add!.run(
+          { profile: {} },
+          { sessionID: "s-multi", traceparent: "00-00000000000000000000000000000023-0000000000000001-01" },
+        )
+        await flush()
+
+        // Revoking alpha drops alpha from s-multi's connected set even though the sibling account still exists.
+        await multiHandlers!.commit_revoke!.run(
+          { planId: "plan-revoke-alpha" },
+          {
+            account: "alpha",
+            plan: { method: "commit_revoke", output: { account: "alpha", revoked: true } },
+            sessionID: "s-multi",
+            traceparent: "00-00000000000000000000000000000024-0000000000000001-01",
+          },
+        )
+        await flush()
+        expect(multiCalls.at(-1)).toBe(false)
+      } finally {
+        await disposeMulti?.()
+      }
+
+      // 3. Multi-account broker removal: removing the only connected dynamic alias tears down immediately with a sibling present.
+      storage.clear()
+      const rmCalls: boolean[] = []
+      let rmHandlers: Record<string, { run: (input: Record<string, unknown>, call: Record<string, unknown>) => Promise<unknown> }> | undefined
+      const disposeRm = await setup(
+        makeCtx({ accounts: {} }),
+        async (_ctx: unknown, _m: unknown, handlers: typeof rmHandlers) => {
+          rmHandlers = handlers
+          return {
+            dispose: async () => undefined,
+            setConnected: async (connected: boolean) => {
+              rmCalls.push(connected)
+            },
+          }
+        },
+      )
+      try {
+        // Start with static beta alongside dynamic dynA; both become ready in s-rm.
+        const dynA = (await rmHandlers!.accounts_add!.run(
+          { profile: {} },
+          { sessionID: "s-rm", traceparent: "00-00000000000000000000000000000025-0000000000000001-01" },
+        )) as { alias: string }
+        brokerState = "ready"
+        await rmHandlers!.status!.run({}, {
+          sessionID: "s-rm",
+          traceparent: "00-00000000000000000000000000000026-0000000000000001-01",
+          unguardedAgents: async () => ({ ok: true as const, agents: [] }),
+        })
+        expect(rmCalls.at(-1)).toBe(true)
+
+        // Disconnect broker and revoke the synthesized default sibling so dynA is the only connected alias in s-rm.
+        brokerState = "needs_sign_in"
+        await rmHandlers!.commit_revoke!.run(
+          { planId: "plan-revoke-default" },
+          {
+            account: "default",
+            plan: { method: "commit_revoke", output: { account: "default", revoked: true } },
+            sessionID: "s-rm",
+            traceparent: "00-00000000000000000000000000000027-0000000000000001-01",
+          },
+        )
+        await flush()
+        expect(rmCalls.at(-1)).toBe(true)
+
+        // Removing dynA while default remains as a disconnected sibling tears down immediately.
+        await rmHandlers!.accounts_remove!.run(
+          { alias: dynA.alias },
+          { sessionID: "s-rm", traceparent: "00-00000000000000000000000000000028-0000000000000001-01" },
+        )
+        await flush()
+        expect(rmCalls.at(-1)).toBe(false)
+      } finally {
+        await disposeRm?.()
       }
     } finally {
       if (previous === undefined) delete store[sym]

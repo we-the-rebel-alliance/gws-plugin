@@ -17,7 +17,7 @@ export function statusHandler(input: {
   readonly state: StatusState
   readonly runtimeStatus: (sessionID?: string) => Promise<RuntimeStatus>
   readonly accountTelemetry: AccountTelemetry
-  readonly onAccountStates?: (states: readonly { readonly state: "ready" | "needs_sign_in" | "error" }[], sessionID?: string) => void | Promise<void>
+  readonly onAccountStates?: (states: readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" | "error" }[], sessionID?: string) => void | Promise<void>
 }): MethodHandler {
   return {
     description:
