@@ -727,6 +727,24 @@ describe("auto-broker status reporting", () => {
         await disposeEmpty?.()
       }
 
+      // 1b. Empty accounts: {} with explicit oauthClient stays ungated even when a host broker is present.
+      let emptyInteractiveInitial: boolean | undefined
+      const disposeEmptyInteractive = await setup(
+        makeCtx({
+          accounts: {},
+          oauthClient: { clientId: "123-abc.apps.googleusercontent.com", clientSecret: ["placeholder", "value", "7"].join("-") },
+        }),
+        async (_ctx: unknown, _m: unknown, _handlers: unknown, opts: { connected?: boolean }) => {
+          emptyInteractiveInitial = opts.connected
+          return { dispose: async () => undefined, setConnected: async () => undefined }
+        },
+      )
+      try {
+        expect(emptyInteractiveInitial).toBe(true)
+      } finally {
+        await disposeEmptyInteractive?.()
+      }
+
       // 2. Multi-account broker: revoking the only connected alias tears down immediately despite a disconnected sibling.
       storage.clear()
       const multiCalls: boolean[] = []
@@ -793,7 +811,7 @@ describe("auto-broker status reporting", () => {
         },
       )
       try {
-        // Start with static beta alongside dynamic dynA; both become ready in s-rm.
+        // Start with the default account synthesised from accounts: {} alongside dynamic dynA; both become ready in s-rm.
         const dynA = (await rmHandlers!.accounts_add!.run(
           { profile: {} },
           { sessionID: "s-rm", traceparent: "00-00000000000000000000000000000025-0000000000000001-01" },
@@ -806,7 +824,7 @@ describe("auto-broker status reporting", () => {
         })
         expect(rmCalls.at(-1)).toBe(true)
 
-        // Disconnect broker and revoke the synthesized default sibling so dynA is the only connected alias in s-rm.
+        // Disconnect broker and revoke the synthesised default sibling so dynA is the only connected alias in s-rm.
         brokerState = "needs_sign_in"
         await rmHandlers!.commit_revoke!.run(
           { planId: "plan-revoke-default" },

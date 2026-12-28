@@ -126,9 +126,13 @@ export default Plugin.define({
         },
       })
       const activeSurface = skillSurface
+      const pluginHasInteractiveConfig =
+        config.oauthClient !== undefined ||
+        config.redirect.redirectUri !== undefined ||
+        config.redirect.callbackPort !== undefined
       const isAllAutoBroker = (accountsMap: Readonly<Record<string, { readonly autoBroker?: boolean }>>): boolean => {
         const profiles = Object.values(accountsMap)
-        if (profiles.length === 0) return hasHostBroker(config.connectorTokenEndpoint)
+        if (profiles.length === 0) return !pluginHasInteractiveConfig && hasHostBroker(config.connectorTokenEndpoint)
         return profiles.every((profile) => profile.autoBroker === true)
       }
       let allAutoBroker = isAllAutoBroker(config.accounts)
@@ -191,6 +195,12 @@ export default Plugin.define({
             } else {
               activationSeq += 1
               toolsActivationPending = false
+              // If no broker session is connected when re-entering all-auto-broker mode, gate tools off immediately
+              // rather than waiting on fetchAccountStatuses() (which suppresses updates while a broker account errors).
+              pruneConnectedSessions()
+              if (connectedSessions.size === 0) {
+                void Promise.resolve(registration?.setConnected?.(false)).catch(() => undefined)
+              }
             }
             skillsSync?.sync()
           }
@@ -252,7 +262,7 @@ export default Plugin.define({
             if (hasConnectedAccount(states)) {
               if (sid !== undefined) {
                 const readyBrokerAliases = states
-                  .filter((entry) => entry.state === "ready" && currentAccounts[entry.alias]?.mode === "broker")
+                  .filter((entry) => entry.state === "ready" && Object.hasOwn(currentAccounts, entry.alias) && currentAccounts[entry.alias]?.mode === "broker")
                   .map((entry) => entry.alias)
                 recordConnectedSession(sid, readyBrokerAliases)
               }

@@ -45975,9 +45975,10 @@ var index_default = Plugin.define({
         }
       });
       const activeSurface = skillSurface;
+      const pluginHasInteractiveConfig = config3.oauthClient !== void 0 || config3.redirect.redirectUri !== void 0 || config3.redirect.callbackPort !== void 0;
       const isAllAutoBroker = (accountsMap) => {
         const profiles = Object.values(accountsMap);
-        if (profiles.length === 0) return hasHostBroker(config3.connectorTokenEndpoint);
+        if (profiles.length === 0) return !pluginHasInteractiveConfig && hasHostBroker(config3.connectorTokenEndpoint);
         return profiles.every((profile) => profile.autoBroker === true);
       };
       let allAutoBroker = isAllAutoBroker(config3.accounts);
@@ -46035,6 +46036,10 @@ var index_default = Plugin.define({
             } else {
               activationSeq += 1;
               toolsActivationPending = false;
+              pruneConnectedSessions();
+              if (connectedSessions.size === 0) {
+                void Promise.resolve(registration?.setConnected?.(false)).catch(() => void 0);
+              }
             }
             skillsSync?.sync();
           }
@@ -46093,7 +46098,7 @@ var index_default = Plugin.define({
             const activatePromise = !allAutoBroker && toolsActivationPending ? activateToolsNow() : void 0;
             if (hasConnectedAccount(states)) {
               if (sid !== void 0) {
-                const readyBrokerAliases = states.filter((entry) => entry.state === "ready" && currentAccounts2[entry.alias]?.mode === "broker").map((entry) => entry.alias);
+                const readyBrokerAliases = states.filter((entry) => entry.state === "ready" && Object.hasOwn(currentAccounts2, entry.alias) && currentAccounts2[entry.alias]?.mode === "broker").map((entry) => entry.alias);
                 recordConnectedSession(sid, readyBrokerAliases);
               }
               await Promise.all([activatePromise, skillsSync?.applyStatuses(states)]);
