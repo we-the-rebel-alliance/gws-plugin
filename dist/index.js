@@ -43311,6 +43311,12 @@ function gmailStateOf(cursor, account, scope3, query) {
     ...r === void 0 ? {} : { r }
   };
 }
+function isNotFound(error3) {
+  const failure5 = GwsError.from(error3);
+  if (failure5 === void 0) return false;
+  if (failure5.code === "NOT_FOUND") return true;
+  return failure5.code === "GWS_VALIDATION_ERROR" && /not found/i.test(failure5.message);
+}
 function retryable(error3) {
   const code = GwsError.from(error3)?.code;
   if (code === "RATE_LIMITED") return "RATE_LIMITED";
@@ -43444,7 +43450,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     try {
       return await hydrateThreadById(read, id2, account);
     } catch (error3) {
-      if (GwsError.from(error3)?.code === "NOT_FOUND") return void 0;
+      if (isNotFound(error3)) return void 0;
       const code = retryable(error3);
       if (code === void 0) throw error3;
       const outcome = recordRetryFailure(id2, entry, now, nowSec);
@@ -45260,19 +45266,24 @@ function extractInputInvalidStep(message2) {
   if (!message2.startsWith(prefix)) return void 0;
   const next = extractNextStep(message2);
   const spacedMarker = " Next step: ";
-  const markerIndex = message2.lastIndexOf(spacedMarker);
+  const spacedIndex = message2.lastIndexOf(spacedMarker);
+  const fallbackIndex = message2.lastIndexOf("Next step:");
+  const markerIndex = spacedIndex !== -1 ? spacedIndex : fallbackIndex;
   const rawWhat = markerIndex === -1 ? message2.slice(prefix.length) : message2.slice(prefix.length, markerIndex);
-  const cleanWhat = redactReason(stripControlChars(stripTerminalEscapes(rawWhat)).replace(/\s+/gu, " ").trim().replace(/[.\s]+$/u, "")).trim();
+  const strippedWhat = stripControlChars(stripTerminalEscapes(rawWhat)).replace(/\s+/gu, " ").trim().replace(/[.\s]+$/u, "");
+  if (strippedWhat === "") return next;
+  const cleanWhat = redactReason(strippedWhat).trim();
   if (cleanWhat === "") return next;
   if (next === void 0) return cleanWhat;
   if (next.includes(cleanWhat)) return next;
-  const separator = ". ";
+  const separator = cleanWhat.endsWith(".") ? " " : ". ";
   const nextPoints = Array.from(next);
   const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - separator.length;
   if (maxWhatPoints <= 0) return next;
   const whatPoints = Array.from(cleanWhat);
   const boundedWhat = whatPoints.length > maxWhatPoints ? whatPoints.slice(0, maxWhatPoints).join("").trimEnd() : cleanWhat;
-  return `${boundedWhat}${separator}${next}`;
+  const finalSeparator = boundedWhat.endsWith(".") ? " " : ". ";
+  return `${boundedWhat}${finalSeparator}${next}`;
 }
 function extractNextStep(message2) {
   const spacedMarker = " Next step: ";

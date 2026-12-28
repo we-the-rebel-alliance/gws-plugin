@@ -7,7 +7,7 @@ import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/a
 import { accountsListHandler } from "../../src/handlers/accounts-list.js"
 import { statusHandler } from "../../src/handlers/status.js"
 import { manifest, packageVersion } from "../../src/manifest.js"
-import { extractNextStep, type CallContext } from "../../src/provider/accounts.js"
+import { extractInputInvalidStep, extractNextStep, type CallContext } from "../../src/provider/accounts.js"
 import { createBrokerCredentialCache } from "../../src/provider/auth/broker.js"
 import { statusShortfalls } from "../../src/provider/auth/shortfall.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
@@ -187,6 +187,19 @@ describe("broker status reflects real grant state", () => {
         const capped = await runtime.status()
         expect(capped.accounts[0]?.nextStep).toBe(`${"x".repeat(199)}…`)
         expect(extractNextStep(`err. Next step: ${"x".repeat(300)}`)).toBe("x".repeat(240))
+        expect(extractInputInvalidStep("INPUT_INVALID: Next step: Fix scopes.")).toBe("Fix scopes.")
+        expect(extractInputInvalidStep("INPUT_INVALID:   ...  Next step: Fix scopes.")).toBe("Fix scopes.")
+        expect(extractInputInvalidStep("INPUT_INVALID:Next step: Fix scopes.")).toBe("Fix scopes.")
+        const redactedInput = extractInputInvalidStep(
+          `INPUT_INVALID: \u001b[31mHTTP 400\u001b[0m\u0007 Bearer ${["ghp", "123456789012345678901234567890123456"].join("_")}. Next step: Fix scopes.`,
+        )
+        expect(redactedInput).toContain("HTTP 400")
+        expect(redactedInput).toContain("Fix scopes.")
+        expect(redactedInput).not.toContain("123456789012345678901234567890123456")
+        expect(redactedInput).not.toContain("..")
+        expect(redactedInput).not.toContain("\u001b")
+        expect(redactedInput).not.toContain("\u0007")
+        expect(redactedInput).not.toContain("No reason was given")
 
         store[sym] = async () => {
           statusCalls += 1

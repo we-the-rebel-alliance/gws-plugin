@@ -371,6 +371,14 @@ function gmailStateOf(cursor: string, account: string, scope: EventsListRequest[
   }
 }
 
+/** True when Gmail reported that the requested thread no longer exists (including `classifyFailure`'s 404 mapping). */
+function isNotFound(error: unknown): boolean {
+  const failure = GwsError.from(error)
+  if (failure === undefined) return false
+  if (failure.code === "NOT_FOUND") return true
+  return failure.code === "GWS_VALIDATION_ERROR" && /not found/i.test(failure.message)
+}
+
 /** A thread read Google failed this time, as the contract's retryable code; undefined for a failure that is not retryable. */
 function retryable(error: unknown): FailedEvent["code"] | undefined {
   const code = GwsError.from(error)?.code
@@ -541,7 +549,7 @@ export async function gmailEvents(
     try {
       return await hydrateThreadById(read, id, account)
     } catch (error) {
-      if (GwsError.from(error)?.code === "NOT_FOUND") return undefined
+      if (isNotFound(error)) return undefined
       const code = retryable(error)
       if (code === undefined) throw error
       const outcome = recordRetryFailure(id, entry, now, nowSec)

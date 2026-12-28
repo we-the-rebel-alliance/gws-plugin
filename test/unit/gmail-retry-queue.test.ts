@@ -391,21 +391,34 @@ describe("gmail retry queue (r) and kept: true", () => {
     }
   })
 
-  it("drops NOT_FOUND on direct retry while rethrowing AUTH_REQUIRED and AUTH_SCOPE_MISSING", async () => {
+  it("drops deleted threads (NOT_FOUND and classifyFailure 404) on direct retry while rethrowing non-404 validation and auth errors", async () => {
     const nowSec = Math.floor(NOW / 1000)
     const incomingCursor = encodeBoundCursor(
       { plugin: "gws", source: "gmail", account: ACCOUNT, scope: SCOPE },
       { q: queryDigest(SCOPE.query), a: NOW - DAY, d: true, r: [["deleted-thread", 1, nowSec - 10, nowSec - 10]] },
     )
-    const { runtime: deletedRuntime } = freshRuntime((operation) => {
+    for (const notFoundError of [
+      new GwsError("NOT_FOUND", "deleted"),
+      new GwsError("GWS_VALIDATION_ERROR", "the requested resource was not found (HTTP 404)"),
+    ]) {
+      const { runtime: deletedRuntime } = freshRuntime((operation) => {
+        if (operation === "gmail.search_threads") return { threads: [] }
+        throw notFoundError
+      })
+      const deletedResult = await gmailEvents(deletedRuntime, ACCOUNT, { source: "gmail", cursor: incomingCursor, limit: 10, scope: SCOPE }, CTX, NOW)
+      expect(deletedResult.events).toEqual([])
+      expect(deletedResult.failed).toBeUndefined()
+      expect(deletedResult.refused).toBeUndefined()
+      expect(decodeCursor(deletedResult.cursor)["r"]).toBeUndefined()
+    }
+
+    const { runtime: badArgRuntime } = freshRuntime((operation) => {
       if (operation === "gmail.search_threads") return { threads: [] }
-      throw new GwsError("NOT_FOUND", "deleted")
+      throw new GwsError("GWS_VALIDATION_ERROR", "gwscli rejected the arguments (HTTP 400)")
     })
-    const deletedResult = await gmailEvents(deletedRuntime, ACCOUNT, { source: "gmail", cursor: incomingCursor, limit: 10, scope: SCOPE }, CTX, NOW)
-    expect(deletedResult.events).toEqual([])
-    expect(deletedResult.failed).toBeUndefined()
-    expect(deletedResult.refused).toBeUndefined()
-    expect(decodeCursor(deletedResult.cursor)["r"]).toBeUndefined()
+    await expect(gmailEvents(badArgRuntime, ACCOUNT, { source: "gmail", cursor: incomingCursor, limit: 10, scope: SCOPE }, CTX, NOW)).rejects.toMatchObject({
+      code: "GWS_VALIDATION_ERROR",
+    })
 
     for (const authCode of ["AUTH_REQUIRED", "AUTH_SCOPE_MISSING"] as const) {
       const { runtime: authRuntime } = freshRuntime((operation) => {

@@ -773,24 +773,32 @@ function stripControlChars(value: string): string {
 }
 
 /** Extract both redacted `what` detail and `next` hint from an `INPUT_INVALID:` broker error message. */
-function extractInputInvalidStep(message: string): string | undefined {
+export function extractInputInvalidStep(message: string): string | undefined {
   const prefix = "INPUT_INVALID:"
   if (!message.startsWith(prefix)) return undefined
   const next = extractNextStep(message)
   const spacedMarker = " Next step: "
-  const markerIndex = message.lastIndexOf(spacedMarker)
-  const rawWhat = (markerIndex === -1 ? message.slice(prefix.length) : message.slice(prefix.length, markerIndex))
-  const cleanWhat = redactReason(stripControlChars(stripTerminalEscapes(rawWhat)).replace(/\s+/gu, " ").trim().replace(/[.\s]+$/u, "")).trim()
+  const spacedIndex = message.lastIndexOf(spacedMarker)
+  const fallbackIndex = message.lastIndexOf("Next step:")
+  const markerIndex = spacedIndex !== -1 ? spacedIndex : fallbackIndex
+  const rawWhat = markerIndex === -1 ? message.slice(prefix.length) : message.slice(prefix.length, markerIndex)
+  const strippedWhat = stripControlChars(stripTerminalEscapes(rawWhat))
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/[.\s]+$/u, "")
+  if (strippedWhat === "") return next
+  const cleanWhat = redactReason(strippedWhat).trim()
   if (cleanWhat === "") return next
   if (next === undefined) return cleanWhat
   if (next.includes(cleanWhat)) return next
-  const separator = ". "
+  const separator = cleanWhat.endsWith(".") ? " " : ". "
   const nextPoints = Array.from(next)
   const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - separator.length
   if (maxWhatPoints <= 0) return next
   const whatPoints = Array.from(cleanWhat)
   const boundedWhat = whatPoints.length > maxWhatPoints ? whatPoints.slice(0, maxWhatPoints).join("").trimEnd() : cleanWhat
-  return `${boundedWhat}${separator}${next}`
+  const finalSeparator = boundedWhat.endsWith(".") ? " " : ". "
+  return `${boundedWhat}${finalSeparator}${next}`
 }
 
 /** Extract the broker's structured remediation sentence, stripped of control characters and bounded in length. */
