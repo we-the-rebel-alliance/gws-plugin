@@ -43240,6 +43240,9 @@ function hasAsciiControl(value) {
   }
   return false;
 }
+function isValidRetryId(value) {
+  return value !== "" && value === value.trim() && !hasAsciiControl(value) && value.length <= EVENT_LIMITS.externalId;
+}
 function parseRetryQueue(raw, account) {
   if (raw === void 0) return void 0;
   if (!Array.isArray(raw) || raw.length > MAX_RETRY_ENTRIES) throw cursorRefusal4(account);
@@ -43248,7 +43251,7 @@ function parseRetryQueue(raw, account) {
   for (const item2 of raw) {
     if (!Array.isArray(item2) || item2.length !== 4) throw cursorRefusal4(account);
     const [threadId, attempts, lastAttemptSec, firstAttemptSec] = item2;
-    if (typeof threadId !== "string" || threadId === "" || threadId !== threadId.trim() || hasAsciiControl(threadId) || threadId.length > EVENT_LIMITS.externalId) {
+    if (typeof threadId !== "string" || !isValidRetryId(threadId)) {
       throw cursorRefusal4(account);
     }
     if (seen.has(threadId)) throw cursorRefusal4(account);
@@ -43412,6 +43415,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const givenUpRefusals = [];
   const failed = [];
   const searchFailedIds = /* @__PURE__ */ new Set();
+  let invalidRetryId = false;
   const fetched = await each(entries, FETCHES, async (entry) => {
     const id2 = entryThreadId(entry);
     try {
@@ -43425,6 +43429,11 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
       const code = retryable(error3);
       if (code === void 0 || id2 === "") throw error3;
       searchFailedIds.add(id2);
+      if (!isValidRetryId(id2)) {
+        invalidRetryId = true;
+        failed.push({ external_id: id2, code });
+        return void 0;
+      }
       const outcome = recordRetryFailure(id2, incomingRetries.get(id2), now, nowSec);
       if (outcome.givenUp) {
         givenUpRefusals.push(outcome.refused);
@@ -43479,7 +43488,7 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
   const lowerBoundMs = afterBoundSeconds(since) * 1e3;
   const pastWindow = scope3.order === "newest" && entries.length > 0 && fromProvider.length === entries.length && searchMatchesWindow.length === 0 && searchFailedIds.size === 0 && searchRefused.length === 0 && fromProvider.every((event) => Date.parse(event.occurred_at) < lowerBoundMs);
   const nextPage = pastWindow ? void 0 : morePage;
-  const build2 = (page) => eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, CURSOR_BUDGET, false, {
+  const build2 = (page2) => eventsListResult({ source: GMAIL_SOURCE, account, owner }, page2, CURSOR_BUDGET, false, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
@@ -43543,15 +43552,28 @@ async function gmailEvents(runtime, account, request, ctx, now = Date.now()) {
     }
   }
   const overflowed = encodedCursor === void 0;
-  const finalFailed = overflowed ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed;
-  if (overflowed && finalFailed.length === 0) {
+  const resumedSearchFailure = startOffset > 0 && searchFailedIds.size > 0;
+  const holdBack = overflowed || invalidRetryId || resumedSearchFailure;
+  const finalFailed = holdBack ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed;
+  if (holdBack && finalFailed.length === 0) {
     throw new GwsError("GWS_UNAVAILABLE", "Gmail retry state could not fit in the cursor limit", {
       next: "Retry the poll later."
     });
   }
-  const cursor = encodedCursor !== void 0 ? encodedCursor : request.cursor !== void 0 ? request.cursor : encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since, w: walkStartedAt, h });
-  const more = overflowed ? false : step.more;
-  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, more, {
+  let fallbackCursor;
+  if (holdBack && request.cursor === void 0) {
+    try {
+      fallbackCursor = encodeBoundCursor(binding4(account, request.scope), { q: searchDigest(scope3.query), a: since, w: walkStartedAt, h });
+    } catch {
+      throw new GwsError("GWS_UNAVAILABLE", "Gmail cursor could not fit in the cursor limit", {
+        next: "Retry the poll later."
+      });
+    }
+  }
+  const cursor = !holdBack ? encodedCursor : request.cursor !== void 0 ? request.cursor : fallbackCursor;
+  const more = holdBack ? false : step.more;
+  const page = resumedSearchFailure ? [] : step.page;
+  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, cursor, more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...request.scope === void 0 ? {} : { scope: request.scope },
@@ -45276,14 +45298,13 @@ function extractInputInvalidStep(message2) {
   if (cleanWhat === "") return next;
   if (next === void 0) return cleanWhat;
   if (next.includes(cleanWhat)) return next;
-  const separator = cleanWhat.endsWith(".") ? " " : ". ";
   const nextPoints = Array.from(next);
-  const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - separator.length;
+  const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - 2;
   if (maxWhatPoints <= 0) return next;
   const whatPoints = Array.from(cleanWhat);
   const boundedWhat = whatPoints.length > maxWhatPoints ? whatPoints.slice(0, maxWhatPoints).join("").trimEnd() : cleanWhat;
-  const finalSeparator = boundedWhat.endsWith(".") ? " " : ". ";
-  return `${boundedWhat}${finalSeparator}${next}`;
+  const separator = boundedWhat.endsWith(".") ? " " : ". ";
+  return `${boundedWhat}${separator}${next}`;
 }
 function extractNextStep(message2) {
   const spacedMarker = " Next step: ";

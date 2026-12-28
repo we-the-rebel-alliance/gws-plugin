@@ -44,9 +44,11 @@ import { type SourceRuntime, assertCursorOwner, isOwnerHash, ownerHash, readData
  *   bounded cursor retry queue (`r`, up to 10 entries) and reported with `kept: true` in `failed[]`, allowing the walk
  *   and drained cursor to advance. Attempts 1 to 5 retry on each subsequent poll; further retries run once per day until
  *   7 days after the first failure, after which the thread is removed from `r` and refused permanently with reason
- *   `unreadable`. A direct retry returning `NOT_FOUND` drops the deleted thread from `r`. If `r` exceeds 10 entries or
- *   the encoded cursor exceeds 1,024 characters, `kept` is stripped, the cursor is held back with `more: false` when
- *   failures are present, or `GWS_UNAVAILABLE` is thrown when no failures are present.
+ *   `unreadable`. A direct retry returning `NOT_FOUND` (including `classifyFailure`'s `GWS_VALIDATION_ERROR` "not found"
+ *   mapping) drops the deleted thread from `r`. When a resumed trimmed page (`o > 0`) encounters a search-page failure,
+ *   or when `r` exceeds 10 entries, contains an invalid id, or the encoded cursor exceeds 1,024 characters, `kept` is
+ *   stripped, the cursor is held back with `more: false` when failures are present, or `GWS_UNAVAILABLE` is thrown when
+ *   no failures are present.
  */
 
 /** The search a read without `scope.query` lists: mail excluding spam, trash, drafts, Promotions and Social. */
@@ -281,6 +283,11 @@ function hasAsciiControl(value: string): boolean {
   return false
 }
 
+/** True when `value` is a non-empty, trimmed, control-free id that fits in the contract limit. */
+function isValidRetryId(value: string): boolean {
+  return value !== "" && value === value.trim() && !hasAsciiControl(value) && value.length <= EVENT_LIMITS.externalId
+}
+
 /** Validate the cursor retry queue strictly; any malformed, duplicate or oversized entry throws `CURSOR_INVALID`. */
 function parseRetryQueue(raw: unknown, account: string): RetryEntry[] | undefined {
   if (raw === undefined) return undefined
@@ -290,13 +297,7 @@ function parseRetryQueue(raw: unknown, account: string): RetryEntry[] | undefine
   for (const item of raw) {
     if (!Array.isArray(item) || item.length !== 4) throw cursorRefusal(account)
     const [threadId, attempts, lastAttemptSec, firstAttemptSec] = item as unknown[]
-    if (
-      typeof threadId !== "string" ||
-      threadId === "" ||
-      threadId !== threadId.trim() ||
-      hasAsciiControl(threadId) ||
-      threadId.length > EVENT_LIMITS.externalId
-    ) {
+    if (typeof threadId !== "string" || !isValidRetryId(threadId)) {
       throw cursorRefusal(account)
     }
     if (seen.has(threadId)) throw cursorRefusal(account)
@@ -508,6 +509,7 @@ export async function gmailEvents(
   const givenUpRefusals: RefusedEvent[] = []
   const failed: FailedEvent[] = []
   const searchFailedIds = new Set<string>()
+  let invalidRetryId = false
 
   const fetched = await each(entries, FETCHES, async (entry): Promise<EventItem> => {
     const id = entryThreadId(entry)
@@ -522,6 +524,11 @@ export async function gmailEvents(
       const code = retryable(error)
       if (code === undefined || id === "") throw error
       searchFailedIds.add(id)
+      if (!isValidRetryId(id)) {
+        invalidRetryId = true
+        failed.push({ external_id: id, code })
+        return undefined
+      }
       const outcome = recordRetryFailure(id, incomingRetries.get(id), now, nowSec)
       if (outcome.givenUp) {
         givenUpRefusals.push(outcome.refused)
@@ -672,20 +679,32 @@ export async function gmailEvents(
     }
   }
   const overflowed = encodedCursor === undefined
-  const finalFailed: FailedEvent[] = overflowed ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed
-  if (overflowed && finalFailed.length === 0) {
+  const resumedSearchFailure = startOffset > 0 && searchFailedIds.size > 0
+  const holdBack = overflowed || invalidRetryId || resumedSearchFailure
+  const finalFailed: FailedEvent[] = holdBack ? pageFailed.map(({ kept: _kept, ...rest }) => rest) : pageFailed
+  if (holdBack && finalFailed.length === 0) {
     throw new GwsError("GWS_UNAVAILABLE", "Gmail retry state could not fit in the cursor limit", {
       next: "Retry the poll later.",
     })
   }
-  const cursor =
-    encodedCursor !== undefined
-      ? encodedCursor
-      : request.cursor !== undefined
-        ? request.cursor
-        : encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt, h })
-  const more = overflowed ? false : step.more
-  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, step.page, cursor, more, {
+  let fallbackCursor: string | undefined
+  if (holdBack && request.cursor === undefined) {
+    try {
+      fallbackCursor = encodeBoundCursor(binding(account, request.scope), { q: searchDigest(scope.query), a: since, w: walkStartedAt, h })
+    } catch {
+      throw new GwsError("GWS_UNAVAILABLE", "Gmail cursor could not fit in the cursor limit", {
+        next: "Retry the poll later.",
+      })
+    }
+  }
+  const cursor = !holdBack
+    ? encodedCursor!
+    : request.cursor !== undefined
+      ? request.cursor
+      : fallbackCursor!
+  const more = holdBack ? false : step.more
+  const page = resumedSearchFailure ? ([] as SourceEvent[]) : step.page
+  return eventsListResult({ source: GMAIL_SOURCE, account, owner }, page, cursor, more, {
     plugin: PLUGIN_PACKAGE,
     asOf,
     ...(request.scope === undefined ? {} : { scope: request.scope }),

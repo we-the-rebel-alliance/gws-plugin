@@ -161,7 +161,7 @@ describe("gmail events paging", () => {
     expect(second.failed).toBeUndefined()
   })
 
-  it("advances a trimmed page cursor with kept: true in the retry queue when a thread fails", async () => {
+  it("holds a resumed trimmed page cursor back without kept: true when a search-page thread fails", async () => {
     let failSecond = false
     const entries = [{ id: "thread-1" }, { id: "thread-2" }, { id: "thread-3" }, { id: "thread-4" }]
     const { runtime } = stubRuntime((operation, input) => {
@@ -176,9 +176,11 @@ describe("gmail events paging", () => {
     expect(first.events.map((event) => event.external_id)).toEqual(["thread-1"])
     failSecond = true
     const second = await gmailEvents(runtime, account, { source: "gmail", cursor: first.cursor, limit: 1, scope }, ctx, NOW)
-    expect(second.failed).toEqual([{ external_id: "thread-2", code: "RATE_LIMITED", kept: true }])
-    expect(second.cursor).not.toBe(first.cursor)
-    // Next call retries thread-2 directly and delivers it with no failures.
+    expect(second.events).toEqual([])
+    expect(second.more).toBe(false)
+    expect(second.failed).toEqual([{ external_id: "thread-2", code: "RATE_LIMITED" }])
+    expect(second.cursor).toBe(first.cursor)
+    // Next call retries from the held offset and delivers thread-2 with no failures.
     failSecond = false
     const third = await gmailEvents(runtime, account, { source: "gmail", cursor: second.cursor, limit: 1, scope }, ctx, NOW)
     expect(third.events.map((event) => event.external_id)).toEqual(["thread-2"])

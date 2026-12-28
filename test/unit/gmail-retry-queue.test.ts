@@ -532,4 +532,38 @@ describe("gmail retry queue (r) and kept: true", () => {
       gmailEvents(outageRuntime, ACCOUNT, { source: "gmail", cursor: makeIncoming([["keep-t", 1, nowSec - 10, nowSec - 10]]), limit: 10, scope: SCOPE }, CTX, NOW),
     ).rejects.toMatchObject({ code: "GWS_UNAVAILABLE" })
   })
+
+  it("holds back a resumed trimmed page when an earlier search thread fails transiently so no unread thread is skipped", async () => {
+    const since = NOW - 2 * DAY
+    let failT0 = false
+    const makeServer = () =>
+      freshRuntime((operation, input) => {
+        if (operation === "gmail.search_threads") {
+          return { threads: [{ id: "t2" }, { id: "t1" }, { id: "t0" }] }
+        }
+        const id = String(input["threadId"] ?? "")
+        if (id === "t0" && failT0) throw new GwsError("RATE_LIMITED", "transient")
+        const offset = id === "t0" ? 3_000 : id === "t1" ? 2_000 : 1_000
+        return mailThread(id, NOW - offset)
+      })
+
+    const call0 = await gmailEvents(makeServer().runtime, ACCOUNT, { source: "gmail", since, limit: 1, scope: SCOPE }, CTX, NOW)
+    expect(call0.events.map((event) => event.external_id)).toEqual(["t0"])
+    expect(call0.more).toBe(true)
+    expect(decodeCursor(call0.cursor)["o"]).toBe(1)
+
+    failT0 = true
+    const call1 = await gmailEvents(makeServer().runtime, ACCOUNT, { source: "gmail", cursor: call0.cursor, limit: 10, scope: SCOPE }, CTX, NOW + 1_000)
+    expect(call1.events).toEqual([])
+    expect(call1.more).toBe(false)
+    expect(call1.cursor).toBe(call0.cursor)
+    expect(call1.failed).toEqual([{ external_id: "t0", code: "RATE_LIMITED" }])
+    expect(decodeCursor(call1.cursor)["d"]).toBeUndefined()
+
+    failT0 = false
+    const call2 = await gmailEvents(makeServer().runtime, ACCOUNT, { source: "gmail", cursor: call1.cursor, limit: 10, scope: SCOPE }, CTX, NOW + 2_000)
+    expect(call2.events.map((event) => event.external_id)).toEqual(["t1", "t2"])
+    expect(call2.more).toBe(false)
+    expect(call2.failed).toBeUndefined()
+  })
 })

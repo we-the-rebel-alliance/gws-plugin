@@ -791,14 +791,13 @@ export function extractInputInvalidStep(message: string): string | undefined {
   if (cleanWhat === "") return next
   if (next === undefined) return cleanWhat
   if (next.includes(cleanWhat)) return next
-  const separator = cleanWhat.endsWith(".") ? " " : ". "
   const nextPoints = Array.from(next)
-  const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - separator.length
+  const maxWhatPoints = NEXT_STEP_MAX_CHARS - nextPoints.length - 2
   if (maxWhatPoints <= 0) return next
   const whatPoints = Array.from(cleanWhat)
   const boundedWhat = whatPoints.length > maxWhatPoints ? whatPoints.slice(0, maxWhatPoints).join("").trimEnd() : cleanWhat
-  const finalSeparator = boundedWhat.endsWith(".") ? " " : ". "
-  return `${boundedWhat}${finalSeparator}${next}`
+  const separator = boundedWhat.endsWith(".") ? " " : ". "
+  return `${boundedWhat}${separator}${next}`
 }
 
 /** Extract the broker's structured remediation sentence, stripped of control characters and bounded in length. */
