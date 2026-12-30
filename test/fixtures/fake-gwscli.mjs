@@ -29,7 +29,7 @@ function log(entry) {
   if (process.env.FAKE_GWSCLI_LOG) appendFileSync(process.env.FAKE_GWSCLI_LOG, `${JSON.stringify(entry)}\n`)
 }
 
-/** Parse the argv flags of one synthetic call for destination-state assertions. */
+/** Parse the argv flags of one synthetic call for synthetic destination-state mutations. */
 function flagsOf() {
   const flags = {}
   for (const arg of args.slice(2)) {
@@ -43,14 +43,347 @@ function flagsOf() {
   return flags
 }
 
-/** Record a synthetic destination effect outside the project, after any approval has been given. */
-function recordEffect(key) {
+function textFlag(flags, name) {
+  const value = flags[name]
+  return value === undefined || value === true ? undefined : String(Array.isArray(value) ? value[0] : value)
+}
+
+function listFlag(flags, name) {
+  const value = flags[name]
+  if (value === undefined || value === true) return []
+  return Array.isArray(value) ? [...value] : [String(value)]
+}
+
+function emptyAccountState() {
+  return {
+    gmail: { threads: {}, drafts: [], sent: [], replies: [] },
+    calendar: { events: {}, responses: [], deletions: [] },
+    drive: { files: {}, permissions: [], comments: [], exports: [] },
+    docs: { documents: {} },
+    sheets: { spreadsheets: {} },
+    slides: { presentations: {} },
+    chat: { messages: [], reactions: [], readMarks: [] },
+    tasks: { tasks: {} },
+  }
+}
+
+function loadState() {
   const path = process.env.FAKE_GWSCLI_STATE
-  if (!path) return
-  const [service, tool] = key.split(".")
-  const flags = flagsOf()
+  if (!path) return undefined
+  if (!existsSync(path)) return { version: 1, accounts: {} }
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"))
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      if (typeof parsed.accounts !== "object" || parsed.accounts === null || Array.isArray(parsed.accounts)) parsed.accounts = {}
+      return parsed
+    }
+  } catch {
+    // fall through to a fresh state
+  }
+  return { version: 1, accounts: {} }
+}
+
+function saveState(state) {
+  const path = process.env.FAKE_GWSCLI_STATE
+  if (!path || state === undefined) return
+  writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`)
+}
+
+function accountState(state) {
+  const key = TOKEN_TAG ?? "anonymous"
+  const current = state.accounts[key]
+  const base = emptyAccountState()
+  const merged = {
+    ...base,
+    ...(typeof current === "object" && current !== null && !Array.isArray(current) ? current : {}),
+    gmail: { ...base.gmail, ...(current?.gmail ?? {}) },
+    calendar: { ...base.calendar, ...(current?.calendar ?? {}) },
+    drive: { ...base.drive, ...(current?.drive ?? {}) },
+    docs: { documents: { ...(current?.docs?.documents ?? {}) } },
+    sheets: { spreadsheets: { ...(current?.sheets?.spreadsheets ?? {}) } },
+    slides: { presentations: { ...(current?.slides?.presentations ?? {}) } },
+    chat: { ...base.chat, ...(current?.chat ?? {}) },
+    tasks: { tasks: { ...(current?.tasks?.tasks ?? {}) } },
+  }
+  state.accounts[key] = merged
+  return merged
+}
+
+function applyDocsText(text, requests) {
+  let result = text
+  for (const raw of requests) {
+    let parsed
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      continue
+    }
+    for (const request of Array.isArray(parsed) ? parsed : [parsed]) {
+      if (request?.insertText?.text !== undefined) {
+        const at = typeof request.insertText.location?.index === "number" ? request.insertText.location.index : result.length
+        const textToInsert = String(request.insertText.text)
+        result = result.slice(0, at) + textToInsert + result.slice(at)
+      } else if (request?.replaceAllText?.containsText?.text !== undefined) {
+        const find = String(request.replaceAllText.containsText.text)
+        const replacement = typeof request.replaceAllText.replaceText === "string" ? request.replaceAllText.replaceText : ""
+        result = result.split(find).join(replacement)
+      } else if (request?.deleteContentRange?.range !== undefined) {
+        const start = Number(request.deleteContentRange.range.startIndex ?? 0)
+        const end = Number(request.deleteContentRange.range.endIndex ?? start)
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start) result = result.slice(0, start) + result.slice(end)
+      }
+    }
+  }
+  return result
+}
+
+/** Record a synthetic destination effect outside the project, after any approval has been given. */
+function recordEffect(key, flags) {
+  const state = loadState()
+  if (state === undefined) return
+  const account = accountState(state)
   if (key === "drive.download_file_content" && flags.destinationPath === undefined) return
-  appendFileSync(path, `${JSON.stringify({ operation: key, service, tool, tokenTag: TOKEN_TAG, flags, argv: args })}\n`)
+  if (key === "gmail.create_draft") {
+    const draft = {
+      id: `draft-${account.gmail.drafts.length + 1}`,
+      to: listFlag(flags, "to"),
+      cc: listFlag(flags, "cc"),
+      bcc: listFlag(flags, "bcc"),
+      ...(textFlag(flags, "subject") === undefined ? {} : { subject: textFlag(flags, "subject") }),
+      ...(textFlag(flags, "body") === undefined ? {} : { body: textFlag(flags, "body") }),
+      ...(textFlag(flags, "replyToMessageId") === undefined ? {} : { replyToMessageId: textFlag(flags, "replyToMessageId") }),
+    }
+    account.gmail.drafts.push(draft)
+  } else if (key === "gmail.send_message") {
+    account.gmail.sent.push({
+      id: `sent-${account.gmail.sent.length + 1}`,
+      kind: "message",
+      to: listFlag(flags, "to"),
+      cc: listFlag(flags, "cc"),
+      bcc: listFlag(flags, "bcc"),
+      ...(textFlag(flags, "subject") === undefined ? {} : { subject: textFlag(flags, "subject") }),
+      ...(textFlag(flags, "body") === undefined ? {} : { body: textFlag(flags, "body") }),
+      ...(textFlag(flags, "htmlBody") === undefined ? {} : { htmlBody: textFlag(flags, "htmlBody") }),
+    })
+  } else if (key === "gmail.forward") {
+    account.gmail.sent.push({
+      id: `forward-${account.gmail.sent.length + 1}`,
+      kind: "forward",
+      messageId: textFlag(flags, "messageId"),
+      to: listFlag(flags, "to"),
+      cc: listFlag(flags, "cc"),
+      bcc: listFlag(flags, "bcc"),
+      ...(textFlag(flags, "forwardText") === undefined ? {} : { forwardText: textFlag(flags, "forwardText") }),
+    })
+  } else if (key === "gmail.reply") {
+    account.gmail.replies.push({
+      id: `reply-${account.gmail.replies.length + 1}`,
+      messageId: textFlag(flags, "messageId"),
+      to: listFlag(flags, "to"),
+      body: textFlag(flags, "body") ?? "",
+    })
+  } else if (key === "gmail.unlabel_thread" || key === "gmail.label_thread" || key === "gmail.trash_thread") {
+    const threadId = textFlag(flags, "threadId") ?? ""
+    const thread = account.gmail.threads[threadId] ?? { id: threadId, labels: ["INBOX", "UNREAD"] }
+    const labels = [...thread.labels]
+    if (key === "gmail.unlabel_thread") {
+      const remove = new Set(listFlag(flags, "labelIds"))
+      thread.labels = labels.filter((label) => !remove.has(label))
+    } else if (key === "gmail.label_thread") {
+      thread.labels = [...new Set([...labels, ...listFlag(flags, "labelIds")])]
+    } else {
+      thread.labels = [...new Set([...labels.filter((label) => label !== "INBOX"), "TRASH"])]
+    }
+    account.gmail.threads[threadId] = thread
+  } else if (key === "calendar.create_event") {
+    const id = `evt-created-${Object.keys(account.calendar.events).length + 1}`
+    account.calendar.events[id] = {
+      id,
+      summary: textFlag(flags, "summary"),
+      start: textFlag(flags, "startTime"),
+      end: textFlag(flags, "endTime"),
+      ...(textFlag(flags, "calendarId") === undefined ? {} : { calendarId: textFlag(flags, "calendarId") }),
+      ...(textFlag(flags, "location") === undefined ? {} : { location: textFlag(flags, "location") }),
+      ...(textFlag(flags, "description") === undefined ? {} : { description: textFlag(flags, "description") }),
+      ...(textFlag(flags, "timeZone") === undefined ? {} : { timeZone: textFlag(flags, "timeZone") }),
+      attendees: [...new Set([...listFlag(flags, "attendeeEmails"), ...listFlag(flags, "attendees")])],
+      attachments: [...new Set(listFlag(flags, "attachments"))],
+    }
+  } else if (key === "calendar.update_event") {
+    const id = textFlag(flags, "eventId") ?? "evt-unknown"
+    const event = account.calendar.events[id] ?? { id, attendees: [], attachments: [] }
+    event.attendees = [...(event.attendees ?? [])]
+    event.attachments = [...(event.attachments ?? [])]
+    for (const name of [
+      "summary",
+      "startTime",
+      "endTime",
+      "timeZone",
+      "location",
+      "description",
+      "visibility",
+      "colorId",
+      "availability",
+      "guestPermissions",
+      "notificationLevel",
+      "googleMeetUrl",
+      "allDay",
+      "useDefaultReminders",
+      "addGoogleMeetUrl",
+    ]) {
+      if (flags[name] !== undefined) event[name] = flags[name] === true ? true : textFlag(flags, name) ?? flags[name]
+    }
+    const removedAttendees = new Set(listFlag(flags, "removedAttendeeEmails"))
+    event.attendees = event.attendees.filter((email) => !removedAttendees.has(email))
+    event.attendees = [...new Set([...event.attendees, ...listFlag(flags, "addedAttendeeEmails"), ...listFlag(flags, "addedAttendees")])]
+    const removedAttachments = new Set(listFlag(flags, "removedAttachmentFileUrls"))
+    event.attachments = event.attachments.filter((url) => !removedAttachments.has(url))
+    event.attachments = [...new Set([...event.attachments, ...listFlag(flags, "addedAttachments")])]
+    account.calendar.events[id] = event
+  } else if (key === "calendar.respond_to_event") {
+    account.calendar.responses.push({
+      id: `response-${account.calendar.responses.length + 1}`,
+      eventId: textFlag(flags, "eventId"),
+      responseStatus: textFlag(flags, "responseStatus"),
+      ...(textFlag(flags, "responseComment") === undefined ? {} : { responseComment: textFlag(flags, "responseComment") }),
+      ...(textFlag(flags, "notificationLevel") === undefined ? {} : { notificationLevel: textFlag(flags, "notificationLevel") }),
+    })
+  } else if (key === "calendar.delete_event") {
+    const eventId = textFlag(flags, "eventId") ?? ""
+    account.calendar.deletions.push({ eventId })
+    delete account.calendar.events[eventId]
+  } else if (key === "drive.create_file") {
+    const id = `file-created-${Object.keys(account.drive.files).length + 1}`
+    account.drive.files[id] = {
+      id,
+      title: textFlag(flags, "title") ?? "Untitled",
+      trashed: false,
+      ...(textFlag(flags, "parentId") === undefined ? {} : { parentId: textFlag(flags, "parentId") }),
+    }
+  } else if (key === "drive.share_file") {
+    account.drive.permissions.push({
+      fileId: textFlag(flags, "fileId") ?? "",
+      role: textFlag(flags, "role") ?? "",
+      ...(textFlag(flags, "emailAddress") === undefined ? {} : { emailAddress: textFlag(flags, "emailAddress") }),
+      ...(textFlag(flags, "permissionId") === undefined ? {} : { permissionId: textFlag(flags, "permissionId") }),
+      ...(textFlag(flags, "chatSpaceId") === undefined ? {} : { chatSpaceId: textFlag(flags, "chatSpaceId") }),
+      ...(textFlag(flags, "expirationTime") === undefined ? {} : { expirationTime: textFlag(flags, "expirationTime") }),
+    })
+  } else if (key === "drive.add_comment_reply") {
+    account.drive.comments.push({
+      id: `comment-${account.drive.comments.length + 1}`,
+      fileId: textFlag(flags, "fileId") ?? "",
+      commentId: textFlag(flags, "commentId") ?? "",
+      replyContent: textFlag(flags, "replyContent") ?? "",
+    })
+  } else if (key === "drive.trash_file") {
+    const fileId = textFlag(flags, "fileId") ?? ""
+    account.drive.files[fileId] = { ...(account.drive.files[fileId] ?? { id: fileId }), id: fileId, trashed: true }
+  } else if (key === "drive.download_file_content") {
+    const destinationPath = textFlag(flags, "destinationPath") ?? ""
+    let bytes = 0
+    try {
+      bytes = readFileSync(destinationPath).length
+    } catch {
+      bytes = 0
+    }
+    account.drive.exports.push({
+      id: `export-${account.drive.exports.length + 1}`,
+      fileId: textFlag(flags, "fileId") ?? "",
+      destinationPath,
+      bytes,
+    })
+  } else if (key === "docs.update_doc") {
+    const documentId = textFlag(flags, "documentId") ?? ""
+    const requests = listFlag(flags, "requests")
+    const existing = account.docs.documents[documentId] ?? { documentId, text: "Hello", requests: [] }
+    const applied = [...existing.requests, ...requests]
+    account.docs.documents[documentId] = {
+      documentId,
+      text: applyDocsText(existing.text, requests),
+      requests: applied,
+    }
+  } else if (key === "sheets.append_values") {
+    const spreadsheetId = textFlag(flags, "spreadsheetId") ?? ""
+    const range = textFlag(flags, "range") ?? ""
+    const values = listFlag(flags, "values")
+    const rows = values.map((row) => row.split(","))
+    const sheetName = range.includes("!") ? range.slice(0, range.indexOf("!")) : "Sheet1"
+    const spreadsheet = account.sheets.spreadsheets[spreadsheetId] ?? {
+      spreadsheetId,
+      title: "Example sheet",
+      sheets: {},
+      appends: [],
+    }
+    const tab = spreadsheet.sheets[sheetName] ?? { name: sheetName, rows: [] }
+    tab.rows = [...tab.rows, ...rows]
+    spreadsheet.sheets[sheetName] = tab
+    spreadsheet.appends = [...(spreadsheet.appends ?? []), { range, values, rows }]
+    account.sheets.spreadsheets[spreadsheetId] = spreadsheet
+  } else if (key === "sheets.batch_clear_values") {
+    const spreadsheetId = textFlag(flags, "spreadsheetId") ?? ""
+    const spreadsheet = account.sheets.spreadsheets[spreadsheetId]
+    if (spreadsheet) {
+      for (const tab of Object.values(spreadsheet.sheets)) tab.rows = []
+    }
+  } else if (key === "slides.update_presentation") {
+    const presentationId = textFlag(flags, "presentationId") ?? ""
+    const requests = listFlag(flags, "requests")
+    const existing = account.slides.presentations[presentationId] ?? { presentationId, slideCount: 1, requests: [] }
+    let slideCount = existing.slideCount
+    for (const raw of requests) {
+      try {
+        const parsed = JSON.parse(raw)
+        for (const request of Array.isArray(parsed) ? parsed : [parsed]) if (request?.createSlide !== undefined) slideCount += 1
+      } catch {
+        // leave the slide count for an unparsed request
+      }
+    }
+    account.slides.presentations[presentationId] = {
+      presentationId,
+      slideCount,
+      requests: [...existing.requests, ...requests],
+    }
+  } else if (key === "chat.send_message") {
+    account.chat.messages.push({
+      id: `chat-message-${account.chat.messages.length + 1}`,
+      conversationId: textFlag(flags, "conversationId") ?? "",
+      messageText: textFlag(flags, "messageText") ?? "",
+      ...(textFlag(flags, "threadId") === undefined ? {} : { threadId: textFlag(flags, "threadId") }),
+    })
+  } else if (key === "chat.add_reaction") {
+    account.chat.reactions.push({
+      id: `chat-reaction-${account.chat.reactions.length + 1}`,
+      messageId: textFlag(flags, "messageId") ?? "",
+      emoji: textFlag(flags, "emoji") ?? "",
+    })
+  } else if (key === "chat.mark_as_read") {
+    account.chat.readMarks.push({
+      conversationIds: listFlag(flags, "conversationIds"),
+      threadIds: listFlag(flags, "threadIds"),
+    })
+  } else if (key === "tasks.create_task") {
+    const id = `task-new-${Object.keys(account.tasks.tasks).length + 1}`
+    account.tasks.tasks[id] = {
+      id,
+      title: textFlag(flags, "title") ?? "",
+      status: "needsAction",
+      ...(textFlag(flags, "description") === undefined ? {} : { description: textFlag(flags, "description") }),
+      ...(textFlag(flags, "taskListId") === undefined ? {} : { taskListId: textFlag(flags, "taskListId") }),
+      ...(textFlag(flags, "deadlineDate") === undefined ? {} : { deadlineDate: textFlag(flags, "deadlineDate") }),
+      ...(textFlag(flags, "scheduledDate") === undefined ? {} : { scheduledDate: textFlag(flags, "scheduledDate") }),
+    }
+  } else if (key === "tasks.complete_task") {
+    const taskId = textFlag(flags, "taskId") ?? ""
+    account.tasks.tasks[taskId] = { ...(account.tasks.tasks[taskId] ?? { id: taskId }), id: taskId, status: "completed" }
+  } else if (key === "tasks.delete_task") {
+    const taskId = textFlag(flags, "taskId") ?? ""
+    account.tasks.tasks[taskId] = { ...(account.tasks.tasks[taskId] ?? { id: taskId }), id: taskId, deleted: true }
+  } else if (key === "tasks.update_task") {
+    const taskId = textFlag(flags, "taskId") ?? ""
+    account.tasks.tasks[taskId] = { ...(account.tasks.tasks[taskId] ?? { id: taskId }), id: taskId, ...(textFlag(flags, "title") === undefined ? {} : { title: textFlag(flags, "title") }) }
+  }
+  saveState(state)
 }
 
 /** Optional synthetic read responses keyed by operation, page token and account tag. */
@@ -386,7 +719,7 @@ if (handler === undefined && override === undefined) {
 }
 const invoke = () => {
   const value = override === undefined ? handler() : override
-  if (MUTATION_KEYS.has(key) && override === undefined) recordEffect(key)
+  if (MUTATION_KEYS.has(key) && override === undefined) recordEffect(key, flagsOf())
   return value
 }
 

@@ -32,8 +32,9 @@ Google Workspace AI Tools Addendum forbids using Workspace data to build evaluat
 Unit and host tests may write a small executable script outside the project directory (for example under `~/.gws-...`)
 and pass its path as `binary.path`. The runtime probes `gwscli version`, so the fake prints the pinned version line and
 implements only the commands the test calls. No test needs Google credentials or network access. The shared fake
-records mutation effects in a synthetic state file, logs only a token hash for account isolation, and accepts synthetic
-responses keyed by operation, page token and account tag for cursor restart tests.
+models a synthetic mailbox, calendar, Drive permissions, document, sheet, slides, Chat, Tasks and file destination
+state in a JSON state file, logs only a token hash for account isolation, and accepts synthetic responses keyed by
+operation, page token and account tag for cursor restart tests.
 
 
 ## Fixtures

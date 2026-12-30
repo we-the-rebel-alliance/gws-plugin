@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -22,7 +22,7 @@ import { grantLedger, registerHost } from "../support/register-host.js"
 const fake = installFakeGwscli()
 const scratch = mkdtempSync(join(tmpdir(), "gws-account-isolation-"))
 const logPath = join(fake.directory, "account-calls.jsonl")
-const statePath = join(fake.directory, "account-state.jsonl")
+const statePath = join(fake.directory, "account-state.json")
 const ALLOW = [{ action: "*", resource: "*", effect: "allow" as const }]
 const SERVICES = ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks", "people"]
 const TOKENS = { work: "synthetic-work-account-token", personal: "synthetic-personal-account-token" } as const
@@ -32,12 +32,6 @@ function logs(): { argv: string[]; tokenTag?: string | null }[] {
   if (!existsSync(logPath)) return []
   const text = readFileSync(logPath, "utf8").trim()
   return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as { argv: string[]; tokenTag?: string | null })
-}
-
-function effects(): { operation: string; tokenTag?: string | null; flags?: Record<string, unknown> }[] {
-  if (!existsSync(statePath)) return []
-  const text = readFileSync(statePath, "utf8").trim()
-  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as { operation: string; tokenTag?: string | null; flags?: Record<string, unknown> })
 }
 
 type LiveAccount = { connected: boolean; token?: string; grantedScopes: string[]; email: string; access: "read" | "write" }
@@ -177,7 +171,7 @@ describe("two-account selection, expiry and revocation", () => {
       })) as { planId: string }
       await expect(plugin.call("commit_write", { planId: plan.planId })).rejects.toMatchObject({ code: "NEEDS_SIGN_IN" })
       expect(logs().length).toBe(beforeExpiry)
-      expect(effects()).toEqual([])
+      expect(existsSync(statePath)).toBe(false)
       expect(logs().slice(beforeExpiry).some((entry) => entry.tokenTag === tagOf(TOKENS.personal))).toBe(false)
 
       // The personal sibling still works on its own token.

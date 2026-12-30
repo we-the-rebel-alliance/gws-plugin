@@ -20,22 +20,15 @@ import { grantLedger, registerHost } from "../support/register-host.js"
 const fake = installFakeGwscli()
 const scratch = mkdtempSync(join(tmpdir(), "gws-replay-restart-"))
 const logPath = join(fake.directory, "replay-calls.jsonl")
-const statePath = join(fake.directory, "replay-state.jsonl")
+const statePath = join(fake.directory, "replay-state.json")
 const ALLOW = [{ action: "*", resource: "*", effect: "allow" as const }]
 const ACCESS_VALUE = "synthetic-replay-restart-value"
 const tagOf = (token: string) => createHash("sha256").update(token).digest("hex").slice(0, 12)
 const SERVICES = ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks", "people"]
 const JOURNAL = join(scratch, "shared-journal.sqlite")
 
-interface Effect {
-  operation: string
-  tokenTag?: string | null
-}
-
-function effects(): Effect[] {
-  if (!existsSync(statePath)) return []
-  const text = readFileSync(statePath, "utf8").trim()
-  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as Effect)
+function stateText(): string | null {
+  return existsSync(statePath) ? readFileSync(statePath, "utf8") : null
 }
 
 async function world() {
@@ -183,7 +176,7 @@ const CASES: readonly Case[] = [
     operation: "drive.add_comment_reply",
     input: { commentId: "comment-1", fileId: "file-example", replyContent: "Thank you." },
   },
-  { planMethod: "plan_drive_trash", commitMethod: "drive_trash", operation: "drive.trash_file", input: { fileId: "file-example" } },
+  { planMethod: "plan_drive_trash", commitMethod: "drive_trash", operation: "drive.trash_file", input: { fileId: "file-other" } },
   {
     planMethod: "plan_docs_update",
     commitMethod: "docs_update",
@@ -226,46 +219,58 @@ describe("all 29 unproven replay-safe commit paths", () => {
     expect(covered).toHaveLength(29)
   })
 
-  it("commits each preview once, replays the same answer, restarts over the journal and replays without a second effect", async () => {
-    const committed: { planId: string; commitMethod: string; answer: { output: Record<string, unknown>; trust: string }; effectCount: number }[] = []
+  it("commits each preview once, replays the same answer, restarts over the journal and replays without a second state change", async () => {
+    const committed: { planId: string; commitMethod: string; answer: { output: Record<string, unknown>; trust: string } }[] = []
+    let finalState = ""
     const first = await world()
     try {
       for (const entry of CASES) {
-        const beforePreview = effects().length
+        const beforePreview = stateText()
         const preview = await first.plan(entry.planMethod, entry.input)
         expect(preview.method, entry.planMethod).toBe(entry.commitMethod)
         expect(typeof preview.planId, entry.planMethod).toBe("string")
-        expect(effects().length, `${entry.planMethod} preview writes nothing`).toBe(beforePreview)
+        expect(stateText(), `${entry.planMethod} preview writes nothing`).toBe(beforePreview)
 
-        const beforeCommit = effects().length
+        const beforeCommit = stateText()
         const answer = await first.commit(entry.commitMethod, preview.planId)
-        const afterCommit = effects()
-        expect(afterCommit.length, `${entry.commitMethod} commits one effect`).toBe(beforeCommit + 1)
-        expect(afterCommit.at(-1), `${entry.commitMethod} effect`).toMatchObject({
-          operation: entry.operation,
-          tokenTag: tagOf(ACCESS_VALUE),
-        })
+        const afterCommit = stateText()
+        expect(afterCommit, `${entry.commitMethod} commits destination state`).not.toBeNull()
+        expect(afterCommit, `${entry.commitMethod} commits one state change`).not.toBe(beforeCommit)
+        const parsed = JSON.parse(afterCommit!)
+        expect(Object.keys(parsed.accounts), `${entry.commitMethod} account isolation`).toEqual([tagOf(ACCESS_VALUE)])
 
         const replayed = await first.commit(entry.commitMethod, preview.planId)
         expect(replayed, `${entry.commitMethod} replay`).toEqual(answer)
-        expect(effects().length, `${entry.commitMethod} replay adds no effect`).toBe(afterCommit.length)
-        committed.push({ planId: preview.planId, commitMethod: entry.commitMethod, answer, effectCount: afterCommit.length })
+        expect(stateText(), `${entry.commitMethod} replay adds no state change`).toBe(afterCommit)
+        committed.push({ planId: preview.planId, commitMethod: entry.commitMethod, answer })
       }
+      finalState = stateText() ?? ""
     } finally {
       await first.close()
     }
     expect(committed).toHaveLength(29)
-    expect(effects()).toHaveLength(29)
+    expect(finalState).not.toBe("")
+    const finalAccounts = JSON.parse(finalState).accounts
+    expect(Object.keys(finalAccounts)).toEqual([tagOf(ACCESS_VALUE)])
+    expect(finalAccounts[tagOf(ACCESS_VALUE)]).toMatchObject({
+      gmail: { threads: { "thread-example": { labels: ["UNREAD", "Label_1", "TRASH"] } } },
+      calendar: { events: { "evt-created-1": { id: "evt-created-1" } }, deletions: [{ eventId: "evt-7f3c9a" }] },
+      drive: { permissions: expect.arrayContaining([{ fileId: "file-example", role: "reader", emailAddress: "ana.silva@example.test" }]), exports: [{ fileId: "file-example" }] },
+      docs: { documents: { "document-example": { documentId: "document-example" } } },
+      sheets: { spreadsheets: { "sheet-example": { spreadsheetId: "sheet-example" } } },
+      slides: { presentations: { "presentation-example": { presentationId: "presentation-example", slideCount: 2 } } },
+      chat: { messages: [{ conversationId: "spaces/AAAA" }] },
+      tasks: { tasks: { "task-1": { id: "task-1", deleted: true } } },
+    })
 
     const restarted = await world()
     try {
       for (const entry of committed) {
         const replayed = await restarted.commit(entry.commitMethod, entry.planId)
         expect(replayed, `${entry.commitMethod} restart replay`).toEqual(entry.answer)
-        expect(effects().length, `${entry.commitMethod} restart replay adds no effect`).toBe(29)
+        expect(stateText(), `${entry.commitMethod} restart replay adds no state change`).toBe(finalState)
       }
-      expect(effects()).toHaveLength(29)
-      expect(effects().every((effect) => effect.tokenTag === tagOf(ACCESS_VALUE))).toBe(true)
+      expect(stateText()).toBe(finalState)
     } finally {
       await restarted.close()
     }

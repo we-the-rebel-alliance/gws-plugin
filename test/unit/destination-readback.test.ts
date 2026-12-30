@@ -12,31 +12,76 @@ import { installFakeGwscli } from "../support/fake.js"
 import { grantLedger, registerHost } from "../support/register-host.js"
 
 /**
- * Destination readback: each preview is compared with the exact command that reaches its synthetic destination, and the
- * destination state is read independently after decline, fresh approval, replay and restart. The provider is the
- * synthetic fake gwscli; every account, file, address and token is invented.
+ * Destination readback: each preview is compared with the final synthetic destination state after decline, fresh
+ * approval, replay and restart. The fake gwscli models the mailbox, calendar, Drive permissions, document, sheet and
+ * file destination itself, so tests read final values rather than command logs. Every account, address, file and value
+ * is invented.
  */
 
 const fake = installFakeGwscli()
 const scratch = mkdtempSync(join(tmpdir(), "gws-destination-"))
 const logPath = join(fake.directory, "destination-calls.jsonl")
-const statePath = join(fake.directory, "destination-state.jsonl")
+const statePath = join(fake.directory, "destination-state.json")
 const ALLOW = [{ action: "*", resource: "*", effect: "allow" as const }]
-const TOKENS = { work: "synthetic-work-destination-token", personal: "synthetic-personal-destination-token" } as const
+const TOKENS = { work: "synthetic-work-destination-value", personal: "synthetic-personal-destination-value" } as const
 const SERVICES = ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks", "people"]
 const tagOf = (token: string) => createHash("sha256").update(token).digest("hex").slice(0, 12)
 
-interface Effect {
-  operation: string
-  tokenTag?: string | null
-  flags?: Record<string, unknown>
-  argv?: string[]
+interface AccountState {
+  gmail: {
+    threads: Record<string, { id: string; labels: string[] }>
+    drafts: { id: string; to: string[]; cc: string[]; bcc: string[]; subject?: string; body?: string; replyToMessageId?: string }[]
+    sent: Record<string, unknown>[]
+    replies: { id: string; messageId?: string; to: string[]; body: string }[]
+  }
+  calendar: {
+    events: Record<string, { id: string; attendees: string[]; attachments: string[]; [key: string]: unknown }>
+    responses: Record<string, unknown>[]
+    deletions: { eventId: string }[]
+  }
+  drive: {
+    files: Record<string, { id: string; trashed?: boolean; title?: string }>
+    permissions: { fileId: string; role: string; emailAddress?: string; permissionId?: string; chatSpaceId?: string; expirationTime?: string }[]
+    comments: Record<string, unknown>[]
+    exports: { id: string; fileId: string; destinationPath: string; bytes: number }[]
+  }
+  docs: { documents: Record<string, { documentId: string; text: string; requests: string[] }> }
+  sheets: {
+    spreadsheets: Record<
+      string,
+      {
+        spreadsheetId: string
+        title?: string
+        sheets: Record<string, { name: string; rows: string[][] }>
+        appends?: { range: string; values: string[]; rows: string[][] }[]
+      }
+    >
+  }
+  slides: { presentations: Record<string, { presentationId: string; slideCount: number; requests: string[] }> }
+  chat: { messages: Record<string, unknown>[]; reactions: Record<string, unknown>[]; readMarks: Record<string, unknown>[] }
+  tasks: { tasks: Record<string, Record<string, unknown>> }
 }
 
-function effects(): Effect[] {
-  if (!existsSync(statePath)) return []
-  const text = readFileSync(statePath, "utf8").trim()
-  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as Effect)
+function emptyAccount(): AccountState {
+  return {
+    gmail: { threads: {}, drafts: [], sent: [], replies: [] },
+    calendar: { events: {}, responses: [], deletions: [] },
+    drive: { files: {}, permissions: [], comments: [], exports: [] },
+    docs: { documents: {} },
+    sheets: { spreadsheets: {} },
+    slides: { presentations: {} },
+    chat: { messages: [], reactions: [], readMarks: [] },
+    tasks: { tasks: {} },
+  }
+}
+
+function rawState(): { version: number; accounts: Record<string, AccountState> } {
+  if (!existsSync(statePath)) return { version: 1, accounts: {} }
+  return JSON.parse(readFileSync(statePath, "utf8")) as { version: number; accounts: Record<string, AccountState> }
+}
+
+function workState(): AccountState {
+  return rawState().accounts[tagOf(TOKENS.work)] ?? emptyAccount()
 }
 
 async function world(options: { journalPath?: string; readRoots?: string[]; writeRoots?: string[]; decline?: string[] } = {}) {
@@ -130,7 +175,7 @@ async function world(options: { journalPath?: string; readRoots?: string[]; writ
 beforeEach(() => {
   rmSync(logPath, { force: true })
   rmSync(statePath, { force: true })
-  for (const name of ["declined-export.txt", "approved-export.txt", "replay-export.txt"]) rmSync(join(scratch, name), { force: true })
+  for (const name of ["declined-export.txt", "approved-export.txt", "denied-export.txt"]) rmSync(join(scratch, name), { force: true })
 })
 
 afterAll(() => {
@@ -143,9 +188,9 @@ describe("preview compared with synthetic destination state", () => {
     const declined = await world({ decline: ["gws.reply_mail"] })
     let planId = ""
     let committed: { output: Record<string, unknown>; trust: string } | undefined
-    let preview: Awaited<ReturnType<typeof declined.preview>>
+    let committedState = ""
     try {
-      preview = await declined.preview("plan_reply_mail", { threadId: "thread-example", body: "Thank you." })
+      const preview = await declined.preview("plan_reply_mail", { threadId: "thread-example", body: "Thank you." })
       expect(preview.output).toMatchObject({
         threadId: "thread-example",
         subject: "Re: Quarterly plan",
@@ -155,24 +200,32 @@ describe("preview compared with synthetic destination state", () => {
       expect(preview.reaches?.map((entry) => entry.id)).toEqual(["ana.silva@example.test"])
       expect(preview.changes.join(" ")).toContain("To: ana.silva@example.test")
       await expect(declined.commit("reply_mail", preview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
 
       declined.allow("gws.reply_mail")
       const fresh = await declined.preview("plan_reply_mail", { threadId: "thread-example", body: "Thank you." })
       expect(fresh.planId).not.toBe(preview.planId)
       committed = await declined.commit("reply_mail", fresh.planId)
       expect(committed.output).toMatchObject(preview.output)
-      const sent = effects()
-      expect(sent).toHaveLength(1)
-      expect(sent[0]).toMatchObject({
-        operation: "gmail.reply",
-        tokenTag: tagOf(TOKENS.work),
-        flags: { messageId: "message-thread-example", to: "ana.silva@example.test", body: "Thank you." },
-      })
-      expect([sent[0]?.flags?.["to"]].flat()).toEqual(preview.reaches?.map((entry) => entry.id))
+      const state = workState()
+      expect(state.gmail.replies).toEqual([
+        {
+          id: "reply-1",
+          messageId: "message-thread-example",
+          to: ["ana.silva@example.test"],
+          body: "Thank you.",
+        },
+      ])
+      expect(state.gmail.replies[0]?.to).toEqual(preview.reaches?.map((entry) => entry.id))
+      expect(state.gmail.sent).toEqual([])
+      expect(state.gmail.drafts).toEqual([])
+      expect(state.calendar.events).toEqual({})
+      expect(state.calendar.responses).toEqual([])
+      expect(state.calendar.deletions).toEqual([])
+      committedState = JSON.stringify(rawState())
 
       await expect(declined.commit("reply_mail", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
       planId = fresh.planId
     } finally {
       await declined.close()
@@ -181,8 +234,8 @@ describe("preview compared with synthetic destination state", () => {
     const restarted = await world({ journalPath: declined.journalPath })
     try {
       await expect(restarted.commit("reply_mail", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({ operation: "gmail.reply", tokenTag: tagOf(TOKENS.work) })
+      expect(JSON.stringify(rawState())).toBe(committedState)
+      expect(workState().gmail.replies).toHaveLength(1)
     } finally {
       await restarted.close()
     }
@@ -200,33 +253,31 @@ describe("preview compared with synthetic destination state", () => {
     }
     let planId = ""
     let committed: { output: Record<string, unknown>; trust: string } | undefined
-    let preview: Awaited<ReturnType<typeof declined.preview>>
+    let committedState = ""
     try {
-      preview = await declined.preview("plan_send", { operation: "calendar.update_event", input })
+      const preview = await declined.preview("plan_send", { operation: "calendar.update_event", input })
       expect(preview.changes.join(" ")).toContain(`Add attachment(s) ${attachment} to the event.`)
       expect(preview.changes.join(" ")).toContain("Remove attachment(s) https://drive.google.com/file/d/example-old/view from the event.")
       expect(preview.reaches).toContainEqual({ id: "new.guest@example.test" })
       expect((preview.output["preview"] as { args: string[] }).args).toContain(`--addedAttachments=${attachment}`)
       await expect(declined.commit("commit_send", preview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
 
       declined.allow("gws.commit_send")
       const fresh = await declined.preview("plan_send", { operation: "calendar.update_event", input })
       committed = await declined.commit("commit_send", fresh.planId)
-      const updated = effects()
-      expect(updated).toHaveLength(1)
-      expect(updated[0]).toMatchObject({
-        operation: "calendar.update_event",
-        tokenTag: tagOf(TOKENS.work),
-        flags: {
-          eventId: "evt-7f3c9a",
-          addedAttachments: attachment,
-          removedAttachmentFileUrls: "https://drive.google.com/file/d/example-old/view",
-          addedAttendeeEmails: "new.guest@example.test",
-        },
+      const event = workState().calendar.events["evt-7f3c9a"]
+      expect(event).toEqual({
+        id: "evt-7f3c9a",
+        attendees: ["new.guest@example.test"],
+        attachments: [attachment],
       })
+      expect(event?.attachments).not.toContain("https://drive.google.com/file/d/example-old/view")
+      expect(Object.keys(workState().calendar.events)).toEqual(["evt-7f3c9a"])
+      committedState = JSON.stringify(rawState())
+
       await expect(declined.commit("commit_send", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
       planId = fresh.planId
     } finally {
       await declined.close()
@@ -235,37 +286,45 @@ describe("preview compared with synthetic destination state", () => {
     const restarted = await world({ journalPath: declined.journalPath, readRoots: [scratch] })
     try {
       await expect(restarted.commit("commit_send", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
+      expect(workState().calendar.events["evt-7f3c9a"]?.attachments).toEqual([attachment])
     } finally {
       await restarted.close()
     }
   })
 
-  it("restricted Drive share commits exactly the previewed audience and role once", async () => {
+  it("restricted Drive share commits exactly the previewed audience and role once with no public or space shares", async () => {
     const declined = await world({ decline: ["gws.drive_share"] })
     const input = { fileId: "example-file-id", role: "reader", emailAddress: "recipient@example.test" }
     let planId = ""
     let committed: { output: Record<string, unknown>; trust: string } | undefined
+    let committedState = ""
     try {
       const preview = await declined.preview("plan_drive_share", input)
       expect(preview.changes.join(" ")).toContain("Share the Drive file example-file-id with recipient@example.test as reader.")
       expect(preview.reaches).toEqual([{ id: "recipient@example.test" }])
       expect(JSON.stringify(preview.output)).not.toContain("anyoneWithLink")
       await expect(declined.commit("drive_share", preview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
 
       declined.allow("gws.drive_share")
       const fresh = await declined.preview("plan_drive_share", input)
       committed = await declined.commit("drive_share", fresh.planId)
-      const shared = effects()
-      expect(shared).toHaveLength(1)
-      expect(shared[0]).toMatchObject({
-        operation: "drive.share_file",
-        tokenTag: tagOf(TOKENS.work),
-        flags: { fileId: "example-file-id", role: "reader", emailAddress: "recipient@example.test" },
-      })
+      const permissions = workState().drive.permissions
+      expect(permissions).toEqual([
+        {
+          fileId: "example-file-id",
+          role: "reader",
+          emailAddress: "recipient@example.test",
+        },
+      ])
+      expect(permissions.filter((grant) => grant.permissionId === "anyoneWithLink" || grant.chatSpaceId !== undefined)).toEqual([])
+      expect(permissions.every((grant) => grant.permissionId === undefined && grant.chatSpaceId === undefined)).toBe(true)
+      expect([permissions[0]?.emailAddress]).toEqual(preview.reaches?.map((entry) => entry.id))
+      committedState = JSON.stringify(rawState())
+
       await expect(declined.commit("drive_share", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
       planId = fresh.planId
     } finally {
       await declined.close()
@@ -274,7 +333,8 @@ describe("preview compared with synthetic destination state", () => {
     const restarted = await world({ journalPath: declined.journalPath })
     try {
       await expect(restarted.commit("drive_share", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
+      expect(workState().drive.permissions).toHaveLength(1)
     } finally {
       await restarted.close()
     }
@@ -288,6 +348,7 @@ describe("preview compared with synthetic destination state", () => {
     let sheetsPlanId = ""
     let docsCommitted: { output: Record<string, unknown>; trust: string } | undefined
     let sheetsCommitted: { output: Record<string, unknown>; trust: string } | undefined
+    let committedState = ""
     try {
       const docsPreview = await declined.preview("plan_docs_update", { documentId: "document-example", requests: [request] })
       expect(docsPreview.changes.join(" ")).toContain('insertText "Hello from the preview."')
@@ -301,7 +362,7 @@ describe("preview compared with synthetic destination state", () => {
       expect(sheetsPreview.changes.join(" ")).toContain("three,four")
       expect(sheetsPreview.changes.join(" ")).toContain("Sheet1!A1")
       await expect(declined.commit("sheets_append", sheetsPreview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
 
       declined.allow("gws.docs_update")
       declined.allow("gws.sheets_append")
@@ -313,19 +374,33 @@ describe("preview compared with synthetic destination state", () => {
         values: rows,
       })
       sheetsCommitted = await declined.commit("sheets_append", freshSheets.planId)
-      const state = effects()
-      expect(state).toHaveLength(2)
-      expect(state.find((entry) => entry.operation === "docs.update_doc")).toMatchObject({
-        tokenTag: tagOf(TOKENS.work),
-        flags: { documentId: "document-example", requests: request },
+
+      const state = workState()
+      expect(state.docs.documents["document-example"]).toEqual({
+        documentId: "document-example",
+        text: "HHello from the preview.ello",
+        requests: [request],
       })
-      expect(state.find((entry) => entry.operation === "sheets.append_values")).toMatchObject({
-        tokenTag: tagOf(TOKENS.work),
-        flags: { spreadsheetId: "sheet-example", range: "Sheet1!A1", values: rows },
-      })
+      const sheet = state.sheets.spreadsheets["sheet-example"]
+      expect(sheet?.sheets?.Sheet1?.rows).toEqual([
+        ["one", "two"],
+        ["three", "four"],
+      ])
+      expect(sheet?.appends).toEqual([
+        {
+          range: "Sheet1!A1",
+          values: rows,
+          rows: [
+            ["one", "two"],
+            ["three", "four"],
+          ],
+        },
+      ])
+      committedState = JSON.stringify(rawState())
+
       await expect(declined.commit("docs_update", freshDocs.planId)).resolves.toEqual(docsCommitted)
       await expect(declined.commit("sheets_append", freshSheets.planId)).resolves.toEqual(sheetsCommitted)
-      expect(effects()).toHaveLength(2)
+      expect(JSON.stringify(rawState())).toBe(committedState)
       docsPlanId = freshDocs.planId
       sheetsPlanId = freshSheets.planId
     } finally {
@@ -336,7 +411,12 @@ describe("preview compared with synthetic destination state", () => {
     try {
       await expect(restarted.commit("docs_update", docsPlanId)).resolves.toEqual(docsCommitted)
       await expect(restarted.commit("sheets_append", sheetsPlanId)).resolves.toEqual(sheetsCommitted)
-      expect(effects()).toHaveLength(2)
+      expect(JSON.stringify(rawState())).toBe(committedState)
+      expect(workState().docs.documents["document-example"]?.requests).toEqual([request])
+      expect(workState().sheets.spreadsheets["sheet-example"]?.sheets?.Sheet1?.rows).toEqual([
+        ["one", "two"],
+        ["three", "four"],
+      ])
     } finally {
       await restarted.close()
     }
@@ -348,6 +428,7 @@ describe("preview compared with synthetic destination state", () => {
     const declined = await world({ decline: ["gws.commit_export"] })
     let planId = ""
     let committed: { output: Record<string, unknown>; trust: string } | undefined
+    let committedState = ""
     try {
       const preview = await declined.preview("plan_export", {
         operation: "drive.download_file_content",
@@ -358,7 +439,7 @@ describe("preview compared with synthetic destination state", () => {
       expect(existsSync(declinedDestination)).toBe(false)
       await expect(declined.commit("commit_export", preview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
       expect(existsSync(declinedDestination)).toBe(false)
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
 
       declined.allow("gws.commit_export")
       const fresh = await declined.preview("plan_export", {
@@ -377,15 +458,19 @@ describe("preview compared with synthetic destination state", () => {
         sha256: expectedSha,
       })
       expect((fresh.output["preview"] as { destinationPath?: string }).destinationPath).toBe(destination)
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({
-        operation: "drive.download_file_content",
-        tokenTag: tagOf(TOKENS.work),
-        flags: { fileId: "file-example", destinationPath: destination },
-      })
+      expect(workState().drive.exports).toEqual([
+        {
+          id: "export-1",
+          fileId: "file-example",
+          destinationPath: destination,
+          bytes: statSync(destination).size,
+        },
+      ])
+      expect(workState().drive.exports[0]?.destinationPath).toBe((fresh.output["preview"] as { destinationPath?: string }).destinationPath)
+      committedState = JSON.stringify(rawState())
       const beforeReplay = statSync(destination).mtimeMs
       await expect(declined.commit("commit_export", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
       expect(readFileSync(destination, "utf8")).toBe(written)
       expect(statSync(destination).mtimeMs).toBe(beforeReplay)
       planId = fresh.planId
@@ -396,7 +481,8 @@ describe("preview compared with synthetic destination state", () => {
     const restarted = await world({ journalPath: declined.journalPath })
     try {
       await expect(restarted.commit("commit_export", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(JSON.stringify(rawState())).toBe(committedState)
+      expect(workState().drive.exports).toHaveLength(1)
       expect(readFileSync(destination, "utf8")).toBe("synthetic export for file-example\n")
     } finally {
       await restarted.close()

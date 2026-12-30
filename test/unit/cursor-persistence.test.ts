@@ -179,8 +179,9 @@ afterAll(() => {
 
 describe("four cursor cases across page overlap and restart", () => {
   it("gmail resumes a trimmed page and provider page after restart, then polls through the drain overlap with a new thread", async () => {
+    const oldT1 = mailThread("t1", 0)
     writeResponses({
-      "gmail.search_threads": { threads: [mailThread("t1", 0), mailThread("t2", 3_600_000)], nextPageToken: "g1" },
+      "gmail.search_threads": { threads: [oldT1, mailThread("t2", 3_600_000)], nextPageToken: "g1" },
       "gmail.search_threads#g1": { threads: [mailThread("t3", 7_200_000)] },
     })
     const scope = { query: "in:inbox", order: "newest" }
@@ -202,11 +203,14 @@ describe("four cursor cases across page overlap and restart", () => {
 
     const ids = new Set([first.events[0]?.external_id, second.events[0]?.external_id, ...third.events.map((event) => event.external_id)])
     expect(ids).toEqual(new Set(["t1", "t2", "t3"]))
+    const walked = new Map([...first.events, ...second.events, ...third.events].map((event) => [event.external_id, event]))
 
     const beforePoll = Date.now()
-    writeResponses({ "gmail.search_threads": { threads: [mailThread("t4", 0)] } })
+    writeResponses({ "gmail.search_threads": { threads: [oldT1, mailThread("t4", 0)] } })
     const polled = await eventsInFreshRuntime({ source: "gmail", scope, cursor: third.cursor, limit: 10 })
-    expect(polled.events.map((event) => event.external_id)).toEqual(["t4"])
+    expect(polled.events.map((event) => event.external_id)).toEqual(["t1", "t4"])
+    expect(polled.events.find((event) => event.external_id === "t1")).toEqual(walked.get("t1"))
+    expect(new Set(polled.events.map((event) => event.external_id)).size).toBe(polled.events.length)
     expect(polled.account).toBe("work")
     const pollCall = calls().at(-1)!
     const pollFlags = flagsOf(pollCall)
@@ -221,8 +225,9 @@ describe("four cursor cases across page overlap and restart", () => {
   it("drive resumes a trimmed page and provider page after restart, then polls from the drained overlap with a new file", async () => {
     const since = new Date(Date.now() - 6 * 3_600_000).toISOString()
     const scope = { query: "mimeType = 'application/pdf'" }
+    const oldF1 = driveFile("f1", 0)
     writeResponses({
-      "drive.search_files": { files: [driveFile("f1", 0), driveFile("f2", 3_600_000)], nextPageToken: "d1" },
+      "drive.search_files": { files: [oldF1, driveFile("f2", 3_600_000)], nextPageToken: "d1" },
       "drive.search_files#d1": { files: [driveFile("f3", 7_200_000)] },
     })
     const first = await eventsInFreshRuntime({ source: "drive", scope, since, limit: 1 })
@@ -238,10 +243,13 @@ describe("four cursor cases across page overlap and restart", () => {
     expect(calls().some((call) => flagsOf(call)["pageToken"] === "d1")).toBe(true)
     const ids = new Set([first.events[0]?.external_id, second.events[0]?.external_id, ...third.events.map((event) => event.external_id)])
     expect(ids).toEqual(new Set(["f1", "f2", "f3"]))
+    const walked = new Map([...first.events, ...second.events, ...third.events].map((event) => [event.external_id, event]))
 
-    writeResponses({ "drive.search_files": { files: [driveFile("f4", 0)] } })
+    writeResponses({ "drive.search_files": { files: [oldF1, driveFile("f4", 0)] } })
     const polled = await eventsInFreshRuntime({ source: "drive", scope, cursor: third.cursor, limit: 10 })
-    expect(polled.events.map((event) => event.external_id)).toEqual(["f4"])
+    expect(polled.events.map((event) => event.external_id)).toEqual(["f1", "f4"])
+    expect(polled.events.find((event) => event.external_id === "f1")).toEqual(walked.get("f1"))
+    expect(new Set(polled.events.map((event) => event.external_id)).size).toBe(polled.events.length)
     const pollFlags = flagsOf(calls().at(-1)!)
     const bound = /modifiedTime >= '([^']+)'/.exec(String(pollFlags["query"]))?.[1]
     expect(bound).toBeDefined()
@@ -255,9 +263,10 @@ describe("four cursor cases across page overlap and restart", () => {
     const now = Date.now()
     const since = new Date(now - 2 * 24 * 3_600_000).toISOString()
     const scope = { calendars: ["primary"] }
+    const oldE1 = calendarItem("e1", now + 3_600_000)
     writeResponses({
       "calendar.list_calendars": { calendars: [{ id: "primary", primary: true, timeZone: "UTC", accessRole: "owner" }] },
-      "calendar.list_events": { items: [calendarItem("e1", now + 3_600_000)] },
+      "calendar.list_events": { items: [oldE1] },
     })
     const first = await eventsInFreshRuntime({ source: "calendar", scope, since, limit: 10 })
     expect(first.events.map((event) => event.external_id)).toEqual(["primary:e1"])
@@ -276,20 +285,23 @@ describe("four cursor cases across page overlap and restart", () => {
 
     writeResponses({
       "calendar.list_calendars": { calendars: [{ id: "primary", primary: true, timeZone: "UTC", accessRole: "owner" }] },
-      "calendar.list_events": { items: [calendarItem("e3", now + 2 * 3_600_000)] },
+      "calendar.list_events": { items: [oldE1, calendarItem("e3", now + 2 * 3_600_000)] },
     })
     const polled = await eventsInFreshRuntime({ source: "calendar", scope, cursor: second.cursor, limit: 10 })
-    expect(polled.events.map((event) => event.external_id)).toEqual(["primary:e3"])
+    expect(polled.events.map((event) => event.external_id)).toEqual(["primary:e1", "primary:e3"])
+    expect(polled.events.find((event) => event.external_id === "primary:e1")).toEqual(first.events[0])
+    expect(new Set(polled.events.map((event) => event.external_id)).size).toBe(polled.events.length)
     const pollFlags = flagsOf(calls().filter((call) => call.argv[0] === "calendar" && call.argv[1] === "list_events").at(-1)!)
     expect(Date.parse(String(pollFlags["startTime"]))).toBeGreaterThanOrEqual(Date.now() - 25 * 3_600_000)
   })
 
   it("chat resumes a message page, moves to the next conversation after restart, and polls from the drained overlap", async () => {
     const since = new Date(Date.now() - 24 * 3_600_000).toISOString()
+    const oldM1 = chatMessage("spaces/AAAA/messages/m1", 10_000)
     writeResponses({
       "chat.search_conversations": { spaces: [{ name: "spaces/AAAA" }, { name: "spaces/BBBB" }] },
       "chat.list_messages": {
-        messages: [chatMessage("spaces/AAAA/messages/m1", 10_000), chatMessage("spaces/AAAA/messages/m2", 20_000)],
+        messages: [oldM1, chatMessage("spaces/AAAA/messages/m2", 20_000)],
         nextPageToken: "m1",
       },
       "chat.list_messages#m1": { messages: [chatMessage("spaces/AAAA/messages/m3", 30_000)] },
@@ -320,13 +332,18 @@ describe("four cursor cases across page overlap and restart", () => {
       ...fourth.events.map((event) => event.external_id),
     ])
     expect(walkIds).toEqual(new Set(["spaces/AAAA/messages/m1", "spaces/AAAA/messages/m2", "spaces/AAAA/messages/m3", "spaces/BBBB/messages/b1"]))
+    const walked = new Map(
+      [...first.events, ...second.events, ...third.events, ...fourth.events].map((event) => [event.external_id, event]),
+    )
 
     writeResponses({
       "chat.search_conversations": { spaces: [{ name: "spaces/AAAA" }] },
-      "chat.list_messages": { messages: [chatMessage("spaces/AAAA/messages/new", 0)] },
+      "chat.list_messages": { messages: [oldM1, chatMessage("spaces/AAAA/messages/new", 0)] },
     })
     const polled = await eventsInFreshRuntime({ source: "chat", since, cursor: fourth.cursor, limit: 10 })
-    expect(polled.events.map((event) => event.external_id)).toEqual(["spaces/AAAA/messages/new"])
+    expect(polled.events.map((event) => event.external_id)).toEqual(["spaces/AAAA/messages/m1", "spaces/AAAA/messages/new"])
+    expect(polled.events.find((event) => event.external_id === "spaces/AAAA/messages/m1")).toEqual(walked.get("spaces/AAAA/messages/m1"))
+    expect(new Set(polled.events.map((event) => event.external_id)).size).toBe(polled.events.length)
     const pollFlags = flagsOf(calls().filter((call) => call.argv[0] === "chat" && call.argv[1] === "list_messages").at(-1)!)
     expect(pollFlags["conversationId"]).toBe("spaces/AAAA")
     const startTime = Date.parse(String(pollFlags["startTime"]))

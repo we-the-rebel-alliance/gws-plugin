@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -23,20 +24,34 @@ import { grantLedger, registerHost } from "../support/register-host.js"
 const fake = installFakeGwscli()
 const scratch = mkdtempSync(join(tmpdir(), "gws-rpc-confirm-"))
 const logPath = join(fake.directory, "rpc-confirm-calls.jsonl")
-const statePath = join(fake.directory, "rpc-confirm-state.jsonl")
+const statePath = join(fake.directory, "rpc-confirm-state.json")
 const ALLOW = [{ action: "*", resource: "*", effect: "allow" as const }]
 const SERVICES = ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks", "people"]
 const ACCESS_VALUE = "synthetic-confirm-work-value"
 
-interface Effect {
-  operation: string
-  flags?: Record<string, unknown>
+const tagOf = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 12)
+
+interface ProbeState {
+  gmail?: {
+    threads?: Record<string, { id: string; labels: string[] }>
+    drafts?: Record<string, unknown>[]
+    replies?: Record<string, unknown>[]
+    sent?: Record<string, unknown>[]
+  }
+  drive?: { exports?: { id: string; fileId: string; destinationPath: string; bytes: number }[] }
 }
 
-function effects(): Effect[] {
-  if (!existsSync(statePath)) return []
-  const text = readFileSync(statePath, "utf8").trim()
-  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as Effect)
+function rawState(): { version: number; accounts: Record<string, ProbeState> } {
+  if (!existsSync(statePath)) return { version: 1, accounts: {} }
+  return JSON.parse(readFileSync(statePath, "utf8")) as { version: number; accounts: Record<string, ProbeState> }
+}
+
+function workState(): ProbeState {
+  return rawState().accounts[tagOf(ACCESS_VALUE)] ?? {}
+}
+
+function stateText(): string {
+  return JSON.stringify(rawState())
 }
 
 async function world(options: { journalPath?: string; decline?: string[]; permissions?: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "ask" | "deny" }[] } = {}) {
@@ -263,14 +278,15 @@ describe("RPC confirmation probes", () => {
     try {
       const declined = await first.preview("plan_archive_mail", { threadId: "thread-example" })
       await expect(first.commit("archive_mail", declined.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
       first.allow("gws.archive_mail")
       const fresh = await first.preview("plan_archive_mail", { threadId: "thread-example" })
       committed = await first.commit("archive_mail", fresh.planId)
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({ operation: "gmail.unlabel_thread", flags: { threadId: "thread-example" } })
+      expect(workState().gmail?.threads?.["thread-example"]).toEqual({ id: "thread-example", labels: ["UNREAD"] })
+      expect(workState().gmail?.threads?.["thread-example"]?.labels).not.toContain("INBOX")
+      const archivedState = stateText()
       await expect(first.commit("archive_mail", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(stateText()).toBe(archivedState)
       planId = fresh.planId
     } finally {
       await first.close()
@@ -278,7 +294,8 @@ describe("RPC confirmation probes", () => {
     const restarted = await world({ journalPath: first.journalPath })
     try {
       await expect(restarted.commit("archive_mail", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(workState().gmail?.threads?.["thread-example"]).toEqual({ id: "thread-example", labels: ["UNREAD"] })
+      expect(workState().gmail?.replies).toEqual([])
     } finally {
       await restarted.close()
     }
@@ -292,17 +309,23 @@ describe("RPC confirmation probes", () => {
     try {
       const declined = await first.preview("plan_draft_mail", input)
       await expect(first.commit("draft_mail", declined.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
       first.allow("gws.draft_mail")
       const fresh = await first.preview("plan_draft_mail", input)
       committed = await first.commit("draft_mail", fresh.planId)
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({
-        operation: "gmail.create_draft",
-        flags: { to: "ana.silva@example.test", subject: "Quarter draft", body: "Draft body." },
-      })
+      expect(workState().gmail?.drafts).toEqual([
+        {
+          id: "draft-1",
+          to: ["ana.silva@example.test"],
+          cc: [],
+          bcc: [],
+          subject: "Quarter draft",
+          body: "Draft body.",
+        },
+      ])
+      const draftState = stateText()
       await expect(first.commit("draft_mail", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(stateText()).toBe(draftState)
       planId = fresh.planId
     } finally {
       await first.close()
@@ -310,7 +333,7 @@ describe("RPC confirmation probes", () => {
     const restarted = await world({ journalPath: first.journalPath })
     try {
       await expect(restarted.commit("draft_mail", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(workState().gmail?.drafts).toHaveLength(1)
     } finally {
       await restarted.close()
     }
@@ -323,14 +346,21 @@ describe("RPC confirmation probes", () => {
     try {
       const declined = await first.preview("plan_reply_mail", { threadId: "thread-example", body: "Thank you." })
       await expect(first.commit("reply_mail", declined.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
       first.allow("gws.reply_mail")
       const fresh = await first.preview("plan_reply_mail", { threadId: "thread-example", body: "Thank you." })
       committed = await first.commit("reply_mail", fresh.planId)
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({ operation: "gmail.reply", flags: { body: "Thank you." } })
+      expect(workState().gmail?.replies).toEqual([
+        {
+          id: "reply-1",
+          messageId: "message-thread-example",
+          to: ["ana.silva@example.test"],
+          body: "Thank you.",
+        },
+      ])
+      const replyState = stateText()
       await expect(first.commit("reply_mail", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(stateText()).toBe(replyState)
       planId = fresh.planId
     } finally {
       await first.close()
@@ -338,7 +368,7 @@ describe("RPC confirmation probes", () => {
     const restarted = await world({ journalPath: first.journalPath })
     try {
       await expect(restarted.commit("reply_mail", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(workState().gmail?.replies).toHaveLength(1)
     } finally {
       await restarted.close()
     }
@@ -357,7 +387,7 @@ describe("RPC confirmation probes", () => {
       })
       await expect(first.commit("commit_export", declined.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
       expect(existsSync(declinedDestination)).toBe(false)
-      expect(effects()).toEqual([])
+      expect(rawState().accounts).toEqual({})
       first.allow("gws.commit_export")
       const fresh = await first.preview("plan_export", {
         operation: "drive.download_file_content",
@@ -365,10 +395,17 @@ describe("RPC confirmation probes", () => {
       })
       committed = await first.commit("commit_export", fresh.planId)
       expect(readFileSync(approvedDestination, "utf8")).toBe("synthetic export for file-example\n")
-      expect(effects()).toHaveLength(1)
-      expect(effects()[0]).toMatchObject({ operation: "drive.download_file_content", flags: { destinationPath: approvedDestination } })
+      expect(workState().drive?.exports).toEqual([
+        {
+          id: "export-1",
+          fileId: "file-example",
+          destinationPath: approvedDestination,
+          bytes: statSync(approvedDestination).size,
+        },
+      ])
+      const exportState = stateText()
       await expect(first.commit("commit_export", fresh.planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(stateText()).toBe(exportState)
       planId = fresh.planId
     } finally {
       await first.close()
@@ -376,7 +413,7 @@ describe("RPC confirmation probes", () => {
     const restarted = await world({ journalPath: first.journalPath })
     try {
       await expect(restarted.commit("commit_export", planId)).resolves.toEqual(committed)
-      expect(effects()).toHaveLength(1)
+      expect(workState().drive?.exports).toHaveLength(1)
       expect(readFileSync(approvedDestination, "utf8")).toBe("synthetic export for file-example\n")
     } finally {
       await restarted.close()
@@ -440,7 +477,7 @@ describe("RPC confirmation probes", () => {
       try {
         const plan = await denied.preview(entry.planMethod, entry.input)
         await expect(denied.commit(entry.commitMethod, plan.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-        expect(effects()).toEqual([])
+        expect(rawState().accounts).toEqual({})
         if (entry.commitMethod === "commit_export") expect(existsSync(join(scratch, "denied-export.txt"))).toBe(false)
       } finally {
         await denied.close()
