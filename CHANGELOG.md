@@ -3,6 +3,18 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4] - 2026-12-30
+
+- **Canonical README:** aligns `README.md` to the ten-section layout, adds `## Release` and `## Licence`, and moves
+  `## Connection screens` into `docs/accounts.md` with a link from `## Documentation`.
+- **Permissions prose:** removes stale `effect: "ask"` wording from skills and docs so they reflect the allow-by-default
+  behaviour under `access: "all"`, where `ask-changes` asks for every mutating call, `read-only` denies them, and user
+  OpenCode rules always apply.
+- **Complete skills:** covers all 10 sources and all 30 actions in `skills/`, including `gws.people`,
+  `gws.slides.update`, `gws.calendar.propose-time` and `gws.revoke`.
+- **Release metadata:** updates `package.json`, `package-lock.json`, `manifest/native.json`, `fixtures/conformance.json`,
+  docs, tests and the install pin to `0.1.4`, and rebuilds `dist/index.js`.
+
 ## [0.1.3] - 2026-12-30
 
 - **Contract `v0.8.3`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.8.3` (`cccf84a31421717b335bde9f7d06bf86e5a863ec`), rebuilds `dist/index.js`, and updates docs, skills, fixtures and tests for allow-by-default permissions under `options.access: "all"` (`ask-changes` asks for mutating methods, `read-only` denies them, `effect: "deny"` and user OpenCode rules always apply, and `methodRequiresAsk` is removed from `access`). Adds the static account profile `access` default `"read"` and hides the plugin's top-level permission `access` from the contract's dynamic account rights inheritance while passing each added profile's resolved account access explicitly, so dynamic account adds and syncs resolve valid `read` or `write` account access.

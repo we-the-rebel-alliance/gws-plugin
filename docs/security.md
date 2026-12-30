@@ -109,9 +109,8 @@ names the operation, class, redacted arguments, recipients and destination. The 
 A commit takes only `{ planId }`, resolves the account from the plan, rechecks policy and files, and runs the stored
 command once. Permissions are allowed by default under `access: "all"`; the person adds OpenCode permission rules (ask or
 deny) or sets `access: "ask-changes"` (ask for every mutating method) or `access: "read-only"` (deny every mutating
-method). A manifest `effect: "deny"` method is refused at every level, and user OpenCode rules always apply. Confirmation
-sensitive methods that declare `effect: "ask"` still require an explicit permission ask or host-signed action grant when
-called by an app. A refusal leaves no provider effect; a completed plan replays its stored result without running the
+method). A manifest `effect: "deny"` method is refused at every level, and user OpenCode rules always apply. A refusal
+leaves no provider effect; a completed plan replays its stored result without running the
 command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically.
 
 `register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder

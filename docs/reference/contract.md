@@ -23,12 +23,12 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.4
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
 (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com`,
-`native.json` and `native-provenance.json`. The pinned `gwscli` files for release `v0.1.3` are
+`native.json` and `native-provenance.json`. The pinned `gwscli` files for release `v0.1.4` are
 listed in `manifest/native.json` and `native/pins.json`, and verifies both the downloaded archive and the executable
 (including cached copies) against their SHA-256 digests and byte sizes.
 

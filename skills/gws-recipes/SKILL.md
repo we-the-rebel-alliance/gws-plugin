@@ -47,7 +47,9 @@ For an update, preview with `tools.gws.plan_calendar_event_update` (or generic `
 `calendar.update_event`) and check that the preview names every new time, location, title, description and guest
 addition or removal before committing with `tools.gws.calendar_event_update` or `commit_send`.
 
-For an invitation, preview with `tools.gws.plan_calendar_rsvp` and commit with `tools.gws.calendar_rsvp`. For today's
+For an invitation, preview with `tools.gws.plan_calendar_rsvp` and commit with `tools.gws.calendar_rsvp`. To propose
+another time, preview with `tools.gws.plan_calendar_propose_time` and commit with `tools.gws.calendar_propose_time`; it
+answers tentatively or declines with a note for the organiser and does not move the event. For today's
 agenda, call `tools.gws.calendar_today`; its optional `calendarId` defaults to `primary`, or names one calendar id or
 email address, and `$me` is refused. On a host-authorised `contractRead`, the host binds `calendarId` to the exact
 restricted `calendar` grant selector, refuses a whole-source grant, missing grant selector or supplied empty value, and
@@ -103,6 +105,12 @@ For a named act, preview it with its typed plan and commit with only the planId:
 `plan_trash_mail` and `trash_mail`, `plan_calendar_event_update` and `calendar_event_update`,
 `plan_calendar_event_delete` and `calendar_event_delete`, `plan_sheets_append` and `sheets_append`, and
 `plan_slides_update` and `slides_update`.
+
+## Accounts
+
+To revoke an interactive alias's sign-in and purge its plugin audit metadata, preview with `tools.gws.plan_revoke` and
+commit with `tools.gws.commit_revoke` and only its `planId`. Check `tools.gws.status` when an alias's sign-in state is
+unclear.
 
 ## Safety and recovery
 

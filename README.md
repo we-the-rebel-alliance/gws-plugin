@@ -80,19 +80,13 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 - **Publishes:** GitHub Releases, never npm. Each stable release carries the packed package, the
   `plugin-contract` conformance report, `SHA256SUMS`, the official `gwscli` binary gzip for `darwin-arm64`,
   `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gwscli-<target>.gz`, `native.json` and
-  `native-provenance.json`. The pinned `gwscli` files for release `v0.1.3` are listed in
+  `native-provenance.json`. The pinned `gwscli` files for release `v0.1.4` are listed in
   `manifest/native.json` and `native/pins.json`, and checks both the compressed download and the decompressed
   executable against those SHA-256 digests and byte sizes (including on cache reads). `binary.path` remains supported.
 - **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.8.3`, the exact OpenCode `2.6.7` host through
   `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.
-
-## Connection screens
-
-Apps can read `./package.json`, `./presentation.v1.json` and the Google provider artwork (`./icon.svg`,
-`./icon-128.png`, `./icon-256.png`) without loading `./server`. See
-[connection screens for your app](docs/accounts.md#connection-screens-for-your-app).
 
 ## Highlights
 
@@ -109,7 +103,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.4
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +111,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
 opencode
 ```
 
-`v0.1.3` targets OpenCode 2.6.7.
+`v0.1.4` targets OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
@@ -129,8 +123,9 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 
 - **Getting started**: [installation](docs/getting-started/installation.md), [quickstart](docs/getting-started/quickstart.md),
   [configuration](docs/configuration.md).
-- **Guides**: [accounts](docs/accounts.md), [writing changes](docs/guides/changes.md),
-  [automations](docs/automations.md), [troubleshooting](docs/guides/troubleshooting.md), [security](docs/security.md).
+- **Guides**: [accounts](docs/accounts.md), including [connection screens for your app](docs/accounts.md#connection-screens-for-your-app),
+  [writing changes](docs/guides/changes.md), [automations](docs/automations.md),
+  [troubleshooting](docs/guides/troubleshooting.md), [security](docs/security.md).
 - **Reference**: [contract](docs/reference/contract.md), [capabilities](docs/capabilities.md),
   [errors](docs/reference/errors.md).
 - **Development**: [architecture](docs/development/architecture.md), [testing](docs/development/testing.md),
@@ -313,3 +308,15 @@ npm run check
 
 `npm run check` runs brand checks, lint, typecheck, bundle, unit tests, contract conformance, host tests, pack smoke and
 docs drift. See [testing](docs/development/testing.md).
+
+## Release
+
+A release is an annotated tag `v<version>` on a green commit of `master`. The version and the `CHANGELOG.md` section are
+prepared in a release pull request, and `.github/workflows/release.yml` calls the reusable plugin release workflow at
+`676c58ee37ae4d3661ffca68150f37bfe84adabc`. Releases are not published to npm; a consumer pins
+`github:we-the-rebel-alliance/gws-plugin#v0.1.4`. The native job attaches the pinned official `gwscli` assets from
+`manifest/native.json`. The steps are in [release](docs/development/release.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

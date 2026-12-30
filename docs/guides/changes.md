@@ -38,10 +38,8 @@ answer goes to gwscli's stdin. If the person declines, cancels the form, or the 
 Permissions are allowed by default under `access: "all"`: every non-denied method runs without a forced prompt, and
 the person adds OpenCode permission rules (ask or deny) or sets `access: "ask-changes"` (ask for every mutating method)
 or `access: "read-only"` (deny every mutating method). A manifest `effect: "deny"` method is refused at every level, and
-user OpenCode rules always apply. Before gwscli runs, an app calling an action commit that declares `effect: "ask"` still
-needs an explicit host confirmation: a permission ask or a host-signed single-use action grant for the exact `{ planId }`
-digest. Destructive, sharing, export and sending actions show the resolved target, recipients, changes and destination
-in the preview. A refusal leaves the plan unspent when it happens before dispatch; an ambiguous provider outcome is
+user OpenCode rules always apply. Destructive, sharing, export and sending actions show the resolved target, recipients,
+changes and destination in the preview. A refusal leaves the plan unspent when it happens before dispatch; an ambiguous provider outcome is
 reported as uncertain and not replayed automatically. Duplicate commits of a completed plan return the stored result
 without running the provider command again.
 
