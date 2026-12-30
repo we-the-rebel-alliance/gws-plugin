@@ -35,13 +35,15 @@ OpenCode session form with the choices Google offers, such as Allow once, Always
 answer goes to gwscli's stdin. If the person declines, cancels the form, or the form cannot be shown, the plugin sends
 `DENY_ONCE` and returns `PERMISSION_DENIED` with the contract's final next step. Do not retry the same change.
 
-Before gwscli runs, a non-read commit over RPC needs an answered OpenCode permission ask or a host-signed single-use
-action grant for the exact `{ planId }` digest. An allow rule alone is not a confirmation. Non-local actions and the
-share, delete, export and send commits declare `effect: "ask"`, so they ask even at `access: "all"`. Destructive,
-sharing, export and sending actions show the resolved target, recipients, changes and destination in the preview. A
-refusal leaves the plan unspent when it happens before dispatch; an ambiguous provider outcome is reported as uncertain
-and not replayed automatically. Duplicate commits of a completed plan return the stored result without running the
-provider command again.
+Permissions are allowed by default under `access: "all"`: every non-denied method runs without a forced prompt, and
+the person adds OpenCode permission rules (ask or deny) or sets `access: "ask-changes"` (ask for every mutating method)
+or `access: "read-only"` (deny every mutating method). A manifest `effect: "deny"` method is refused at every level, and
+user OpenCode rules always apply. Before gwscli runs, an app calling an action commit that declares `effect: "ask"` still
+needs an explicit host confirmation: a permission ask or a host-signed single-use action grant for the exact `{ planId }`
+digest. Destructive, sharing, export and sending actions show the resolved target, recipients, changes and destination
+in the preview. A refusal leaves the plan unspent when it happens before dispatch; an ambiguous provider outcome is
+reported as uncertain and not replayed automatically. Duplicate commits of a completed plan return the stored result
+without running the provider command again.
 
 ## Exports
 

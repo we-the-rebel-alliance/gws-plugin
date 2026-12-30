@@ -520,3 +520,13 @@ export function docsUpdateDetails(requests: unknown): string[] {
   if (list.length > maxShown) lines.push(`(${list.length - maxShown} more request(s) not shown here.)`)
   return lines
 }
+
+/** Concrete per-request change summaries for a Google Slides presentations.batchUpdate call. */
+export function slidesUpdateDetails(requests: unknown): string[] {
+  const list = Array.isArray(requests) ? requests : typeof requests === "string" ? [requests] : []
+  if (list.length === 0) return []
+  const maxShown = 6
+  const lines = list.slice(0, maxShown).map((item, index) => `Change ${index + 1}: ${summarizeDocsRequest(item)}`)
+  if (list.length > maxShown) lines.push(`(${list.length - maxShown} more request(s) not shown here.)`)
+  return lines
+}

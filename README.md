@@ -52,12 +52,12 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
   command, recipients and local destination. `commit_*` takes only the single-use `planId`. Export writes a local file
   only inside configured write roots.
 - **Feeds and snapshots.** Four events sources (`gws.gmail`, `gws.calendar`, `gws.chat`, `gws.drive`) list a service as
-  contract events through a cursor bound to the account and exact scope, and five snapshots (`gws.gmail.attention`,
-  `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`) read the latest state on demand with exact scope-bound selectors
+  contract events through a cursor bound to the account and exact scope, and six snapshots (`gws.gmail.attention`,
+  `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`, `gws.people`) read the latest state on demand with exact scope-bound selectors
   (`calendarId` defaults to `primary`; no `$me` expansion; `gws.doc` reads Drive files through `drive.read_file_content`). Every source read uses the contract `read` door, so it passes the same
   policy, audit and token handling as any other read.
-- **Typed actions on top.** Twenty-three typed actions, such as `gws.mail.reply`, `gws.calendar.rsvp`, `gws.calendar.propose-time`, `gws.chat.send`,
-  `gws.tasks.complete`, `gws.drive.share` and `gws.sheets.append`, preview and commit one named act backed by
+- **Typed actions on top.** Twenty-four typed actions, such as `gws.mail.reply`, `gws.calendar.rsvp`, `gws.calendar.propose-time`, `gws.chat.send`,
+  `gws.tasks.complete`, `gws.drive.share`, `gws.sheets.append` and `gws.slides.update`, preview and commit one named act backed by
   `runtime.plan` and `runtime.commit`, so they inherit the same policy, recipient rules, audit, and Google's own
   approval. Each preview writes nothing and each commit takes only its `planId`.
 - **Google's own approvals.** When gwscli asks for confirmation on stderr, the plugin renders the choices in a trusted
@@ -74,16 +74,16 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 ## Contract
 
 - **For:** Google Workspace in OpenCode through the official `gwscli`. OpenCode holds sign-in and permission boundaries;
-  the plugin declares accounts, 72 methods, 9 sources and 29 actions through `plugin-contract` v0.8.1 using
+  the plugin declares accounts, 75 methods, 10 sources and 30 actions through `plugin-contract` v0.8.3 using
   capabilities manifest version 2.
 - **Not for:** the OpenCode host, the plugin contract or the managed deployment repository.
 - **Publishes:** GitHub Releases, never npm. Each stable release carries the packed package, the
   `plugin-contract` conformance report, `SHA256SUMS`, the official `gwscli` binary gzip for `darwin-arm64`,
   `darwin-x64`, `linux-arm64-gnu` and `linux-x64-gnu` as `gwscli-<target>.gz`, `native.json` and
-  `native-provenance.json`. The pinned `gwscli` files for release `v0.1.2` are listed in
+  `native-provenance.json`. The pinned `gwscli` files for release `v0.1.3` are listed in
   `manifest/native.json` and `native/pins.json`, and checks both the compressed download and the decompressed
   executable against those SHA-256 digests and byte sizes (including on cache reads). `binary.path` remains supported.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.8.1`, the exact OpenCode `2.6.7` host through
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` at `v0.8.3`, the exact OpenCode `2.6.7` host through
   `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and official `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`.
 - **Run by:** a person installs a release tag in OpenCode; the host loads the committed `dist/index.js` and needs no
   build step.
@@ -109,7 +109,7 @@ Apps can read `./package.json`, `./presentation.v1.json` and the Google provider
 
 ```sh
 # install the plugin
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.2
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
 
 # open OpenCode and sign in:
 # /connect -> Google Workspace (work), using a Desktop OAuth client marked for an AI-powered agent
@@ -117,7 +117,7 @@ opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.2
 opencode
 ```
 
-`v0.1.2` targets OpenCode 2.6.7.
+`v0.1.3` targets OpenCode 2.6.7.
 
 The Google Cloud project behind the OAuth client must enable the product API and its `*mcp.googleapis.com` service
 (each service's exact pair is in Google's gwscli setup guide). At `access: "ask-changes"` or `"read-only"`, run
@@ -157,6 +157,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
 | `doc_read` | read | optional | `drive.read_file_content` |
 | `tasks_list` | read | optional | `tasks.list_tasks` |
+| `people_list` | read | optional | `people.search_contacts` |
 | `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `plan_send` | read | optional | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
@@ -215,6 +216,8 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `docs_update` | write | none | `docs.update_doc` |
 | `plan_sheets_append` | read | optional | `sheets.append_values` |
 | `sheets_append` | write | none | `sheets.append_values` |
+| `plan_slides_update` | read | optional | `slides.update_presentation` |
+| `slides_update` | write | none | `slides.update_presentation` |
 
 ### Sources
 
@@ -229,6 +232,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
 | `gws.drive` | events | `file` | `events_list` | file | true | `drive.search_files` | free |
 | `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_tasks` | free |
+| `gws.people` | snapshot | `table` | `people_list` | work | true | `people.search_contacts` | free |
 
 ### Actions
 
@@ -263,6 +267,7 @@ The site is at <https://we-the-rebel-alliance.github.io/gws-plugin/>. Its source
 | `gws.drive.trash` | irreversible | `plan_drive_trash` | `drive_trash` |
 | `gws.docs.update` | local | `plan_docs_update` | `docs_update` |
 | `gws.sheets.append` | local | `plan_sheets_append` | `sheets_append` |
+| `gws.slides.update` | local | `plan_slides_update` | `slides_update` |
 
 ### Bus events
 

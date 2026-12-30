@@ -77,7 +77,7 @@ afterAll(() => {
 
 describe("generic and specialised parity", () => {
   it("declares complete v2 action metadata with truthful classes and effects", () => {
-    expect(manifest.actions).toHaveLength(29)
+    expect(manifest.actions).toHaveLength(30)
     for (const action of manifest.actions) {
       expect(action.title.trim()).not.toBe("")
       expect(action.description.trim()).not.toBe("")

@@ -142,15 +142,15 @@ describe("scopes and branded presentation", () => {
 })
 
 describe("source declarations and exact scope-bound selectors", () => {
-  it("keeps all nine sources personal, classified, free and scoped as declared", () => {
-    expect(manifest.sources).toHaveLength(9)
+  it("keeps all ten sources personal, classified, free and scoped as declared", () => {
+    expect(manifest.sources).toHaveLength(10)
     for (const source of manifest.sources) {
       expect(source.private).toBe(true)
       expect(source.category).toBeTruthy()
       expect(source.operations.length).toBeGreaterThan(0)
       expect(source.cost.class).toBe("free")
       // Every advertised signal is a real changed-bus emitter; file snapshots advertise none.
-      if (source.id === "gws.image" || source.id === "gws.doc") expect(source.signals).toBeUndefined()
+      if (source.id === "gws.image" || source.id === "gws.doc" || source.id === "gws.people") expect(source.signals).toBeUndefined()
       else expect(source.signals).toEqual(["bus"])
       expect(manifest.methods[source.method]?.class).toBe("read")
     }

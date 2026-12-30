@@ -18,6 +18,7 @@ import {
   hasRecipientValue,
   labeledMailReaches,
   recipientGroupLines,
+  slidesUpdateDetails,
   textPreviewLines,
 } from "./domain/text.js"
 import type { AccountProfile, CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
@@ -524,6 +525,9 @@ export class Operations {
       }
       if (resolved.operation === "docs.update_doc") {
         extraDetails.push(...docsUpdateDetails(resolved.input["requests"]))
+      }
+      if (resolved.operation === "slides.update_presentation") {
+        extraDetails.push(...slidesUpdateDetails(resolved.input["requests"]))
       }
       if (resolved.operation === "tasks.delete_task" && resolved.input["deleteSeries"] === true) {
         extraDetails.push("Google cannot restore a deleted recurring series.")

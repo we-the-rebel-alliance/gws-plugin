@@ -3,10 +3,10 @@
 ## Install the plugin
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.2
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
 ```
 
-`v0.1.2` targets OpenCode 2.6.7.
+`v0.1.3` targets OpenCode 2.6.7.
 
 OpenCode loads the committed bundle. The package has no runtime dependencies and no install scripts.
 

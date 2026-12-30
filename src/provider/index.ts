@@ -19,6 +19,7 @@ import { clearCalendarListCache } from "./sources/calendar-events.js"
 import { calendarToday } from "./sources/calendar.js"
 import { gmailAttention } from "./sources/gmail-attention.js"
 import { imagesRead } from "./sources/images.js"
+import { peopleList } from "./sources/people.js"
 import { tasksList } from "./sources/tasks.js"
 
 /** How long the binary version probe may take. */
@@ -260,6 +261,11 @@ export class Runtime {
   /** Read the task list snapshot. */
   async tasksList(account: string, ctx: CallContext) {
     return this.invocation(ctx, (control) => tasksList(this)(account, { ...ctx, ...control }))
+  }
+
+  /** Read the account's Google contacts as a table snapshot. */
+  async peopleList(account: string, ctx: CallContext) {
+    return this.invocation(ctx, (control) => peopleList(this)(account, { ...ctx, ...control }))
   }
 
   /** Forget in-memory tokens and delete audit metadata for one alias after revocation. */

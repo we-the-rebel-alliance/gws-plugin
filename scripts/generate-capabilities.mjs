@@ -85,6 +85,7 @@ const methodTable = () => {
     images_read: { class: "read", accounts: "optional", operations: ["drive.download_file_content", "drive.get_file_metadata"] },
     doc_read: { class: "read", accounts: "optional", operations: ["drive.read_file_content"] },
     tasks_list: { class: "read", accounts: "optional", operations: ["tasks.list_tasks"] },
+    people_list: { class: "read", accounts: "optional", operations: ["people.search_contacts"] },
   }
   const ASK_COMMITS = new Set(["send", "share", "delete", "export"])
   for (const category of ["write", "send", "share", "delete", "export"]) {
@@ -139,6 +140,7 @@ const TYPED = [
   ["plan_drive_trash", "drive_trash", "gws.drive.trash"],
   ["plan_docs_update", "docs_update", "gws.docs.update"],
   ["plan_sheets_append", "sheets_append", "gws.sheets.append"],
+  ["plan_slides_update", "slides_update", "gws.slides.update"],
 ]
 
 /** The class each typed action's commit runs: the method's own class and the effect it declares. */
@@ -166,6 +168,7 @@ const TYPED_CLASS = {
   "gws.drive.trash": "delete",
   "gws.docs.update": "write",
   "gws.sheets.append": "write",
+  "gws.slides.update": "write",
 }
 
 /** The effects each typed action declares: a non-local consequence requires explicit confirmation. */
@@ -193,6 +196,7 @@ const TYPED_EFFECTS = {
   "gws.drive.trash": ["irreversible"],
   "gws.docs.update": ["local"],
   "gws.sheets.append": ["local"],
+  "gws.slides.update": ["local"],
 }
 
 /** The gwscli operation each typed action's commit asserts. */
@@ -220,6 +224,7 @@ const TYPED_OPERATION = {
   "gws.drive.trash": "drive.trash_file",
   "gws.docs.update": "docs.update_doc",
   "gws.sheets.append": "sheets.append_values",
+  "gws.slides.update": "slides.update_presentation",
 }
 
 /** How each typed action binds a source event item to its input, when a person can take it on one. */
@@ -242,6 +247,7 @@ const TYPED_EVENTS = {
   "gws.drive.trash": { kind: "file", input: { fileId: "ids.fileId" } },
   "gws.docs.update": { kind: "file", input: { documentId: "ids.fileId" } },
   "gws.sheets.append": { kind: "file", input: { spreadsheetId: "ids.fileId" } },
+  "gws.slides.update": { kind: "file", input: { presentationId: "ids.fileId" } },
 }
 
 /** The source prefixes each typed action applies to. */
@@ -269,6 +275,7 @@ const TYPED_SOURCES = {
   "gws.drive.trash": ["gws.drive"],
   "gws.docs.update": ["gws.drive"],
   "gws.sheets.append": ["gws.drive"],
+  "gws.slides.update": ["gws.drive"],
 }
 
 /** One typed action's person-facing title. */
@@ -296,6 +303,7 @@ const TYPED_TITLE = {
   "gws.drive.trash": "Trash a file",
   "gws.docs.update": "Change a document",
   "gws.sheets.append": "Append rows",
+  "gws.slides.update": "Change a presentation",
 }
 
 /** One typed action's person-facing description. */
@@ -323,6 +331,7 @@ const TYPED_DESCRIPTION = {
   "gws.drive.trash": "Move a Drive file to the trash.",
   "gws.docs.update": "Apply a batch of changes to a Google Doc.",
   "gws.sheets.append": "Append rows to a Google Sheet.",
+  "gws.slides.update": "Apply a batch of changes to a Google Slides presentation.",
 }
 
 /** The action inputs and outputs: the mail pair keeps its own schemas, every other typed action its input and result. */
@@ -336,7 +345,7 @@ function actionShape(action) {
   return { input: schemas.typedActionInput(action), output: schemas.typedActionOutput(action) }
 }
 
-/** The source declarations: nine sources across nine services. */
+/** The source declarations: ten sources across nine services. */
 function sources() {
   return [
     {
@@ -570,6 +579,19 @@ function sources() {
       service: { id: "gws.tasks", label: "Tasks" },
       operations: ["tasks.list_tasks"],
       signals: ["bus"],
+      private: true,
+      cost: { class: "free" },
+      maxBytes: 65_536,
+    },
+    {
+      id: "gws.people",
+      kind: "snapshot",
+      category: "work",
+      output: "table",
+      method: "people_list",
+      input: { source: "people" },
+      service: { id: "gws.people", label: "Contacts" },
+      operations: ["people.search_contacts"],
       private: true,
       cost: { class: "free" },
       maxBytes: 65_536,

@@ -21,6 +21,7 @@ Every method and bus event the manifest declares.
 | `images_read` | read | optional | `drive.download_file_content`, `drive.get_file_metadata` |
 | `doc_read` | read | optional | `drive.read_file_content` |
 | `tasks_list` | read | optional | `tasks.list_tasks` |
+| `people_list` | read | optional | `people.search_contacts` |
 | `plan_write` | read | optional | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `commit_write` | write | none | `chat.mark_as_read`, `chat.mark_as_unread`, `chat.update_notification_settings`, `docs.update_doc`, `drive.copy_file`, `drive.create_file`, `drive.resolve_comment_thread`, `drive.update_file`, `drive.upload_file_revision`, `gmail.create_draft`, `gmail.create_filter`, `gmail.create_label`, `gmail.label_message`, `gmail.label_thread`, `gmail.mark_message_spam`, `gmail.mark_thread_spam`, `gmail.unlabel_message`, `gmail.unlabel_thread`, `gmail.unmark_message_spam`, `gmail.unmark_thread_spam`, `gmail.untrash_message`, `gmail.untrash_thread`, `gmail.update_draft`, `gmail.update_label`, `gmail.update_message_labels`, `sheets.append_values`, `sheets.copy_sheet_to_another_spreadsheet`, `sheets.insert_dimension`, `sheets.update_formulas`, `sheets.update_spreadsheet`, `sheets.update_values`, `slides.update_presentation`, `tasks.complete_task`, `tasks.create_task`, `tasks.create_task_list`, `tasks.move_task`, `tasks.uncomplete_task`, `tasks.undelete_task`, `tasks.update_task`, `tasks.update_task_list` |
 | `plan_send` | read | optional | `calendar.create_event`, `calendar.respond_to_event`, `calendar.update_event`, `chat.add_reaction`, `chat.send_message`, `drive.add_comment_reply`, `drive.request_access`, `gmail.forward`, `gmail.reply`, `gmail.send_message` |
@@ -79,6 +80,8 @@ Every method and bus event the manifest declares.
 | `docs_update` | write | none | `docs.update_doc` |
 | `plan_sheets_append` | read | optional | `sheets.append_values` |
 | `sheets_append` | write | none | `sheets.append_values` |
+| `plan_slides_update` | read | optional | `slides.update_presentation` |
+| `slides_update` | write | none | `slides.update_presentation` |
 
 ### Sources
 
@@ -93,6 +96,7 @@ Every method and bus event the manifest declares.
 | `gws.chat` | events | `message` | `events_list` | chat | true | `chat.list_messages`, `chat.search_conversations` | free |
 | `gws.drive` | events | `file` | `events_list` | file | true | `drive.search_files` | free |
 | `gws.tasks` | snapshot | `list` | `tasks_list` | work | true | `tasks.list_tasks` | free |
+| `gws.people` | snapshot | `table` | `people_list` | work | true | `people.search_contacts` | free |
 
 ### Actions
 
@@ -127,6 +131,7 @@ Every method and bus event the manifest declares.
 | `gws.drive.trash` | irreversible | `plan_drive_trash` | `drive_trash` |
 | `gws.docs.update` | local | `plan_docs_update` | `docs_update` |
 | `gws.sheets.append` | local | `plan_sheets_append` | `sheets_append` |
+| `gws.slides.update` | local | `plan_slides_update` | `slides_update` |
 
 ### Bus events
 
@@ -168,9 +173,10 @@ Every method and bus event the manifest declares.
   page, frontier or prefix, or a legacy positional cursor with `CURSOR_INVALID` or `UNAVAILABLE` rather than skipping
   a conversation. A hydrated Gmail thread must match the requested thread id and be readable; an unreadable or
   mismatched thread is reported as failed and the cursor is held back.
-- `gmail_attention`, `calendar_today`, `images_read` and `tasks_list` read the snapshot sources: the unread inbox threads
-  that need a reply, today's events on one calendar in its own time zone, one picture as a data URI, and the open tasks,
-  each as the contract's declared output. `images_read` requires the `fileId` param; `calendar_today` accepts an optional
+- `gmail_attention`, `calendar_today`, `images_read`, `doc_read`, `tasks_list` and `people_list` read the snapshot
+  sources: the unread inbox threads that need a reply, today's events on one calendar in its own time zone, one picture
+  as a data URI, one document as a markdown note, the open tasks and the account's Google contacts as a table, each as
+  the contract's declared output. `images_read` requires the `fileId` param; `calendar_today` accepts an optional
   `calendarId` param, `primary` by default, and refuses `$me`. On the host-authorised `contractRead` path, the host binds
   `calendarId` to the exact scalar `calendar` selector and `fileId` to the exact scalar `file` selector: the resolved
   value must match the restricted grant, and a whole-source grant, missing or empty grant selector or supplied empty
@@ -183,30 +189,33 @@ Every method and bus event the manifest declares.
   `gws.mail.reply`, `gws.mail.archive`, `gws.mail.send`, `gws.mail.forward`, `gws.mail.draft`, `gws.mail.label`,
   `gws.mail.trash`, `gws.calendar.rsvp`, `gws.calendar.event-create`, `gws.calendar.event-update`,
   `gws.calendar.event-delete`, `gws.chat.send`, `gws.chat.react`, `gws.chat.mark-read`, `gws.tasks.create`,
-  `gws.tasks.complete`, `gws.tasks.delete`, `gws.drive.share`, `gws.drive.comment`, `gws.drive.trash`, `gws.docs.update`
-  and `gws.sheets.append`. Each preview writes nothing and names the same fields a person confirms; each commit takes only
+  `gws.tasks.complete`, `gws.tasks.delete`, `gws.drive.share`, `gws.drive.comment`, `gws.drive.trash`, `gws.docs.update`,
+  `gws.sheets.append` and `gws.slides.update`. Each preview writes nothing and names the same fields a person confirms; each commit takes only
   the `planId` its preview answered and inherits the plugin's policy, recipient rules, audit, and Google's own human
   approval. A preview names every recipient and change exactly or refuses rather than cutting the list or text short:
   Chat send and react previews carry the exact message text and target, Tasks delete names a recurring-series deletion,
-  Sheets append shows the exact rows, and Calendar event updates show their new times, location, title, description
-  and attendee additions and removals on both the typed and generic routes. Generic previews redact all content-like
-  flags (bodies, subjects, sheet rows, Docs requests, recurrence data and comments) while showing false booleans and
-  every other flag exactly.
+  Sheets append shows the exact rows, Docs and Slides updates summarise their batch requests, and Calendar event
+  updates show their new times, location, title, description and attendee additions and removals on both the typed and
+  generic routes. Generic previews redact all content-like flags (bodies, subjects, sheet rows, Docs and Slides
+  requests, recurrence data and comments) while showing false booleans and every other flag exactly.
 - `plan_revoke` and `commit_revoke` preview and revoke an alias's interactive sign-in state and purge its plugin audit
   metadata.
 - Every action declares a title, description, `reversible` boolean and v2 `effects` list. The six generic class actions
-  and the 23 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
-  share, delete, export and send commits carry `effect: "ask"`, so they require an explicit host confirmation even at
-  `access: "all"`. A preview answers no `planId` itself; the register mints it. The typed actions and the generic class
-  actions enforce the same policy, recipient checks and native approval bridge.
+  and the 24 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
+  share, delete, export and send commits carry `effect: "ask"`: permissions are allowed by default under `access: "all"`,
+  while an app calling those confirmation-sensitive commits still needs an explicit permission ask or host-signed action
+  grant, and OpenCode user rules, `ask-changes`, `read-only` and `effect: "deny"` always apply. A preview answers no
+  `planId` itself; the register mints it. The typed actions and the generic class actions enforce the same policy,
+  recipient checks and native approval bridge.
 
 ## Sources
 
-The manifest declares nine sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
-`gws.drive`) and five snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`). Every source is
-personal (`private: true`), has a semantic category, a non-empty operation list and a free cost declaration; all sources except
-the `gws.image` and `gws.doc` file snapshots carry the `bus` signal. Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as any
-other read, and the plugin never calls Google itself. The Gmail and Drive feeds carry exact opaque query scopes (Gmail
+The manifest declares ten sources across the nine services: four events feeds (`gws.gmail`, `gws.calendar`, `gws.chat`,
+`gws.drive`) and six snapshots (`gws.gmail.attention`, `gws.calendar.today`, `gws.image`, `gws.doc`, `gws.tasks`,
+`gws.people`). Every source is personal (`private: true`), has a semantic category, a non-empty operation list and a
+free cost declaration; all sources except the `gws.image`, `gws.doc` and `gws.people` snapshots carry the `bus` signal.
+Every read goes through the contract `read` door, so a source read passes the same policy, audit and token handling as
+any other read, and the plugin never calls Google itself. The Gmail and Drive feeds carry exact opaque query scopes (Gmail
 also an exact scalar order); the Calendar feed names an exact set of calendars; Chat reads the whole account.
 `gws.calendar.today`, `gws.image` and `gws.doc` declare exact scalar selectors (`calendar` and `file`) and bind `calendarId` and
 `fileId` to them; `calendarId` defaults to `primary`, and `gws.doc` requires `drive.read_file_content`. Every scope key publishes its kind and exact meaning. On the

@@ -236,7 +236,7 @@ describe("broker HTTP 429 and bridge rate-limit mapping", () => {
   })
 
   it("maps connectorToken RATE_LIMITED and bridge UNAVAILABLE HTTP 429 responses to RATE_LIMITED", async () => {
-    // Exercise the direct RATE_LIMITED contract result returned by plugin-contract v0.8.1.
+    // Exercise the direct RATE_LIMITED contract result returned by plugin-contract v0.8.3.
     connectorOverride.current = async () => ({
       ok: false,
       code: "RATE_LIMITED",

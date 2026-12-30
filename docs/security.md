@@ -107,10 +107,12 @@ SHA-256 fingerprints between plan and commit. A destination file is not overwrit
 A plan writes nothing and runs no Google command. It stores the exact argv and file fingerprints; the public preview
 names the operation, class, redacted arguments, recipients and destination. The contract mints the single-use `planId`.
 A commit takes only `{ planId }`, resolves the account from the plan, rechecks policy and files, and runs the stored
-command once. The reply to a public change is confirmed through OpenCode's permission ask or, over RPC, an answered ask
-or host-signed action grant. Destructive, sharing, export and sending methods declare `effect: "ask"` so a host asks
-even at `access: "all"`. A refusal leaves no provider effect; a completed plan replays its stored result without running
-the command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically.
+command once. Permissions are allowed by default under `access: "all"`; the person adds OpenCode permission rules (ask or
+deny) or sets `access: "ask-changes"` (ask for every mutating method) or `access: "read-only"` (deny every mutating
+method). A manifest `effect: "deny"` method is refused at every level, and user OpenCode rules always apply. Confirmation
+sensitive methods that declare `effect: "ask"` still require an explicit permission ask or host-signed action grant when
+called by an app. A refusal leaves no provider effect; a completed plan replays its stored result without running the
+command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically.
 
 `register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder
 (`$XDG_DATA_HOME`, otherwise `~/.local/share`), readable only by your account; it holds the whole preview, with message

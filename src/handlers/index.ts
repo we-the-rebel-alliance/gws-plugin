@@ -20,7 +20,7 @@ import { probeHandler } from "./probe.js"
 import { readHandler } from "./read.js"
 import { planRevokeHandler, revokeHandler } from "./revoke.js"
 import { schemaHandler } from "./schema.js"
-import { calendarTodayHandler, docReadHandler, gmailAttentionHandler, imagesReadHandler, tasksListHandler } from "./snapshots.js"
+import { calendarTodayHandler, docReadHandler, gmailAttentionHandler, imagesReadHandler, peopleListHandler, tasksListHandler } from "./snapshots.js"
 import { statusHandler, type StatusCheckToken } from "./status.js"
 import type { StatusState } from "./state.js"
 
@@ -69,6 +69,7 @@ export function createHandlers(input: {
     images_read: imagesReadHandler(runtime),
     doc_read: docReadHandler(runtime),
     tasks_list: tasksListHandler(runtime),
+    people_list: peopleListHandler(runtime),
     ...Object.fromEntries(CATEGORIES.map((category) => [`plan_${category}`, planHandler(runtime, category)])),
     ...Object.fromEntries(CATEGORIES.map((category) => [`commit_${category}`, commitHandler(runtime, category)])),
     plan_reply_mail: planReplyMailHandler(runtime),

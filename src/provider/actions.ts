@@ -17,6 +17,7 @@ import {
   recipientGroupLines,
   recordOf,
   secretKindsOf,
+  slidesUpdateDetails,
   textPreviewLines,
 } from "./domain/text.js"
 import { assertPlanBudget } from "./operations.js"
@@ -607,6 +608,20 @@ export const DOCS_UPDATE: TypedAction = {
   extraChanges: (input) => docsUpdateDetails(input["requests"]),
   flags: (input) => ({
     documentId: input["documentId"],
+    ...(input["requests"] === undefined ? {} : { requests: input["requests"] }),
+    ...(input["writeControl"] === undefined ? {} : { writeControl: input["writeControl"] }),
+  }),
+}
+
+/** `gws.slides.update`: apply a batch of requests to a Google Slides presentation. */
+export const SLIDES_UPDATE: TypedAction = {
+  id: "gws.slides.update",
+  operation: "slides.update_presentation",
+  category: "write",
+  describe: (input) => `Apply ${countOf(input["requests"])} change(s) to the Google Slides presentation ${String(input["presentationId"] ?? "")}.`,
+  extraChanges: (input) => slidesUpdateDetails(input["requests"]),
+  flags: (input) => ({
+    presentationId: input["presentationId"],
     ...(input["requests"] === undefined ? {} : { requests: input["requests"] }),
     ...(input["writeControl"] === undefined ? {} : { writeControl: input["writeControl"] }),
   }),

@@ -8,8 +8,8 @@ imports only the contract's published modules.
 
 Google Workspace in OpenCode through the official Google Workspace CLI (`gwscli`): Gmail, Calendar, Drive, Docs,
 Sheets, Slides, Chat, Tasks and People. The plugin holds several account aliases through OpenCode integrations and makes
-every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 72 methods,
-9 personal sources, 29 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
+every change a preview plan followed by one matching commit. Its `capabilities` manifest is version 2, with 75 methods,
+10 personal sources, 30 actions and presentation sidecar version 1, for the exact OpenCode 2.6.7 host.
 
 ## Not for
 
@@ -23,12 +23,12 @@ GitHub Releases are the only publication. A release is a tag `vX.Y.Z` on `master
 `package.json` version is `X.Y.Z`. Install a tag with:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.2
+opencode plugin add github:we-the-rebel-alliance/gws-plugin#v0.1.3
 ```
 
 Each release carries the packed package, `conformance.json`, `SHA256SUMS`, the official `gwscli` gzip for each target
 (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) built and verified from `dl.google.com`,
-`native.json` and `native-provenance.json`. The pinned `gwscli` files for release `v0.1.2` are
+`native.json` and `native-provenance.json`. The pinned `gwscli` files for release `v0.1.3` are
 listed in `manifest/native.json` and `native/pins.json`, and verifies both the downloaded archive and the executable
 (including cached copies) against their SHA-256 digests and byte sizes.
 
@@ -36,7 +36,7 @@ listed in `manifest/native.json` and `native/pins.json`, and verifies both the d
 
 | What | From | Pin |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.8.1, at commit `ac7885054679c116c4df5633dfd6a258063fd324` |
+| `@we-the-rebel-alliance/plugin-contract` | plugin-contract | `@we-the-rebel-alliance/plugin-contract` v0.8.3, at commit `cccf84a31421717b335bde9f7d06bf86e5a863ec` |
 | OpenCode | OpenCode | exact `2.6.7`, through `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7 |
 | Official Google Workspace CLI | Google | `gwscli` `1.0.24.1047115588` from `dl.google.com/workspace-cli`, pinned by SHA-256 and size in `native/provenance.json` and `manifest/native.json` |
 

@@ -80,7 +80,7 @@ describe("read-policy declarations", () => {
     expect(drive.scope?.keys).toEqual([expect.objectContaining({ key: "query", kind: "opaque" })])
     expect(drive.scope?.keys[0]?.describe).toContain("host-authorised contractRead")
 
-    for (const id of ["gws.chat", "gws.gmail.attention", "gws.tasks"]) {
+    for (const id of ["gws.chat", "gws.gmail.attention", "gws.tasks", "gws.people"]) {
       const source = compiled(id)
       expect(source.scope).toBeUndefined()
       expect(source.params).toBeUndefined()

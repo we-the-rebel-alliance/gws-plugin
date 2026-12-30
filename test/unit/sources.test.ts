@@ -54,7 +54,7 @@ describe("events_list sources", () => {
       if (source?.kind === "events") expect(source.reads, id).toBe(expected.reads)
     }
     const mapped = manifest.actions.filter((action) => action.appliesTo?.events !== undefined)
-    expect(mapped).toHaveLength(18)
+    expect(mapped).toHaveLength(19)
     for (const action of mapped) {
       for (const binding of action.appliesTo?.events ?? []) {
         const kind = typeof binding.kind === "string" ? binding.kind : binding.kind?.[0]
@@ -83,6 +83,7 @@ describe("events_list sources", () => {
     expect(byId["gws.calendar.event-update"]).toEqual([{ kind: "event", input: { eventId: "ids.eventId", calendarId: "ids.calendarId" } }])
     expect(byId["gws.chat.send"]).toEqual([{ kind: "message", input: { conversationId: "ids.space", threadId: "ids.thread" }, promptField: "messageText" }])
     expect(byId["gws.drive.trash"]).toEqual([{ kind: "file", input: { fileId: "ids.fileId" } }])
+    expect(byId["gws.slides.update"]).toEqual([{ kind: "file", input: { presentationId: "ids.fileId" } }])
     expect(manifest.actions.find((action) => action.id === "gws.mail.send")?.appliesTo?.events).toBeUndefined()
   })
 
@@ -226,7 +227,7 @@ describe("events_list sources", () => {
 })
 
 describe("snapshot sources", () => {
-  it("reads the attention feed, today's agenda, one picture and the task list", async () => {
+  it("reads the attention feed, today's agenda, one picture, the task list and the contacts table", async () => {
     const runtime = await makeRuntime()
     try {
       const attention = await runtime.gmailAttention("work", ctx)
@@ -245,6 +246,18 @@ describe("snapshot sources", () => {
       expect(tasks.data).toMatchObject({ editable: true })
       const items = (tasks.data as { items: { id: string; text: string }[] }).items
       expect(items[0]).toMatchObject({ id: "task-1", text: "Send the budget" })
+
+      const people = await runtime.peopleList("work", ctx)
+      expect(people.data).toMatchObject({
+        columns: [
+          { key: "name", label: "Name" },
+          { key: "email", label: "Email" },
+          { key: "phone", label: "Phone" },
+          { key: "organization", label: "Organization" },
+        ],
+      })
+      const rows = (people.data as { rows: { name?: string | null; email?: string | null }[] }).rows
+      expect(rows[0]).toMatchObject({ name: "Ana Silva", email: "ana.silva@example.test" })
     } finally {
       await runtime.close()
     }
@@ -280,7 +293,7 @@ describe("snapshot sources", () => {
     })
   })
 
-  it("answers the four snapshot outputs the contract's own schema accepts, inside each source's maxBytes", async () => {
+  it("answers the five snapshot outputs the contract's own schema accepts, inside each source's maxBytes", async () => {
     const runtime = await makeRuntime()
     try {
       const attention = await runtime.gmailAttention("work", ctx)
@@ -301,6 +314,11 @@ describe("snapshot sources", () => {
       const image = await runtime.imagesRead("work", "file-example", ctx)
       const drawn = checkOutput("image", { dataUri: `data:${image.answer.mime};base64,${image.answer.base64}`, alt: "A picture from Google Workspace" })
       expect(drawn.ok, drawn.ok ? "" : drawn.problems.join("; ")).toBe(true)
+
+      const people = await runtime.peopleList("work", ctx)
+      const table = checkOutput("table", people.data)
+      expect(table.ok, table.ok ? "" : table.problems.join("; ")).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify({ data: people.data, asOf: people.at, trust: "untrusted" }))).toBeLessThanOrEqual(65_536)
     } finally {
       await runtime.close()
     }

@@ -45,7 +45,7 @@ async function createWorld(options: {
       accounts: {
         work: options.account ?? {
           mode: "access_token",
-          enabledServices: ["gmail", "calendar", "chat", "drive", "docs", "sheets", "tasks"],
+          enabledServices: ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks"],
           tokenEnv: "GWS_TEST_VALUE",
           domains: ["example.test"],
         },
@@ -335,6 +335,13 @@ describe("preview contents", () => {
         requests: [JSON.stringify({ deleteContentRange: { range: { startIndex: 1, endIndex: 500 } } })],
       })) as { changes: string[] }
       expect(docs.changes.join(" ")).toContain("deleteContentRange 1..500")
+
+      // Slides update discloses concrete request details too
+      const slides = (await world.call("plan_slides_update", {
+        presentationId: "presentation-1",
+        requests: [JSON.stringify({ createSlide: {} })],
+      })) as { changes: string[] }
+      expect(slides.changes.join(" ")).toContain("createSlide")
 
       // An outside member and a folder move are named, and a reply shows its text
       const move = (await world.call("plan_share", { operation: "drive.update_file", input: { fileId: "f1", parentId: "folder-2" } })) as { changes: string[] }

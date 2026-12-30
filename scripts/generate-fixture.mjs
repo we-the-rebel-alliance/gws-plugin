@@ -132,10 +132,14 @@ const gmailCursor = cursor("gmail", "work", { q: "0".repeat(16), a: Date.parse("
 const calendarCursor = cursor("calendar", "work", { c: "0".repeat(16), w: Date.parse("2026-11-14T00:00:00.000Z") }, calendarScope)
 const chatCursor = cursor("chat", "work", { a: Date.parse("2026-11-20T08:55:00.000Z") })
 const driveCursor = cursor("drive", "work", { q: "0".repeat(16), a: Date.parse("2026-11-19T15:30:00.000Z") }, driveScope)
+const gmailUnscopedCursor = cursor("gmail", "work", { q: "1".repeat(16), a: Date.parse("2026-11-20T08:42:00.000Z") })
+const calendarUnscopedCursor = cursor("calendar", "work", { c: "1".repeat(16), w: Date.parse("2026-11-14T00:00:00.000Z") })
+const driveUnscopedCursor = cursor("drive", "work", { q: "1".repeat(16), a: Date.parse("2026-11-19T15:30:00.000Z") })
 
 const sourceFixture = {
   "gws.gmail": {
     cases: [
+      { name: "unscoped inbox", input: { source: "gmail" }, expect: "page", answer: page({ source: "gmail", account: "work", events: [gmailEvent], cursor: gmailUnscopedCursor, more: true }) },
       { name: "newest in:inbox", input: { source: "gmail", scope: gmailScope }, expect: "page", answer: page({ source: "gmail", account: "work", scope: gmailScope, events: [gmailEvent], cursor: gmailCursor, more: true }) },
       { name: "the next page is empty", input: { source: "gmail", cursor: gmailCursor, scope: gmailScope }, expect: "empty", answer: page({ source: "gmail", account: "work", scope: gmailScope, events: [], cursor: gmailCursor, more: false }) },
     ],
@@ -153,6 +157,7 @@ const sourceFixture = {
   },
   "gws.calendar": {
     cases: [
+      { name: "unscoped primary", input: { source: "calendar" }, expect: "page", answer: page({ source: "calendar", account: "work", events: [calendarEvent], cursor: calendarUnscopedCursor, more: true }) },
       { name: "primary", input: { source: "calendar", scope: calendarScope }, expect: "page", answer: page({ source: "calendar", account: "work", scope: calendarScope, events: [calendarEvent], cursor: calendarCursor, more: true }) },
       { name: "the next page is empty", input: { source: "calendar", cursor: calendarCursor, scope: calendarScope }, expect: "empty", answer: page({ source: "calendar", account: "work", scope: calendarScope, events: [], cursor: calendarCursor, more: false }) },
     ],
@@ -210,6 +215,7 @@ const sourceFixture = {
   },
   "gws.drive": {
     cases: [
+      { name: "unscoped recent files", input: { source: "drive" }, expect: "page", answer: page({ source: "drive", account: "work", events: [driveEvent], cursor: driveUnscopedCursor, more: true }) },
       { name: "one query", input: { source: "drive", scope: driveScope }, expect: "page", answer: page({ source: "drive", account: "work", scope: driveScope, events: [driveEvent], cursor: driveCursor, more: true }) },
       { name: "the next page is empty", input: { source: "drive", cursor: driveCursor, scope: driveScope }, expect: "empty", answer: page({ source: "drive", account: "work", scope: driveScope, events: [], cursor: driveCursor, more: false }) },
     ],
@@ -220,6 +226,24 @@ const sourceFixture = {
     snapshot: {
       answer: {
         data: { items: [{ id: "task-1", text: "Send the budget", note: "To the finance team.", due: "2026-11-22" }], editable: true },
+        asOf: AS_OF,
+        trust: "untrusted",
+      },
+    },
+  },
+  "gws.people": {
+    probe: { answer: { source: "people", account: "work", owner: owner("work"), scopes: ["https://www.googleapis.com/auth/contacts.readonly"], trust: "untrusted" } },
+    snapshot: {
+      answer: {
+        data: {
+          columns: [
+            { key: "name", label: "Name" },
+            { key: "email", label: "Email" },
+            { key: "phone", label: "Phone" },
+            { key: "organization", label: "Organization" },
+          ],
+          rows: [{ name: "Ana Silva", email: "ana.silva@example.test", phone: "+44 20 7946 0000", organization: "Example Ltd (Director)" }],
+        },
         asOf: AS_OF,
         trust: "untrusted",
       },
@@ -289,6 +313,7 @@ const actionFixture = [
   typedAction("gws.drive.trash", { action: "gws.drive.trash", operation: "drive.trash_file", category: "delete", result: { ok: true } }),
   typedAction("gws.docs.update", { action: "gws.docs.update", operation: "docs.update_doc", category: "write", result: { ok: true } }),
   typedAction("gws.sheets.append", { action: "gws.sheets.append", operation: "sheets.append_values", category: "write", result: { ok: true } }),
+  typedAction("gws.slides.update", { action: "gws.slides.update", operation: "slides.update_presentation", category: "write", result: { ok: true } }),
 ]
 
 /** The refusals the fixture records: one scope shortfall per account, so a host can say what each lacks. */
@@ -341,6 +366,7 @@ const rpcInputs = {
   plan_drive_trash: { fileId: "file-example" },
   plan_docs_update: { documentId: "document-example", requests: ["[{\"insertText\":{\"text\":\"Hi\"}}]"] },
   plan_sheets_append: { spreadsheetId: "sheet-example", range: "Sheet1!A1", values: ["one,two"] },
+  plan_slides_update: { presentationId: "presentation-example", requests: ["[{\"createSlide\":{}}]"] },
 }
 
 const fixture = {
@@ -354,6 +380,19 @@ const fixture = {
     required: { method: "events_list", code: "ACCOUNT_REQUIRED" },
     unknown: { method: "events_list", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" },
     cursors: [{ method: "events_list", account: "work", other: "personal", code: "CURSOR_INVALID" }],
+    isolation: {
+      method: "events_list",
+      first: "work",
+      second: "personal",
+      isolated: true,
+    },
+    ownerSwap: {
+      method: "events_list",
+      account: "work",
+      previousOwner: "mailto:owner-prev",
+      nextOwner: "mailto:owner-next",
+      code: "CURSOR_INVALID",
+    },
   },
   sources: sourceFixture,
   events: { emitted: ["changed"], status },

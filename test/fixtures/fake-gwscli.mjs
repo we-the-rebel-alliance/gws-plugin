@@ -169,6 +169,19 @@ const HANDLERS = {
   "gmail.forward": () => ({ id: "msg-forward-example", threadId: "thread-forward" }),
 
   "people.get_user_profile": () => ({ emailAddresses: [{ value: "person@example.test" }], names: [{ displayName: "Ana Silva" }] }),
+  "people.search_contacts": () => ({
+    results: [
+      {
+        person: {
+          resourceName: "people/contact-example",
+          names: [{ displayName: "Ana Silva" }],
+          emailAddresses: [{ value: "ana.silva@example.test" }],
+          phoneNumbers: [{ value: "+44 20 7946 0000" }],
+          organizations: [{ name: "Example Ltd", title: "Director" }],
+        },
+      },
+    ],
+  }),
 
   "calendar.list_calendars": () => ({
     calendars: [{ id: "primary", summary: "Primary", timeZone: "Europe/London", primary: true }],

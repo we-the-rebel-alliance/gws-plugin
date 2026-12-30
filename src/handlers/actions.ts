@@ -19,6 +19,7 @@ import {
   MAIL_SEND,
   MAIL_TRASH,
   SHEETS_APPEND,
+  SLIDES_UPDATE,
   TASKS_COMPLETE,
   TASKS_CREATE,
   TASKS_DELETE,
@@ -58,6 +59,7 @@ const CAPABILITIES: Readonly<Record<string, string>> = {
   "gws.drive.trash": "gws.drive",
   "gws.docs.update": "gws.drive",
   "gws.sheets.append": "gws.drive",
+  "gws.slides.update": "gws.drive",
 }
 
 /** One typed action's preview and commit descriptions, with exact inputs and routing boundaries. */
@@ -188,6 +190,12 @@ const DESCRIPTIONS: Readonly<Record<string, { readonly preview: string; readonly
     commit:
       "Commit a sheets_append plan: append rows to the Google Sheet exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Sheets, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
   },
+  plan_slides_update: {
+    preview:
+      "Preview applying batch changes to a Google Slides presentation; writes nothing. Inputs: presentationId, optional requests and writeControl; optional account. Show preview, then slides_update with planId. Use for Google Slides, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+    commit:
+      "Commit a slides_update plan: apply the Google Slides batch changes exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Slides, not local PDFs, Slack, Notion, Telegram or Wispr Flow.",
+  },
 }
 
 /** Nudge every declared source a commit changed. */
@@ -263,5 +271,6 @@ export function typedActionHandlers(runtime: Runtime): Record<string, MethodHand
     ...entry(DRIVE_TRASH, "plan_drive_trash", "drive_trash"),
     ...entry(DOCS_UPDATE, "plan_docs_update", "docs_update"),
     ...entry(SHEETS_APPEND, "plan_sheets_append", "sheets_append"),
+    ...entry(SLIDES_UPDATE, "plan_slides_update", "slides_update"),
   }
 }
