@@ -59,9 +59,8 @@ tools.gws.commit_send({ "planId": "<planId>" })
 
 Plans write nothing and run no stored change. A commit runs the exact stored command. Permissions are allowed by
 default under `access: "all"`; user OpenCode ask or deny rules always apply, `ask-changes` asks for every mutating method,
-and `read-only` denies every mutating method. An app calling a confirmation-sensitive action commit still needs an
-explicit permission ask or a host-signed single-use action grant. If Google asks for confirmation, gwscli pauses and the
-plugin shows an OpenCode session form to the person; only the person can choose. A cancelled form or a refusal returns
+and `read-only` denies every mutating method. If Google asks for confirmation, gwscli pauses and the plugin shows an
+OpenCode session form to the person; only the person can choose. A cancelled form or a refusal returns
 `PERMISSION_DENIED` and does not run the change. A completed plan replays its stored result without running again.
 
 ## Export to a local file

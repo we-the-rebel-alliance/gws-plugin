@@ -187,8 +187,9 @@ Every method and bus event the manifest declares.
   Google. The commit tool with the matching name runs the stored plan with the plan's `planId`.
 - The typed actions each preview and commit one named act backed by `runtime.plan` and `runtime.commit`:
   `gws.mail.reply`, `gws.mail.archive`, `gws.mail.send`, `gws.mail.forward`, `gws.mail.draft`, `gws.mail.label`,
-  `gws.mail.trash`, `gws.calendar.rsvp`, `gws.calendar.event-create`, `gws.calendar.event-update`,
-  `gws.calendar.event-delete`, `gws.chat.send`, `gws.chat.react`, `gws.chat.mark-read`, `gws.tasks.create`,
+  `gws.mail.trash`, `gws.calendar.rsvp`, `gws.calendar.propose-time`, `gws.calendar.event-create`,
+  `gws.calendar.event-update`, `gws.calendar.event-delete`, `gws.chat.send`, `gws.chat.react`, `gws.chat.mark-read`,
+  `gws.tasks.create`,
   `gws.tasks.complete`, `gws.tasks.delete`, `gws.drive.share`, `gws.drive.comment`, `gws.drive.trash`, `gws.docs.update`,
   `gws.sheets.append` and `gws.slides.update`. Each preview writes nothing and names the same fields a person confirms; each commit takes only
   the `planId` its preview answered and inherits the plugin's policy, recipient rules, audit, and Google's own human
@@ -201,12 +202,10 @@ Every method and bus event the manifest declares.
 - `plan_revoke` and `commit_revoke` preview and revoke an alias's interactive sign-in state and purge its plugin audit
   metadata.
 - Every action declares a title, description, `reversible` boolean and v2 `effects` list. The six generic class actions
-  and the 24 typed actions keep the same preview/commit classes. Non-local consequences (notify or irreversible) and
-  share, delete, export and send commits carry `effect: "ask"`: permissions are allowed by default under `access: "all"`,
-  while an app calling those confirmation-sensitive commits still needs an explicit permission ask or host-signed action
-  grant, and OpenCode user rules, `ask-changes`, `read-only` and `effect: "deny"` always apply. A preview answers no
-  `planId` itself; the register mints it. The typed actions and the generic class actions enforce the same policy,
-  recipient checks and native approval bridge.
+  and the 24 typed actions keep the same preview/commit classes. Under `access: "all"` every non-denied method runs
+  without a forced prompt; OpenCode user rules, `ask-changes`, `read-only` and `effect: "deny"` always apply. A preview
+  answers no `planId` itself; the register mints it. The typed actions and the generic class actions enforce the same
+  policy, recipient checks and native approval bridge.
 
 ## Sources
 

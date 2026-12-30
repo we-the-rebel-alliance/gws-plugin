@@ -32,11 +32,18 @@ describe("packaged skills", () => {
     expect(main.content).toMatch(/untrusted/i)
     expect(main.content).toMatch(/\$me/)
     expect(main.content).toMatch(/approval/i)
+    expect(main.content).not.toContain('effect: "ask"')
     const recipes = byName["gws-recipes"]!
     expect(recipes.content).toMatch(/untrusted/i)
     expect(recipes.content).toMatch(/planId/)
     expect(recipes.content).toMatch(/NEEDS_SIGN_IN/)
     expect(recipes.content).toMatch(/SCOPE_MISSING/)
     expect(recipes.content).toMatch(/PERMISSION_DENIED/)
+  })
+
+  it("covers every declared source and action across the skills", () => {
+    const content = readSkills().map((skill) => skill.content).join("\n")
+    for (const source of manifest.sources) expect(content, `skills omit source ${source.id}`).toContain(source.id)
+    for (const action of manifest.actions) expect(content, `skills omit action ${action.id}`).toContain(action.id)
   })
 })
