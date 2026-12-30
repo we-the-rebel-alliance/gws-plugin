@@ -33,7 +33,7 @@ afterAll(() => {
   rmSync(writeRoot, { recursive: true, force: true })
 })
 
-const SERVICES = ["gmail", "calendar", "chat", "drive", "tasks", "docs", "sheets", "people"]
+const SERVICES = ["gmail", "calendar", "chat", "drive", "tasks", "docs", "sheets", "slides", "people"]
 const PACKAGE = "@we-the-rebel-alliance/gws-plugin"
 /** The clock every grant in this suite is made at, and the key id the register trusts. */
 const NOW = 1_800_000_000
@@ -200,6 +200,7 @@ const CASES: readonly Case[] = [
   { id: "gws.drive.trash", input: { fileId: "file-example" }, commitCarries: "result" },
   { id: "gws.docs.update", input: { documentId: "document-example", requests: ['[{"insertText":{"text":"Hi"}}]'] }, commitCarries: "result" },
   { id: "gws.sheets.append", input: { spreadsheetId: "sheet-example", range: "Sheet1!A1", values: ["one,two"] }, commitCarries: "result" },
+  { id: "gws.slides.update", input: { presentationId: "presentation-example", requests: ['[{"createSlide":{}}]'] }, commitCarries: "result" },
 ]
 
 describe("every action through the real register, act and a host-signed grant", () => {

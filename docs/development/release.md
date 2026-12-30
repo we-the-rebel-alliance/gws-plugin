@@ -23,7 +23,7 @@ in `native/pins.json` and `manifest/native.json`), so a normal install downloads
 
 ## Native binary pins
 
-`manifest/native.json` names the `v0.1.2` release tag and its four `gwscli-<target>.gz` assets. On first use (or via
+`manifest/native.json` names the `v0.1.3` release tag and its four `gwscli-<target>.gz` assets. On first use (or via
 `/gws-install`), the plugin downloads the asset for the current platform, checks the compressed file's size and SHA-256
 against `manifest/native.json`, decompresses it, checks the executable's size and SHA-256 against both
 `manifest/native.json` and the built-in pins in `src/provider/domain/backend.ts`, and verifies the cached executable on

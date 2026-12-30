@@ -14,7 +14,7 @@ const fake = installFakeGwscli()
 function options(access: "all" | "ask-changes" | "read-only" = "all") {
   return {
     access,
-    accounts: { work: { mode: "access_token", enabledServices: ["gmail", "calendar", "chat", "drive", "tasks"], tokenEnv: "HOME" } },
+    accounts: { work: { mode: "access_token", enabledServices: ["gmail", "calendar", "chat", "drive", "tasks", "docs", "sheets", "slides"], tokenEnv: "HOME" } },
     audit: { enabled: false },
     binary: { path: fake.binary },
   }
@@ -65,6 +65,7 @@ describe("the manifest's actions", () => {
       "gws.drive.trash",
       "gws.docs.update",
       "gws.sheets.append",
+      "gws.slides.update",
     ]) {
       expect(ids.has(id), `${id} is declared`).toBe(true)
     }
@@ -123,17 +124,25 @@ describe("preview-then-commit", () => {
     }
   })
 
-  it("refuses a non-read method over RPC without an answered ask or a grant", async () => {
+  it("allows a non-read method over RPC under access all, and refuses it when the user's rules deny it", async () => {
     const run = await createHost({ directory: root, version: "2.6.7", pluginId: "gws", options: options("all") })
     try {
       const sessionID = await run.session(ALLOW)
       const planned = await run.call("plan_write", { account: "work", operation: "drive.create_file", input: { title: "Example" } }, { sessionID, rules: ALLOW })
       if (!planned.ok) return
       const planId = (planned.output as { planId: string }).planId
-      // An allow rule is not a confirmation for RPC: the commit is refused rather than run unattended.
+      // Under access all, every non-denied method is allowed by default and the session's allow rule lets the commit run.
       const committed = await run.call("commit_write", { planId }, { sessionID, rules: ALLOW })
-      expect(committed.ok).toBe(false)
-      if (!committed.ok) expect(committed.code).toBe("PERMISSION_DENIED")
+      expect(committed.ok, committed.ok ? "" : committed.message).toBe(true)
+
+      const second = await run.call("plan_write", { account: "work", operation: "drive.create_file", input: { title: "Denied" } }, { sessionID, rules: ALLOW })
+      if (!second.ok) return
+      const deniedPlanId = (second.output as { planId: string }).planId
+      // A user deny rule always applies, even under access all.
+      const denySession = await run.session([{ action: "*", resource: "*", effect: "deny" }])
+      const denied = await run.call("commit_write", { planId: deniedPlanId }, { sessionID: denySession })
+      expect(denied.ok).toBe(false)
+      if (!denied.ok) expect(denied.code).toBe("PERMISSION_DENIED")
     } finally {
       await run.close()
     }

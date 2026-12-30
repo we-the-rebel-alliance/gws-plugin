@@ -19,9 +19,10 @@ as the account the plan recorded. If a call answers `ACCOUNT_REQUIRED`, ask for 
 
 ## Access and sign-in
 
-The plugin option `access` is `all`, `ask-changes` or `read-only`. At `read-only`, every commit fails with
-`PERMISSION_DENIED`; tell the person, and do not try another tool for the same action. At `ask-changes`, or when a method
-asks, a change runs only after the host asks the person. A standing allow rule never replaces that ask.
+The plugin option `access` is `all`, `ask-changes` or `read-only`. Under the default `all`, every non-denied method
+runs without a forced prompt; the person's OpenCode permission rules (ask or deny) and a manifest `effect: "deny"` always
+apply. At `ask-changes`, a mutating method asks the person first. At `read-only`, every mutating method fails with
+`PERMISSION_DENIED`; tell the person, and do not try another tool for the same action.
 
 Sign-in and scopes belong to the host. If `status` or a call reports `NEEDS_SIGN_IN`, ask the person to sign in through
 `/connect` and choose the right Google Workspace alias. If it reports `SCOPE_MISSING`, show the shortfall and ask them
@@ -64,8 +65,8 @@ refused rather than skipping or replaying a conversation, so start again without
 match its requested id and be readable. If a page carries `failed[]`, retry with the same cursor you sent; the page holds
 it back.
 
-For the latest state, call `tools.gws.gmail_attention`, `tools.gws.calendar_today`, `tools.gws.images_read` or
-`tools.gws.tasks_list`. `images_read` requires the picture's `fileId`; `calendar_today` accepts an optional `calendarId`,
+For the latest state, call `tools.gws.gmail_attention`, `tools.gws.calendar_today`, `tools.gws.images_read`,
+`tools.gws.doc_read`, `tools.gws.tasks_list` or `tools.gws.people_list`. `images_read` requires the picture's `fileId`; `calendar_today` accepts an optional `calendarId`,
 `primary` by default, or one calendar id or email address, and refuses `$me`. On a host-authorised `contractRead`, the
 host binds `fileId` and `calendarId` to the exact restricted `file` and `calendar` grant selectors, refuses a
 whole-source grant, missing grant selector or supplied empty value, and allows no wildcard, unlisted id or changed value
@@ -89,12 +90,12 @@ For one named act, use its typed action instead: preview it with `plan_reply_mai
 `plan_send_mail`, `plan_forward_mail`, `plan_draft_mail`, `plan_label_mail`, `plan_trash_mail`,
 `plan_calendar_rsvp`, `plan_calendar_event_create`, `plan_calendar_event_update`, `plan_calendar_event_delete`,
 `plan_chat_send`, `plan_chat_react`, `plan_chat_mark_read`, `plan_tasks_create`, `plan_tasks_complete`,
-`plan_tasks_delete`, `plan_drive_share`, `plan_drive_comment`, `plan_drive_trash`, `plan_docs_update` or
-`plan_sheets_append`, then commit with the matching method and only its `planId`.
+`plan_tasks_delete`, `plan_drive_share`, `plan_drive_comment`, `plan_drive_trash`, `plan_docs_update`,
+`plan_sheets_append` or `plan_slides_update`, then commit with the matching method and only its `planId`.
 
 A changed input, an expired plan or a denial needs a new preview. Do not reuse a planId or pass extra fields to a
-commit. Destructive, sharing, export and sending commits ask for explicit confirmation; a host-signed action grant
-from an app is single use.
+commit. An app calling a destructive, sharing, export or sending commit that declares `effect: "ask"` still needs an
+explicit confirmation or host-signed action grant; a host-signed action grant is single use.
 
 ## Google approval and refusal
 

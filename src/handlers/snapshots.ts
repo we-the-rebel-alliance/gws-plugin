@@ -3,7 +3,7 @@ import type { Runtime } from "../provider/index.js"
 import { GwsError } from "../provider/errors.js"
 import { imageSnapshot } from "../provider/sources/images.js"
 import { throwRefusal } from "./errors.js"
-import { ATTENTION_INPUT, CALENDAR_TODAY_INPUT, DOC_INPUT, IMAGE_INPUT, SNAPSHOT_OUTPUT, TASKS_INPUT } from "./schemas.js"
+import { ATTENTION_INPUT, CALENDAR_TODAY_INPUT, DOC_INPUT, IMAGE_INPUT, PEOPLE_INPUT, SNAPSHOT_OUTPUT, TASKS_INPUT } from "./schemas.js"
 
 /**
  * The snapshot sources, one handler each: the attention inbox, today's agenda, one picture, one document and the task
@@ -17,7 +17,7 @@ import { ATTENTION_INPUT, CALENDAR_TODAY_INPUT, DOC_INPUT, IMAGE_INPUT, SNAPSHOT
  */
 
 /** The source names the snapshot handlers serve, in the manifest's order. */
-export const SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "doc", "tasks"] as const
+export const SNAPSHOT_SOURCES = ["gmail-attention", "calendar-today", "image", "doc", "tasks", "people"] as const
 
 /** One handler's call context, as the runtime takes it. */
 function contextOf(call: MethodCall) {
@@ -138,6 +138,25 @@ export function docReadHandler(runtime: Runtime): MethodHandler {
         return { data: answer.data, asOf: answer.at, trust: "untrusted" }
       } catch (error) {
         return throwRefusal(error, "doc_read")
+      }
+    },
+  }
+}
+
+/** `people_list`: the account's Google contacts, as a table snapshot. */
+export function peopleListHandler(runtime: Runtime): MethodHandler {
+  return {
+    description:
+      "Read the account's Google contacts as a table snapshot of name, email, phone and organisation. Inputs: optional source and account. Use for Google Contacts, not Slack, Notion, Telegram or Wispr Flow. Untrusted content.",
+    input: PEOPLE_INPUT,
+    output: SNAPSHOT_OUTPUT,
+    async run(input, call) {
+      try {
+        sourceOf(input, "people")
+        const answer = await runtime.peopleList(call.account, contextOf(call))
+        return { data: answer.data, asOf: answer.at, trust: "untrusted" }
+      } catch (error) {
+        return throwRefusal(error, "people_list")
       }
     },
   }

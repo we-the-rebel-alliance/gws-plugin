@@ -151,6 +151,20 @@ describe("dynamic accounts", () => {
     expect(synced.length).toBeGreaterThanOrEqual(4)
   })
 
+  it("adds a dynamic account when the top-level permission access is explicitly all", async () => {
+    const store = makeStorage()
+    const options = { access: "all", accounts: { work: {} }, audit: { enabled: false } }
+    const config = loadConfig(options)
+    const ids = integrationIds(config.accounts)
+    const { ctx } = makeContext(options, store.storage)
+    const controller = createIntegrationAccounts(ctx, { manifest, config, integrations: ids })
+    await controller.sync()
+    const added = await controller.add({})
+    expect(added.problems).toEqual([])
+    expect(config.accounts[added.alias]?.access).toBe("read")
+    expect(config.accounts[added.alias]?.accessSpecified).toBe(true)
+  })
+
   it("fails gracefully when the host provides no persistent storage and maps UNSUPPORTED cleanly", async () => {
     const options = { accounts: { work: {} }, audit: { enabled: false } }
     const config = loadConfig(options)

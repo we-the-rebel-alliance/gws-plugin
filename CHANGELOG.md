@@ -3,6 +3,13 @@
 All notable changes to the Google Workspace plugin are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-12-30
+
+- **Contract `v0.8.3`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.8.3` (`cccf84a31421717b335bde9f7d06bf86e5a863ec`), rebuilds `dist/index.js`, and updates docs, skills, fixtures and tests for allow-by-default permissions under `options.access: "all"` (`ask-changes` asks for mutating methods, `read-only` denies them, `effect: "deny"` and user OpenCode rules always apply, and `methodRequiresAsk` is removed from `access`). Adds the static account profile `access` default `"read"` and hides the plugin's top-level permission `access` from the contract's dynamic account rights inheritance while passing each added profile's resolved account access explicitly, so dynamic account adds and syncs resolve valid `read` or `write` account access.
+- **Slides write action:** adds `gws.slides.update` (`plan_slides_update` / `slides_update`) backed by `slides.update_presentation`, with preview request summaries and the same policy, recipient checks, approval and audit as the other typed actions.
+- **Contacts snapshot:** adds the `gws.people` snapshot (`people_list`) backed by `people.search_contacts`, returning a bounded `table` of name, email, phone and organisation with secret screening and envelope trimming.
+- **Release metadata:** updates `package.json`, `package-lock.json`, `manifest/native.json`, `fixtures/conformance.json`, docs, skills and tests to `0.1.3` (75 methods, 10 sources, 30 actions), and rebuilds `dist/index.js`.
+
 ## 0.1.2 (2026-12-28)
 
 - **Contract `v0.8.1`:** upgrades `@we-the-rebel-alliance/plugin-contract` to `v0.8.1` (`ac7885054679c116c4df5633dfd6a258063fd324`).

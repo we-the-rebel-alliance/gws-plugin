@@ -166,7 +166,7 @@ export const SCHEMA_OUTPUT: JsonSchema = {
 /** `probe`'s input: the source whose descriptor it reads, when the caller names one. */
 export const PROBE_INPUT: JsonSchema = withTitles({
   type: "object",
-  properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today, image, chat, drive or tasks." } },
+  properties: { source: { type: "string", description: "A declared source name: gmail, gmail-attention, calendar, calendar-today, image, doc, chat, drive, tasks or people." } },
   additionalProperties: false,
 })
 
@@ -336,6 +336,8 @@ export const IMAGE_INPUT: JsonSchema = snapshotInput({ source: "image", fileId: 
 export const DOC_INPUT: JsonSchema = snapshotInput({ source: "doc", fileId: true, fileKind: "document" })
 /** The list snapshot's input. */
 export const TASKS_INPUT: JsonSchema = snapshotInput({ source: "tasks", fileId: false })
+/** The contacts table snapshot's input. */
+export const PEOPLE_INPUT: JsonSchema = snapshotInput({ source: "people", fileId: false })
 
 /** The snapshot answer: `data` in the source's declared output, when it was read, and the untrusted mark. */
 export const SNAPSHOT_OUTPUT: JsonSchema = {
@@ -675,6 +677,16 @@ export function typedActionInput(action: string): JsonSchema {
         values: many("The row values, each row as its comma-separated text."),
       },
       required: ["spreadsheetId", "range", "values"],
+      additionalProperties: false,
+    },
+    "gws.slides.update": {
+      type: "object",
+      properties: {
+        presentationId: id("The Google Slides presentation to change."),
+        requests: { type: "array", items: { type: "string", minLength: 1, maxLength: 16_000 }, maxItems: 100, description: "The batch update requests, each as its JSON text." },
+        writeControl: text("The write control gwscli passes for a conditional update, as its JSON text.", 2_000),
+      },
+      required: ["presentationId"],
       additionalProperties: false,
     },
   }

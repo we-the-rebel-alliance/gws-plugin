@@ -5,7 +5,7 @@ Options are set in `opencode.json`. The generated table lists every option and p
 <!-- generated:configuration -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin's methods may do: everything, reads without asking and changes after an ask, or reads only. |
+| `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | Allow every non-denied method without forcing a prompt, ask before changes, or allow reads only. |
 | `accounts` | object | none | One profile per account alias. With no accounts option there is one default interactive account. |
 | `allowUntestedHost` | boolean | `false` | Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested. |
 | `services` | array | none | The services the model may see. Default: every service the accounts enable. |

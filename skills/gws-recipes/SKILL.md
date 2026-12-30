@@ -73,7 +73,9 @@ existing path needs `overwrite: true` in the plan input after the person agrees.
    `tools.gws.plan_sheets_append` and commit `tools.gws.sheets_append`. The typed preview shows the exact rows; if the
    rows are too long for one confirm screen it refuses and asks you to shorten them. Use `plan_delete` for
    `sheets.batch_clear_values`.
-3. Slides: `read` `slides.read_presentation`, then `plan_write` and `commit_write` with `slides.update_presentation`.
+3. Slides: `read` `slides.read_presentation`, then `plan_write` and `commit_write` with `slides.update_presentation`,
+   or preview `tools.gws.plan_slides_update` and commit `tools.gws.slides_update`. The typed preview summarises the batch
+   requests; if they are too long for one confirm screen it refuses and asks you to shorten them.
 
 ## Tasks
 
@@ -82,6 +84,11 @@ existing path needs `overwrite: true` in the plan input after the person agrees.
 preview `tools.gws.plan_tasks_delete` and commit `tools.gws.tasks_delete`. With `deleteSeries: true` the preview says
 the whole recurring series will be deleted; check that wording with the person before committing. For a to-do
 snapshot, call `tools.gws.tasks_list`.
+
+## Contacts
+
+`read` `people.search_contacts` or `people.search_directory_people` to look up a person, or call
+`tools.gws.people_list` for the account's contacts as a table snapshot of name, email, phone and organisation.
 
 ## Feeds and other typed actions
 
@@ -94,7 +101,8 @@ For a named act, preview it with its typed plan and commit with only the planId:
 `plan_drive_comment` and `drive_comment`, `plan_drive_trash` and `drive_trash`, `plan_send_mail` and `send_mail`,
 `plan_forward_mail` and `forward_mail`, `plan_draft_mail` and `draft_mail`, `plan_label_mail` and `label_mail`,
 `plan_trash_mail` and `trash_mail`, `plan_calendar_event_update` and `calendar_event_update`,
-`plan_calendar_event_delete` and `calendar_event_delete`, and `plan_sheets_append` and `sheets_append`.
+`plan_calendar_event_delete` and `calendar_event_delete`, `plan_sheets_append` and `sheets_append`, and
+`plan_slides_update` and `slides_update`.
 
 ## Safety and recovery
 

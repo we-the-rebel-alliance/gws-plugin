@@ -200,6 +200,12 @@ export function createIntegrationAccounts(
     ...(request.onSignedIn === undefined ? {} : { onSignedIn: request.onSignedIn }),
     activeFlows,
   })
+  // The contract's dynamic-account rights inheritance reads the top-level `access` option as if it were an
+  // account grant level. This plugin's top-level `access` is the permission mode (`all`, `ask-changes`, `read-only`)
+  // while an account's `access` is the Google scope grant (`read`, `write`), so hide the plugin mode from the
+  // manager and pass each added profile's resolved account access explicitly below.
+  const rawOptions = ctx.options as Readonly<Record<string, unknown>> | undefined
+  const managerOptions = rawOptions === undefined ? undefined : Object.fromEntries(Object.entries(rawOptions).filter(([key]) => key !== "access"))
   const manager: DynamicAccountsManager | undefined =
     storage === undefined
       ? undefined
@@ -211,7 +217,7 @@ export function createIntegrationAccounts(
           },
           {
             manifest: request.manifest,
-            options: ctx.options as Readonly<Record<string, unknown>> | undefined,
+            ...(managerOptions === undefined ? {} : { options: managerOptions }),
             auth,
           },
         )
@@ -287,8 +293,14 @@ export function createIntegrationAccounts(
         }
         const probeAlias = input?.alias !== undefined ? input.alias : "a000000000000"
         const policyConfig = { ...request.config, accounts: staticAccounts }
-        resolveDynamicProfile(probeAlias, input?.profile === undefined ? {} : input.profile, policyConfig)
-        const result = await manager.add(input)
+        const resolvedProfile = resolveDynamicProfile(probeAlias, input?.profile === undefined ? {} : input.profile, policyConfig)
+        const rawInput = input === undefined ? {} : (input as Record<string, unknown>)
+        const rawProfile =
+          typeof rawInput["profile"] === "object" && rawInput["profile"] !== null && !Array.isArray(rawInput["profile"])
+            ? (rawInput["profile"] as Record<string, unknown>)
+            : {}
+        const managerInput = { ...rawInput, profile: { ...rawProfile, access: resolvedProfile.access } }
+        const result = await manager.add(managerInput as Parameters<DynamicAccountsManager["add"]>[0])
         if (!result.ok) {
           throw new GwsError(result.code, result.what, { next: result.next })
         }
