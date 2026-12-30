@@ -2,10 +2,13 @@
 // Synthetic fake gwscli for tests only. It prints the pinned version, answers the service commands the plugin and its
 // tests use across all nine services, and emulates Google's approval prompt on stderr/stdin. No real Workspace data or
 // credential is used.
+import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 
 const args = process.argv.slice(2)
 const VERSION = "gwscli version 1.0.24.1047115588"
+const TOKEN = process.env.GWSCLI_OAUTH_TOKEN ?? ""
+const TOKEN_TAG = TOKEN === "" ? null : createHash("sha256").update(TOKEN).digest("hex").slice(0, 12)
 
 function out(value) {
   process.stdout.write(`${typeof value === "string" ? value : JSON.stringify(value)}\n`)
@@ -26,6 +29,82 @@ function log(entry) {
   if (process.env.FAKE_GWSCLI_LOG) appendFileSync(process.env.FAKE_GWSCLI_LOG, `${JSON.stringify(entry)}\n`)
 }
 
+/** Parse the argv flags of one synthetic call for destination-state assertions. */
+function flagsOf() {
+  const flags = {}
+  for (const arg of args.slice(2)) {
+    if (!arg.startsWith("--")) continue
+    const at = arg.indexOf("=")
+    const name = at === -1 ? arg.slice(2) : arg.slice(2, at)
+    const value = at === -1 ? true : arg.slice(at + 1)
+    if (Object.hasOwn(flags, name)) flags[name] = Array.isArray(flags[name]) ? [...flags[name], value] : [flags[name], value]
+    else flags[name] = value
+  }
+  return flags
+}
+
+/** Record a synthetic destination effect outside the project, after any approval has been given. */
+function recordEffect(key) {
+  const path = process.env.FAKE_GWSCLI_STATE
+  if (!path) return
+  const [service, tool] = key.split(".")
+  const flags = flagsOf()
+  if (key === "drive.download_file_content" && flags.destinationPath === undefined) return
+  appendFileSync(path, `${JSON.stringify({ operation: key, service, tool, tokenTag: TOKEN_TAG, flags, argv: args })}\n`)
+}
+
+/** Optional synthetic read responses keyed by operation, page token and account tag. */
+function overrideResponse(key) {
+  const path = process.env.FAKE_GWSCLI_RESPONSES
+  if (!path || !existsSync(path)) return undefined
+  let responses
+  try {
+    responses = JSON.parse(readFileSync(path, "utf8"))
+  } catch {
+    return undefined
+  }
+  if (typeof responses !== "object" || responses === null || Array.isArray(responses)) return undefined
+  const page = option("pageToken")
+  for (const candidate of [
+    ...(TOKEN_TAG === null ? [] : [`${key}@${TOKEN_TAG}#${page ?? ""}`, `${key}@${TOKEN_TAG}`]),
+    ...(page === undefined ? [] : [`${key}#${page}`]),
+    key,
+  ]) {
+    if (Object.hasOwn(responses, candidate)) return responses[candidate]
+  }
+  return undefined
+}
+
+const MUTATION_KEYS = new Set([
+  "gmail.create_draft",
+  "gmail.label_thread",
+  "gmail.unlabel_thread",
+  "gmail.trash_thread",
+  "gmail.send_message",
+  "gmail.reply",
+  "gmail.forward",
+  "calendar.create_event",
+  "calendar.update_event",
+  "calendar.respond_to_event",
+  "calendar.delete_event",
+  "chat.send_message",
+  "chat.add_reaction",
+  "chat.mark_as_read",
+  "drive.download_file_content",
+  "drive.create_file",
+  "drive.share_file",
+  "drive.add_comment_reply",
+  "drive.trash_file",
+  "docs.update_doc",
+  "sheets.append_values",
+  "sheets.batch_clear_values",
+  "slides.update_presentation",
+  "tasks.create_task",
+  "tasks.complete_task",
+  "tasks.delete_task",
+  "tasks.update_task",
+])
+
 /** A moment around "now", as the fixture mailbox uses it, so a `since` a test passes includes it. */
 function recent(offsetMs = 0) {
   return new Date(Date.now() - offsetMs).toISOString()
@@ -45,7 +124,8 @@ if (!service || !tool) {
 
 log({
   argv: args,
-  tokenPresent: Boolean(process.env.GWSCLI_OAUTH_TOKEN),
+  tokenPresent: TOKEN !== "",
+  tokenTag: TOKEN_TAG,
   tokenInArgv: typeof process.env.GWSCLI_OAUTH_TOKEN === "string" && process.env.GWSCLI_OAUTH_TOKEN !== "" && args.some((arg) => arg.includes(process.env.GWSCLI_OAUTH_TOKEN)),
   telemetry: process.env.GWSCLI_TELEMETRY_ENABLED,
   home: process.env.HOME,
@@ -99,7 +179,7 @@ async function approvalThen(answer) {
     process.stdin.on("end", () => resolve(buffer.trim()))
   })
   if (String(line).startsWith("ALLOW")) {
-    out(answer)
+    out(answer())
     process.exit(0)
   }
   process.stderr.write("UserDeniedAction: the person declined the action\n")
@@ -299,13 +379,19 @@ const HANDLERS = {
 
 const key = `${service}.${tool}`
 const handler = HANDLERS[key]
-if (handler === undefined) {
+const override = overrideResponse(key)
+if (handler === undefined && override === undefined) {
   process.stderr.write(`Error: synthetic fake has no handler for ${service} ${tool}\n`)
   process.exit(1)
 }
+const invoke = () => {
+  const value = override === undefined ? handler() : override
+  if (MUTATION_KEYS.has(key) && override === undefined) recordEffect(key)
+  return value
+}
 
 if (key === "gmail.send_message" || key === "gmail.reply" || key === "gmail.forward") {
-  await approvalThen(handler())
+  await approvalThen(invoke)
 } else {
-  out(handler())
+  out(invoke())
 }
