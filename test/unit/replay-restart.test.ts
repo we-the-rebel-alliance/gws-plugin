@@ -31,6 +31,16 @@ function stateText(): string | null {
   return existsSync(statePath) ? readFileSync(statePath, "utf8") : null
 }
 
+function calls(): { argv: string[] }[] {
+  if (!existsSync(logPath)) return []
+  const text = readFileSync(logPath, "utf8").trim()
+  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as { argv: string[] })
+}
+
+function dispatchCount(operation: string): number {
+  return calls().filter((call) => `${call.argv[0]}.${call.argv[1]}` === operation).length
+}
+
 async function world() {
   const config = loadConfig(
     {
@@ -220,7 +230,12 @@ describe("all 29 unproven replay-safe commit paths", () => {
   })
 
   it("commits each preview once, replays the same answer, restarts over the journal and replays without a second state change", async () => {
-    const committed: { planId: string; commitMethod: string; answer: { output: Record<string, unknown>; trust: string } }[] = []
+    const committed: {
+      planId: string
+      commitMethod: string
+      operation: string
+      answer: { output: Record<string, unknown>; trust: string }
+    }[] = []
     let finalState = ""
     const first = await world()
     try {
@@ -232,17 +247,20 @@ describe("all 29 unproven replay-safe commit paths", () => {
         expect(stateText(), `${entry.planMethod} preview writes nothing`).toBe(beforePreview)
 
         const beforeCommit = stateText()
+        const beforeDispatch = dispatchCount(entry.operation)
         const answer = await first.commit(entry.commitMethod, preview.planId)
         const afterCommit = stateText()
         expect(afterCommit, `${entry.commitMethod} commits destination state`).not.toBeNull()
         expect(afterCommit, `${entry.commitMethod} commits one state change`).not.toBe(beforeCommit)
+        expect(dispatchCount(entry.operation), `${entry.commitMethod} dispatches once`).toBe(beforeDispatch + 1)
         const parsed = JSON.parse(afterCommit!)
         expect(Object.keys(parsed.accounts), `${entry.commitMethod} account isolation`).toEqual([tagOf(ACCESS_VALUE)])
 
         const replayed = await first.commit(entry.commitMethod, preview.planId)
         expect(replayed, `${entry.commitMethod} replay`).toEqual(answer)
         expect(stateText(), `${entry.commitMethod} replay adds no state change`).toBe(afterCommit)
-        committed.push({ planId: preview.planId, commitMethod: entry.commitMethod, answer })
+        expect(dispatchCount(entry.operation), `${entry.commitMethod} replay dispatches nothing`).toBe(beforeDispatch + 1)
+        committed.push({ planId: preview.planId, commitMethod: entry.commitMethod, operation: entry.operation, answer })
       }
       finalState = stateText() ?? ""
     } finally {
@@ -263,12 +281,18 @@ describe("all 29 unproven replay-safe commit paths", () => {
       tasks: { tasks: { "task-1": { id: "task-1", deleted: true } } },
     })
 
+    const finalDispatchCounts = new Map(CASES.map((entry) => [entry.operation, dispatchCount(entry.operation)]))
+    const finalCallCount = calls().length
     const restarted = await world()
     try {
       for (const entry of committed) {
         const replayed = await restarted.commit(entry.commitMethod, entry.planId)
         expect(replayed, `${entry.commitMethod} restart replay`).toEqual(entry.answer)
         expect(stateText(), `${entry.commitMethod} restart replay adds no state change`).toBe(finalState)
+        expect(dispatchCount(entry.operation), `${entry.commitMethod} restart replay dispatches nothing`).toBe(
+          finalDispatchCounts.get(entry.operation),
+        )
+        expect(calls().length, `${entry.commitMethod} restart replay adds no call`).toBe(finalCallCount)
       }
       expect(stateText()).toBe(finalState)
     } finally {

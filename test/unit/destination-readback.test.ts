@@ -243,12 +243,32 @@ describe("preview compared with synthetic destination state", () => {
 
   it("Calendar event attachments are previewed and committed to the same attachment set through the generic entrypoint", async () => {
     const attachment = join(scratch, "example-brief.pdf")
+    const oldAttachment = "https://drive.google.com/file/d/example-old/view"
     writeFileSync(attachment, "synthetic attachment bytes")
+    writeFileSync(
+      statePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          accounts: {
+            [tagOf(TOKENS.work)]: {
+              calendar: {
+                events: {
+                  "evt-7f3c9a": { id: "evt-7f3c9a", attendees: [], attachments: [oldAttachment] },
+                },
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    )
     const declined = await world({ decline: ["gws.commit_send"], readRoots: [scratch] })
     const input = {
       eventId: "evt-7f3c9a",
       addedAttachments: [attachment],
-      removedAttachmentFileUrls: ["https://drive.google.com/file/d/example-old/view"],
+      removedAttachmentFileUrls: [oldAttachment],
       addedAttendeeEmails: ["new.guest@example.test"],
     }
     let planId = ""
@@ -257,11 +277,13 @@ describe("preview compared with synthetic destination state", () => {
     try {
       const preview = await declined.preview("plan_send", { operation: "calendar.update_event", input })
       expect(preview.changes.join(" ")).toContain(`Add attachment(s) ${attachment} to the event.`)
-      expect(preview.changes.join(" ")).toContain("Remove attachment(s) https://drive.google.com/file/d/example-old/view from the event.")
+      expect(preview.changes.join(" ")).toContain(`Remove attachment(s) ${oldAttachment} from the event.`)
       expect(preview.reaches).toContainEqual({ id: "new.guest@example.test" })
       expect((preview.output["preview"] as { args: string[] }).args).toContain(`--addedAttachments=${attachment}`)
+      const seededState = JSON.stringify(rawState())
       await expect(declined.commit("commit_send", preview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(rawState().accounts).toEqual({})
+      expect(JSON.stringify(rawState())).toBe(seededState)
+      expect(workState().calendar.events["evt-7f3c9a"]?.attachments).toEqual([oldAttachment])
 
       declined.allow("gws.commit_send")
       const fresh = await declined.preview("plan_send", { operation: "calendar.update_event", input })
@@ -272,7 +294,7 @@ describe("preview compared with synthetic destination state", () => {
         attendees: ["new.guest@example.test"],
         attachments: [attachment],
       })
-      expect(event?.attachments).not.toContain("https://drive.google.com/file/d/example-old/view")
+      expect(event?.attachments).not.toContain(oldAttachment)
       expect(Object.keys(workState().calendar.events)).toEqual(["evt-7f3c9a"])
       committedState = JSON.stringify(rawState())
 
@@ -352,6 +374,7 @@ describe("preview compared with synthetic destination state", () => {
     try {
       const docsPreview = await declined.preview("plan_docs_update", { documentId: "document-example", requests: [request] })
       expect(docsPreview.changes.join(" ")).toContain('insertText "Hello from the preview."')
+      expect(docsPreview.changes.join(" ")).toContain("at index 1")
       await expect(declined.commit("docs_update", docsPreview.planId)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
       const sheetsPreview = await declined.preview("plan_sheets_append", {
         spreadsheetId: "sheet-example",
@@ -378,7 +401,7 @@ describe("preview compared with synthetic destination state", () => {
       const state = workState()
       expect(state.docs.documents["document-example"]).toEqual({
         documentId: "document-example",
-        text: "HHello from the preview.ello",
+        text: "Hello from the preview.Hello",
         requests: [request],
       })
       const sheet = state.sheets.spreadsheets["sheet-example"]

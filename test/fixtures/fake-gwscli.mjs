@@ -120,7 +120,9 @@ function applyDocsText(text, requests) {
     }
     for (const request of Array.isArray(parsed) ? parsed : [parsed]) {
       if (request?.insertText?.text !== undefined) {
-        const at = typeof request.insertText.location?.index === "number" ? request.insertText.location.index : result.length
+        const bodyIndex = request.insertText.location?.index
+        // Google Docs body content begins at index 1, not the second character.
+        const at = typeof bodyIndex === "number" ? Math.max(0, Math.min(result.length, bodyIndex - 1)) : result.length
         const textToInsert = String(request.insertText.text)
         result = result.slice(0, at) + textToInsert + result.slice(at)
       } else if (request?.replaceAllText?.containsText?.text !== undefined) {
@@ -128,9 +130,13 @@ function applyDocsText(text, requests) {
         const replacement = typeof request.replaceAllText.replaceText === "string" ? request.replaceAllText.replaceText : ""
         result = result.split(find).join(replacement)
       } else if (request?.deleteContentRange?.range !== undefined) {
-        const start = Number(request.deleteContentRange.range.startIndex ?? 0)
-        const end = Number(request.deleteContentRange.range.endIndex ?? start)
-        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start) result = result.slice(0, start) + result.slice(end)
+        const rawStart = Number(request.deleteContentRange.range.startIndex ?? 1)
+        const rawEnd = Number(request.deleteContentRange.range.endIndex ?? rawStart)
+        if (Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawStart >= 1 && rawEnd >= rawStart) {
+          const start = Math.min(result.length, rawStart - 1)
+          const end = Math.min(result.length, rawEnd - 1)
+          result = result.slice(0, start) + result.slice(end)
+        }
       }
     }
   }
