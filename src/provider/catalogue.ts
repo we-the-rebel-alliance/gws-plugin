@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { effectiveCategory as categoryOf, operationsForCategory, pathHints as hintsOf } from "./categories.js"
 import type { Category } from "./domain/types.js"
 import { GwsError } from "./errors.js"
 
@@ -56,32 +57,15 @@ export function commandOf(operation: string): CommandEntry | undefined {
 
 /** Effective class of one command for this input: persistent download is export, Drive permission/location changes are share, everything else its catalogue class. */
 export function effectiveCategory(entry: CommandEntry, input: Readonly<Record<string, unknown>>): Category {
-  if (entry.id === "drive.download_file_content" && typeof input["destinationPath"] === "string" && input["destinationPath"] !== "") return "export"
-  if (
-    entry.id === "drive.update_file" &&
-    ((typeof input["parentId"] === "string" && input["parentId"] !== "") ||
-      input["writersCanShare"] !== undefined ||
-      input["inheritedPermissionsDisabled"] !== undefined)
-  ) {
-    return "share"
-  }
-  return entry.category as Category
+  return categoryOf(entry, input)
+}
+
+/** Every path a command can take, with the condition for each, from the shared category rules. */
+export function pathHints(entry: CommandEntry): ReturnType<typeof hintsOf> {
+  return hintsOf(entry)
 }
 
 /** Commands a read or plan method may name, for the manifest's operations list. */
 export function operationsFor(category: Category): string[] {
-  return load()
-    .commands.filter((entry) => (category === "export" ? entry.id === "drive.download_file_content" : entry.category === category && entry.id !== "drive.download_file_content"))
-    .map((entry) => entry.id)
-    .concat(
-      category === "read"
-        ? ["drive.download_file_content"]
-        : category === "export"
-          ? ["drive.download_file_content"]
-          : category === "share"
-            ? ["drive.update_file"]
-            : [],
-    )
-    .filter((id, index, all) => all.indexOf(id) === index)
-    .sort()
+  return operationsForCategory(load().commands, category)
 }

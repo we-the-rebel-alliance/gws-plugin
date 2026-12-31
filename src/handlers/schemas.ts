@@ -90,11 +90,27 @@ export const CATALOG_INPUT: JsonSchema = withTitles({
   properties: {
     query: { type: "string", maxLength: 200, description: "Words matched against operation ids and descriptions." },
     service: { type: "string", minLength: 1, description: "Limit to one service such as gmail, drive or calendar." },
-    category: { type: "string", enum: [...CATEGORIES], description: "Limit to one operation class." },
+    category: { type: "string", enum: [...CATEGORIES], description: "Limit to one effective operation class; input-dependent commands appear under each available class." },
     limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum entries; default 50." },
   },
   additionalProperties: false,
 })
+
+const CATEGORY_PATHS_SCHEMA: JsonSchema = {
+  type: "array",
+  description: "Every operation class this command can take, with the condition for each input-dependent path and its plan and commit tools.",
+  items: {
+    type: "object",
+    properties: {
+      category: { type: "string", enum: [...CATEGORIES] },
+      condition: { type: "string" },
+      planTool: { type: "string" },
+      commitTool: { type: "string" },
+    },
+    required: ["category"],
+    additionalProperties: false,
+  },
+}
 
 export const CATALOG_OUTPUT: JsonSchema = {
   type: "object",
@@ -112,8 +128,9 @@ export const CATALOG_OUTPUT: JsonSchema = {
           flags: { type: "array", items: { type: "string" } },
           planTool: { type: "string" },
           commitTool: { type: "string" },
+          paths: CATEGORY_PATHS_SCHEMA,
         },
-        required: ["id", "service", "tool", "category", "description", "flags"],
+        required: ["id", "service", "tool", "category", "description", "flags", "paths"],
         additionalProperties: false,
       },
     },
@@ -141,6 +158,7 @@ export const SCHEMA_OUTPUT: JsonSchema = {
     operation: { type: "string", minLength: 1 },
     service: { type: "string", minLength: 1 },
     category: { type: "string", enum: [...CATEGORIES] },
+    paths: CATEGORY_PATHS_SCHEMA,
     flags: {
       type: "array",
       items: {
@@ -159,7 +177,7 @@ export const SCHEMA_OUTPUT: JsonSchema = {
     outputSchema: { description: "Parsed gwscli --schema output, or its text." },
     trust: { const: "untrusted" },
   },
-  required: ["ok", "account", "operation", "service", "category", "flags", "scopes", "help", "outputSchema", "trust"],
+  required: ["ok", "account", "operation", "service", "category", "paths", "flags", "scopes", "help", "outputSchema", "trust"],
   additionalProperties: false,
 }
 

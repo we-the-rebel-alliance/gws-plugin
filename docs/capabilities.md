@@ -144,9 +144,15 @@ Every method and bus event the manifest declares.
   unguarded agents. It never calls Google.
 - `accounts_list` lists connected aliases with their email, label, granted scopes and active state.
 - `catalog` searches the pinned official gwscli command catalogue (101 commands across nine services). It filters to the
-  account's enabled services and the plugin's visible services.
-- `schema` returns live gwscli flags, required flags, recommended scopes, `--help` text and `--schema` output for one
-  operation.
+  account's enabled services and the plugin's visible services, and a category filter uses the effective operation
+  paths rather than only the static class. Every entry carries its `paths`; when inputs are still unknown, each path
+  gives its condition and plan and commit tools. `drive.download_file_content` is `read` without a `destinationPath`
+  and `export` with a non-empty one. `drive.update_file` is `write` for a rename or metadata update only, and `share`
+  with a non-empty `parentId` or with `writersCanShare` or `inheritedPermissionsDisabled` present, including explicit
+  `false`. Empty `destinationPath` and `parentId` values are treated as absent and omitted before preview and
+  dispatch. A wrong plan or commit class still refuses with `PLAN_INVALID`.
+- `schema` returns live gwscli flags, required flags, recommended scopes, `--help` text, `--schema` output and the same
+  category `paths` for one operation.
 - `read` runs one read-only command and returns parsed JSON or plain text, capped by `execution.maxInlineBytes`.
 - `probe` returns the account owner's email without reading Workspace content.
 - `events_list` lists one events source as contract events, oldest first, through a cursor bound to the plugin, source,
