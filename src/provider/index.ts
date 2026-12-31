@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { Audit, defaultTelemetryPath } from "./audit.js"
 import { GWS_VERSION } from "./domain/backend.js"
 import type { CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
-import { GwsError } from "./errors.js"
+import { GwsError, cancelledError } from "./errors.js"
 import { Lifecycle } from "./domain/lifecycle.js"
 import { Accounts, type CallContext, type RuntimeOptions, type RuntimeStatus } from "./accounts.js"
 import { Operations } from "./operations.js"
@@ -122,6 +122,7 @@ export class Runtime {
         ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
         operation: "version",
       })
+      if (probe.cancelled === true) throw cancelledError()
       const version = probe.stdout.toString("utf8").trim().split("\n")[0]?.trim() ?? "unknown"
       if (probe.exitCode !== 0 || probe.timedOut || probe.outputCapped || version !== GWS_VERSION) {
         throw new GwsError("GWS_VERSION_MISMATCH", `the plugin requires ${GWS_VERSION}, but the binary reported ${version === "" ? "nothing" : version}`, {

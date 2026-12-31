@@ -39,11 +39,12 @@ it.
 
 ## `TOO_LARGE` after a write or an interrupted commit
 
-An output cap or interrupted process after a write was dispatched does not prove the change failed: the operation may
-have succeeded, even when gwscli exited 0. The refusal names the stable `planId` and tells you to reconcile the
+An output cap, interruption or cancellation after a write was dispatched does not prove the change failed: the operation
+may have succeeded, even when gwscli exited 0. The refusal names the stable `planId` and tells you to reconcile the
 destination, such as reading the Sheet range or file, before any new plan. The recorded plan stays uncertain and is not
-dispatched again, including after a restart; retrying the original plan returns `PLAN_USED`. Ordinary oversized reads
-keep `TOO_LARGE` narrowing and export advice.
+dispatched again, including after a restart; retrying the original plan returns `PLAN_USED`. A partial response whose
+text contains a refusal word alongside an unknown outcome stays uncertain. Ordinary oversized reads keep `TOO_LARGE`
+narrowing and export advice.
 
 ## Local file refused
 

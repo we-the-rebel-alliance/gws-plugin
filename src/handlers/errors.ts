@@ -48,7 +48,8 @@ const NEXT: Readonly<Record<string, string>> = {
   PLAN_INVALID: "Plan the change again, then commit the new planId.",
   PERMISSION_DENIED: "Do not work around it; ask the person to change the policy or access level.",
   RATE_LIMITED: "Wait for the quota window to reset, or review the project's Workspace quota tier, then retry.",
-  TOO_LARGE: "Narrow the request, or export a Drive download to a file.",
+  TOO_LARGE:
+    "For a read, narrow the request, use a smaller page size or export a Drive download to a file. If a committed write may have been dispatched, the operation may have succeeded: reconcile the destination before any new plan and quote the recorded planId.",
   HOST_UNTESTED: "OpenCode 2.6.7 is the target release; other releases start and report untested status.",
   OPTIONS_INVALID: "Fix the plugin options in opencode.json, then reload.",
   UNAVAILABLE: "Try again; if it keeps failing, read status.",
@@ -69,6 +70,9 @@ export function throwRefusal(error: unknown, action: string, next?: string): nev
     throw new RegisterError(refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP, details))
   }
   const mapped = code as Parameters<typeof refusal>[0]
-  const step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE!)
+  let step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE!)
+  if (known.uncertain === true && known.reference !== undefined && !step.includes(known.reference)) {
+    step = `${step} The operation may have succeeded; reconcile the destination before any new plan and quote plan ${known.reference}.`
+  }
   throw new RegisterError(refusal(mapped, what, step, details))
 }

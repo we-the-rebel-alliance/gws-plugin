@@ -30496,6 +30496,14 @@ var GwsError = class _GwsError extends Error {
   next;
   account;
   shortfall;
+  /** True when the handler knows the provider made no change, so the register never marks the plan uncertain. */
+  nothingWritten;
+  /** True when a write was dispatched and its provider outcome is unknown. */
+  uncertain;
+  /** The stable plan reference for an uncertain write. */
+  reference;
+  /** Omit the handler's method prefix so a bounded post-dispatch refusal retains its plan reference and guidance. */
+  omitActionPrefix;
   constructor(code, detail2, options = {}) {
     const next = options.next ?? "Try again; if it keeps failing, read status.";
     const clean3 = detail2.replace(/[\r\n]+/g, " ").trim().replace(/[.\s]+$/u, "");
@@ -30506,6 +30514,10 @@ var GwsError = class _GwsError extends Error {
     this.next = next;
     if (options.account !== void 0) this.account = options.account;
     if (options.shortfall !== void 0) this.shortfall = options.shortfall;
+    if (options.nothingWritten === true) this.nothingWritten = true;
+    if (options.uncertain === true) this.uncertain = true;
+    if (options.reference !== void 0) this.reference = options.reference;
+    if (options.omitActionPrefix === true) this.omitActionPrefix = true;
   }
   static from(error3) {
     if (error3 instanceof _GwsError) return error3;
@@ -30519,6 +30531,12 @@ var GwsError = class _GwsError extends Error {
     });
   }
 };
+function markNothingWritten2(error3) {
+  const known = GwsError.from(error3);
+  if (known === void 0) return error3;
+  known.nothingWritten = true;
+  return known;
+}
 function cancelledError() {
   return new GwsError("CANCELLED", "The call was cancelled and the gwscli process stopped", {
     next: "Do not retry unless the user asks; check the state with read before planning again."
@@ -39508,7 +39526,7 @@ var NEXT = {
   PLAN_INVALID: "Plan the change again, then commit the new planId.",
   PERMISSION_DENIED: "Do not work around it; ask the person to change the policy or access level.",
   RATE_LIMITED: "Wait for the quota window to reset, or review the project's Workspace quota tier, then retry.",
-  TOO_LARGE: "Narrow the request, or export a Drive download to a file.",
+  TOO_LARGE: "For a read, narrow the request, use a smaller page size or export a Drive download to a file. If a committed write may have been dispatched, the operation may have succeeded: reconcile the destination before any new plan and quote the recorded planId.",
   HOST_UNTESTED: "OpenCode 2.6.7 is the target release; other releases start and report untested status.",
   OPTIONS_INVALID: "Fix the plugin options in opencode.json, then reload.",
   UNAVAILABLE: "Try again; if it keeps failing, read status."
@@ -39517,17 +39535,21 @@ function throwRefusal(error3, action2, next) {
   const known = GwsError.from(error3);
   if (known === void 0) throw error3;
   const code = CODES[known.code] ?? "UNAVAILABLE";
+  const details = {
+    ...known.account === void 0 ? {} : { account: known.account },
+    ...known.shortfall === void 0 ? {} : { shortfall: known.shortfall },
+    ...known.nothingWritten === true ? { nothingWritten: true } : {}
+  };
+  const what = known.omitActionPrefix === true ? known.detail : `${action2}: ${known.detail}`;
   if (code === "PERMISSION_DENIED" && known.code === "APPROVAL_DENIED") {
-    throw new RegisterError(refusal("PERMISSION_DENIED", `${action2}: ${known.detail}`, DECLINED_NEXT_STEP));
+    throw new RegisterError(refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP, details));
   }
   const mapped = code;
-  const step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE);
-  throw new RegisterError(
-    refusal(mapped, `${action2}: ${known.detail}`, step, {
-      ...known.account === void 0 ? {} : { account: known.account },
-      ...known.shortfall === void 0 ? {} : { shortfall: known.shortfall }
-    })
-  );
+  let step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE);
+  if (known.uncertain === true && known.reference !== void 0 && !step.includes(known.reference)) {
+    step = `${step} The operation may have succeeded; reconcile the destination before any new plan and quote plan ${known.reference}.`;
+  }
+  throw new RegisterError(refusal(mapped, what, step, details));
 }
 
 // src/handlers/schemas.ts
@@ -41202,7 +41224,7 @@ function parseApprovalPrompt(buffer) {
 var PROMPT_SETTLE_MS = 25;
 function runProcess(options) {
   if (options.signal?.aborted) return Promise.reject(cancelledError());
-  return new Promise((resolvePromise, rejectPromise) => {
+  return new Promise((resolvePromise) => {
     const started = Date.now();
     const child = spawn(options.binary, options.argv, {
       cwd: options.cwd,
@@ -41295,8 +41317,11 @@ function runProcess(options) {
       clearPromptTimer();
       approvalController?.abort();
       options.signal?.removeEventListener("abort", onAbort);
-      if (cancelled) rejectPromise(cancelledError());
-      else resolvePromise({ ...result, ...approvalDenied ? { approvalDenied: true } : {} });
+      resolvePromise({
+        ...result,
+        ...approvalDenied ? { approvalDenied: true } : {},
+        ...cancelled ? { cancelled: true } : {}
+      });
     };
     child.stdout?.on("data", (chunk) => {
       if (outputCapped) return;
@@ -41546,9 +41571,13 @@ var Operations = class {
     }
     return { account, operation: resolved.operation, service: resolved.command.service, category: resolved.category };
   }
-  async runResolved(resolved, ctx, argv) {
+  async runResolved(resolved, ctx, argv, reference) {
     const started = Date.now();
-    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx, { retryable: resolved.category === "read" });
+    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx, {
+      retryable: resolved.category === "read",
+      category: resolved.category,
+      ...reference === void 0 ? {} : { reference }
+    });
     return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode };
   }
   auditCall(event, resolved, outcome, started, ctx, error3) {
@@ -41581,7 +41610,8 @@ var Operations = class {
       const data = parseOutput(stdout);
       if (serializedSize(data) > this.runtime.config.execution.maxInlineBytes) {
         throw new GwsError("TOO_LARGE", `the result is larger than execution.maxInlineBytes (${this.runtime.config.execution.maxInlineBytes} bytes)`, {
-          next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export."
+          next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export.",
+          nothingWritten: true
         });
       }
       this.auditCall("operation.read", resolved, "success", started, ctx);
@@ -41617,6 +41647,7 @@ var Operations = class {
         account
       };
       const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] });
+      if (helpResult.cancelled === true) throw cancelledError();
       let help = helpResult.stdout.toString("utf8");
       if (helpResult.exitCode !== 0) {
         const err = helpResult.stderr.toString("utf8").trim();
@@ -41624,6 +41655,7 @@ var Operations = class {
       }
       if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}\u2026`;
       const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] });
+      if (schemaResult.cancelled === true) throw cancelledError();
       let outputSchema = null;
       const schemaText = schemaResult.stdout.toString("utf8").trim();
       if (schemaResult.exitCode === 0 && schemaText !== "") {
@@ -41820,9 +41852,10 @@ var Operations = class {
       throw error3;
     }
   }
-  async commit(account, category, planAnswer2, ctx) {
+  async commit(account, category, planAnswer2, ctx, options = {}) {
     const started = Date.now();
     let resolved;
+    let dispatched = false;
     try {
       const plan = isRecord7(planAnswer2) ? planAnswer2 : {};
       const privatePlan = plan["private"];
@@ -41856,7 +41889,8 @@ var Operations = class {
       }
       const argv = buildArgv(resolved.command, resolved.input);
       throwIfCancelled(ctx.signal);
-      const { stdout } = await this.runResolved(resolved, ctx, argv);
+      dispatched = true;
+      const { stdout } = await this.runResolved(resolved, ctx, argv, options.reference);
       const result = parseOutput(stdout);
       let file2;
       if (category === "export" && current.destinationPath !== void 0) {
@@ -41887,8 +41921,9 @@ var Operations = class {
         ...file2 === void 0 ? {} : { file: file2 }
       };
     } catch (error3) {
-      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, error3);
-      throw error3;
+      const failure5 = dispatched ? error3 : markNothingWritten2(error3);
+      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, failure5);
+      throw failure5;
     }
   }
   async probe(account, ctx) {
@@ -42517,47 +42552,53 @@ var TypedRunner = class {
     assertPlanBudget(answer, method);
     return answer;
   }
-  async commit(account, plan, method, ctx) {
-    const stored = typedPlanOf(plan, method);
-    if (stored.account !== account) {
-      throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-        next: "Plan the action again for this account, then commit the new planId."
-      });
-    }
-    const output = recordOf(recordOf(plan)["output"]);
-    if (output["account"] !== account || output["action"] !== stored.id) {
-      throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
-        next: "Plan the action again, then commit the new planId."
-      });
-    }
-    const category = stored.category;
-    if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
-      throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
-        next: "Plan the action again, then commit the new planId."
-      });
-    }
-    if (stored.ownerId !== void 0 && this.runtime.ownerOf !== void 0) {
-      const current = await this.runtime.ownerOf(account, ctx);
-      if (current?.id !== stored.ownerId) {
-        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
-          next: "Plan the action again for the currently signed-in account."
+  async commit(account, plan, method, ctx, reference) {
+    let dispatched = false;
+    try {
+      const stored = typedPlanOf(plan, method);
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the action again for this account, then commit the new planId."
         });
       }
-    }
-    const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx);
-    if (stored.ownerId !== void 0) {
-      const replannedOwnerId = recordOf(planned.private)["ownerId"];
-      if (replannedOwnerId !== stored.ownerId) {
-        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
-          next: "Plan the action again for the currently signed-in account."
+      const output = recordOf(recordOf(plan)["output"]);
+      if (output["account"] !== account || output["action"] !== stored.id) {
+        throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
+          next: "Plan the action again, then commit the new planId."
         });
       }
+      const category = stored.category;
+      if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
+        throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
+          next: "Plan the action again, then commit the new planId."
+        });
+      }
+      if (stored.ownerId !== void 0 && this.runtime.ownerOf !== void 0) {
+        const current = await this.runtime.ownerOf(account, ctx);
+        if (current?.id !== stored.ownerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the action again for the currently signed-in account."
+          });
+        }
+      }
+      const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx);
+      if (stored.ownerId !== void 0) {
+        const replannedOwnerId = recordOf(planned.private)["ownerId"];
+        if (replannedOwnerId !== stored.ownerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the action again for the currently signed-in account."
+          });
+        }
+      }
+      dispatched = true;
+      const answer = await this.runtime.commit(account, category, planned, ctx, reference === void 0 ? {} : { reference });
+      return {
+        output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
+        capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`
+      };
+    } catch (error3) {
+      throw dispatched ? error3 : markNothingWritten2(error3);
     }
-    const answer = await this.runtime.commit(account, category, planned, ctx);
-    return {
-      output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
-      capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`
-    };
   }
 };
 function recipientsOf(value) {
@@ -42729,9 +42770,10 @@ function commitHandler(runtime, action2, method, description) {
     description,
     input: COMMIT_INPUT2,
     output: actionCommitOutput(typedActionOutput(action2.id)),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await runner.commit(call.account, call.plan, method, context(call));
+        const reference = typeof input["planId"] === "string" ? input["planId"] : void 0;
+        const answer = await runner.commit(call.account, call.plan, method, context(call), reference);
         await emitChanged(call, [CAPABILITIES[action2.id] ?? answer.capability]);
         return { output: answer.output, trust: "untrusted" };
       } catch (error3) {
@@ -42855,9 +42897,10 @@ function commitHandler2(runtime, category) {
     description: `Commit one ${category} plan from plan_${category} exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Workspace ${category} actions, not Slack, Notion, Telegram or local PDFs.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
     output: ACTION_COMMIT_OUTPUT,
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await runtime.commit(call.account, category, call.plan, context(call));
+        const reference = typeof input["planId"] === "string" ? input["planId"] : void 0;
+        const answer = await runtime.commit(call.account, category, call.plan, context(call), reference === void 0 ? {} : { reference });
         await call.bus.emit("changed", { capability: capabilityOf(answer.operation), account: call.account, reason: "write" });
         return {
           output: {
@@ -44801,26 +44844,32 @@ function replyMail(runtime) {
       assertPlanBudget(answer, "plan_reply_mail");
       return answer;
     },
-    async commit(account, plan, ctx) {
-      const stored = mailPlanOf(plan, "reply_mail");
-      if (stored.account !== account) {
-        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-          next: "Plan the reply again for this account, then commit the new planId."
-        });
+    async commit(account, plan, ctx, reference) {
+      let dispatched = false;
+      try {
+        const stored = mailPlanOf(plan, "reply_mail");
+        if (stored.account !== account) {
+          throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+            next: "Plan the reply again for this account, then commit the new planId."
+          });
+        }
+        await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
+        const output = outputOf(plan, "reply_mail");
+        if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
+          throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." });
+        }
+        const messageId = stored.messageId;
+        if (messageId === void 0 || messageId === "") {
+          throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." });
+        }
+        const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx);
+        assertReplannedOwner(account, planned, stored.ownerId);
+        dispatched = true;
+        await runtime.commit(account, "send", planned, ctx, reference === void 0 ? {} : { reference });
+        return { output, capabilities: ["gws.gmail"] };
+      } catch (error3) {
+        throw dispatched ? error3 : markNothingWritten2(error3);
       }
-      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
-      const output = outputOf(plan, "reply_mail");
-      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
-        throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." });
-      }
-      const messageId = stored.messageId;
-      if (messageId === void 0 || messageId === "") {
-        throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." });
-      }
-      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx);
-      assertReplannedOwner(account, planned, stored.ownerId);
-      await runtime.commit(account, "send", planned, ctx);
-      return { output, capabilities: ["gws.gmail"] };
     }
   };
 }
@@ -44847,22 +44896,28 @@ function archiveMail(runtime) {
       assertPlanBudget(answer, "plan_archive_mail");
       return answer;
     },
-    async commit(account, plan, ctx) {
-      const stored = mailPlanOf(plan, "archive_mail");
-      if (stored.account !== account) {
-        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-          next: "Plan the archive again for this account, then commit the new planId."
-        });
+    async commit(account, plan, ctx, reference) {
+      let dispatched = false;
+      try {
+        const stored = mailPlanOf(plan, "archive_mail");
+        if (stored.account !== account) {
+          throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+            next: "Plan the archive again for this account, then commit the new planId."
+          });
+        }
+        await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
+        const output = outputOf(plan, "archive_mail");
+        if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
+          throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." });
+        }
+        const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx);
+        assertReplannedOwner(account, planned, stored.ownerId);
+        dispatched = true;
+        await runtime.commit(account, "write", planned, ctx, reference === void 0 ? {} : { reference });
+        return { output, capabilities: ["gws.gmail"] };
+      } catch (error3) {
+        throw dispatched ? error3 : markNothingWritten2(error3);
       }
-      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx);
-      const output = outputOf(plan, "archive_mail");
-      if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
-        throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." });
-      }
-      const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx);
-      assertReplannedOwner(account, planned, stored.ownerId);
-      await runtime.commit(account, "write", planned, ctx);
-      return { output, capabilities: ["gws.gmail"] };
     }
   };
 }
@@ -44900,9 +44955,10 @@ function replyMailHandler(runtime) {
     description: "Commit a reply_mail plan: send the Gmail reply exactly as previewed to the thread it named. Inputs: planId only; account comes from the plan. Use for Gmail replies, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT2,
     output: actionCommitOutput(MAIL_REPLY_OUTPUT),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await reply.commit(call.account, call.plan, context(call));
+        const reference = typeof input["planId"] === "string" ? input["planId"] : void 0;
+        const answer = await reply.commit(call.account, call.plan, context(call), reference);
         await emitChanged2(call, answer.capabilities);
         return { output: answer.output, trust: "untrusted" };
       } catch (error3) {
@@ -44932,9 +44988,10 @@ function archiveMailHandler(runtime) {
     description: "Commit an archive_mail plan: remove the Gmail thread its preview named from the inbox. Inputs: planId only; account comes from the plan. Use for Gmail inbox changes, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT2,
     output: actionCommitOutput(MAIL_ARCHIVE_OUTPUT),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await archive.commit(call.account, call.plan, context(call));
+        const reference = typeof input["planId"] === "string" ? input["planId"] : void 0;
+        const answer = await archive.commit(call.account, call.plan, context(call), reference);
         await emitChanged2(call, answer.capabilities);
         return { output: answer.output, trust: "untrusted" };
       } catch (error3) {
@@ -46112,12 +46169,17 @@ var Accounts = class {
   }
   async run(argv, account, operation, ctx, options = {}) {
     const profile = this.runtime.config.accounts[account];
-    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." });
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists.", nothingWritten: true });
     throwIfCancelled(ctx.signal);
-    let credential = await this.credential(account, profile, ctx);
-    this.runtime.assertActive(ctx.signal);
-    await this.runtime.binaryFor({ signal: ctx.signal, ...ctx.mayDownload === void 0 ? {} : { mayDownload: ctx.mayDownload } }, true);
-    this.runtime.assertActive(ctx.signal);
+    let credential;
+    try {
+      credential = await this.credential(account, profile, ctx);
+      this.runtime.assertActive(ctx.signal);
+      await this.runtime.binaryFor({ signal: ctx.signal, ...ctx.mayDownload === void 0 ? {} : { mayDownload: ctx.mayDownload } }, true);
+      this.runtime.assertActive(ctx.signal);
+    } catch (error3) {
+      throw markNothingWritten2(error3);
+    }
     ctx.progress?.({ status: "running", operation });
     const runOnce = async (bearer) => {
       const scratch = options.cwd ? void 0 : await mkdtemp2(join5(this.runtime.workDir, "call-"));
@@ -46146,14 +46208,23 @@ var Accounts = class {
         if (scratch) await rm2(scratch, { recursive: true, force: true }).catch(() => void 0);
       }
     };
-    let result = await runOnce(credential.access);
-    let failure5 = this.failureOf(result, operation);
+    let result;
+    try {
+      result = await runOnce(credential.access);
+    } catch (error3) {
+      throw markNothingWritten2(error3);
+    }
+    let failure5 = this.failureOf(result, operation, options);
     if (options.retryable !== true && profile.mode === "broker" && failure5?.code === "AUTH_REQUIRED") this.broker.invalidate(account);
     if (options.retryable === true && profile.mode === "broker" && failure5?.code === "AUTH_REQUIRED") {
       credential = await this.credential(account, profile, ctx, true);
       this.runtime.assertActive(ctx.signal);
-      result = await runOnce(credential.access);
-      failure5 = this.failureOf(result, operation);
+      try {
+        result = await runOnce(credential.access);
+      } catch (error3) {
+        throw markNothingWritten2(error3);
+      }
+      failure5 = this.failureOf(result, operation, options);
     }
     if (profile.mode === "interactive") {
       if (failure5?.code === "AUTH_REQUIRED") {
@@ -46167,26 +46238,63 @@ var Accounts = class {
     if (failure5) throw failure5;
     return result;
   }
-  failureOf(result, operation) {
+  failureOf(result, operation, options = {}) {
     if (result.approvalDenied) {
       return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
-        next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done."
+        next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
+        nothingWritten: true
       });
     }
+    if (options.category !== void 0 && options.category !== "read") return this.writeFailureOf(result, operation, options.reference);
+    if (result.cancelled === true) return cancelledError();
     if (result.timedOut) {
       return new GwsError("TIMEOUT", `gwscli did not finish within ${this.runtime.config.execution.timeoutMs} ms`, {
-        next: "Narrow the request, or raise execution.timeoutMs in the plugin options."
+        next: "Narrow the request, or raise execution.timeoutMs in the plugin options.",
+        nothingWritten: true
       });
     }
     if (result.outputCapped) {
       return new GwsError("OUTPUT_LIMIT", "gwscli output crossed the configured output cap", {
-        next: "Narrow the request with a smaller page size or a narrower search, or raise execution.maxStdoutBytes."
+        next: "Narrow the request with a smaller page size or a narrower search, or raise execution.maxStdoutBytes.",
+        nothingWritten: true
       });
     }
     if (result.exitCode === 0) return void 0;
     const text5 = `${result.stderr.toString("utf8")}
 ${result.stdout.toString("utf8")}`;
-    return classifyFailure(text5, operation, result);
+    const failure5 = classifyFailure(text5, operation, result);
+    if (definitiveRefusalOf(result, failure5, operation)) failure5.nothingWritten = true;
+    return failure5;
+  }
+  /** A write whose process failed after start may already have reached Google, so never suggest repeating or narrowing. */
+  writeFailureOf(result, operation, reference) {
+    const plan = reference === void 0 ? "" : ` (plan ${reference})`;
+    const next = `Reconcile the destination for ${operation} before any new plan. This plan is recorded; do not re-issue it automatically.`;
+    if (result.outputCapped) {
+      return new GwsError("OUTPUT_LIMIT", `gwscli output crossed the configured output cap after dispatch; the operation may have succeeded${plan}`, {
+        next,
+        uncertain: true,
+        ...reference === void 0 ? {} : { reference }
+      });
+    }
+    const recovery = reference === void 0 ? "may have succeeded; reconcile destination, then plan" : `may have succeeded; plan ${reference}; reconcile destination, then plan`;
+    const uncertain = {
+      next,
+      omitActionPrefix: true,
+      uncertain: true,
+      ...reference === void 0 ? {} : { reference }
+    };
+    if (result.cancelled === true) return new GwsError("CANCELLED", recovery, uncertain);
+    if (result.timedOut) return new GwsError("TIMEOUT", recovery, uncertain);
+    if (result.exitCode === 0) return void 0;
+    const text5 = `${result.stderr.toString("utf8")}
+${result.stdout.toString("utf8")}`;
+    const classified = classifyFailure(text5, operation, result);
+    if (definitiveRefusalOf(result, classified, operation)) {
+      classified.nothingWritten = true;
+      return classified;
+    }
+    return new GwsError("GWS_UNAVAILABLE", recovery, uncertain);
   }
 };
 function serviceAccountScopes(profile) {
@@ -46326,13 +46434,36 @@ function extractNextStep(message2) {
   const points = Array.from(cleaned);
   return points.length > NEXT_STEP_MAX_CHARS ? points.slice(0, NEXT_STEP_MAX_CHARS).join("").trimEnd() : cleaned;
 }
+var FAILURE_CONFIRMS_NO_WRITE = /* @__PURE__ */ new Set([
+  "APPROVAL_DENIED",
+  "AUTH_REQUIRED",
+  "AUTH_SCOPE_MISSING",
+  "RATE_LIMITED",
+  "API_DISABLED",
+  "PERMISSION_DENIED",
+  "GWS_VALIDATION_ERROR"
+]);
+var AMBIGUOUS_OUTCOME = /outcome unknown|unknown outcome|partial|truncated|incomplete|interrupted|unexpected end|before completion/i;
+function definitiveRefusalOf(result, classified, operation) {
+  if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false;
+  if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false;
+  const stderr = result.stderr.toString("utf8");
+  const stdout = result.stdout.toString("utf8");
+  if (stderr.trim() === "") return false;
+  const combined = stripAnsi(`${stderr}
+${stdout}`).replace(/\s+/gu, " ").trim();
+  if (AMBIGUOUS_OUTCOME.test(combined)) return false;
+  const fromStderr = classifyFailure(stderr, operation, result);
+  return fromStderr.code === classified.code;
+}
 function classifyFailure(text5, _operation, result) {
   const clean3 = stripAnsi(text5).replace(/\s+/gu, " ").trim();
   const exitCode = result?.exitCode;
   const exitNote = exitCode == null ? "" : ` (exit ${exitCode})`;
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean3)) {
     return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
-      next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done."
+      next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
+      nothingWritten: true
     });
   }
   if (/AdminPolicyBlock|ACTION_BLOCKED|admin policy/i.test(clean3)) {
@@ -47276,6 +47407,7 @@ var Runtime = class _Runtime {
         ...ctx.signal === void 0 ? {} : { signal: ctx.signal },
         operation: "version"
       });
+      if (probe.cancelled === true) throw cancelledError();
       const version3 = probe.stdout.toString("utf8").trim().split("\n")[0]?.trim() ?? "unknown";
       if (probe.exitCode !== 0 || probe.timedOut || probe.outputCapped || version3 !== GWS_VERSION) {
         throw new GwsError("GWS_VERSION_MISMATCH", `the plugin requires ${GWS_VERSION}, but the binary reported ${version3 === "" ? "nothing" : version3}`, {
@@ -47335,8 +47467,8 @@ var Runtime = class _Runtime {
   async plan(account, category, input, ctx) {
     return this.invocation(ctx, (control) => this.operations.plan(account, category, input, { ...ctx, ...control }));
   }
-  async commit(account, category, plan, ctx) {
-    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }));
+  async commit(account, category, plan, ctx, options = {}) {
+    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }, options));
   }
   async probe(account, ctx) {
     return this.invocation(

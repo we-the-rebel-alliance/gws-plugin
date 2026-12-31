@@ -19,7 +19,7 @@ export interface RegisteredHost {
   readonly emitted: { event: string; data: unknown }[]
   readonly context: RegisterContext
   /** One RPC call's answer, as a host's `call` gives it: the handler's answer, or a rejection carrying the refusal. */
-  call(method: string, raw: Record<string, unknown>, options?: { sessionID?: string }): Promise<unknown>
+  call(method: string, raw: Record<string, unknown>, options?: { sessionID?: string; signal?: AbortSignal }): Promise<unknown>
 }
 
 /** A fresh host context, with a fresh tool map, RPC map and permission log. */
@@ -81,7 +81,7 @@ export function registerHost(options: { sessionID?: string; agent?: string; perm
   const call: RegisteredHost["call"] = async (method, raw, callOptions = {}) => {
     const handler = rpc.get(method)
     if (handler === undefined) throw new Error(`register gave no RPC handler ${method}`)
-    const signal = new AbortController().signal
+    const signal = callOptions.signal ?? new AbortController().signal
     // The register returns the host's `failed` answer instead of throwing; a host's RPC rejects with it.
     const answered = await handler({ sessionID: callOptions.sessionID ?? options.sessionID ?? "ses_unit", ...raw }, {
       signal,

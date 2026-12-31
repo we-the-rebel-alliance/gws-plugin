@@ -22,7 +22,7 @@ import {
   textPreviewLines,
 } from "./domain/text.js"
 import type { AccountProfile, CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
-import { GwsError, markNothingWritten, throwIfCancelled } from "./errors.js"
+import { GwsError, cancelledError, markNothingWritten, throwIfCancelled } from "./errors.js"
 import { evaluatePolicy, extractRecipients, localPaths, policyError } from "./policy.js"
 import { probeEnv } from "./process/env.js"
 import { runProcess } from "./process/run.js"
@@ -381,6 +381,7 @@ export class Operations {
         account,
       }
       const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] })
+      if (helpResult.cancelled === true) throw cancelledError()
       let help = helpResult.stdout.toString("utf8")
       if (helpResult.exitCode !== 0) {
         const err = helpResult.stderr.toString("utf8").trim()
@@ -388,6 +389,7 @@ export class Operations {
       }
       if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}…`
       const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] })
+      if (schemaResult.cancelled === true) throw cancelledError()
       let outputSchema: unknown = null
       const schemaText = schemaResult.stdout.toString("utf8").trim()
       if (schemaResult.exitCode === 0 && schemaText !== "") {

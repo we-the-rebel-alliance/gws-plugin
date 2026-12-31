@@ -3,6 +3,7 @@
 // named by FAKE_SHEETS_STATE, counts every provider invocation, and simulates response caps and interruptions after an
 // append has persisted its row. No real Workspace account, token or sheet is used.
 
+import { spawn } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 
 const args = process.argv.slice(2)
@@ -72,20 +73,38 @@ if (operation === "sheets.append_values") {
     approvalPromptThen(() => {
       state.rows.push(...values)
     })
+  } else if (state.mode === "provider-refusal") {
+    save()
+    process.stderr.write("HTTP 429 rateLimitExceeded\n")
+    process.exit(1)
   } else {
     state.rows.push(...values)
     save()
     if (state.mode === "cap-exit0") {
+      // The main process exits 0 immediately; a descendant holding the inherited stdout writes the oversized response
+      // shortly afterwards, so the runner really observes exit 0 together with the output cap.
       const payload = `${JSON.stringify({ spreadsheetId: option("spreadsheetId"), updates: { updatedRows: values.length }, echo: values.join(","), padding: "x".repeat(8192) })}\n`
-      process.stdout.write(payload, () => process.exit(0))
+      const writer = `const { writeSync } = require("node:fs"); setTimeout(() => { writeSync(1, ${JSON.stringify(payload)}); process.exit(0) }, 20)`
+      spawn(process.execPath, ["-e", writer], { stdio: ["ignore", 1, 2] })
+      process.exit(0)
     } else if (state.mode === "cap-interrupt") {
       process.stdout.write(`${JSON.stringify({ echo: values.join(","), padding: "y".repeat(8192) })}\n`)
       process.kill(process.pid, "SIGKILL")
     } else if (state.mode === "interrupt") {
       process.kill(process.pid, "SIGKILL")
+    } else if (state.mode === "cancel") {
+      setInterval(() => undefined, 1_000)
     } else if (state.mode === "exit1") {
       process.stderr.write("Error: synthetic interruption after dispatch\n")
       process.exit(1)
+    } else if (state.mode === "partial-declined") {
+      process.stdout.write('{"status":"declined"')
+      process.stderr.write("Error: outcome unknown after partial response\n")
+      process.exit(3)
+    } else if (state.mode === "partial-429") {
+      process.stdout.write('{"status":429,"note":"rateLimitExceeded"')
+      process.stderr.write("Error: outcome unknown after partial response\n")
+      process.exit(3)
     } else {
       out({ spreadsheetId: option("spreadsheetId") ?? "sheet-example", updates: { updatedRows: values.length } })
     }

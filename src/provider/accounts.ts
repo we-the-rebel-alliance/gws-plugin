@@ -11,7 +11,7 @@ import type { Audit } from "./audit.js"
 import type { AuthState } from "./domain/auth-state.js"
 import { IDENTITY_SCOPES, requestedScopes } from "./domain/scopes.js"
 import type { AccountProfile, Category, PluginConfig, ProcessResult, Shortfall } from "./domain/types.js"
-import { GwsError, markNothingWritten, throwIfCancelled } from "./errors.js"
+import { GwsError, cancelledError, markNothingWritten, throwIfCancelled } from "./errors.js"
 import { buildChildEnv } from "./process/env.js"
 import { stripAnsi } from "./process/hitl.js"
 import { runProcess, type ApprovalHandler } from "./process/run.js"
@@ -634,13 +634,23 @@ export class Accounts {
         if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
       }
     }
-    let result = await runOnce(credential.access)
+    let result: ProcessResult
+    try {
+      result = await runOnce(credential.access)
+    } catch (error) {
+      // Only a pre-spawn abort rejects here; a started process settles as cancelled for failure classification.
+      throw markNothingWritten(error)
+    }
     let failure = this.failureOf(result, operation, options)
     if (options.retryable !== true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") this.broker.invalidate(account)
     if (options.retryable === true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") {
       credential = await this.credential(account, profile, ctx, true)
       this.runtime.assertActive(ctx.signal)
-      result = await runOnce(credential.access)
+      try {
+        result = await runOnce(credential.access)
+      } catch (error) {
+        throw markNothingWritten(error)
+      }
       failure = this.failureOf(result, operation, options)
     }
     if (profile.mode === "interactive") {
@@ -664,6 +674,7 @@ export class Accounts {
       })
     }
     if (options.category !== undefined && options.category !== "read") return this.writeFailureOf(result, operation, options.reference)
+    if (result.cancelled === true) return cancelledError()
     if (result.timedOut) {
       return new GwsError("TIMEOUT", `gwscli did not finish within ${this.runtime.config.execution.timeoutMs} ms`, {
         next: "Narrow the request, or raise execution.timeoutMs in the plugin options.",
@@ -679,7 +690,7 @@ export class Accounts {
     if (result.exitCode === 0) return undefined
     const text = `${result.stderr.toString("utf8")}\n${result.stdout.toString("utf8")}`
     const failure = classifyFailure(text, operation, result)
-    if (failure.code === "APPROVAL_DENIED" || FAILURE_CONFIRMS_NO_WRITE.has(failure.code)) failure.nothingWritten = true
+    if (definitiveRefusalOf(result, failure, operation)) failure.nothingWritten = true
     return failure
   }
 
@@ -688,20 +699,29 @@ export class Accounts {
     const plan = reference === undefined ? "" : ` (plan ${reference})`
     const next = `Reconcile the destination for ${operation} before any new plan. This plan is recorded; do not re-issue it automatically.`
     if (result.outputCapped) {
-      return new GwsError("OUTPUT_LIMIT", `gwscli output crossed the configured output cap after dispatch; the operation may have succeeded${plan}`, { next })
+      return new GwsError("OUTPUT_LIMIT", `gwscli output crossed the configured output cap after dispatch; the operation may have succeeded${plan}`, {
+        next,
+        uncertain: true,
+        ...(reference === undefined ? {} : { reference }),
+      })
     }
     const recovery = reference === undefined ? "may have succeeded; reconcile destination, then plan" : `may have succeeded; plan ${reference}; reconcile destination, then plan`
-    if (result.timedOut) {
-      return new GwsError("TIMEOUT", recovery, { next, omitActionPrefix: true })
+    const uncertain = {
+      next,
+      omitActionPrefix: true,
+      uncertain: true,
+      ...(reference === undefined ? {} : { reference }),
     }
+    if (result.cancelled === true) return new GwsError("CANCELLED", recovery, uncertain)
+    if (result.timedOut) return new GwsError("TIMEOUT", recovery, uncertain)
     if (result.exitCode === 0) return undefined
     const text = `${result.stderr.toString("utf8")}\n${result.stdout.toString("utf8")}`
     const classified = classifyFailure(text, operation, result)
-    if (classified.code === "APPROVAL_DENIED" || FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) {
+    if (definitiveRefusalOf(result, classified, operation)) {
       classified.nothingWritten = true
       return classified
     }
-    return new GwsError(classified.code, recovery, { next, omitActionPrefix: true })
+    return new GwsError("GWS_UNAVAILABLE", recovery, uncertain)
   }
 }
 
@@ -880,6 +900,24 @@ const FAILURE_CONFIRMS_NO_WRITE = new Set([
   "PERMISSION_DENIED",
   "GWS_VALIDATION_ERROR",
 ])
+
+const AMBIGUOUS_OUTCOME = /outcome unknown|unknown outcome|partial|truncated|incomplete|interrupted|unexpected end|before completion/i
+
+/**
+ * True only when the child exited cleanly with a definitive refusal proved by stderr, with no partial-response signal in
+ * stdout or stderr. A keyword in partial stdout alongside an unknown outcome proves nothing about whether a write ran.
+ */
+function definitiveRefusalOf(result: ProcessResult, classified: GwsError, operation: string): boolean {
+  if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false
+  if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false
+  const stderr = result.stderr.toString("utf8")
+  const stdout = result.stdout.toString("utf8")
+  if (stderr.trim() === "") return false
+  const combined = stripAnsi(`${stderr}\n${stdout}`).replace(/\s+/gu, " ").trim()
+  if (AMBIGUOUS_OUTCOME.test(combined)) return false
+  const fromStderr = classifyFailure(stderr, operation, result)
+  return fromStderr.code === classified.code
+}
 
 /** Map gwscli's stderr to the plugin's error codes without echoing raw command output. */
 function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {

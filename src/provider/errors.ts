@@ -9,10 +9,18 @@ export class GwsError extends Error {
   readonly shortfall?: Shortfall
   /** True when the handler knows the provider made no change, so the register never marks the plan uncertain. */
   nothingWritten?: boolean
+  /** True when a write was dispatched and its provider outcome is unknown. */
+  uncertain?: boolean
+  /** The stable plan reference for an uncertain write. */
+  reference?: string
   /** Omit the handler's method prefix so a bounded post-dispatch refusal retains its plan reference and guidance. */
   omitActionPrefix?: boolean
 
-  constructor(code: string, detail: string, options: { next?: string; account?: string; shortfall?: Shortfall; keepCase?: boolean; nothingWritten?: boolean; omitActionPrefix?: boolean } = {}) {
+  constructor(
+    code: string,
+    detail: string,
+    options: { next?: string; account?: string; shortfall?: Shortfall; keepCase?: boolean; nothingWritten?: boolean; uncertain?: boolean; reference?: string; omitActionPrefix?: boolean } = {},
+  ) {
     const next = options.next ?? "Try again; if it keeps failing, read status."
     const clean = detail.replace(/[\r\n]+/g, " ").trim().replace(/[.\s]+$/u, "")
     super(`${code}: ${clean}. Next step: ${next}`)
@@ -23,6 +31,8 @@ export class GwsError extends Error {
     if (options.account !== undefined) this.account = options.account
     if (options.shortfall !== undefined) this.shortfall = options.shortfall
     if (options.nothingWritten === true) this.nothingWritten = true
+    if (options.uncertain === true) this.uncertain = true
+    if (options.reference !== undefined) this.reference = options.reference
     if (options.omitActionPrefix === true) this.omitActionPrefix = true
   }
 

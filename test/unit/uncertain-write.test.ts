@@ -9,7 +9,7 @@ import { createHandlers } from "../../src/handlers/index.js"
 import { manifest, packageVersion } from "../../src/manifest.js"
 import { loadConfig } from "../../src/provider/domain/config.js"
 import { Runtime } from "../../src/provider/index.js"
-import type { ApprovalHandler } from "../../src/provider/process/run.js"
+import { runProcess, type ApprovalHandler } from "../../src/provider/process/run.js"
 import { registerHost } from "../support/register-host.js"
 
 /**
@@ -98,10 +98,10 @@ async function world(options: { root: string; statePath: string; binary: string;
     execution: { path: options.journalPath },
     telemetry: { path: join(options.root, `events-${randomUUID()}.jsonl`), version: packageVersion },
   })
-  const call = async (method: string, input: Record<string, unknown>) => host.call(method, { input, consumer: "consumer:test" })
-  const refusal = async (method: string, input: Record<string, unknown>) => {
+  const call = async (method: string, input: Record<string, unknown>, options: { signal?: AbortSignal } = {}) => host.call(method, { input, consumer: "consumer:test" }, options)
+  const refusal = async (method: string, input: Record<string, unknown>, options: { signal?: AbortSignal } = {}) => {
     try {
-      await call(method, input)
+      await call(method, input, options)
       return undefined
     } catch (error) {
       return error as Error & { code?: string; data?: { next?: string } }
@@ -322,6 +322,143 @@ describe("uncertain write semantics after output caps and interruptions", () => 
       expect(retry?.message).toMatch(/failed before completion/i)
       expect(retry?.message).not.toMatch(/uncertain outcome/i)
       expect(readState(fixture.statePath).calls).toEqual({})
+    } finally {
+      await plugin.close()
+    }
+  })
+
+  it("measures real process outcomes for genuine exit 0 plus cap, interruption and cancellation", async () => {
+    const argv = ["sheets", "append_values", "--spreadsheetId=sheet-example", "--range=Sheet1!A1", `--values=${ROW}`]
+    const run = async (mode: string, signal?: AbortSignal) => {
+      const fixture = makeFixture()
+      seedState(fixture.statePath, mode)
+      const result = await runProcess({
+        binary: fixture.binary,
+        argv,
+        cwd: fixture.root,
+        env: { FAKE_SHEETS_STATE: fixture.statePath, PATH: process.env["PATH"] ?? "" },
+        timeoutMs: 5_000,
+        maxStdoutBytes: 1024,
+        maxStderrBytes: 1024,
+        operation: "sheets.append_values",
+        account: "work",
+        ...(signal === undefined ? {} : { signal }),
+      })
+      return { fixture, result }
+    }
+
+    const small = await run("small")
+    expect(small.result).toMatchObject({ exitCode: 0, signal: null, outputCapped: false })
+    expect(small.result.cancelled).toBeUndefined()
+    expect(readState(small.fixture.statePath).rows).toEqual([ROW])
+
+    const capped = await run("cap-exit0")
+    expect(capped.result).toMatchObject({ exitCode: 0, signal: null, outputCapped: true })
+    expect(readState(capped.fixture.statePath).rows).toEqual([ROW])
+
+    const interrupted = await run("interrupt")
+    expect(interrupted.result.exitCode).toBeNull()
+    expect(interrupted.result.signal).toBe("SIGKILL")
+    expect(interrupted.result.outputCapped).toBe(false)
+    expect(readState(interrupted.fixture.statePath).rows).toEqual([ROW])
+
+    const cancelling = makeFixture()
+    seedState(cancelling.statePath, "cancel")
+    const controller = new AbortController()
+    const cancelledPromise = runProcess({
+      binary: cancelling.binary,
+      argv,
+      cwd: cancelling.root,
+      env: { FAKE_SHEETS_STATE: cancelling.statePath, PATH: process.env["PATH"] ?? "" },
+      timeoutMs: 5_000,
+      maxStdoutBytes: 1024,
+      maxStderrBytes: 1024,
+      operation: "sheets.append_values",
+      account: "work",
+      signal: controller.signal,
+    })
+    const deadline = Date.now() + 5_000
+    while (readState(cancelling.statePath).rows.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(readState(cancelling.statePath).rows).toEqual([ROW])
+    controller.abort()
+    const cancelled = await cancelledPromise
+    expect(cancelled.cancelled).toBe(true)
+    expect(cancelled.signal).toBe("SIGKILL")
+    expect(readState(cancelling.statePath).rows).toEqual([ROW])
+  })
+
+  it.each(["partial-declined", "partial-429"] as const)("does not assert a definitive refusal for %s partial stdout with an unknown outcome", async (mode) => {
+    const fixture = makeFixture()
+    seedState(fixture.statePath, mode)
+    const journalPath = join(fixture.root, "journal.sqlite")
+    const plugin = await world({ ...fixture, journalPath })
+    try {
+      const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
+      const failed = await plugin.refusal("sheets_append", { planId: plan.planId })
+      expect(failed?.code).toBe("UNAVAILABLE")
+      const text = refusalText(failed!)
+      expect(text).toContain("may have succeeded")
+      expect(text).toMatch(/reconcile (?:the )?destination/i)
+      expect(text).toContain(plan.planId)
+      expect(text).not.toContain(ROW)
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
+
+      const retry = await plugin.refusal("sheets_append", { planId: plan.planId })
+      expect(retry?.code).toBe("PLAN_USED")
+      expect(retry?.message).toMatch(/uncertain outcome/i)
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
+    } finally {
+      await plugin.close()
+    }
+  })
+
+  it("treats an unambiguous provider refusal as nothing written", async () => {
+    const fixture = makeFixture()
+    seedState(fixture.statePath, "provider-refusal")
+    const journalPath = join(fixture.root, "journal.sqlite")
+    const plugin = await world({ ...fixture, journalPath })
+    try {
+      const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
+      const refused = await plugin.refusal("sheets_append", { planId: plan.planId })
+      expect(refused?.code).toBe("RATE_LIMITED")
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [], calls: { "sheets.append_values": 1 } })
+
+      const retry = await plugin.refusal("sheets_append", { planId: plan.planId })
+      expect(retry?.code).toBe("PLAN_USED")
+      expect(retry?.message).toMatch(/failed before completion/i)
+      expect(retry?.message).not.toMatch(/uncertain outcome/i)
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [], calls: { "sheets.append_values": 1 } })
+    } finally {
+      await plugin.close()
+    }
+  })
+
+  it("classifies cancellation after an applied append as uncertain and replays without a second write", async () => {
+    const fixture = makeFixture()
+    seedState(fixture.statePath, "cancel")
+    const journalPath = join(fixture.root, "journal.sqlite")
+    const plugin = await world({ ...fixture, journalPath })
+    try {
+      const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
+      const controller = new AbortController()
+      const pending = plugin.refusal("sheets_append", { planId: plan.planId }, { signal: controller.signal })
+      const deadline = Date.now() + 5_000
+      while (readState(fixture.statePath).rows.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(readState(fixture.statePath).rows).toEqual([ROW])
+      controller.abort()
+      const cancelled = await pending
+      expect(cancelled?.code).toBe("UNAVAILABLE")
+      const text = refusalText(cancelled!)
+      expect(text).toContain("may have succeeded")
+      expect(text).toMatch(/reconcile (?:the )?destination/i)
+      expect(text).toContain(plan.planId)
+      expect(text).not.toContain(ROW)
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
+
+      const retry = await plugin.refusal("sheets_append", { planId: plan.planId })
+      expect(retry?.code).toBe("PLAN_USED")
+      expect(retry?.message).toMatch(/uncertain outcome/i)
+      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
     } finally {
       await plugin.close()
     }

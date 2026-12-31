@@ -112,10 +112,11 @@ deny) or sets `access: "ask-changes"` (ask for every mutating method) or `access
 method). A manifest `effect: "deny"` method is refused at every level, and user OpenCode rules always apply. A refusal
 leaves no provider effect; a completed plan replays its stored result without running the
 command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically. An
-output cap or interruption after a write was dispatched reports an uncertain write with its stable plan reference and
-reconciliation guidance, keeps the plan non-replayable through restarts, and never repeats the provider command; a
-pre-dispatch validation failure or decline is marked as having written nothing. An oversized read keeps `TOO_LARGE`
-narrowing and export advice.
+output cap, interruption or cancellation after a write was dispatched reports an uncertain write with its stable plan
+reference and reconciliation guidance, keeps the plan non-replayable through restarts, and never repeats the provider
+command; only a pre-dispatch validation failure, a decline, or an unambiguous definitive refusal from stderr with a
+clean exit and no partial response is marked as having written nothing. An oversized read keeps `TOO_LARGE` narrowing and
+export advice.
 
 `register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder
 (`$XDG_DATA_HOME`, otherwise `~/.local/share`), readable only by your account; it holds the whole preview, with message

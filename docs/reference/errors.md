@@ -17,9 +17,11 @@ person what to do now.
 
 `TOO_LARGE` on an ordinary read means narrow the request, use a smaller page size or export a Drive download to a file.
 When a committed write exceeds the output cap after dispatch, `TOO_LARGE` means the operation may have succeeded:
-reconcile the destination before any new plan, and do not repeat the recorded plan. An interrupted write after dispatch
-answers `UNAVAILABLE` with the same uncertainty and the stable `planId`; the plan remains uncertain across restarts and
-a retry answers `PLAN_USED`.
+reconcile the destination before any new plan, and do not repeat the recorded plan. An interrupted, cancelled or timed
+out write after dispatch answers `UNAVAILABLE` with the same uncertainty and the stable `planId`; the plan remains
+uncertain across restarts and a retry answers `PLAN_USED`. A partial response with an unknown outcome is uncertain even
+if its text contains a refusal word; only an unambiguous definitive refusal from stderr with a clean exit is treated as
+having written nothing.
 
 ## Google 2027 notes
 
