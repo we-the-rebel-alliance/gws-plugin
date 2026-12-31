@@ -227,9 +227,10 @@ function commitHandler(runtime: Runtime, action: TypedAction, method: string, de
     description,
     input: COMMIT_INPUT,
     output: actionCommitOutput(typedActionOutput(action.id)),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await runner.commit(call.account, call.plan, method, context(call))
+        const reference = typeof input["planId"] === "string" ? input["planId"] : undefined
+        const answer = await runner.commit(call.account, call.plan, method, context(call), reference)
         await emitChanged(call, [CAPABILITIES[action.id] ?? answer.capability])
         return { output: answer.output, trust: "untrusted" }
       } catch (error) {

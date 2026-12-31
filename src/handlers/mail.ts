@@ -46,9 +46,10 @@ export function replyMailHandler(runtime: Runtime): MethodHandler {
       "Commit a reply_mail plan: send the Gmail reply exactly as previewed to the thread it named. Inputs: planId only; account comes from the plan. Use for Gmail replies, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT,
     output: actionCommitOutput(MAIL_REPLY_OUTPUT),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await reply.commit(call.account, call.plan, context(call))
+        const reference = typeof input["planId"] === "string" ? input["planId"] : undefined
+        const answer = await reply.commit(call.account, call.plan, context(call), reference)
         await emitChanged(call, answer.capabilities)
         return { output: answer.output, trust: "untrusted" }
       } catch (error) {
@@ -86,9 +87,10 @@ export function archiveMailHandler(runtime: Runtime): MethodHandler {
       "Commit an archive_mail plan: remove the Gmail thread its preview named from the inbox. Inputs: planId only; account comes from the plan. Use for Gmail inbox changes, not Slack, Notion, Telegram or Wispr Flow.",
     input: COMMIT_INPUT,
     output: actionCommitOutput(MAIL_ARCHIVE_OUTPUT),
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await archive.commit(call.account, call.plan, context(call))
+        const reference = typeof input["planId"] === "string" ? input["planId"] : undefined
+        const answer = await archive.commit(call.account, call.plan, context(call), reference)
         await emitChanged(call, answer.capabilities)
         return { output: answer.output, trust: "untrusted" }
       } catch (error) {

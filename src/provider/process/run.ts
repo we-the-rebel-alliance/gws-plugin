@@ -26,7 +26,7 @@ interface RunOptions {
   timeoutMs: number
   maxStdoutBytes: number
   maxStderrBytes: number
-  /** Aborting kills the process group and rejects with `CANCELLED`. */
+  /** Aborting kills the process group; a process already started settles with `cancelled: true`. */
   signal?: AbortSignal
   /** Trusted human-in-the-loop approval bridge. Without one, a prompt is refused with DENY_ONCE. */
   approval?: ApprovalHandler
@@ -38,7 +38,7 @@ const PROMPT_SETTLE_MS = 25
 
 export function runProcess(options: RunOptions): Promise<ProcessResult> {
   if (options.signal?.aborted) return Promise.reject(cancelledError())
-  return new Promise((resolvePromise, rejectPromise) => {
+  return new Promise((resolvePromise) => {
     const started = Date.now()
     const child = spawn(options.binary, options.argv, {
       cwd: options.cwd,
@@ -145,8 +145,11 @@ export function runProcess(options: RunOptions): Promise<ProcessResult> {
       clearPromptTimer()
       approvalController?.abort()
       options.signal?.removeEventListener("abort", onAbort)
-      if (cancelled) rejectPromise(cancelledError())
-      else resolvePromise({ ...result, ...(approvalDenied ? { approvalDenied: true } : {}) })
+      resolvePromise({
+        ...result,
+        ...(approvalDenied ? { approvalDenied: true } : {}),
+        ...(cancelled ? { cancelled: true } : {}),
+      })
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {

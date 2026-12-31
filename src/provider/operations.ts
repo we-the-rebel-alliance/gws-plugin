@@ -22,7 +22,7 @@ import {
   textPreviewLines,
 } from "./domain/text.js"
 import type { AccountProfile, CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
-import { GwsError, throwIfCancelled } from "./errors.js"
+import { GwsError, cancelledError, markNothingWritten, throwIfCancelled } from "./errors.js"
 import { evaluatePolicy, extractRecipients, localPaths, policyError } from "./policy.js"
 import { probeEnv } from "./process/env.js"
 import { runProcess } from "./process/run.js"
@@ -305,9 +305,13 @@ export class Operations {
     return { account, operation: resolved.operation, service: resolved.command.service, category: resolved.category }
   }
 
-  private async runResolved(resolved: Resolved, ctx: CallContext, argv: string[]): Promise<{ stdout: Buffer; durationMs: number; exitCode: number | null }> {
+  private async runResolved(resolved: Resolved, ctx: CallContext, argv: string[], reference?: string): Promise<{ stdout: Buffer; durationMs: number; exitCode: number | null }> {
     const started = Date.now()
-    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx, { retryable: resolved.category === "read" })
+    const result = await this.runtime.accounts.run(argv, resolved.account, resolved.operation, ctx, {
+      retryable: resolved.category === "read",
+      category: resolved.category,
+      ...(reference === undefined ? {} : { reference }),
+    })
     return { stdout: result.stdout, durationMs: result.durationMs || Date.now() - started, exitCode: result.exitCode }
   }
 
@@ -343,6 +347,7 @@ export class Operations {
       if (serializedSize(data) > this.runtime.config.execution.maxInlineBytes) {
         throw new GwsError("TOO_LARGE", `the result is larger than execution.maxInlineBytes (${this.runtime.config.execution.maxInlineBytes} bytes)`, {
           next: "Narrow the search or page size, ask for fewer fields, or save a Drive download to a file with plan_export and commit_export.",
+          nothingWritten: true,
         })
       }
       this.auditCall("operation.read", resolved, "success", started, ctx)
@@ -379,6 +384,7 @@ export class Operations {
         account,
       }
       const helpResult = await runProcess({ ...base, argv: [command.service, command.tool, "--help", "--show-scopes"] })
+      if (helpResult.cancelled === true) throw cancelledError()
       let help = helpResult.stdout.toString("utf8")
       if (helpResult.exitCode !== 0) {
         const err = helpResult.stderr.toString("utf8").trim()
@@ -386,6 +392,7 @@ export class Operations {
       }
       if (help.length > 64 * 1024) help = `${help.slice(0, 64 * 1024 - 1)}…`
       const schemaResult = await runProcess({ ...base, argv: [command.service, command.tool, "--schema"] })
+      if (schemaResult.cancelled === true) throw cancelledError()
       let outputSchema: unknown = null
       const schemaText = schemaResult.stdout.toString("utf8").trim()
       if (schemaResult.exitCode === 0 && schemaText !== "") {
@@ -592,9 +599,10 @@ export class Operations {
     }
   }
 
-  async commit(account: string, category: CommitCategory, planAnswer: unknown, ctx: CallContext): Promise<{ ok: true; category: CommitCategory; operation: string; service: string; result: unknown; trust: "untrusted"; file?: { path: string; bytes: number; sha256: string } }> {
+  async commit(account: string, category: CommitCategory, planAnswer: unknown, ctx: CallContext, options: { reference?: string } = {}): Promise<{ ok: true; category: CommitCategory; operation: string; service: string; result: unknown; trust: "untrusted"; file?: { path: string; bytes: number; sha256: string } }> {
     const started = Date.now()
     let resolved: Resolved | undefined
+    let dispatched = false
     try {
       const plan = isRecord(planAnswer) ? planAnswer : {}
       const privatePlan = plan["private"]
@@ -628,7 +636,8 @@ export class Operations {
       }
       const argv = buildArgv(resolved.command, resolved.input)
       throwIfCancelled(ctx.signal)
-      const { stdout } = await this.runResolved(resolved, ctx, argv)
+      dispatched = true
+      const { stdout } = await this.runResolved(resolved, ctx, argv, options.reference)
       const result = parseOutput(stdout)
       let file: { path: string; bytes: number; sha256: string } | undefined
       if (category === "export" && current.destinationPath !== undefined) {
@@ -659,8 +668,10 @@ export class Operations {
         ...(file === undefined ? {} : { file }),
       }
     } catch (error) {
-      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, error)
-      throw error
+      // Every check before runResolved proves the provider was never invoked, so do not let the register mark it uncertain.
+      const failure = dispatched ? error : markNothingWritten(error)
+      if (resolved) this.auditCall("operation.commit", resolved, "error", started, ctx, failure)
+      throw failure
     }
   }
 

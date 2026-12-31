@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { Audit, defaultTelemetryPath } from "./audit.js"
 import { GWS_VERSION } from "./domain/backend.js"
 import type { CommitCategory, PluginConfig, RequestInput } from "./domain/types.js"
-import { GwsError } from "./errors.js"
+import { GwsError, cancelledError } from "./errors.js"
 import { Lifecycle } from "./domain/lifecycle.js"
 import { Accounts, type CallContext, type RuntimeOptions, type RuntimeStatus } from "./accounts.js"
 import { Operations } from "./operations.js"
@@ -122,6 +122,7 @@ export class Runtime {
         ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
         operation: "version",
       })
+      if (probe.cancelled === true) throw cancelledError()
       const version = probe.stdout.toString("utf8").trim().split("\n")[0]?.trim() ?? "unknown"
       if (probe.exitCode !== 0 || probe.timedOut || probe.outputCapped || version !== GWS_VERSION) {
         throw new GwsError("GWS_VERSION_MISMATCH", `the plugin requires ${GWS_VERSION}, but the binary reported ${version === "" ? "nothing" : version}`, {
@@ -202,8 +203,8 @@ export class Runtime {
     return this.invocation(ctx, (control) => this.operations.plan(account, category, input, { ...ctx, ...control }))
   }
 
-  async commit(account: string, category: CommitCategory, plan: unknown, ctx: CallContext) {
-    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }))
+  async commit(account: string, category: CommitCategory, plan: unknown, ctx: CallContext, options: { reference?: string } = {}) {
+    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }, options))
   }
 
   async probe(account: string, ctx: Pick<CallContext, "signal" | "progress" | "sessionId" | "agentId">) {

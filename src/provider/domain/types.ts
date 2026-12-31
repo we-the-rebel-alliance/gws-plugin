@@ -149,6 +149,8 @@ export interface ProcessResult {
   durationMs: number
   timedOut: boolean
   outputCapped: boolean
+  /** True when the call signal cancelled the running process after it started. */
+  cancelled?: boolean
   /** True when gwscli's own human-in-the-loop prompt was declined. */
   approvalDenied?: boolean
 }

@@ -10,8 +10,8 @@ import { statusShortfalls } from "./auth/shortfall.js"
 import type { Audit } from "./audit.js"
 import type { AuthState } from "./domain/auth-state.js"
 import { IDENTITY_SCOPES, requestedScopes } from "./domain/scopes.js"
-import type { AccountProfile, PluginConfig, ProcessResult, Shortfall } from "./domain/types.js"
-import { GwsError, throwIfCancelled } from "./errors.js"
+import type { AccountProfile, Category, PluginConfig, ProcessResult, Shortfall } from "./domain/types.js"
+import { GwsError, cancelledError, markNothingWritten, throwIfCancelled } from "./errors.js"
 import { buildChildEnv } from "./process/env.js"
 import { stripAnsi } from "./process/hitl.js"
 import { runProcess, type ApprovalHandler } from "./process/run.js"
@@ -583,14 +583,26 @@ export class Accounts {
     return { access: cred.access, grantedScopes: cred.grantedScopes }
   }
 
-  async run(argv: string[], account: string, operation: string, ctx: CallContext, options: { cwd?: string; retryable?: boolean } = {}): Promise<ProcessResult> {
+  async run(
+    argv: string[],
+    account: string,
+    operation: string,
+    ctx: CallContext,
+    options: { cwd?: string; retryable?: boolean; category?: Category; reference?: string } = {},
+  ): Promise<ProcessResult> {
     const profile = this.runtime.config.accounts[account]
-    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
+    if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists.", nothingWritten: true })
     throwIfCancelled(ctx.signal)
-    let credential = await this.credential(account, profile, ctx)
-    this.runtime.assertActive(ctx.signal)
-    await this.runtime.binaryFor({ signal: ctx.signal, ...(ctx.mayDownload === undefined ? {} : { mayDownload: ctx.mayDownload }) }, true)
-    this.runtime.assertActive(ctx.signal)
+    let credential: AccountCredential
+    try {
+      credential = await this.credential(account, profile, ctx)
+      this.runtime.assertActive(ctx.signal)
+      await this.runtime.binaryFor({ signal: ctx.signal, ...(ctx.mayDownload === undefined ? {} : { mayDownload: ctx.mayDownload }) }, true)
+      this.runtime.assertActive(ctx.signal)
+    } catch (error) {
+      // Credential and binary checks happen before the provider child starts, so nothing reached the service.
+      throw markNothingWritten(error)
+    }
     ctx.progress?.({ status: "running", operation })
     const runOnce = async (bearer: string): Promise<ProcessResult> => {
       const scratch = options.cwd ? undefined : await mkdtemp(join(this.runtime.workDir, "call-"))
@@ -622,14 +634,24 @@ export class Accounts {
         if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
       }
     }
-    let result = await runOnce(credential.access)
-    let failure = this.failureOf(result, operation)
+    let result: ProcessResult
+    try {
+      result = await runOnce(credential.access)
+    } catch (error) {
+      // Only a pre-spawn abort rejects here; a started process settles as cancelled for failure classification.
+      throw markNothingWritten(error)
+    }
+    let failure = this.failureOf(result, operation, options)
     if (options.retryable !== true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") this.broker.invalidate(account)
     if (options.retryable === true && profile.mode === "broker" && failure?.code === "AUTH_REQUIRED") {
       credential = await this.credential(account, profile, ctx, true)
       this.runtime.assertActive(ctx.signal)
-      result = await runOnce(credential.access)
-      failure = this.failureOf(result, operation)
+      try {
+        result = await runOnce(credential.access)
+      } catch (error) {
+        throw markNothingWritten(error)
+      }
+      failure = this.failureOf(result, operation, options)
     }
     if (profile.mode === "interactive") {
       if (failure?.code === "AUTH_REQUIRED") {
@@ -644,25 +666,62 @@ export class Accounts {
     return result
   }
 
-  private failureOf(result: ProcessResult, operation: string): GwsError | undefined {
+  private failureOf(result: ProcessResult, operation: string, options: { category?: Category; reference?: string } = {}): GwsError | undefined {
     if (result.approvalDenied) {
       return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
         next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
+        nothingWritten: true,
       })
     }
+    if (options.category !== undefined && options.category !== "read") return this.writeFailureOf(result, operation, options.reference)
+    if (result.cancelled === true) return cancelledError()
     if (result.timedOut) {
       return new GwsError("TIMEOUT", `gwscli did not finish within ${this.runtime.config.execution.timeoutMs} ms`, {
         next: "Narrow the request, or raise execution.timeoutMs in the plugin options.",
+        nothingWritten: true,
       })
     }
     if (result.outputCapped) {
       return new GwsError("OUTPUT_LIMIT", "gwscli output crossed the configured output cap", {
         next: "Narrow the request with a smaller page size or a narrower search, or raise execution.maxStdoutBytes.",
+        nothingWritten: true,
       })
     }
     if (result.exitCode === 0) return undefined
     const text = `${result.stderr.toString("utf8")}\n${result.stdout.toString("utf8")}`
-    return classifyFailure(text, operation, result)
+    const failure = classifyFailure(text, operation, result)
+    if (definitiveRefusalOf(result, failure, operation)) failure.nothingWritten = true
+    return failure
+  }
+
+  /** A write whose process failed after start may already have reached Google, so never suggest repeating or narrowing. */
+  private writeFailureOf(result: ProcessResult, operation: string, reference: string | undefined): GwsError | undefined {
+    const plan = reference === undefined ? "" : ` (plan ${reference})`
+    const next = `Reconcile the destination for ${operation} before any new plan. This plan is recorded; do not re-issue it automatically.`
+    if (result.outputCapped) {
+      return new GwsError("OUTPUT_LIMIT", `gwscli output crossed the configured output cap after dispatch; the operation may have succeeded${plan}`, {
+        next,
+        uncertain: true,
+        ...(reference === undefined ? {} : { reference }),
+      })
+    }
+    const recovery = reference === undefined ? "may have succeeded; reconcile destination, then plan" : `may have succeeded; plan ${reference}; reconcile destination, then plan`
+    const uncertain = {
+      next,
+      omitActionPrefix: true,
+      uncertain: true,
+      ...(reference === undefined ? {} : { reference }),
+    }
+    if (result.cancelled === true) return new GwsError("CANCELLED", recovery, uncertain)
+    if (result.timedOut) return new GwsError("TIMEOUT", recovery, uncertain)
+    if (result.exitCode === 0) return undefined
+    const text = `${result.stderr.toString("utf8")}\n${result.stdout.toString("utf8")}`
+    const classified = classifyFailure(text, operation, result)
+    if (definitiveRefusalOf(result, classified, operation)) {
+      classified.nothingWritten = true
+      return classified
+    }
+    return new GwsError("GWS_UNAVAILABLE", recovery, uncertain)
   }
 }
 
@@ -831,6 +890,64 @@ export function extractNextStep(message: string): string | undefined {
   return points.length > NEXT_STEP_MAX_CHARS ? points.slice(0, NEXT_STEP_MAX_CHARS).join("").trimEnd() : cleaned
 }
 
+/** Classified provider refusals that confirm Google did not apply the change. */
+const FAILURE_CONFIRMS_NO_WRITE = new Set([
+  "APPROVAL_DENIED",
+  "AUTH_REQUIRED",
+  "AUTH_SCOPE_MISSING",
+  "RATE_LIMITED",
+  "API_DISABLED",
+  "PERMISSION_DENIED",
+  "GWS_VALIDATION_ERROR",
+])
+
+/** Authoritative pre-mutation HTTP refusal reasons accepted after a refusal status. */
+const AUTHORITATIVE_HTTP_REASONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "400": new Set(["", "bad request", "invalid_argument"]),
+  "401": new Set(["", "unauthorized", "authentication_required", "invalid_token"]),
+  "403": new Set(["", "forbidden", "permission_denied", "access_denied"]),
+  "404": new Set(["", "not found", "not_found"]),
+  "429": new Set(["", "too many requests", "resource_exhausted", "ratelimitexceeded", "userratelimitexceeded", "quota exceeded"]),
+}
+
+const AUTHORITATIVE_API_REFUSAL =
+  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)$/i
+const AUTHORITATIVE_ARGUMENT_REFUSAL =
+  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)$/i
+
+/** True only for a strict authoritative refusal line, not arbitrary text after a status or keyword. */
+function authoritativeRefusalLine(line: string): boolean {
+  const normalized = line.replace(/\s+/gu, " ").trim()
+  const http = /^(?:error:\s*)?HTTP\s+(400|401|403|404|429)(?:\s*:\s*|\s+)?(.*)$/iu.exec(normalized)
+  if (http !== null) {
+    const status = http[1]!
+    const reason = http[2]!.replace(/[.\s]+$/u, "").trim().toLowerCase()
+    return AUTHORITATIVE_HTTP_REASONS[status]?.has(reason) === true
+  }
+  return AUTHORITATIVE_API_REFUSAL.test(normalized) || AUTHORITATIVE_ARGUMENT_REFUSAL.test(normalized)
+}
+
+/**
+ * True only when the child exited cleanly, stdout carried no post-dispatch response at all, and every non-empty
+ * stderr line is a strict authoritative pre-mutation refusal. Any stdout body, extra stderr text, missing or
+ * ambiguous status evidence remains uncertain.
+ */
+function definitiveRefusalOf(result: ProcessResult, classified: GwsError, operation: string): boolean {
+  if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false
+  if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false
+  const stderr = result.stderr.toString("utf8")
+  const stdout = result.stdout.toString("utf8")
+  if (stdout.trim() !== "") return false
+  const lines = stripAnsi(stderr)
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/\s+/gu, " ").trim())
+    .filter((line) => line !== "")
+  if (lines.length === 0) return false
+  if (!lines.every((line) => authoritativeRefusalLine(line))) return false
+  const fromStderr = classifyFailure(stderr, operation, result)
+  return fromStderr.code === classified.code
+}
+
 /** Map gwscli's stderr to the plugin's error codes without echoing raw command output. */
 function classifyFailure(text: string, _operation: string, result?: Pick<ProcessResult, "exitCode">): GwsError {
   const clean = stripAnsi(text).replace(/\s+/gu, " ").trim()
@@ -839,6 +956,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
   if (/UserDeniedAction|DENY_ONCE|user denied|declined/i.test(clean)) {
     return new GwsError("APPROVAL_DENIED", "Google Workspace approval was declined", {
       next: "Do not ask again, do not try another tool for the same change, and tell the person it was not done.",
+      nothingWritten: true,
     })
   }
   if (/AdminPolicyBlock|ACTION_BLOCKED|admin policy/i.test(clean)) {
@@ -878,7 +996,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Check the ids and parameters with catalog and schema, then retry.",
     })
   }
-  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean) && exitCode != null && exitCode !== 0) {
+  if ((/INVALID_ARGUMENT|\b400\b|\bflag\b|\b(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i.test(clean)) && exitCode != null && exitCode !== 0) {
     const detail = /\b400\b/.test(clean) ? " (HTTP 400)" : exitNote
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail}`, {
       next: "Check the operation's flags with schema, fix input, then retry.",
