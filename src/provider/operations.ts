@@ -4,7 +4,7 @@ import { chmod, lstat, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import type { Accounts, CallContext, RuntimeOptions } from "./accounts.js"
 import type { Audit } from "./audit.js"
-import { commandOf, effectiveCategory, type CommandEntry, type FlagSpec } from "./catalogue.js"
+import { commandOf, effectiveCategory, pathHints, type CommandEntry, type FlagSpec } from "./catalogue.js"
 import { IDENTITY_SCOPES } from "./domain/scopes.js"
 import { calendarUpdateDetails } from "./domain/calendar.js"
 import {
@@ -247,6 +247,9 @@ export class Operations {
         })
       }
     }
+    // An empty Drive selector means the same as an absent one for classification, so omit it before preview and dispatch.
+    if (command.id === "drive.download_file_content" && normalized["destinationPath"] === "") delete normalized["destinationPath"]
+    if (command.id === "drive.update_file" && normalized["parentId"] === "") delete normalized["parentId"]
     if (typeof normalized["subject"] === "string" && hasControlChar(normalized["subject"])) {
       throw new GwsError("INPUT_INVALID", "subject must not contain control characters or line breaks", {
         next: "Remove line breaks and control characters from subject, then retry.",
@@ -350,7 +353,7 @@ export class Operations {
     }
   }
 
-  async schema(account: string, operation: string, ctx: CallContext): Promise<{ ok: true; account: string; operation: string; service: string; category: string; flags: CommandEntry["flags"]; scopes: readonly string[]; help: string; outputSchema: unknown; trust: "untrusted" }> {
+  async schema(account: string, operation: string, ctx: CallContext): Promise<{ ok: true; account: string; operation: string; service: string; category: string; paths: ReturnType<typeof pathHints>; flags: CommandEntry["flags"]; scopes: readonly string[]; help: string; outputSchema: unknown; trust: "untrusted" }> {
     this.runtime.assertActive(ctx.signal)
     const profile = this.runtime.config.accounts[account]
     if (!profile) throw new GwsError("ACCOUNT_UNKNOWN", `'${account}' is not configured`, { next: "Pass an alias status lists." })
@@ -398,6 +401,7 @@ export class Operations {
         operation: command.id,
         service: command.service,
         category: effectiveCategory(command, {}),
+        paths: pathHints(command),
         flags: command.flags,
         scopes: command.scopes,
         help,
