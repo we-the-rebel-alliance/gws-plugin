@@ -19,9 +19,9 @@ person what to do now.
 When a committed write exceeds the output cap after dispatch, `TOO_LARGE` means the operation may have succeeded:
 reconcile the destination before any new plan, and do not repeat the recorded plan. An interrupted, cancelled or timed
 out write after dispatch answers `UNAVAILABLE` with the same uncertainty and the stable `planId`; the plan remains
-uncertain across restarts and a retry answers `PLAN_USED`. A partial or truncated response, or an unknown outcome, is
-uncertain even if its text contains a refusal word; only an affirmative definitive refusal stated on every stderr line
-with a clean exit and a complete response is treated as having written nothing.
+uncertain across restarts and a retry answers `PLAN_USED`. A stdout body, a partial or truncated response, or an unknown
+outcome is uncertain even if stderr contains a refusal status; only a strict affirmative pre-mutation refusal stated on
+every stderr line with a clean exit and no stdout body is treated as having written nothing.
 
 ## Google 2027 notes
 

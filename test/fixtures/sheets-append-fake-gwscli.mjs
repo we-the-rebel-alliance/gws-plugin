@@ -73,9 +73,19 @@ if (operation === "sheets.append_values") {
     approvalPromptThen(() => {
       state.rows.push(...values)
     })
-  } else if (state.mode === "provider-refusal") {
+  } else if (
+    state.mode === "provider-refusal" ||
+    state.mode === "provider-refusal-too-many" ||
+    state.mode === "provider-refusal-unauthorized"
+  ) {
     save()
-    process.stderr.write("HTTP 429 rateLimitExceeded\n")
+    process.stderr.write(
+      state.mode === "provider-refusal-too-many"
+        ? "HTTP 429 Too Many Requests\n"
+        : state.mode === "provider-refusal-unauthorized"
+          ? "HTTP 401 Unauthorized\n"
+          : "HTTP 429 rateLimitExceeded\n",
+    )
     process.exit(1)
   } else {
     state.rows.push(...values)
@@ -114,6 +124,17 @@ if (operation === "sheets.append_values") {
     } else if (state.mode === "http-429-truncated") {
       process.stdout.write('{"status":"rateLimited","rows":[')
       process.stderr.write("HTTP 429 rateLimitExceeded\n")
+      process.exit(1)
+    } else if (state.mode === "http-429-updated") {
+      process.stdout.write('{"updates":{"updatedRows":1}}\n')
+      process.stderr.write("HTTP 429 rateLimitExceeded\n")
+      process.exit(1)
+    } else if (state.mode === "http-429-outcome-json") {
+      process.stdout.write('{"outcome":"unknown"}\n')
+      process.stderr.write("HTTP 429 rateLimitExceeded\n")
+      process.exit(1)
+    } else if (state.mode === "http-429-outcome-text") {
+      process.stderr.write("HTTP 429: outcome is unknown\n")
       process.exit(1)
     } else {
       out({ spreadsheetId: option("spreadsheetId") ?? "sheet-example", updates: { updatedRows: values.length } })

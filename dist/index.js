@@ -46518,31 +46518,34 @@ var FAILURE_CONFIRMS_NO_WRITE = /* @__PURE__ */ new Set([
   "PERMISSION_DENIED",
   "GWS_VALIDATION_ERROR"
 ]);
-var AFFIRMATIVE_REFUSAL = [
-  /^(?:error:\s*)?HTTP\s+(?:400|401|403|404|429)\b/i,
-  /^(?:error:\s*)?(?:UserDeniedAction|DENY_ONCE)\b/i,
-  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)\b/i,
-  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i
-];
-function completeResponse(stdout) {
-  const text5 = stdout.trim();
-  if (text5 === "") return true;
-  try {
-    JSON.parse(text5);
-    return true;
-  } catch {
-    return false;
+var AUTHORITATIVE_HTTP_REASONS = {
+  "400": /* @__PURE__ */ new Set(["", "bad request", "invalid_argument"]),
+  "401": /* @__PURE__ */ new Set(["", "unauthorized", "authentication_required", "invalid_token"]),
+  "403": /* @__PURE__ */ new Set(["", "forbidden", "permission_denied", "access_denied"]),
+  "404": /* @__PURE__ */ new Set(["", "not found", "not_found"]),
+  "429": /* @__PURE__ */ new Set(["", "too many requests", "resource_exhausted", "ratelimitexceeded", "userratelimitexceeded", "quota exceeded"])
+};
+var AUTHORITATIVE_API_REFUSAL = /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)(?::\s*[A-Za-z0-9_.-]+)?$/i;
+var AUTHORITATIVE_ARGUMENT_REFUSAL = /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)(?::\s*[A-Za-z0-9_.:/-]+)?$/i;
+function authoritativeRefusalLine(line2) {
+  const normalized = line2.replace(/\s+/gu, " ").trim();
+  const http = /^(?:error:\s*)?HTTP\s+(400|401|403|404|429)(?:\s*:\s*|\s+)?(.*)$/iu.exec(normalized);
+  if (http !== null) {
+    const status = http[1];
+    const reason = http[2].replace(/[.\s]+$/u, "").trim().toLowerCase();
+    return AUTHORITATIVE_HTTP_REASONS[status]?.has(reason) === true;
   }
+  return AUTHORITATIVE_API_REFUSAL.test(normalized) || AUTHORITATIVE_ARGUMENT_REFUSAL.test(normalized);
 }
 function definitiveRefusalOf(result, classified, operation) {
   if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false;
   if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false;
   const stderr = result.stderr.toString("utf8");
   const stdout = result.stdout.toString("utf8");
-  if (!completeResponse(stdout)) return false;
+  if (stdout.trim() !== "") return false;
   const lines = stripAnsi(stderr).split(/\r?\n/u).map((line2) => line2.replace(/\s+/gu, " ").trim()).filter((line2) => line2 !== "");
   if (lines.length === 0) return false;
-  if (!lines.every((line2) => AFFIRMATIVE_REFUSAL.some((pattern2) => pattern2.test(line2)))) return false;
+  if (!lines.every((line2) => authoritativeRefusalLine(line2))) return false;
   const fromStderr = classifyFailure(stderr, operation, result);
   return fromStderr.code === classified.code;
 }

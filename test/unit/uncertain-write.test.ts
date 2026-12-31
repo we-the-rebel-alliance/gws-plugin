@@ -387,8 +387,17 @@ describe("uncertain write semantics after output caps and interruptions", () => 
     expect(readState(cancelling.statePath).rows).toEqual([ROW])
   })
 
-  it.each(["partial-declined", "partial-429", "outcome-is-unknown", "unknown-transport", "http-429-truncated"] as const)(
-    "does not assert a definitive refusal without affirmative evidence and a complete response for %s",
+  it.each([
+    "partial-declined",
+    "partial-429",
+    "outcome-is-unknown",
+    "unknown-transport",
+    "http-429-truncated",
+    "http-429-updated",
+    "http-429-outcome-json",
+    "http-429-outcome-text",
+  ] as const)(
+    "does not assert a definitive refusal without affirmative pre-mutation evidence and an empty stdout body for %s",
     async (mode) => {
       const fixture = makeFixture()
       seedState(fixture.statePath, mode)
@@ -415,15 +424,19 @@ describe("uncertain write semantics after output caps and interruptions", () => 
     },
   )
 
-  it("treats an unambiguous provider refusal as nothing written", async () => {
+  it.each([
+    ["provider-refusal", "RATE_LIMITED"],
+    ["provider-refusal-too-many", "RATE_LIMITED"],
+    ["provider-refusal-unauthorized", "NEEDS_SIGN_IN"],
+  ] as const)("treats an unambiguous provider refusal as nothing written for %s", async (mode, expectedCode) => {
     const fixture = makeFixture()
-    seedState(fixture.statePath, "provider-refusal")
+    seedState(fixture.statePath, mode)
     const journalPath = join(fixture.root, "journal.sqlite")
     const plugin = await world({ ...fixture, journalPath })
     try {
       const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
       const refused = await plugin.refusal("sheets_append", { planId: plan.planId })
-      expect(refused?.code).toBe("RATE_LIMITED")
+      expect(refused?.code).toBe(expectedCode)
       expect(readState(fixture.statePath)).toMatchObject({ rows: [], calls: { "sheets.append_values": 1 } })
 
       const retry = await plugin.refusal("sheets_append", { planId: plan.planId })

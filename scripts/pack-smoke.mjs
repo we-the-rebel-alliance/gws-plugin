@@ -226,6 +226,11 @@ async function packedUncertainWrite(installed, version) {
       const capRetry = await runHost.call("sheets_append", { planId: capPlanId })
       check(!capRetry.ok && capRetry.code === "PLAN_USED" && capRetry.message.includes("uncertain outcome"), `packed replay answered ${capRetry.ok ? "success" : capRetry.code}`)
       check(readState().rows.length === 1 && readState().calls["sheets.append_values"] === 1, "packed capped replay dispatched the append again")
+      const capState = readState()
+      capState.mode = "normal"
+      writeFileSync(statePath, JSON.stringify(capState))
+      const capReadback = await runHost.call("read", { account: "work", operation: "sheets.get_values", input: { spreadsheetId: "sheet-example", range: "Sheet1!A1" } })
+      check(capReadback.ok && capReadback.output?.data?.values?.length === 2 && capReadback.output.data.values[1]?.[0] === row, "packed capped readback did not establish the single applied row")
 
       seed("interrupt")
       const intPlanned = await runHost.call("plan_sheets_append", { account: "work", spreadsheetId: "sheet-example", range: "Sheet1!A1", values: [row] })
@@ -239,7 +244,7 @@ async function packedUncertainWrite(installed, version) {
       check(!intRetry.ok && intRetry.code === "PLAN_USED" && intRetry.message.includes("uncertain outcome"), `packed interrupted replay answered ${intRetry.ok ? "success" : intRetry.code}`)
       check(readState().rows.length === 1 && readState().calls["sheets.append_values"] === 1, "packed interrupted replay dispatched the append again")
 
-      for (const mode of ["outcome-is-unknown", "unknown-transport", "http-429-truncated"]) {
+      for (const mode of ["outcome-is-unknown", "unknown-transport", "http-429-truncated", "http-429-updated", "http-429-outcome-json", "http-429-outcome-text"]) {
         seed(mode)
         const plannedUnknown = await runHost.call("plan_sheets_append", { account: "work", spreadsheetId: "sheet-example", range: "Sheet1!A1", values: [row] })
         check(plannedUnknown.ok, `packed ${mode} plan failed: ${plannedUnknown.ok ? "" : plannedUnknown.code}`)
@@ -257,7 +262,7 @@ async function packedUncertainWrite(installed, version) {
       const readCapped = await runHost.call("read", { account: "work", operation: "sheets.get_values", input: { spreadsheetId: "sheet-example", range: "Sheet1!A1" } })
       check(!readCapped.ok && readCapped.code === "TOO_LARGE", `packed oversized read answered ${readCapped.ok ? "success" : readCapped.code}`)
       check(/narrow the request/i.test(readCapped.message) && readCapped.message.includes("maxStdoutBytes") && !readCapped.message.includes("may have succeeded") && !readCapped.message.includes(row), "packed oversized read lost narrowing advice or leaked the row")
-      console.log(`ok packed RPC ${version}: small append 0->1 rows/calls, exit-0 output cap 0->1 rows/calls with one TOO_LARGE uncertain replay, interrupted append 0->1 rows/calls with one UNAVAILABLE uncertain replay, unknown outcomes and truncated HTTP 429 0->1 rows/calls with one UNAVAILABLE uncertain replay each, oversized read keeps narrowing advice and redacts the row`)
+      console.log(`ok packed RPC ${version}: small append 0->1 rows/calls, exit-0 output cap 0->1 rows/calls with one TOO_LARGE uncertain replay and packed readback of the single capped row, interrupted append 0->1 rows/calls with one UNAVAILABLE uncertain replay, unknown/truncated/conflicting HTTP 429 outcomes 0->1 rows/calls with one UNAVAILABLE uncertain replay each, oversized read keeps narrowing advice and redacts the row`)
     } finally {
       await runHost.close()
     }

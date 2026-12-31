@@ -901,43 +901,49 @@ const FAILURE_CONFIRMS_NO_WRITE = new Set([
   "GWS_VALIDATION_ERROR",
 ])
 
-/** Affirmative refusal lines that prove the provider rejected the request before applying it. */
-const AFFIRMATIVE_REFUSAL = [
-  /^(?:error:\s*)?HTTP\s+(?:400|401|403|404|429)\b/i,
-  /^(?:error:\s*)?(?:UserDeniedAction|DENY_ONCE)\b/i,
-  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)\b/i,
-  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i,
-] as const
+/** Authoritative pre-mutation HTTP refusal reasons accepted after a refusal status. */
+const AUTHORITATIVE_HTTP_REASONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "400": new Set(["", "bad request", "invalid_argument"]),
+  "401": new Set(["", "unauthorized", "authentication_required", "invalid_token"]),
+  "403": new Set(["", "forbidden", "permission_denied", "access_denied"]),
+  "404": new Set(["", "not found", "not_found"]),
+  "429": new Set(["", "too many requests", "resource_exhausted", "ratelimitexceeded", "userratelimitexceeded", "quota exceeded"]),
+}
 
-/** A response is complete when stdout is empty or is one complete JSON document. */
-function completeResponse(stdout: string): boolean {
-  const text = stdout.trim()
-  if (text === "") return true
-  try {
-    JSON.parse(text)
-    return true
-  } catch {
-    return false
+const AUTHORITATIVE_API_REFUSAL =
+  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)(?::\s*[A-Za-z0-9_.-]+)?$/i
+const AUTHORITATIVE_ARGUMENT_REFUSAL =
+  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)(?::\s*[A-Za-z0-9_.:/-]+)?$/i
+
+/** True only for a strict authoritative refusal line, not arbitrary text after a status or keyword. */
+function authoritativeRefusalLine(line: string): boolean {
+  const normalized = line.replace(/\s+/gu, " ").trim()
+  const http = /^(?:error:\s*)?HTTP\s+(400|401|403|404|429)(?:\s*:\s*|\s+)?(.*)$/iu.exec(normalized)
+  if (http !== null) {
+    const status = http[1]!
+    const reason = http[2]!.replace(/[.\s]+$/u, "").trim().toLowerCase()
+    return AUTHORITATIVE_HTTP_REASONS[status]?.has(reason) === true
   }
+  return AUTHORITATIVE_API_REFUSAL.test(normalized) || AUTHORITATIVE_ARGUMENT_REFUSAL.test(normalized)
 }
 
 /**
- * True only when the child exited cleanly and the complete response carries affirmative definitive refusal evidence
- * from every non-empty stderr line. Absence of a known ambiguity word is not proof; the refusal itself must be
- * positively stated with complete output.
+ * True only when the child exited cleanly, stdout carried no post-dispatch response at all, and every non-empty
+ * stderr line is a strict authoritative pre-mutation refusal. Any stdout body, extra stderr text, missing or
+ * ambiguous status evidence remains uncertain.
  */
 function definitiveRefusalOf(result: ProcessResult, classified: GwsError, operation: string): boolean {
   if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false
   if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false
   const stderr = result.stderr.toString("utf8")
   const stdout = result.stdout.toString("utf8")
-  if (!completeResponse(stdout)) return false
+  if (stdout.trim() !== "") return false
   const lines = stripAnsi(stderr)
     .split(/\r?\n/u)
     .map((line) => line.replace(/\s+/gu, " ").trim())
     .filter((line) => line !== "")
   if (lines.length === 0) return false
-  if (!lines.every((line) => AFFIRMATIVE_REFUSAL.some((pattern) => pattern.test(line)))) return false
+  if (!lines.every((line) => authoritativeRefusalLine(line))) return false
   const fromStderr = classifyFailure(stderr, operation, result)
   return fromStderr.code === classified.code
 }

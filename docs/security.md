@@ -114,8 +114,8 @@ leaves no provider effect; a completed plan replays its stored result without ru
 command again, and an ambiguous provider outcome is reported as uncertain rather than replayed automatically. An
 output cap, interruption or cancellation after a write was dispatched reports an uncertain write with its stable plan
 reference and reconciliation guidance, keeps the plan non-replayable through restarts, and never repeats the provider
-command; only a pre-dispatch validation failure, a decline, or an affirmative definitive refusal stated on every
-stderr line with a clean exit and a complete response is marked as having written nothing. An oversized read keeps
+command; only a pre-dispatch validation failure, a decline, or a strict affirmative pre-mutation refusal stated on every
+stderr line with a clean exit and no stdout response body is marked as having written nothing. An oversized read keeps
 `TOO_LARGE` narrowing and export advice.
 
 `register` stores each preview and its result in `opencode/plugin-data/gws/execution.sqlite` inside your data folder
