@@ -244,7 +244,17 @@ async function packedUncertainWrite(installed, version) {
       check(!intRetry.ok && intRetry.code === "PLAN_USED" && intRetry.message.includes("uncertain outcome"), `packed interrupted replay answered ${intRetry.ok ? "success" : intRetry.code}`)
       check(readState().rows.length === 1 && readState().calls["sheets.append_values"] === 1, "packed interrupted replay dispatched the append again")
 
-      for (const mode of ["outcome-is-unknown", "unknown-transport", "http-429-truncated", "http-429-updated", "http-429-outcome-json", "http-429-outcome-text"]) {
+      for (const mode of [
+        "outcome-is-unknown",
+        "unknown-transport",
+        "http-429-truncated",
+        "http-429-updated",
+        "http-429-outcome-json",
+        "http-429-outcome-text",
+        "api-outcome-unknown",
+        "api-write-applied",
+        "api-deadline",
+      ]) {
         seed(mode)
         const plannedUnknown = await runHost.call("plan_sheets_append", { account: "work", spreadsheetId: "sheet-example", range: "Sheet1!A1", values: [row] })
         check(plannedUnknown.ok, `packed ${mode} plan failed: ${plannedUnknown.ok ? "" : plannedUnknown.code}`)
@@ -257,6 +267,17 @@ async function packedUncertainWrite(installed, version) {
         check(!unknownRetry.ok && unknownRetry.code === "PLAN_USED" && unknownRetry.message.includes("uncertain outcome"), `packed ${mode} replay answered ${unknownRetry.ok ? "success" : unknownRetry.code}`)
         check(readState().rows.length === 1 && readState().calls["sheets.append_values"] === 1, `packed ${mode} replay dispatched the append again`)
       }
+
+      seed("provider-refusal-api")
+      const refusedPlanned = await runHost.call("plan_sheets_append", { account: "work", spreadsheetId: "sheet-example", range: "Sheet1!A1", values: [row] })
+      check(refusedPlanned.ok, `packed refusal plan failed: ${refusedPlanned.ok ? "" : refusedPlanned.code}`)
+      const refusedPlanId = refusedPlanned.output.planId
+      const refused = await runHost.call("sheets_append", { planId: refusedPlanId })
+      check(!refused.ok && refused.code === "RATE_LIMITED", `packed regular refusal answered ${refused.ok ? "success" : refused.code}`)
+      check(readState().rows.length === 0 && readState().calls["sheets.append_values"] === 1, "packed regular refusal changed the sheet")
+      const refusedRetry = await runHost.call("sheets_append", { planId: refusedPlanId })
+      check(!refusedRetry.ok && refusedRetry.code === "PLAN_USED" && /failed before completion/i.test(refusedRetry.message), `packed regular refusal replay answered ${refusedRetry.ok ? "success" : refusedRetry.code}`)
+      check(readState().calls["sheets.append_values"] === 1, "packed regular refusal replay dispatched the append again")
 
       seed("read-oversize", [row])
       const readCapped = await runHost.call("read", { account: "work", operation: "sheets.get_values", input: { spreadsheetId: "sheet-example", range: "Sheet1!A1" } })

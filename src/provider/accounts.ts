@@ -911,9 +911,9 @@ const AUTHORITATIVE_HTTP_REASONS: Readonly<Record<string, ReadonlySet<string>>> 
 }
 
 const AUTHORITATIVE_API_REFUSAL =
-  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)(?::\s*[A-Za-z0-9_.-]+)?$/i
+  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)$/i
 const AUTHORITATIVE_ARGUMENT_REFUSAL =
-  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)(?::\s*[A-Za-z0-9_.:/-]+)?$/i
+  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)$/i
 
 /** True only for a strict authoritative refusal line, not arbitrary text after a status or keyword. */
 function authoritativeRefusalLine(line: string): boolean {

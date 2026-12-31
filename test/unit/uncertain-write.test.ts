@@ -396,6 +396,9 @@ describe("uncertain write semantics after output caps and interruptions", () => 
     "http-429-updated",
     "http-429-outcome-json",
     "http-429-outcome-text",
+    "api-outcome-unknown",
+    "api-write-applied",
+    "api-deadline",
   ] as const)(
     "does not assert a definitive refusal without affirmative pre-mutation evidence and an empty stdout body for %s",
     async (mode) => {
@@ -428,6 +431,7 @@ describe("uncertain write semantics after output caps and interruptions", () => 
     ["provider-refusal", "RATE_LIMITED"],
     ["provider-refusal-too-many", "RATE_LIMITED"],
     ["provider-refusal-unauthorized", "NEEDS_SIGN_IN"],
+    ["provider-refusal-api", "RATE_LIMITED"],
   ] as const)("treats an unambiguous provider refusal as nothing written for %s", async (mode, expectedCode) => {
     const fixture = makeFixture()
     seedState(fixture.statePath, mode)

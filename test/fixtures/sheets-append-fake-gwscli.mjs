@@ -76,7 +76,8 @@ if (operation === "sheets.append_values") {
   } else if (
     state.mode === "provider-refusal" ||
     state.mode === "provider-refusal-too-many" ||
-    state.mode === "provider-refusal-unauthorized"
+    state.mode === "provider-refusal-unauthorized" ||
+    state.mode === "provider-refusal-api"
   ) {
     save()
     process.stderr.write(
@@ -84,7 +85,9 @@ if (operation === "sheets.append_values") {
         ? "HTTP 429 Too Many Requests\n"
         : state.mode === "provider-refusal-unauthorized"
           ? "HTTP 401 Unauthorized\n"
-          : "HTTP 429 rateLimitExceeded\n",
+          : state.mode === "provider-refusal-api"
+            ? "RESOURCE_EXHAUSTED\n"
+            : "HTTP 429 rateLimitExceeded\n",
     )
     process.exit(1)
   } else {
@@ -135,6 +138,15 @@ if (operation === "sheets.append_values") {
       process.exit(1)
     } else if (state.mode === "http-429-outcome-text") {
       process.stderr.write("HTTP 429: outcome is unknown\n")
+      process.exit(1)
+    } else if (state.mode === "api-outcome-unknown") {
+      process.stderr.write("RESOURCE_EXHAUSTED: OUTCOME_UNKNOWN\n")
+      process.exit(1)
+    } else if (state.mode === "api-write-applied") {
+      process.stderr.write("rateLimitExceeded: write-applied\n")
+      process.exit(1)
+    } else if (state.mode === "api-deadline") {
+      process.stderr.write("RESOURCE_EXHAUSTED: DEADLINE_EXCEEDED\n")
       process.exit(1)
     } else {
       out({ spreadsheetId: option("spreadsheetId") ?? "sheet-example", updates: { updatedRows: values.length } })

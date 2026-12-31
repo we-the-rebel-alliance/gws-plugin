@@ -46525,8 +46525,8 @@ var AUTHORITATIVE_HTTP_REASONS = {
   "404": /* @__PURE__ */ new Set(["", "not found", "not_found"]),
   "429": /* @__PURE__ */ new Set(["", "too many requests", "resource_exhausted", "ratelimitexceeded", "userratelimitexceeded", "quota exceeded"])
 };
-var AUTHORITATIVE_API_REFUSAL = /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)(?::\s*[A-Za-z0-9_.-]+)?$/i;
-var AUTHORITATIVE_ARGUMENT_REFUSAL = /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)(?::\s*[A-Za-z0-9_.:/-]+)?$/i;
+var AUTHORITATIVE_API_REFUSAL = /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)$/i;
+var AUTHORITATIVE_ARGUMENT_REFUSAL = /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)$/i;
 function authoritativeRefusalLine(line2) {
   const normalized = line2.replace(/\s+/gu, " ").trim();
   const http = /^(?:error:\s*)?HTTP\s+(400|401|403|404|429)(?:\s*:\s*|\s+)?(.*)$/iu.exec(normalized);
