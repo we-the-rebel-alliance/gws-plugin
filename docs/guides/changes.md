@@ -66,9 +66,9 @@ the operation may have succeeded, names the stable `planId`, and directs the cal
 any new plan. An interrupted, cancelled or timed out write after dispatch reports `UNAVAILABLE` with the same
 reconciliation guidance. The recorded plan stays uncertain and is never dispatched again, including after a restart;
 retrying the same plan returns `PLAN_USED`. A declined change or a validation failure before dispatch confirms nothing
-was written. Only an unambiguous definitive provider refusal from stderr, with a clean exit and no partial response,
-asserts that nothing was written; a keyword in partial stdout alongside an unknown outcome stays uncertain. Ordinary
-oversized reads keep their narrowing, page size and export advice under `TOO_LARGE`.
+was written. Only an affirmative definitive provider refusal stated on every stderr line, with a clean exit and a
+complete response, asserts that nothing was written; unknown outcomes and partial or truncated responses stay
+uncertain. Ordinary oversized reads keep their narrowing, page size and export advice under `TOO_LARGE`.
 
 ## Exports
 

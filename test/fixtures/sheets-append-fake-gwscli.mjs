@@ -105,6 +105,16 @@ if (operation === "sheets.append_values") {
       process.stdout.write('{"status":429,"note":"rateLimitExceeded"')
       process.stderr.write("Error: outcome unknown after partial response\n")
       process.exit(3)
+    } else if (state.mode === "outcome-is-unknown") {
+      process.stderr.write("Error: outcome is unknown\n")
+      process.exit(3)
+    } else if (state.mode === "unknown-transport") {
+      process.stderr.write("Error: unknown transport error\n")
+      process.exit(1)
+    } else if (state.mode === "http-429-truncated") {
+      process.stdout.write('{"status":"rateLimited","rows":[')
+      process.stderr.write("HTTP 429 rateLimitExceeded\n")
+      process.exit(1)
     } else {
       out({ spreadsheetId: option("spreadsheetId") ?? "sheet-example", updates: { updatedRows: values.length } })
     }

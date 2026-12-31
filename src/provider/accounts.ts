@@ -901,20 +901,43 @@ const FAILURE_CONFIRMS_NO_WRITE = new Set([
   "GWS_VALIDATION_ERROR",
 ])
 
-const AMBIGUOUS_OUTCOME = /outcome unknown|unknown outcome|partial|truncated|incomplete|interrupted|unexpected end|before completion/i
+/** Affirmative refusal lines that prove the provider rejected the request before applying it. */
+const AFFIRMATIVE_REFUSAL = [
+  /^(?:error:\s*)?HTTP\s+(?:400|401|403|404|429)\b/i,
+  /^(?:error:\s*)?(?:UserDeniedAction|DENY_ONCE)\b/i,
+  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)\b/i,
+  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i,
+] as const
+
+/** A response is complete when stdout is empty or is one complete JSON document. */
+function completeResponse(stdout: string): boolean {
+  const text = stdout.trim()
+  if (text === "") return true
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
- * True only when the child exited cleanly with a definitive refusal proved by stderr, with no partial-response signal in
- * stdout or stderr. A keyword in partial stdout alongside an unknown outcome proves nothing about whether a write ran.
+ * True only when the child exited cleanly and the complete response carries affirmative definitive refusal evidence
+ * from every non-empty stderr line. Absence of a known ambiguity word is not proof; the refusal itself must be
+ * positively stated with complete output.
  */
 function definitiveRefusalOf(result: ProcessResult, classified: GwsError, operation: string): boolean {
   if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false
   if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false
   const stderr = result.stderr.toString("utf8")
   const stdout = result.stdout.toString("utf8")
-  if (stderr.trim() === "") return false
-  const combined = stripAnsi(`${stderr}\n${stdout}`).replace(/\s+/gu, " ").trim()
-  if (AMBIGUOUS_OUTCOME.test(combined)) return false
+  if (!completeResponse(stdout)) return false
+  const lines = stripAnsi(stderr)
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/\s+/gu, " ").trim())
+    .filter((line) => line !== "")
+  if (lines.length === 0) return false
+  if (!lines.every((line) => AFFIRMATIVE_REFUSAL.some((pattern) => pattern.test(line)))) return false
   const fromStderr = classifyFailure(stderr, operation, result)
   return fromStderr.code === classified.code
 }
@@ -967,7 +990,7 @@ function classifyFailure(text: string, _operation: string, result?: Pick<Process
       next: "Check the ids and parameters with catalog and schema, then retry.",
     })
   }
-  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean) && exitCode != null && exitCode !== 0) {
+  if ((/INVALID_ARGUMENT|\b400\b|\bflag\b|\b(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i.test(clean)) && exitCode != null && exitCode !== 0) {
     const detail = /\b400\b/.test(clean) ? " (HTTP 400)" : exitNote
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail}`, {
       next: "Check the operation's flags with schema, fix input, then retry.",

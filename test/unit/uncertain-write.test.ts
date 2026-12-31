@@ -387,30 +387,33 @@ describe("uncertain write semantics after output caps and interruptions", () => 
     expect(readState(cancelling.statePath).rows).toEqual([ROW])
   })
 
-  it.each(["partial-declined", "partial-429"] as const)("does not assert a definitive refusal for %s partial stdout with an unknown outcome", async (mode) => {
-    const fixture = makeFixture()
-    seedState(fixture.statePath, mode)
-    const journalPath = join(fixture.root, "journal.sqlite")
-    const plugin = await world({ ...fixture, journalPath })
-    try {
-      const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
-      const failed = await plugin.refusal("sheets_append", { planId: plan.planId })
-      expect(failed?.code).toBe("UNAVAILABLE")
-      const text = refusalText(failed!)
-      expect(text).toContain("may have succeeded")
-      expect(text).toMatch(/reconcile (?:the )?destination/i)
-      expect(text).toContain(plan.planId)
-      expect(text).not.toContain(ROW)
-      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
+  it.each(["partial-declined", "partial-429", "outcome-is-unknown", "unknown-transport", "http-429-truncated"] as const)(
+    "does not assert a definitive refusal without affirmative evidence and a complete response for %s",
+    async (mode) => {
+      const fixture = makeFixture()
+      seedState(fixture.statePath, mode)
+      const journalPath = join(fixture.root, "journal.sqlite")
+      const plugin = await world({ ...fixture, journalPath })
+      try {
+        const plan = (await plugin.call("plan_sheets_append", { account: "work", ...APPEND })) as { planId: string }
+        const failed = await plugin.refusal("sheets_append", { planId: plan.planId })
+        expect(failed?.code).toBe("UNAVAILABLE")
+        const text = refusalText(failed!)
+        expect(text).toContain("may have succeeded")
+        expect(text).toMatch(/reconcile (?:the )?destination/i)
+        expect(text).toContain(plan.planId)
+        expect(text).not.toContain(ROW)
+        expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
 
-      const retry = await plugin.refusal("sheets_append", { planId: plan.planId })
-      expect(retry?.code).toBe("PLAN_USED")
-      expect(retry?.message).toMatch(/uncertain outcome/i)
-      expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
-    } finally {
-      await plugin.close()
-    }
-  })
+        const retry = await plugin.refusal("sheets_append", { planId: plan.planId })
+        expect(retry?.code).toBe("PLAN_USED")
+        expect(retry?.message).toMatch(/uncertain outcome/i)
+        expect(readState(fixture.statePath)).toMatchObject({ rows: [ROW], calls: { "sheets.append_values": 1 } })
+      } finally {
+        await plugin.close()
+      }
+    },
+  )
 
   it("treats an unambiguous provider refusal as nothing written", async () => {
     const fixture = makeFixture()

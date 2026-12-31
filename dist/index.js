@@ -46518,16 +46518,31 @@ var FAILURE_CONFIRMS_NO_WRITE = /* @__PURE__ */ new Set([
   "PERMISSION_DENIED",
   "GWS_VALIDATION_ERROR"
 ]);
-var AMBIGUOUS_OUTCOME = /outcome unknown|unknown outcome|partial|truncated|incomplete|interrupted|unexpected end|before completion/i;
+var AFFIRMATIVE_REFUSAL = [
+  /^(?:error:\s*)?HTTP\s+(?:400|401|403|404|429)\b/i,
+  /^(?:error:\s*)?(?:UserDeniedAction|DENY_ONCE)\b/i,
+  /^(?:error:\s*)?(?:RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|rateLimitExceeded|userRateLimitExceeded|insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT)\b/i,
+  /^(?:error:\s*)?(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i
+];
+function completeResponse(stdout) {
+  const text5 = stdout.trim();
+  if (text5 === "") return true;
+  try {
+    JSON.parse(text5);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function definitiveRefusalOf(result, classified, operation) {
   if (result.exitCode === null || result.exitCode === 0 || result.signal !== null || result.timedOut || result.outputCapped || result.cancelled === true) return false;
   if (!FAILURE_CONFIRMS_NO_WRITE.has(classified.code)) return false;
   const stderr = result.stderr.toString("utf8");
   const stdout = result.stdout.toString("utf8");
-  if (stderr.trim() === "") return false;
-  const combined = stripAnsi(`${stderr}
-${stdout}`).replace(/\s+/gu, " ").trim();
-  if (AMBIGUOUS_OUTCOME.test(combined)) return false;
+  if (!completeResponse(stdout)) return false;
+  const lines = stripAnsi(stderr).split(/\r?\n/u).map((line2) => line2.replace(/\s+/gu, " ").trim()).filter((line2) => line2 !== "");
+  if (lines.length === 0) return false;
+  if (!lines.every((line2) => AFFIRMATIVE_REFUSAL.some((pattern2) => pattern2.test(line2)))) return false;
   const fromStderr = classifyFailure(stderr, operation, result);
   return fromStderr.code === classified.code;
 }
@@ -46578,7 +46593,7 @@ function classifyFailure(text5, _operation, result) {
       next: "Check the ids and parameters with catalog and schema, then retry."
     });
   }
-  if (/INVALID_ARGUMENT|\b400\b|\b(?:flag|unknown|required)\b/i.test(clean3) && exitCode != null && exitCode !== 0) {
+  if (/INVALID_ARGUMENT|\b400\b|\bflag\b|\b(?:unknown|invalid|missing|required)\s+(?:flag|flags|command|argument|option|field)\b/i.test(clean3) && exitCode != null && exitCode !== 0) {
     const detail2 = /\b400\b/.test(clean3) ? " (HTTP 400)" : exitNote;
     return new GwsError("GWS_VALIDATION_ERROR", `gwscli rejected the arguments${detail2}`, {
       next: "Check the operation's flags with schema, fix input, then retry."
