@@ -31,7 +31,10 @@ Google Workspace AI Tools Addendum forbids using Workspace data to build evaluat
 
 Unit and host tests may write a small executable script outside the project directory (for example under `~/.gws-...`)
 and pass its path as `binary.path`. The runtime probes `gwscli version`, so the fake prints the pinned version line and
-implements only the commands the test calls. No test needs Google credentials or network access.
+implements only the commands the test calls. No test needs Google credentials or network access. The shared fake
+models a synthetic mailbox, calendar, Drive permissions, document, sheet, slides, Chat, Tasks and file destination
+state in a JSON state file, logs only a token hash for account isolation, and accepts synthetic responses keyed by
+operation, page token and account tag for cursor restart tests.
 
 
 ## Fixtures
@@ -42,3 +45,55 @@ provider credential. Run `npx plugin-kit record --check` to check its redaction 
 ## The contract pin
 
 `package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.3`. Move the pin to the contract's next release tag; never follow a branch, and never copy a contract module into this repository.
+
+## Workspace verification evidence
+
+The workspace account, preview, destination, confirmation, replay and cursor regressions run against the synthetic fake
+gwscli and local fixture state only. Versions used: `@we-the-rebel-alliance/gws-plugin` 0.1.3, `@opencode/plugin`
+2.6.7, `@we-the-rebel-alliance/plugin-contract` 0.8.3 and `gwscli` 1.0.24.1047115588.
+
+| Surface | Operation or probe | Evidence |
+|---|---|---|
+| Account selection | Two aliases, status, probe, scopes, expiry, revoke, no fallthrough | `test/unit/account-isolation.test.ts` |
+| Sign-in form | Displayed rights and seven described fields | `test/unit/account-isolation.test.ts` |
+| Gmail reply | `gmail.reply` preview, recipient, decline, fresh approval, replay, restart | `test/unit/destination-readback.test.ts` |
+| Calendar attachments | `calendar.update_event` attachment preview and destination set | `test/unit/destination-readback.test.ts` |
+| Drive share | `drive.share_file` restricted audience and role | `test/unit/destination-readback.test.ts` |
+| Docs update | `docs.update_doc` request disclosure and destination | `test/unit/destination-readback.test.ts` |
+| Sheet append | `sheets.append_values` range and row readback | `test/unit/destination-readback.test.ts` |
+| Local export | `drive.download_file_content` file, hash and overwrite absence | `test/unit/destination-readback.test.ts` |
+| Generic write | `plan_write` / `commit_write` (`drive.create_file`) | `test/unit/replay-restart.test.ts` |
+| Generic send | `plan_send` / `commit_send` (`gmail.send_message`) | `test/unit/replay-restart.test.ts` |
+| Generic share | `plan_share` / `commit_share` (`drive.share_file`) | `test/unit/replay-restart.test.ts` |
+| Generic delete | `plan_delete` / `commit_delete` (`drive.trash_file`) | `test/unit/replay-restart.test.ts` |
+| Generic export | `plan_export` / `commit_export` (`drive.download_file_content`) | `test/unit/replay-restart.test.ts` |
+| Mail reply | `plan_reply_mail` / `reply_mail` (`gmail.reply`) | `test/unit/replay-restart.test.ts`, `test/unit/rpc-confirmations.test.ts` |
+| Mail archive | `plan_archive_mail` / `archive_mail` (`gmail.unlabel_thread`) | `test/unit/replay-restart.test.ts`, `test/unit/rpc-confirmations.test.ts` |
+| Mail send | `plan_send_mail` / `send_mail` (`gmail.send_message`) | `test/unit/replay-restart.test.ts` |
+| Mail forward | `plan_forward_mail` / `forward_mail` (`gmail.forward`) | `test/unit/replay-restart.test.ts` |
+| Mail draft | `plan_draft_mail` / `draft_mail` (`gmail.create_draft`) | `test/unit/replay-restart.test.ts`, `test/unit/rpc-confirmations.test.ts` |
+| Mail label | `plan_label_mail` / `label_mail` (`gmail.label_thread`) | `test/unit/replay-restart.test.ts` |
+| Mail trash | `plan_trash_mail` / `trash_mail` (`gmail.trash_thread`) | `test/unit/replay-restart.test.ts` |
+| Calendar RSVP | `plan_calendar_rsvp` / `calendar_rsvp` (`calendar.respond_to_event`) | `test/unit/replay-restart.test.ts` |
+| Calendar proposed time | `plan_calendar_propose_time` / `calendar_propose_time` (`calendar.respond_to_event`) | `test/unit/replay-restart.test.ts` |
+| Calendar create | `plan_calendar_event_create` / `calendar_event_create` (`calendar.create_event`) | `test/unit/replay-restart.test.ts` |
+| Calendar update | `plan_calendar_event_update` / `calendar_event_update` (`calendar.update_event`) | `test/unit/replay-restart.test.ts` |
+| Calendar delete | `plan_calendar_event_delete` / `calendar_event_delete` (`calendar.delete_event`) | `test/unit/replay-restart.test.ts` |
+| Chat send | `plan_chat_send` / `chat_send` (`chat.send_message`) | `test/unit/replay-restart.test.ts` |
+| Chat react | `plan_chat_react` / `chat_react` (`chat.add_reaction`) | `test/unit/replay-restart.test.ts` |
+| Chat mark read | `plan_chat_mark_read` / `chat_mark_read` (`chat.mark_as_read`) | `test/unit/replay-restart.test.ts` |
+| Tasks create | `plan_tasks_create` / `tasks_create` (`tasks.create_task`) | `test/unit/replay-restart.test.ts` |
+| Tasks complete | `plan_tasks_complete` / `tasks_complete` (`tasks.complete_task`) | `test/unit/replay-restart.test.ts` |
+| Tasks delete | `plan_tasks_delete` / `tasks_delete` (`tasks.delete_task`) | `test/unit/replay-restart.test.ts` |
+| Drive share | `plan_drive_share` / `drive_share` (`drive.share_file`) | `test/unit/replay-restart.test.ts` |
+| Drive comment | `plan_drive_comment` / `drive_comment` (`drive.add_comment_reply`) | `test/unit/replay-restart.test.ts` |
+| Drive trash | `plan_drive_trash` / `drive_trash` (`drive.trash_file`) | `test/unit/replay-restart.test.ts` |
+| Docs update | `plan_docs_update` / `docs_update` (`docs.update_doc`) | `test/unit/replay-restart.test.ts` |
+| Sheet append | `plan_sheets_append` / `sheets_append` (`sheets.append_values`) | `test/unit/replay-restart.test.ts` |
+| Slides update | `plan_slides_update` / `slides_update` (`slides.update_presentation`) | `test/unit/replay-restart.test.ts` |
+| RPC confirmation | `accounts_remove` refusal, single removal and restart | `test/unit/rpc-confirmations.test.ts` |
+| RPC confirmation | `archive_mail`, `draft_mail`, `reply_mail`, `commit_export` refusal, approval, replay and restart | `test/unit/rpc-confirmations.test.ts` |
+| Cursor persistence | Gmail trimmed page, provider page and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
+| Cursor persistence | Drive trimmed page, provider page and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
+| Cursor persistence | Calendar historical chunk and drained poll across restarts | `test/unit/cursor-persistence.test.ts` |
+| Cursor persistence | Chat message page, next conversation and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
