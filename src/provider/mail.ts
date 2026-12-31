@@ -1,6 +1,6 @@
 import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
-import { GwsError } from "./errors.js"
+import { GwsError, markNothingWritten } from "./errors.js"
 import { replyThreadFacts, threadFacts, type ReplyMessageFacts, type ThreadFacts } from "./domain/gmail.js"
 import { NO_SUBJECT, REPLY_SUBJECT_MAX, replySubject, senderOf, threadUrl } from "./domain/mail.js"
 import { MAX_CHANGES, MAX_REACHES, REACH_ID_MAX, changeOf, clip, parseMailboxes, reachesOf, recordOf } from "./domain/text.js"
@@ -289,26 +289,32 @@ export function replyMail(runtime: Pick<Runtime, "read" | "plan" | "commit"> & P
       assertPlanBudget(answer, "plan_reply_mail")
       return answer
     },
-    async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ReplyOutput>> {
-      const stored = mailPlanOf(plan, "reply_mail")
-      if (stored.account !== account) {
-        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-          next: "Plan the reply again for this account, then commit the new planId.",
-        })
+    async commit(account: string, plan: unknown, ctx: CallContext, reference?: string): Promise<MailAnswer<ReplyOutput>> {
+      let dispatched = false
+      try {
+        const stored = mailPlanOf(plan, "reply_mail")
+        if (stored.account !== account) {
+          throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+            next: "Plan the reply again for this account, then commit the new planId.",
+          })
+        }
+        await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
+        const output = outputOf<ReplyOutput>(plan, "reply_mail")
+        if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
+          throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." })
+        }
+        const messageId = stored.messageId
+        if (messageId === undefined || messageId === "") {
+          throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." })
+        }
+        const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx)
+        assertReplannedOwner(account, planned, stored.ownerId)
+        dispatched = true
+        await runtime.commit(account, "send", planned, ctx, reference === undefined ? {} : { reference })
+        return { output, capabilities: ["gws.gmail"] }
+      } catch (error) {
+        throw dispatched ? error : markNothingWritten(error)
       }
-      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
-      const output = outputOf<ReplyOutput>(plan, "reply_mail")
-      if (typeof output.subject !== "string" || typeof output.body !== "string" || !Array.isArray(output.to) || output.to.length === 0) {
-        throw new GwsError("PLAN_INVALID", "the stored plan carries no reply to send", { next: "Plan the reply again, then commit the new planId." })
-      }
-      const messageId = stored.messageId
-      if (messageId === undefined || messageId === "") {
-        throw new GwsError("PLAN_INVALID", "the stored plan names no message to reply to", { next: "Plan the reply again, then commit the new planId." })
-      }
-      const planned = await runtime.plan(account, "send", { operation: "gmail.reply", input: { messageId, body: output.body, to: output.to } }, ctx)
-      assertReplannedOwner(account, planned, stored.ownerId)
-      await runtime.commit(account, "send", planned, ctx)
-      return { output, capabilities: ["gws.gmail"] }
     },
   }
 }
@@ -338,22 +344,28 @@ export function archiveMail(runtime: Pick<Runtime, "read" | "plan" | "commit"> &
       assertPlanBudget(answer, "plan_archive_mail")
       return answer
     },
-    async commit(account: string, plan: unknown, ctx: CallContext): Promise<MailAnswer<ArchiveOutput>> {
-      const stored = mailPlanOf(plan, "archive_mail")
-      if (stored.account !== account) {
-        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-          next: "Plan the archive again for this account, then commit the new planId.",
-        })
+    async commit(account: string, plan: unknown, ctx: CallContext, reference?: string): Promise<MailAnswer<ArchiveOutput>> {
+      let dispatched = false
+      try {
+        const stored = mailPlanOf(plan, "archive_mail")
+        if (stored.account !== account) {
+          throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+            next: "Plan the archive again for this account, then commit the new planId.",
+          })
+        }
+        await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
+        const output = outputOf<ArchiveOutput>(plan, "archive_mail")
+        if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
+          throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." })
+        }
+        const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx)
+        assertReplannedOwner(account, planned, stored.ownerId)
+        dispatched = true
+        await runtime.commit(account, "write", planned, ctx, reference === undefined ? {} : { reference })
+        return { output, capabilities: ["gws.gmail"] }
+      } catch (error) {
+        throw dispatched ? error : markNothingWritten(error)
       }
-      await assertOwnerUnchanged(runtime, account, stored.ownerId, ctx)
-      const output = outputOf<ArchiveOutput>(plan, "archive_mail")
-      if (typeof output.subject !== "string" || typeof output.from !== "string" || typeof output.url !== "string") {
-        throw new GwsError("PLAN_INVALID", "the stored plan carries no thread to archive", { next: "Plan the archive again, then commit the new planId." })
-      }
-      const planned = await runtime.plan(account, "write", { operation: "gmail.unlabel_thread", input: { threadId: stored.threadId, labelIds: ["INBOX"] } }, ctx)
-      assertReplannedOwner(account, planned, stored.ownerId)
-      await runtime.commit(account, "write", planned, ctx)
-      return { output, capabilities: ["gws.gmail"] }
     },
   }
 }

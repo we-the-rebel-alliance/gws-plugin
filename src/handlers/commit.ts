@@ -49,9 +49,10 @@ export function commitHandler(runtime: Runtime, category: CommitCategory): Metho
     description: `Commit one ${category} plan from plan_${category} exactly as previewed. Inputs: planId only; account comes from the plan. Use for Google Workspace ${category} actions, not Slack, Notion, Telegram or local PDFs.`,
     input: { type: "object", properties: { planId: { type: "string", minLength: 1 } }, required: ["planId"], additionalProperties: false },
     output: ACTION_COMMIT_OUTPUT,
-    async run(_input, call) {
+    async run(input, call) {
       try {
-        const answer = await runtime.commit(call.account, category, call.plan, context(call))
+        const reference = typeof input["planId"] === "string" ? input["planId"] : undefined
+        const answer = await runtime.commit(call.account, category, call.plan, context(call), reference === undefined ? {} : { reference })
         await call.bus.emit("changed", { capability: capabilityOf(answer.operation), account: call.account, reason: "write" })
         return {
           output: {

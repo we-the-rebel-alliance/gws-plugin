@@ -15,6 +15,12 @@ person what to do now.
 | Host | `HOST_UNTESTED`, `OPTIONS_INVALID` | OpenCode other than 2.6.7 (other releases start and `status` reports them as untested; only a missing host function refuses), or plugin options invalid |
 | Provider | `UNAVAILABLE` | gwscli, the binary download, Google API or network failed |
 
+`TOO_LARGE` on an ordinary read means narrow the request, use a smaller page size or export a Drive download to a file.
+When a committed write exceeds the output cap after dispatch, `TOO_LARGE` means the operation may have succeeded:
+reconcile the destination before any new plan, and do not repeat the recorded plan. An interrupted write after dispatch
+answers `UNAVAILABLE` with the same uncertainty and the stable `planId`; the plan remains uncertain across restarts and
+a retry answers `PLAN_USED`.
+
 ## Google 2027 notes
 
 `RATE_LIMITED` can come from the project's Standard Tier daily quota (5,000 requests per day per project per product) or

@@ -59,15 +59,16 @@ export function throwRefusal(error: unknown, action: string, next?: string): nev
   const known = GwsError.from(error)
   if (known === undefined) throw error
   const code = CODES[known.code] ?? "UNAVAILABLE"
+  const details = {
+    ...(known.account === undefined ? {} : { account: known.account }),
+    ...(known.shortfall === undefined ? {} : { shortfall: known.shortfall }),
+    ...(known.nothingWritten === true ? { nothingWritten: true } : {}),
+  }
+  const what = known.omitActionPrefix === true ? known.detail : `${action}: ${known.detail}`
   if (code === "PERMISSION_DENIED" && known.code === "APPROVAL_DENIED") {
-    throw new RegisterError(refusal("PERMISSION_DENIED", `${action}: ${known.detail}`, DECLINED_NEXT_STEP))
+    throw new RegisterError(refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP, details))
   }
   const mapped = code as Parameters<typeof refusal>[0]
   const step = next ?? (known.next || NEXT[code] || NEXT.UNAVAILABLE!)
-  throw new RegisterError(
-    refusal(mapped, `${action}: ${known.detail}`, step, {
-      ...(known.account === undefined ? {} : { account: known.account }),
-      ...(known.shortfall === undefined ? {} : { shortfall: known.shortfall }),
-    }),
-  )
+  throw new RegisterError(refusal(mapped, what, step, details))
 }

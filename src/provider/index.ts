@@ -202,8 +202,8 @@ export class Runtime {
     return this.invocation(ctx, (control) => this.operations.plan(account, category, input, { ...ctx, ...control }))
   }
 
-  async commit(account: string, category: CommitCategory, plan: unknown, ctx: CallContext) {
-    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }))
+  async commit(account: string, category: CommitCategory, plan: unknown, ctx: CallContext, options: { reference?: string } = {}) {
+    return this.invocation(ctx, (control) => this.operations.commit(account, category, plan, { ...ctx, ...control }, options))
   }
 
   async probe(account: string, ctx: Pick<CallContext, "signal" | "progress" | "sessionId" | "agentId">) {

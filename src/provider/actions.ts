@@ -1,7 +1,7 @@
 import type { CallContext } from "./accounts.js"
 import type { Runtime } from "./index.js"
 import type { CommitCategory } from "./domain/types.js"
-import { GwsError } from "./errors.js"
+import { GwsError, markNothingWritten } from "./errors.js"
 import { calendarUpdateDetails, knownZone } from "./domain/calendar.js"
 import { instantOfDateTime, isCalendarDay } from "./domain/instant.js"
 import {
@@ -740,46 +740,52 @@ export class TypedRunner {
     return answer
   }
 
-  async commit(account: string, plan: unknown, method: string, ctx: CallContext): Promise<{ output: Record<string, unknown>; capability: string }> {
-    const stored = typedPlanOf(plan, method)
-    if (stored.account !== account) {
-      throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
-        next: "Plan the action again for this account, then commit the new planId.",
-      })
-    }
-    const output = recordOf(recordOf(plan)["output"])
-    if (output["account"] !== account || output["action"] !== stored.id) {
-      throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
-        next: "Plan the action again, then commit the new planId.",
-      })
-    }
-    const category = stored.category
-    if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
-      throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
-        next: "Plan the action again, then commit the new planId.",
-      })
-    }
-    if (stored.ownerId !== undefined && this.runtime.ownerOf !== undefined) {
-      const current = await this.runtime.ownerOf(account, ctx)
-      if (current?.id !== stored.ownerId) {
-        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
-          next: "Plan the action again for the currently signed-in account.",
+  async commit(account: string, plan: unknown, method: string, ctx: CallContext, reference?: string): Promise<{ output: Record<string, unknown>; capability: string }> {
+    let dispatched = false
+    try {
+      const stored = typedPlanOf(plan, method)
+      if (stored.account !== account) {
+        throw new GwsError("PLAN_INVALID", `the stored plan was made for account '${stored.account}', not '${account}'`, {
+          next: "Plan the action again for this account, then commit the new planId.",
         })
       }
-    }
-    const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx)
-    if (stored.ownerId !== undefined) {
-      const replannedOwnerId = recordOf((planned as { private?: unknown }).private)["ownerId"]
-      if (replannedOwnerId !== stored.ownerId) {
-        throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
-          next: "Plan the action again for the currently signed-in account.",
+      const output = recordOf(recordOf(plan)["output"])
+      if (output["account"] !== account || output["action"] !== stored.id) {
+        throw new GwsError("PLAN_INVALID", "the stored plan's answer is not this action's preview", {
+          next: "Plan the action again, then commit the new planId.",
         })
       }
-    }
-    const answer = await this.runtime.commit(account, category, planned, ctx)
-    return {
-      output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
-      capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`,
+      const category = stored.category
+      if (category !== "write" && category !== "send" && category !== "share" && category !== "delete") {
+        throw new GwsError("PLAN_INVALID", `the stored plan's class ${category} is not one this action commits`, {
+          next: "Plan the action again, then commit the new planId.",
+        })
+      }
+      if (stored.ownerId !== undefined && this.runtime.ownerOf !== undefined) {
+        const current = await this.runtime.ownerOf(account, ctx)
+        if (current?.id !== stored.ownerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the action again for the currently signed-in account.",
+          })
+        }
+      }
+      const planned = await this.runtime.plan(account, category, { operation: stored.operation, input: stored.flags }, ctx)
+      if (stored.ownerId !== undefined) {
+        const replannedOwnerId = recordOf((planned as { private?: unknown }).private)["ownerId"]
+        if (replannedOwnerId !== stored.ownerId) {
+          throw new GwsError("ACCOUNT_MISMATCH", `the signed-in owner of account '${account}' changed since this plan was made`, {
+            next: "Plan the action again for the currently signed-in account.",
+          })
+        }
+      }
+      dispatched = true
+      const answer = await this.runtime.commit(account, category, planned, ctx, reference === undefined ? {} : { reference })
+      return {
+        output: { account, action: stored.id, operation: stored.operation, category, result: answer.result },
+        capability: `gws.${stored.operation.split(".")[0] ?? "drive"}`,
+      }
+    } catch (error) {
+      throw dispatched ? error : markNothingWritten(error)
     }
   }
 }

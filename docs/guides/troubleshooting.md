@@ -37,6 +37,14 @@ The session form asks for the person's choice. If it was declined or cancelled, 
 retried. If gwscli reports an administrator policy block, ask the Workspace administrator; the plugin does not bypass
 it.
 
+## `TOO_LARGE` after a write or an interrupted commit
+
+An output cap or interrupted process after a write was dispatched does not prove the change failed: the operation may
+have succeeded, even when gwscli exited 0. The refusal names the stable `planId` and tells you to reconcile the
+destination, such as reading the Sheet range or file, before any new plan. The recorded plan stays uncertain and is not
+dispatched again, including after a restart; retrying the original plan returns `PLAN_USED`. Ordinary oversized reads
+keep `TOO_LARGE` narrowing and export advice.
+
 ## Local file refused
 
 Uploads and attachments need `execution.allowedReadRoots`; exports need `execution.allowedWriteRoots`. Paths must be

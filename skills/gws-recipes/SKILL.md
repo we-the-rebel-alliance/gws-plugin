@@ -124,5 +124,6 @@ and report it was not done.
 
 If a call reports `NEEDS_SIGN_IN`, ask the person to connect the right account. `SCOPE_MISSING` means limited access
 until they approve the missing scope. `PERMISSION_DENIED` is final for that attempt. `PLAN_INVALID` means preview again
-and use the new planId. `RATE_LIMITED` means wait before retrying. If the outcome of a write is unclear, report it as
-uncertain and do not repeat it blindly.
+and use the new planId. `RATE_LIMITED` means wait before retrying. If the outcome of a write is unclear, including a
+`TOO_LARGE` response cap or an interruption after dispatch, report it as uncertain, reconcile the destination from
+Workspace before any new plan, and do not repeat the recorded plan: retrying its planId returns `PLAN_USED`.
