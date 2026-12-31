@@ -63,9 +63,15 @@ calendars.
 2. For a new document, `plan_write` with `drive.create_file` and `title`/`contentMimeType`.
 3. Call `commit_write` with only the planId.
 
+To rename or change metadata only, use `plan_write` and `commit_write` with `drive.update_file`. A move with a non-empty
+`parentId`, or a change to `writersCanShare` or `inheritedPermissionsDisabled` even when set to `false`, is `share`:
+use `plan_share` and `commit_share`. Check `tools.gws.catalog` or `tools.gws.schema` for each command's `paths` and
+conditions.
+
 To export a file, set `execution.allowedWriteRoots`, preview with `tools.gws.plan_export` and
 `drive.download_file_content` with `destinationPath`, then commit with `tools.gws.commit_export`. Exporting to an
-existing path needs `overwrite: true` in the plan input after the person agrees.
+existing path needs `overwrite: true` in the plan input after the person agrees. Without `destinationPath` the same
+command is an inline `read`.
 
 ## Read or edit Docs, Sheets and Slides
 

@@ -92,8 +92,9 @@ one per alias. The plugin ships no OAuth client and makes no runtime dependencie
 
 - **Pinned official binary.** `gwscli` 1.0.24.1047115588 is checked against its pinned SHA-256 and size; a writable or
   project-local `binary.path` is refused and nothing on `PATH` runs.
-- **Live command discovery.** `catalog` lists the 101 pinned commands; `schema` runs `gwscli --help --show-scopes` and
-  `--schema` for exact flags and output structure.
+- **Live command discovery.** `catalog` lists the 101 pinned commands with each command's effective category paths and
+  conditions; `schema` runs `gwscli --help --show-scopes` and `--schema` for exact flags, output structure and the same
+  paths.
 - **Human-in-the-loop bridge.** gwscli approval prompts become OpenCode session forms; a cancelled form or any error
   sends `DENY_ONCE`.
 - **No runtime dependencies.** The built bundle is committed; Node built-ins and `@opencode/plugin` are the only imports.

@@ -26,24 +26,20 @@ writeFileSync(
   entry,
   [
     `export * as schemas from "${join(ROOT, "src/handlers/schemas.ts")}"`,
+    `export * as categories from "${join(ROOT, "src/provider/categories.ts")}"`,
   ].join("\n"),
 )
 const bundled = join(staging, "entry.mjs")
 await build({ entryPoints: [entry], outfile: bundled, bundle: true, format: "esm", platform: "node", logLevel: "silent" })
-const { schemas } = await import(pathToFileURL(bundled).href)
+const { schemas, categories } = await import(pathToFileURL(bundled).href)
 rmSync(staging, { recursive: true, force: true })
 
 /* The command catalogue, read the way the plugin reads it. */
 const catalogue = JSON.parse(readFileSync(join(ROOT, "manifest", "generated.json"), "utf8"))
 
-/** The commands a method of one class may name: the plugin's own rule, a persistent download being its own class. */
+/** The commands a method of one class may name: the plugin's own shared category-path rule. */
 function operationsFor(category) {
-  return catalogue.commands
-    .filter((entry) => (category === "export" ? entry.id === "drive.download_file_content" : entry.category === category && entry.id !== "drive.download_file_content"))
-    .map((entry) => entry.id)
-    .concat(category === "read" || category === "export" ? ["drive.download_file_content"] : category === "share" ? ["drive.update_file"] : [])
-    .filter((id, index, all) => all.indexOf(id) === index)
-    .sort()
+  return categories.operationsForCategory(catalogue.commands, category)
 }
 
 /** Every class action: its plan and commit names, its class, its effect and its one description. */

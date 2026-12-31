@@ -48,6 +48,13 @@ function textFlag(flags, name) {
   return value === undefined || value === true ? undefined : String(Array.isArray(value) ? value[0] : value)
 }
 
+function boolFlag(flags, name) {
+  const value = flags[name]
+  if (value === undefined) return undefined
+  const first = Array.isArray(value) ? value[0] : value
+  return first === true || first === "true"
+}
+
 function listFlag(flags, name) {
   const value = flags[name]
   if (value === undefined || value === true) return []
@@ -266,6 +273,22 @@ function recordEffect(key, flags) {
       trashed: false,
       ...(textFlag(flags, "parentId") === undefined ? {} : { parentId: textFlag(flags, "parentId") }),
     }
+  } else if (key === "drive.update_file") {
+    const fileId = textFlag(flags, "fileId") ?? ""
+    const file = account.drive.files[fileId] ?? {
+      id: fileId,
+      title: "Quarterly plan.pdf",
+      parentId: "folder-root",
+      writersCanShare: true,
+      inheritedPermissionsDisabled: false,
+    }
+    if (textFlag(flags, "title") !== undefined) file.title = textFlag(flags, "title")
+    if (textFlag(flags, "parentId") !== undefined) file.parentId = textFlag(flags, "parentId")
+    const writersCanShare = boolFlag(flags, "writersCanShare")
+    if (writersCanShare !== undefined) file.writersCanShare = writersCanShare
+    const inheritedPermissionsDisabled = boolFlag(flags, "inheritedPermissionsDisabled")
+    if (inheritedPermissionsDisabled !== undefined) file.inheritedPermissionsDisabled = inheritedPermissionsDisabled
+    account.drive.files[fileId] = file
   } else if (key === "drive.share_file") {
     account.drive.permissions.push({
       fileId: textFlag(flags, "fileId") ?? "",
@@ -431,6 +454,7 @@ const MUTATION_KEYS = new Set([
   "chat.mark_as_read",
   "drive.download_file_content",
   "drive.create_file",
+  "drive.update_file",
   "drive.share_file",
   "drive.add_comment_reply",
   "drive.trash_file",
@@ -678,7 +702,20 @@ const HANDLERS = {
       { id: "file-example", name: "Quarterly plan.pdf", mimeType: "application/pdf", modifiedTime: recent(7_200_000), owners: [{ emailAddress: "ana.silva@example.test", displayName: "Ana Silva" }], webViewLink: "https://drive.google.com/file/d/file-example/view", size: "1024" },
     ],
   }),
-  "drive.get_file_metadata": () => ({ id: option("fileId") ?? "file-example", name: "Picture.png", mimeType: "image/png", size: "70" }),
+  "drive.get_file_metadata": () => {
+    const fileId = option("fileId") ?? "file-example"
+    const state = loadState()
+    const file = state === undefined ? undefined : accountState(state).drive.files[fileId]
+    if (file !== undefined) {
+      return {
+        ...file,
+        id: fileId,
+        name: file.title ?? file.name ?? "Quarterly plan.pdf",
+        mimeType: file.mimeType ?? "application/pdf",
+      }
+    }
+    return { id: fileId, name: "Picture.png", mimeType: "image/png", size: "70" }
+  },
   "drive.download_file_content": () => {
     const destination = option("destinationPath")
     const fileId = option("fileId") ?? "file-example"
@@ -690,6 +727,7 @@ const HANDLERS = {
     return { fileId, downloaded: true }
   },
   "drive.create_file": () => ({ id: "file-created-example", title: option("title") ?? "Untitled" }),
+  "drive.update_file": () => ({ id: option("fileId") ?? "file-example", updated: true }),
   "drive.share_file": () => ({ id: "permission-example", role: option("role") }),
   "drive.add_comment_reply": () => ({ id: "reply-example" }),
   "drive.trash_file": () => ({ id: option("fileId") ?? "file-example", trashed: true }),

@@ -16,13 +16,17 @@ OpenCode integration, `gws-work` and `gws-personal`, and each has its own token.
 tools.gws.catalog({ "query": "search threads", "service": "gmail" })
 ```
 
-The result names `gmail.search_threads` and its flags. Inspect it live:
+The result names `gmail.search_threads` and its flags. A `category` filter matches every effective path a command
+can take. Every entry carries `paths` with the condition for each input-dependent path and its plan and commit tools;
+for example `drive.download_file_content` is `read` without a destination and `export` with `destinationPath`, while
+`drive.update_file` is `write` for metadata and `share` for a move or permission change. Inspect it live:
 
 ```text
 tools.gws.schema({ "operation": "gmail.search_threads", "account": "work" })
 ```
 
-`schema` returns the flags and types, recommended scopes, `--help` text and `--schema` structure from the pinned binary.
+`schema` returns the flags and types, recommended scopes, `--help` text, `--schema` structure and the same category
+`paths` from the pinned binary.
 
 ## Read
 

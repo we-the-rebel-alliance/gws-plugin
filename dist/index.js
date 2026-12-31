@@ -30489,6 +30489,59 @@ function hasHostBroker(endpoint, env = process.env) {
 // src/provider/catalogue.ts
 import { readFileSync as readFileSync4 } from "node:fs";
 
+// src/provider/categories.ts
+function hasText(value) {
+  return typeof value === "string" && value !== "";
+}
+function changesDriveAccess(input) {
+  return hasText(input["parentId"]) || input["writersCanShare"] !== void 0 || input["inheritedPermissionsDisabled"] !== void 0;
+}
+function categoryPaths(command) {
+  if (command.id === "drive.download_file_content") {
+    return [
+      {
+        ...command,
+        category: "read",
+        condition: "input.destinationPath is absent or empty",
+        matches: (input) => !hasText(input["destinationPath"])
+      },
+      {
+        ...command,
+        category: "export",
+        condition: "input.destinationPath is a non-empty string",
+        matches: (input) => hasText(input["destinationPath"])
+      }
+    ];
+  }
+  if (command.id === "drive.update_file") {
+    return [
+      {
+        ...command,
+        category: "write",
+        condition: "it is a rename or metadata update only (input.parentId is absent or empty, and input.writersCanShare and input.inheritedPermissionsDisabled are absent)",
+        matches: (input) => !changesDriveAccess(input)
+      },
+      {
+        ...command,
+        category: "share",
+        condition: "it is a move or access change (input.parentId is a non-empty string, or input.writersCanShare or input.inheritedPermissionsDisabled is set, including false)",
+        matches: changesDriveAccess
+      }
+    ];
+  }
+  return [{ ...command, matches: () => true }];
+}
+function effectiveCategory(command, input) {
+  return categoryPaths(command).find((path) => path.matches(input))?.category ?? command.category;
+}
+function pathHints(command) {
+  return categoryPaths(command).map((path) => ({
+    category: path.category,
+    ...path.condition === void 0 ? {} : { condition: path.condition },
+    ...path.category === "read" ? {} : { planTool: `plan_${path.category}`, commitTool: `commit_${path.category}` }
+  }));
+}
+
 // src/provider/errors.ts
 var GwsError = class _GwsError extends Error {
   code;
@@ -30571,12 +30624,11 @@ function commandIndex() {
 function commandOf(operation) {
   return commandIndex().get(operation);
 }
-function effectiveCategory(entry, input) {
-  if (entry.id === "drive.download_file_content" && typeof input["destinationPath"] === "string" && input["destinationPath"] !== "") return "export";
-  if (entry.id === "drive.update_file" && (typeof input["parentId"] === "string" && input["parentId"] !== "" || input["writersCanShare"] !== void 0 || input["inheritedPermissionsDisabled"] !== void 0)) {
-    return "share";
-  }
-  return entry.category;
+function effectiveCategory2(entry, input) {
+  return effectiveCategory(entry, input);
+}
+function pathHints2(entry) {
+  return pathHints(entry);
 }
 
 // src/provider/domain/scopes.ts
@@ -39627,11 +39679,26 @@ var CATALOG_INPUT = withTitles({
   properties: {
     query: { type: "string", maxLength: 200, description: "Words matched against operation ids and descriptions." },
     service: { type: "string", minLength: 1, description: "Limit to one service such as gmail, drive or calendar." },
-    category: { type: "string", enum: [...CATEGORIES], description: "Limit to one operation class." },
+    category: { type: "string", enum: [...CATEGORIES], description: "Limit to one effective operation class; input-dependent commands appear under each available class." },
     limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum entries; default 50." }
   },
   additionalProperties: false
 });
+var CATEGORY_PATHS_SCHEMA = {
+  type: "array",
+  description: "Every operation class this command can take, with the condition for each input-dependent path and its plan and commit tools.",
+  items: {
+    type: "object",
+    properties: {
+      category: { type: "string", enum: [...CATEGORIES] },
+      condition: { type: "string" },
+      planTool: { type: "string" },
+      commitTool: { type: "string" }
+    },
+    required: ["category"],
+    additionalProperties: false
+  }
+};
 var CATALOG_OUTPUT = {
   type: "object",
   properties: {
@@ -39647,9 +39714,10 @@ var CATALOG_OUTPUT = {
           description: { type: "string" },
           flags: { type: "array", items: { type: "string" } },
           planTool: { type: "string" },
-          commitTool: { type: "string" }
+          commitTool: { type: "string" },
+          paths: CATEGORY_PATHS_SCHEMA
         },
-        required: ["id", "service", "tool", "category", "description", "flags"],
+        required: ["id", "service", "tool", "category", "description", "flags", "paths"],
         additionalProperties: false
       }
     },
@@ -39675,6 +39743,7 @@ var SCHEMA_OUTPUT = {
     operation: { type: "string", minLength: 1 },
     service: { type: "string", minLength: 1 },
     category: { type: "string", enum: [...CATEGORIES] },
+    paths: CATEGORY_PATHS_SCHEMA,
     flags: {
       type: "array",
       items: {
@@ -39693,7 +39762,7 @@ var SCHEMA_OUTPUT = {
     outputSchema: { description: "Parsed gwscli --schema output, or its text." },
     trust: { const: "untrusted" }
   },
-  required: ["ok", "account", "operation", "service", "category", "flags", "scopes", "help", "outputSchema", "trust"],
+  required: ["ok", "account", "operation", "service", "category", "paths", "flags", "scopes", "help", "outputSchema", "trust"],
   additionalProperties: false
 };
 var PROBE_INPUT = withTitles({
@@ -41518,6 +41587,8 @@ var Operations = class {
         });
       }
     }
+    if (command.id === "drive.download_file_content" && normalized["destinationPath"] === "") delete normalized["destinationPath"];
+    if (command.id === "drive.update_file" && normalized["parentId"] === "") delete normalized["parentId"];
     if (typeof normalized["subject"] === "string" && hasControlChar2(normalized["subject"])) {
       throw new GwsError("INPUT_INVALID", "subject must not contain control characters or line breaks", {
         next: "Remove line breaks and control characters from subject, then retry."
@@ -41528,7 +41599,7 @@ var Operations = class {
         next: "Use plan_reply_mail to preview and send a reply to the original sender, or pass 'to' explicitly."
       });
     }
-    const category = effectiveCategory(command, normalized);
+    const category = effectiveCategory2(command, normalized);
     if (input.overwrite !== void 0 && category !== "export") {
       throw new GwsError("GWS_VALIDATION_ERROR", "overwrite is only valid for a persistent export", { next: "Remove overwrite from this request." });
     }
@@ -41670,7 +41741,8 @@ var Operations = class {
         account,
         operation: command.id,
         service: command.service,
-        category: effectiveCategory(command, {}),
+        category: effectiveCategory2(command, {}),
+        paths: pathHints2(command),
         flags: command.flags,
         scopes: command.scopes,
         help,
@@ -42832,34 +42904,37 @@ function catalogHandler(runtime) {
       const profile = runtime.config.accounts[call.account];
       const enabled = new Set(profile?.enabledServices ?? []);
       const words = query === "" ? [] : query.split(/\s+/u).filter(Boolean);
-      const candidates = catalogue().commands.filter((command) => runtime.isVisible(command.service) && enabled.has(command.service));
-      const filtered = candidates.filter((command) => {
+      const toolSentence = (hint) => `${hint.category} when ${hint.condition ?? "its inputs apply"}${hint.planTool === void 0 || hint.commitTool === void 0 ? "" : `, using ${hint.planTool} then ${hint.commitTool}`}`;
+      const described = catalogue().commands.filter((command) => runtime.isVisible(command.service) && enabled.has(command.service)).map((command) => {
+        const hints = pathHints2(command);
+        const description = `${command.description ?? command.id}${hints.length > 1 ? ` Paths: ${hints.map(toolSentence).join("; ")}.` : ""}`;
+        return { command, hints, description };
+      });
+      const filtered = described.filter(({ command, hints }) => {
         if (service !== void 0 && command.service !== service) return false;
-        if (category !== void 0 && command.category !== category) return false;
+        if (category !== void 0 && !hints.some((path) => path.category === category)) return false;
         return true;
       });
       const searchable = (id2, description) => `${id2} ${description}`.toLowerCase();
-      let matched = filtered.filter((command) => words.every((word) => searchable(command.id, command.description ?? "").includes(word)));
+      let matched = filtered.filter(({ command, description }) => words.every((word) => searchable(command.id, description).includes(word)));
       let relaxed = false;
       if (matched.length === 0 && words.length > 0) {
         relaxed = true;
-        matched = filtered.map((command) => ({ command, score: words.filter((word) => searchable(command.id, command.description ?? "").includes(word)).length })).filter((entry) => entry.score > 0).sort((left, right) => right.score - left.score || left.command.id.localeCompare(right.command.id)).map((entry) => entry.command);
+        matched = filtered.map((entry) => ({ entry, score: words.filter((word) => searchable(entry.command.id, entry.description).includes(word)).length })).filter(({ score }) => score > 0).sort((left, right) => right.score - left.score || left.entry.command.id.localeCompare(right.entry.command.id)).map(({ entry }) => entry);
       }
       const total = matched.length;
-      const entries = matched.slice(0, limit).map((command) => {
-        const isDownload = command.id === "drive.download_file_content";
-        const planTool = command.category === "read" ? isDownload ? "plan_export" : void 0 : `plan_${command.category}`;
-        const commitTool = command.category === "read" ? isDownload ? "commit_export" : void 0 : `commit_${command.category}`;
-        const description = `${command.description ?? command.id}${isDownload ? " With destinationPath, use plan_export and commit_export to write a local file." : ""}`;
+      const entries = matched.slice(0, limit).map(({ command, hints, description }) => {
+        const only = hints.length === 1 ? hints[0] : void 0;
         return {
           id: command.id,
           service: command.service,
           tool: command.tool,
-          category: isDownload ? "read" : command.category,
+          category: command.category,
           description,
           flags: Object.keys(command.flags).sort(),
-          ...planTool === void 0 ? {} : { planTool },
-          ...commitTool === void 0 ? {} : { commitTool }
+          ...only?.planTool === void 0 ? {} : { planTool: only.planTool },
+          ...only?.commitTool === void 0 ? {} : { commitTool: only.commitTool },
+          paths: hints
         };
       });
       return { entries, total, ...relaxed ? { relaxed: true } : {} };

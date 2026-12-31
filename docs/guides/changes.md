@@ -10,6 +10,21 @@ Every change uses a plan and a commit.
 | delete | `plan_delete` | `commit_delete` | trash mail or a file, clear sheet values, delete a task |
 | export | `plan_export` | `commit_export` | download a Drive file to a local path |
 
+## Input-dependent classes
+
+Most commands have one class. Two Drive commands change class with their input:
+
+- `drive.download_file_content` is `read` when `input.destinationPath` is absent or empty. A non-empty
+  `input.destinationPath` makes it `export`: use `plan_export` then `commit_export`.
+- `drive.update_file` is `write` for a rename or metadata update only. A non-empty `input.parentId`, or
+  `input.writersCanShare` or `input.inheritedPermissionsDisabled` present, including explicit `false`, makes it
+  `share`: use `plan_share` then `commit_share`.
+
+`catalog` and `schema` return every available path with its condition, and a category filter matches all available
+paths. The manifest's method operation lists use the same membership. An empty `destinationPath` or `parentId` is
+treated as absent and omitted before preview and dispatch. Planning the same input through the wrong class still
+refuses with `PLAN_INVALID` and calls no provider command.
+
 ## What a plan does
 
 `plan_<class>` resolves the gwscli command, validates flags, applies policy, checks local input files or the export

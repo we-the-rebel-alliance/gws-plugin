@@ -1,5 +1,5 @@
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { catalogue } from "../provider/catalogue.js"
+import { catalogue, pathHints } from "../provider/catalogue.js"
 import type { Runtime } from "../provider/index.js"
 import { CATALOG_INPUT, CATALOG_OUTPUT } from "./schemas.js"
 
@@ -19,38 +19,44 @@ export function catalogHandler(runtime: Runtime): MethodHandler {
       const profile = runtime.config.accounts[call.account]
       const enabled = new Set(profile?.enabledServices ?? [])
       const words = query === "" ? [] : query.split(/\s+/u).filter(Boolean)
-      const candidates = catalogue().commands.filter((command) => runtime.isVisible(command.service) && enabled.has(command.service))
-      const filtered = candidates.filter((command) => {
+      const toolSentence = (hint: ReturnType<typeof pathHints>[number]): string =>
+        `${hint.category} when ${hint.condition ?? "its inputs apply"}${hint.planTool === undefined || hint.commitTool === undefined ? "" : `, using ${hint.planTool} then ${hint.commitTool}`}`
+      const described = catalogue()
+        .commands.filter((command) => runtime.isVisible(command.service) && enabled.has(command.service))
+        .map((command) => {
+          const hints = pathHints(command)
+          const description = `${command.description ?? command.id}${hints.length > 1 ? ` Paths: ${hints.map(toolSentence).join("; ")}.` : ""}`
+          return { command, hints, description }
+        })
+      const filtered = described.filter(({ command, hints }) => {
         if (service !== undefined && command.service !== service) return false
-        if (category !== undefined && command.category !== category) return false
+        if (category !== undefined && !hints.some((path) => path.category === category)) return false
         return true
       })
       const searchable = (id: string, description: string): string => `${id} ${description}`.toLowerCase()
-      let matched = filtered.filter((command) => words.every((word) => searchable(command.id, command.description ?? "").includes(word)))
+      let matched = filtered.filter(({ command, description }) => words.every((word) => searchable(command.id, description).includes(word)))
       let relaxed = false
       if (matched.length === 0 && words.length > 0) {
         relaxed = true
         matched = filtered
-          .map((command) => ({ command, score: words.filter((word) => searchable(command.id, command.description ?? "").includes(word)).length }))
-          .filter((entry) => entry.score > 0)
-          .sort((left, right) => right.score - left.score || left.command.id.localeCompare(right.command.id))
-          .map((entry) => entry.command)
+          .map((entry) => ({ entry, score: words.filter((word) => searchable(entry.command.id, entry.description).includes(word)).length }))
+          .filter(({ score }) => score > 0)
+          .sort((left, right) => right.score - left.score || left.entry.command.id.localeCompare(right.entry.command.id))
+          .map(({ entry }) => entry)
       }
       const total = matched.length
-      const entries = matched.slice(0, limit).map((command) => {
-        const isDownload = command.id === "drive.download_file_content"
-        const planTool = command.category === "read" ? (isDownload ? "plan_export" : undefined) : `plan_${command.category}`
-        const commitTool = command.category === "read" ? (isDownload ? "commit_export" : undefined) : `commit_${command.category}`
-        const description = `${command.description ?? command.id}${isDownload ? " With destinationPath, use plan_export and commit_export to write a local file." : ""}`
+      const entries = matched.slice(0, limit).map(({ command, hints, description }) => {
+        const only = hints.length === 1 ? hints[0] : undefined
         return {
           id: command.id,
           service: command.service,
           tool: command.tool,
-          category: isDownload ? "read" : command.category,
+          category: command.category,
           description,
           flags: Object.keys(command.flags).sort(),
-          ...(planTool === undefined ? {} : { planTool }),
-          ...(commitTool === undefined ? {} : { commitTool }),
+          ...(only?.planTool === undefined ? {} : { planTool: only.planTool }),
+          ...(only?.commitTool === undefined ? {} : { commitTool: only.commitTool }),
+          paths: hints,
         }
       })
       return { entries, total, ...(relaxed ? { relaxed: true as const } : {}) }

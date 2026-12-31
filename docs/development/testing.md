@@ -19,8 +19,9 @@ Google Workspace AI Tools Addendum forbids using Workspace data to build evaluat
 
 ## What the suites prove
 
-- Unit tests cover flag validation and argv building, category mapping, plan previews and redaction, policy recipient
-  and path checks, service-account JWT minting with a fake token endpoint, audit retention and per-account purge, HITL
+- Unit tests cover flag validation and argv building, category paths and discovery hints, plan previews and redaction,
+  policy recipient and path checks, service-account JWT minting with a fake token endpoint, audit retention and
+  per-account purge, HITL
   prompt parsing, process approval handling with a synthetic script, and handler error mapping.
 - Host tests load `dist/index.js` in OpenCode 2.6.7 through the contract harness and prove the method table, two-account
   refusals, status shape, and a synthetic fake-gwscli read/plan/commit with a session approval form.

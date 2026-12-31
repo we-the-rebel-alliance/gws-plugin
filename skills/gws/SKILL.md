@@ -32,9 +32,14 @@ or access is unclear.
 
 ## Find and inspect
 
-1. Call `tools.gws.catalog` with a service or words.
-2. Call `tools.gws.schema` with the operation id to see its flags, types, required flags, recommended scopes and live
-   help. Flag names are camelCase, for example `query`, `pageSize` and `fileId`.
+1. Call `tools.gws.catalog` with a service or words, or a `category`. A category filter matches every effective path a
+   command can take, and each entry's `paths` shows the condition and plan and commit tools for each path when inputs
+   are still unknown. `drive.download_file_content` is `read` without `destinationPath` and `export` with a non-empty
+   one. `drive.update_file` is `write` for a rename or metadata only, and `share` for a non-empty `parentId` or when
+   `writersCanShare` or `inheritedPermissionsDisabled` is present, including `false`. An empty `destinationPath` or
+   `parentId` is treated as absent and omitted before preview and dispatch.
+2. Call `tools.gws.schema` with the operation id to see its flags, types, required flags, recommended scopes, live
+   help and the same category `paths`. Flag names are camelCase, for example `query`, `pageSize` and `fileId`.
 
 Use the generic `read`, `plan_*` and `commit_*` methods for any of the 101 commands. For a named act, prefer the typed
 action and its matching `plan_*` and commit method so the person sees the same policy, recipient checks and approval
