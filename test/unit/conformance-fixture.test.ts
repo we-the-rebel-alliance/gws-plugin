@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { isTrustedSyntheticFixture, syntheticProviderFixture } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import type { SyntheticProviderFixture, SyntheticProviderFixtureSpec } from "@we-the-rebel-alliance/plugin-contract/conformance"
@@ -58,11 +58,13 @@ import {
  */
 
 const ROOT = join(import.meta.dirname, "..", "..")
+const CONTRACT_DIST = fileURLToPath(new URL("../../node_modules/@we-the-rebel-alliance/plugin-contract/dist", import.meta.url))
 const fake = installFakeGwscli()
 const scratch = mkdtempSync(join(tmpdir(), "gws-conformance-"))
 const logPath = join(scratch, "calls.jsonl")
 const statePath = join(scratch, "state.json")
 const responsesPath = join(scratch, "responses.json")
+const answerLogPath = join(scratch, "answers.jsonl")
 const journalDir = join(scratch, "journals")
 const attachmentPath = join(scratch, "attachment.pdf")
 const exportPath = join(scratch, "export.txt")
@@ -70,7 +72,14 @@ const ALLOW = [{ action: "*", resource: "*", effect: "allow" as const }]
 const ACTION_CASES = gwsActionCases({ attachmentPath, exportPath })
 const ACCOUNT_WRITE_CASES = gwsAccountWriteCases()
 const PROMPTING_OPERATIONS = new Set(["gmail.send_message", "gmail.reply", "gmail.forward"])
-const ENV_KEYS = ["FAKE_GWSCLI_LOG", "FAKE_GWSCLI_STATE", "FAKE_GWSCLI_RESPONSES"] as const
+const ENV_KEYS = [
+  "FAKE_GWSCLI_LOG",
+  "FAKE_GWSCLI_STATE",
+  "FAKE_GWSCLI_RESPONSES",
+  "FAKE_GWSCLI_ANSWER_LOG",
+  "FAKE_GWSCLI_STATEFUL_READS",
+  "FAKE_GWSCLI_LOSE_RESPONSE_OPERATION",
+] as const
 
 mkdirSync(journalDir, { recursive: true })
 writeFileSync(attachmentPath, "synthetic attachment bytes")
@@ -158,12 +167,15 @@ interface FormHarness {
 interface NetworkAttempt {
   readonly url: string
   readonly method: string
+  readonly headers: readonly (readonly [string, string])[]
+  readonly parameters: readonly (readonly [string, string])[]
   readonly tokenTag: string | null
 }
 
 interface CallsSlice {
   readonly calls: readonly GwsCallRecord[]
   readonly network: readonly NetworkAttempt[]
+  readonly answers: readonly string[]
 }
 
 function cloneJson<T>(value: T): T {
@@ -227,6 +239,92 @@ function assertCompleteFixture(fixture: unknown, expectedSpec: SyntheticProvider
   }
 }
 
+function assertDeepFrozenFixture(value: unknown, path = "fixture", active = new Set<object>()): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return
+  if (typeof value === "number") {
+    assert.equal(Number.isFinite(value), true, `${path} finite number`)
+    return
+  }
+  assert.equal(typeof value, "object", `${path} data value`)
+  assert.equal(Object.isFrozen(value), true, `${path} frozen`)
+  assert.equal(active.has(value as object), false, `${path} acyclic`)
+  const array = Array.isArray(value)
+  const keys = Reflect.ownKeys(value as object)
+  assert.equal(Object.getPrototypeOf(value), array ? Array.prototype : Object.prototype, `${path} prototype`)
+  assert.equal(array ? keys.length : 0, array ? (value as unknown[]).length + 1 : 0, `${path} array exact keys`)
+  active.add(value as object)
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value as object, key)
+    assert.ok(descriptor, `${path}.${String(key)} descriptor`)
+    assert.equal(descriptor.configurable, false, `${path}.${String(key)} non-configurable`)
+    assert.equal("value" in descriptor, true, `${path}.${String(key)} data descriptor`)
+    assert.equal(descriptor.writable, false, `${path}.${String(key)} non-writable`)
+    if (array && key === "length") {
+      assert.equal(descriptor.enumerable, false, `${path}.length non-enumerable`)
+      continue
+    }
+    assert.equal(typeof key, "string", `${path} string key`)
+    assert.equal(descriptor.enumerable, true, `${path}.${String(key)} enumerable`)
+    assertDeepFrozenFixture(descriptor.value, `${path}.${String(key)}`, active)
+  }
+  active.delete(value as object)
+}
+
+interface SeparateFixtureGraph {
+  readonly mod: {
+    readonly syntheticProviderFixture: GwsPublicSyntheticProviderFixture
+    readonly isTrustedSyntheticFixture: (value: unknown) => boolean
+  }
+  readonly observe?: (fixture: SyntheticProviderFixture) => {
+    readonly serialized: Record<string, unknown>
+    readonly adapters: Record<string, unknown>
+  }
+}
+
+async function loadSeparateFixtureGraph(name: string, instrument: boolean): Promise<SeparateFixtureGraph> {
+  const target = join(scratch, name)
+  cpSync(CONTRACT_DIST, target, { recursive: true })
+  const chunks = join(target, "chunks")
+  const chunkFiles = readdirSync(chunks).filter((entry) => entry.endsWith(".js")).map((entry) => join(chunks, entry))
+  const serializerChunks = chunkFiles.filter((file) => readFileSync(file, "utf8").includes("function serializeSyntheticFixture("))
+  assert.equal(serializerChunks.length, 1, "one serializer chunk in the copied public distribution")
+  if (instrument) appendFileSync(serializerChunks[0]!, "\nexport { serializeSyntheticFixture as observeRealFixture }\n")
+  const mod = (await import(pathToFileURL(join(target, "conformance.js")).href)) as SeparateFixtureGraph["mod"]
+  assert.notEqual(mod.syntheticProviderFixture, syntheticProviderFixture)
+  const observe = instrument
+    ? ((await import(pathToFileURL(serializerChunks[0]!).href)) as {
+        observeRealFixture: NonNullable<SeparateFixtureGraph["observe"]>
+      }).observeRealFixture
+    : undefined
+  return { mod, observe }
+}
+
+function expectedFixtureObservation(spec: SyntheticProviderFixtureSpec): {
+  readonly serialized: Record<string, unknown>
+  readonly adapters: Record<string, unknown>
+} {
+  const hiddenSpec = spec as SyntheticProviderFixtureSpec & {
+    readonly mcp?: { readonly tools?: readonly unknown[]; readonly call?: unknown }
+  }
+  const callbacks = { fetch: spec.fetch, answerAsk: spec.answerAsk, mcpCall: hiddenSpec.mcp?.call }
+  const adapters = Object.fromEntries(Object.entries(callbacks).filter(([, value]) => value !== undefined))
+  return {
+    serialized: {
+      plugin: spec.plugin,
+      accounts: spec.accounts ?? [],
+      state: spec.state ?? {},
+      inputs: spec.inputs ?? {},
+      expectedEffects: spec.expectedEffects ?? {},
+      mcpTools: snapshotValue(hiddenSpec.mcp?.tools ?? []),
+      hasFetch: spec.fetch !== undefined,
+      hasAnswerAsk: spec.answerAsk !== undefined,
+      hasMcp: hiddenSpec.mcp !== undefined,
+      hasMcpCall: hiddenSpec.mcp?.call !== undefined,
+    },
+    adapters,
+  }
+}
+
 function networkOf(): readonly NetworkAttempt[] {
   return networkAttempts
 }
@@ -234,11 +332,66 @@ function networkOf(): readonly NetworkAttempt[] {
 const networkAttempts: NetworkAttempt[] = []
 const originalFetch = globalThis.fetch
 const CURSOR_NOW = 1_800_000_000_000
+const CURSOR_AS_OF = new Date(CURSOR_NOW).toISOString()
 
 function calls(): GwsCallRecord[] {
   if (!existsSync(logPath)) return []
   const text = readFileSync(logPath, "utf8").trim()
   return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as GwsCallRecord)
+}
+
+function approvalAnswers(): string[] {
+  if (!existsSync(answerLogPath)) return []
+  const text = readFileSync(answerLogPath, "utf8").trim()
+  return text === "" ? [] : text.split("\n").map((line) => (JSON.parse(line) as { raw: string }).raw)
+}
+
+function normalizeHeaders(headers: HeadersInit | undefined): [string, string][] {
+  if (headers === undefined) return []
+  if (headers instanceof Headers) {
+    const entries: [string, string][] = []
+    headers.forEach((value, name) => {
+      entries.push([name.toLowerCase(), value])
+    })
+    return entries
+  }
+  if (Array.isArray(headers)) return headers.map(([name, value]) => [String(name).toLowerCase(), String(value)])
+  return Object.entries(headers as Record<string, string>).map(([name, value]) => [name.toLowerCase(), String(value)])
+}
+
+async function captureNetworkAttempt(input: string | URL | Request, init?: RequestInit): Promise<NetworkAttempt> {
+  const request = input instanceof Request ? input : undefined
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+  const method = init?.method ?? request?.method ?? "GET"
+  const headers = normalizeHeaders(init?.headers ?? request?.headers)
+  const body = init?.body ?? (request === undefined ? undefined : await request.clone().text())
+  let parameters: [string, string][] = []
+  const tokenValues: string[] = []
+  if (typeof body === "string" || body instanceof URLSearchParams) {
+    const params = body instanceof URLSearchParams ? body : new URLSearchParams(body)
+    for (const [name, value] of params.entries()) {
+      parameters.push([name, credentialTag(value)])
+      if (name === "token") tokenValues.push(value)
+    }
+  } else if (body !== undefined && body !== null) {
+    parameters = [["<unsupported-body>", credentialTag(String(body))]]
+  }
+  const tokenTag = tokenValues.length === 1 ? credentialTag(tokenValues[0]!) : null
+  return { url, method, headers, parameters, tokenTag }
+}
+
+function verifyRevocationAttempt(attempt: NetworkAttempt | undefined, expectedToken: string): void {
+  assert.ok(attempt, "revocation makes one network attempt")
+  const expectedTag = credentialTag(expectedToken)
+  assert.equal(attempt.url, "https://oauth2.googleapis.com/revoke", "revocation exact URL")
+  assert.equal(attempt.method, "POST", "revocation exact method")
+  assert.deepStrictEqual(
+    attempt.headers,
+    [["content-type", "application/x-www-form-urlencoded"]],
+    "revocation carries exactly the form content type header once",
+  )
+  assert.deepStrictEqual(attempt.parameters, [["token", expectedTag]], "revocation body carries exactly one token parameter")
+  assert.equal(attempt.tokenTag, expectedTag, "revocation token is the selected synthetic credential")
 }
 
 function seedFakeState(state = initialGwsState({ attachmentPath, exportPath })): void {
@@ -704,13 +857,18 @@ async function openGwsWorld(input: {
   readonly journalPath: string
   readonly store: ReturnType<typeof makeStorage>
   readonly hostConnections: Map<string, HostConnection>
-  readonly env?: { readonly responses?: boolean }
+  readonly env?: { readonly responses?: boolean; readonly statefulReads?: boolean; readonly loseResponseOperation?: string }
 }) {
   const previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
   process.env["FAKE_GWSCLI_LOG"] = logPath
   process.env["FAKE_GWSCLI_STATE"] = statePath
+  process.env["FAKE_GWSCLI_ANSWER_LOG"] = answerLogPath
   if (input.env?.responses === true) process.env["FAKE_GWSCLI_RESPONSES"] = responsesPath
   else delete process.env["FAKE_GWSCLI_RESPONSES"]
+  if (input.env?.statefulReads === true) process.env["FAKE_GWSCLI_STATEFUL_READS"] = "1"
+  else delete process.env["FAKE_GWSCLI_STATEFUL_READS"]
+  if (input.env?.loseResponseOperation === undefined) delete process.env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
+  else process.env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"] = input.env.loseResponseOperation
   const integration = createIntegrationHarness(input.hostConnections)
   const permission = createPermissionHarness()
   const form = createFormHarness()
@@ -845,16 +1003,24 @@ async function openActionWorld(input: {
   readonly journalPath: string
   readonly store: ReturnType<typeof makeStorage>
   readonly hostConnections: Map<string, HostConnection>
+  readonly env?: { readonly responses?: boolean; readonly statefulReads?: boolean; readonly loseResponseOperation?: string }
 }) {
   return openGwsWorld(input)
 }
 
 function markCalls(world: Awaited<ReturnType<typeof openGwsWorld>>) {
-  return { calls: world.calls().length, network: world.network().length }
+  return { calls: world.calls().length, network: world.network().length, answers: approvalAnswers().length }
 }
 
-function callsSince(world: Awaited<ReturnType<typeof openGwsWorld>>, mark: { readonly calls: number; readonly network: number }): CallsSlice {
-  return { calls: world.calls().slice(mark.calls), network: world.network().slice(mark.network) }
+function callsSince(
+  world: Awaited<ReturnType<typeof openGwsWorld>>,
+  mark: { readonly calls: number; readonly network: number; readonly answers: number },
+): CallsSlice {
+  return {
+    calls: world.calls().slice(mark.calls),
+    network: world.network().slice(mark.network),
+    answers: approvalAnswers().slice(mark.answers),
+  }
 }
 
 function expectedPreviewAttempts(entry: (typeof ACTION_CASES)[number]) {
@@ -1169,18 +1335,9 @@ const PERSONAL_OWNER = { id: "mailto:personal@example.test", label: "personal@ex
 
 beforeAll(async () => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    let tokenTag: string | null = null
-    const body = init?.body
-    const token =
-      body instanceof URLSearchParams
-        ? body.get("token")
-        : typeof body === "string" && body !== ""
-          ? new URLSearchParams(body).get("token")
-          : null
-    if (token !== null && token !== "") tokenTag = credentialTag(token)
-    networkAttempts.push({ url, method: init?.method ?? "GET", tokenTag })
-    throw new Error(`network disabled in conformance test: ${url}`)
+    const attempt = await captureNetworkAttempt(input, init)
+    networkAttempts.push(attempt)
+    throw new Error(`network disabled in conformance test: ${attempt.url}`)
   }) as typeof fetch
   const packDir = mkdtempSync(join(scratch, "pack-"))
   const output = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", packDir], {
@@ -1212,6 +1369,7 @@ beforeEach(() => {
   rmSync(logPath, { force: true })
   rmSync(statePath, { force: true })
   rmSync(responsesPath, { force: true })
+  rmSync(answerLogPath, { force: true })
   rmSync(exportPath, { force: true })
   writeFileSync(attachmentPath, "synthetic attachment bytes")
   seedFakeState()
@@ -1229,7 +1387,7 @@ afterAll(() => {
 })
 
 describe("programmatic conformance fixture and oracle", () => {
-  it("exports a typed factory accepting the caller's public syntheticProviderFixture", () => {
+  it("exports a one-argument factory validated against its frozen reference and separately loaded public graphs", async () => {
     const options = { attachmentPath, exportPath }
     const expectedInputs: Record<string, Readonly<Record<string, unknown>>> = { probe: {}, events_list: { limit: 10 } }
     const expectedEffects: Record<string, NonNullable<SyntheticProviderFixtureSpec["expectedEffects"]>[string]> = {}
@@ -1269,36 +1427,189 @@ describe("programmatic conformance fixture and oracle", () => {
       }) as SyntheticProviderFixtureSpec,
     )
     const independentFixture = syntheticProviderFixture(deepFreezeValue(snapshotValue(expectedSpec) as SyntheticProviderFixtureSpec))
-
-    let suppliedSpec: SyntheticProviderFixtureSpec | undefined
-    let capturedSpec: unknown
-    let capturedAfterFactory: unknown
-    let factoryResult: SyntheticProviderFixture | undefined
-    const injectedFactory: GwsPublicSyntheticProviderFixture = (spec) => {
-      suppliedSpec = spec
-      capturedSpec = deepFreezeValue(snapshotValue(spec))
-      factoryResult = syntheticProviderFixture(spec)
-      capturedAfterFactory = deepFreezeValue(snapshotValue(spec))
-      return factoryResult
-    }
-    expect(injectedFactory).not.toBe(syntheticProviderFixture)
-    const fixture = createFixture(injectedFactory, options)
-    expect(suppliedSpec).toBeDefined()
-    expect(fixture).toBe(factoryResult)
-    expect(Object.keys(capturedSpec as Record<string, unknown>).sort()).toEqual(["accounts", "expectedEffects", "inputs", "plugin", "state"])
-    for (const callback of ["fetch", "mcp", "answerAsk", "uncertain"]) {
-      expect(Object.hasOwn(capturedSpec as Record<string, unknown>, callback), `${callback} callback absent`).toBe(false)
-      expect(Object.hasOwn(capturedAfterFactory as Record<string, unknown>, callback), `${callback} callback stays absent`).toBe(false)
-    }
-    assertSpecValue(capturedSpec, expectedSpec, "captured fixture spec")
-    assertSpecValue(capturedAfterFactory, expectedSpec, "fixture spec after factory")
-    assertCompleteFixture(fixture, expectedSpec, independentFixture)
+    const defaultSpec = deepFreezeValue(snapshotValue(gwsSyntheticProviderFixtureSpec()) as SyntheticProviderFixtureSpec)
+    const defaultReference = syntheticProviderFixture(deepFreezeValue(snapshotValue(defaultSpec) as SyntheticProviderFixtureSpec))
 
     const defaultFixture = createFixture(undefined, options)
-    expect(defaultFixture).not.toBe(fixture)
-    assertCompleteFixture(defaultFixture, expectedSpec, syntheticProviderFixture(snapshotValue(expectedSpec) as SyntheticProviderFixtureSpec))
-    expect(capturedSpec).toBeDefined()
-    expect(Object.isFrozen(expectedSpec)).toBe(true)
+    expect(defaultFixture).not.toBe(independentFixture)
+    assertCompleteFixture(defaultFixture, expectedSpec, independentFixture)
+    assertDeepFrozenFixture(defaultFixture)
+    expect(Object.isFrozen(defaultSpec)).toBe(true)
+
+    const cleanGraph = await loadSeparateFixtureGraph("fixture-graph-clean", false)
+    const probeGraph = await loadSeparateFixtureGraph("fixture-graph-observed", true)
+    const foreignClean = createFixture(cleanGraph.mod.syntheticProviderFixture)
+    expect(cleanGraph.mod.isTrustedSyntheticFixture(foreignClean)).toBe(true)
+    expect(isTrustedSyntheticFixture(foreignClean)).toBe(false)
+    assert.deepStrictEqual(foreignClean, defaultReference)
+    assertDeepFrozenFixture(foreignClean)
+
+    const foreignProbe = createFixture(probeGraph.mod.syntheticProviderFixture)
+    expect(probeGraph.mod.isTrustedSyntheticFixture(foreignProbe)).toBe(true)
+    expect(cleanGraph.mod.isTrustedSyntheticFixture(foreignProbe)).toBe(false)
+    expect(isTrustedSyntheticFixture(foreignProbe)).toBe(false)
+    assert.deepStrictEqual(foreignProbe, defaultReference)
+    assertDeepFrozenFixture(foreignProbe)
+    const expectedObservation = expectedFixtureObservation(defaultSpec)
+    const observedForeign = probeGraph.observe!(foreignProbe)
+    assert.deepStrictEqual(observedForeign.serialized, expectedObservation.serialized, "foreign graph serializes exactly the reference fixture")
+    assert.deepStrictEqual(observedForeign.adapters, {}, "gws fixture declares no hidden fetch, answerAsk or MCP adapters")
+    expect(observedForeign.serialized["mcpTools"]).toEqual([])
+    expect(observedForeign.serialized["hasFetch"]).toBe(false)
+    expect(observedForeign.serialized["hasAnswerAsk"]).toBe(false)
+    expect(observedForeign.serialized["hasMcp"]).toBe(false)
+    expect(observedForeign.serialized["hasMcpCall"]).toBe(false)
+
+    for (const entry of [
+      {
+        label: "original probe graph",
+        create: () => {
+          let called = 0
+          let arity = 0
+          let captured: SyntheticProviderFixtureSpec | undefined
+          const fixture = createFixture(function factory(spec: SyntheticProviderFixtureSpec, ...extra: unknown[]) {
+            called += 1
+            arity = 1 + extra.length
+            captured = spec
+            return probeGraph.mod.syntheticProviderFixture(spec)
+          } as GwsPublicSyntheticProviderFixture)
+          expect(called).toBe(1)
+          expect(arity).toBe(1)
+          expect(captured).toBeDefined()
+          expect(Object.isFrozen(captured)).toBe(true)
+          assert.deepStrictEqual(captured, defaultSpec)
+          return fixture
+        },
+        expected: (fixture: SyntheticProviderFixture) => {
+          const observed = probeGraph.observe!(fixture)
+          assert.deepStrictEqual(observed.serialized, expectedObservation.serialized)
+          assert.deepStrictEqual(observed.adapters, expectedObservation.adapters)
+        },
+      },
+    ]) {
+      const fixture = entry.create()
+      entry.expected(fixture)
+    }
+
+    const publicMutations: Record<string, (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixtureSpec> = {
+      identity: (spec) => ({ ...spec, plugin: "wrong-fixture-name" }),
+      state: (spec) => ({ ...spec, state: { ...(spec.state as Record<string, unknown>), unexpected: true } }),
+      inputs: (spec) => ({ ...spec, inputs: { ...(spec.inputs as Record<string, Record<string, unknown>>), extra_method: {} } }),
+      uncertain: (spec) => ({ ...spec, uncertain: { method: "unexpected_method" } }),
+      accounts: (spec) => ({ ...spec, accounts: [{ alias: "unrelated" }] }),
+      effects: (spec) => ({
+        ...spec,
+        expectedEffects: {
+          ...(spec.expectedEffects as Record<string, unknown>),
+          extra_method: { operation: "unrelated", account: "work", target: "wrong", state: { path: ["value"], after: 1 } },
+        },
+      }),
+    }
+    for (const [label, mutate] of Object.entries(publicMutations)) {
+      let called = 0
+      let arity = 0
+      expect(() =>
+        createFixture(function factory(spec: SyntheticProviderFixtureSpec, ...extra: unknown[]) {
+          called += 1
+          arity = 1 + extra.length
+          return probeGraph.mod.syntheticProviderFixture(mutate(spec))
+        } as GwsPublicSyntheticProviderFixture),
+      ).toThrow()
+      expect(called, `${label} called the factory once`).toBe(1)
+      expect(arity, `${label} called the factory with one argument`).toBe(1)
+    }
+
+    const ownMutations = [
+      "null-accounts",
+      "hidden-uncertain",
+      "extra-field",
+      "hidden-symbol",
+      "extra-undefined",
+      "mutable-state",
+      "nested-undefined",
+      "accessor",
+      "kind",
+      "options",
+      "mcpStatus",
+    ] as const
+    for (const trial of ownMutations) {
+      let called = 0
+      let arity = 0
+      let getters = 0
+      expect(() =>
+        createFixture(function factory(spec: SyntheticProviderFixtureSpec, ...extra: unknown[]) {
+          called += 1
+          arity = 1 + extra.length
+          const value = probeGraph.mod.syntheticProviderFixture(spec)
+          const copy = { ...value } as Record<string, unknown>
+          if (trial === "null-accounts") copy["accounts"] = null
+          if (trial === "hidden-uncertain") Object.defineProperty(copy, "uncertain", { value: Object.freeze({ method: "extra" }) })
+          if (trial === "extra-field") copy["extra"] = null
+          if (trial === "hidden-symbol") Object.defineProperty(copy, Symbol("extra"), { value: true })
+          if (trial === "extra-undefined") copy["uncertain"] = undefined
+          if (trial === "mutable-state") copy["state"] = { ...value.state }
+          if (trial === "nested-undefined") copy["inputs"] = Object.freeze({ ...value.inputs, extra: undefined })
+          if (trial === "accessor") {
+            Object.defineProperty(copy, "plugin", {
+              get() {
+                getters += 1
+                return value.plugin
+              },
+              enumerable: true,
+            })
+          }
+          if (trial === "kind") copy["kind"] = "replacement"
+          if (trial === "options" || trial === "mcpStatus") copy[trial] = Object.freeze({ unrelated: true })
+          return Object.freeze(copy) as unknown as SyntheticProviderFixture
+        } as GwsPublicSyntheticProviderFixture),
+        `rejects malformed fixture ${trial}`,
+      ).toThrow()
+      expect(called, `${trial} called the factory once`).toBe(1)
+      expect(arity, `${trial} called the factory with one argument`).toBe(1)
+      expect(getters, `${trial} validation never invokes an accessor`).toBe(0)
+    }
+
+    const privateMutations: Record<string, (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixtureSpec> = {
+      answerAsk: (spec) => ({ ...spec, answerAsk: () => "approve" }),
+      fetch: (spec) => ({ ...spec, fetch: () => ({ status: 200, body: {} }) }),
+      mcpCall: (spec) => ({ ...spec, mcp: { tools: [], call: () => null } }),
+      tools: (spec) => ({ ...spec, mcp: { tools: [{ name: "unknown_probe" }] } }),
+    }
+    for (const [label, mutate] of Object.entries(privateMutations)) {
+      let called = 0
+      let arity = 0
+      const fixture = createFixture(function factory(spec: SyntheticProviderFixtureSpec, ...extra: unknown[]) {
+        called += 1
+        arity = 1 + extra.length
+        return probeGraph.mod.syntheticProviderFixture(mutate(spec))
+      } as GwsPublicSyntheticProviderFixture)
+      expect(called, `${label} called the factory once`).toBe(1)
+      expect(arity, `${label} called the factory with one argument`).toBe(1)
+      expect(probeGraph.mod.isTrustedSyntheticFixture(fixture)).toBe(true)
+      assertDeepFrozenFixture(fixture)
+      const observed = probeGraph.observe!(fixture)
+      const dataOK = JSON.stringify(observed.serialized) === JSON.stringify(expectedObservation.serialized)
+      const callbacksOK = Object.keys(observed.adapters).length === Object.keys(expectedObservation.adapters).length
+      expect(dataOK && callbacksOK, `${label} hidden substitution is detectable by the owning module`).toBe(false)
+    }
+
+    const cloned = createFixture(function factory(spec: SyntheticProviderFixtureSpec) {
+      const value = probeGraph.mod.syntheticProviderFixture(spec)
+      return Object.freeze({ ...value }) as SyntheticProviderFixture
+    } as GwsPublicSyntheticProviderFixture)
+    expect(isTrustedSyntheticFixture(cloned)).toBe(false)
+    expect(probeGraph.mod.isTrustedSyntheticFixture(cloned)).toBe(false)
+    expect(cleanGraph.mod.isTrustedSyntheticFixture(cloned)).toBe(false)
+    const independentProbe = probeGraph.mod.syntheticProviderFixture(defaultSpec)
+    expect(probeGraph.mod.isTrustedSyntheticFixture(independentProbe)).toBe(true)
+    assert.deepStrictEqual(independentProbe, defaultReference)
+
+    const otherModule = createFixture(function factory(spec: SyntheticProviderFixtureSpec) {
+      return cleanGraph.mod.syntheticProviderFixture(spec)
+    } as GwsPublicSyntheticProviderFixture)
+    expect(cleanGraph.mod.isTrustedSyntheticFixture(otherModule)).toBe(true)
+    expect(probeGraph.mod.isTrustedSyntheticFixture(otherModule)).toBe(false)
+    expect(isTrustedSyntheticFixture(otherModule)).toBe(false)
 
     const cloneSpec = (): Record<string, unknown> => snapshotValue(expectedSpec) as Record<string, unknown>
     const substitutedPlugin = { ...cloneSpec(), plugin: "other" }
@@ -1316,12 +1627,9 @@ describe("programmatic conformance fixture and oracle", () => {
       ["callback", substitutedCallback],
     ] as const) {
       expect(() => assertSpecValue(spec, expectedSpec, label), `rejects substituted ${label} spec`).toThrow()
+      if (label === "callback") continue
       const badFixture = syntheticProviderFixture(spec as SyntheticProviderFixtureSpec)
-      if (label === "callback") {
-        expect(() => assertSpecValue(substitutedCallback, expectedSpec, label)).toThrow(/exact keys|callback/)
-      } else {
-        expect(() => assertCompleteFixture(badFixture, expectedSpec, independentFixture), `rejects substituted ${label} fixture`).toThrow()
-      }
+      expect(() => assertCompleteFixture(badFixture, expectedSpec, independentFixture), `rejects substituted ${label} fixture`).toThrow()
     }
 
     const baseSpec = gwsSyntheticProviderFixtureSpec(options)
@@ -1365,7 +1673,6 @@ describe("programmatic conformance fixture and oracle", () => {
     }
     expect(() => syntheticProviderFixture(wrongAccount)).toThrow(/SYNTHETIC_FIXTURE_INVALID/)
   })
-
   it("observes all 30 action plan/commit pairs across refusal, fresh approval, replay and restart", async () => {
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/u)
     for (const entry of ACTION_CASES) {
@@ -1439,12 +1746,12 @@ describe("programmatic conformance fixture and oracle", () => {
         const beforeCommit = world.observeState()
         const committed = await world.commit(entry.commitMethod, freshPlanIdValue)
         freshPlanId = freshPlanIdValue
-        const commitCalls = callsSince(world, commitMark).calls
+        const commitSlice = callsSince(world, commitMark)
         verifyActionRun(entry, {
           account: "work",
           beforeState: beforeCommit,
           afterState: world.observeState(),
-          calls: commitCalls,
+          calls: commitSlice.calls,
           answer: committed,
         })
         world.permissions.assertPhase(commitPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
@@ -1452,18 +1759,19 @@ describe("programmatic conformance fixture and oracle", () => {
           commitFormMark,
           prompts ? [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }] : [],
         )
-        const commitNetwork = callsSince(world, commitMark).network
+        assert.deepStrictEqual(
+          commitSlice.answers,
+          prompts ? ["ALLOW_ONCE"] : [],
+          prompts ? `${entry.id} sends the exact approval decision to gwscli stdin` : `${entry.id} asks no gwscli approval`,
+        )
         if (entry.commitMethod === "commit_revoke") {
-          assert.deepStrictEqual(
-            commitNetwork,
-            [{ url: "https://oauth2.googleapis.com/revoke", method: "POST", tokenTag: credentialTag(GWS_WORK_VALUE) }],
-            "revoke binds the work synthetic credential to the Google revoke endpoint",
-          )
+          assert.equal(commitSlice.network.length, 1, "revoke makes exactly one revocation request")
+          verifyRevocationAttempt(commitSlice.network[0], GWS_WORK_VALUE)
           const traceText = `${readFileSync(logPath, "utf8")}\n${JSON.stringify(networkAttempts)}`
           expect(traceText).not.toContain(GWS_WORK_VALUE)
           expect(traceText).not.toContain(GWS_PERSONAL_VALUE)
         } else {
-          assert.deepStrictEqual(commitNetwork, [], `${entry.id} commit makes no network call`)
+          assert.deepStrictEqual(commitSlice.network, [], `${entry.id} commit makes no network call`)
         }
         const stateAfter = world.observeState() as {
           accounts: { work: Record<string, unknown>; personal: Record<string, unknown> }
@@ -1506,9 +1814,11 @@ describe("programmatic conformance fixture and oracle", () => {
         world.permissions.expect(permissionAction, "approve", { required: true })
         const beforeReplay = world.observeState()
         const replayed = await world.commit(entry.commitMethod, freshPlanId)
-        verifyReplay(entry, replayed, beforeReplay, world.observeState(), callsSince(world, replayMark).calls)
-        assert.deepStrictEqual(callsSince(world, replayMark).calls, [], `${entry.id} replay dispatches no provider subprocess`)
-        assert.deepStrictEqual(callsSince(world, replayMark).network, [], `${entry.id} replay makes no network call`)
+        const replaySlice = callsSince(world, replayMark)
+        verifyReplay(entry, replayed, beforeReplay, world.observeState(), replaySlice.calls)
+        assert.deepStrictEqual(replaySlice.calls, [], `${entry.id} replay dispatches no provider subprocess`)
+        assert.deepStrictEqual(replaySlice.network, [], `${entry.id} replay makes no network call`)
+        assert.deepStrictEqual(replaySlice.answers, [], `${entry.id} replay asks no gwscli approval`)
         world.permissions.assertPhase(replayPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
         world.forms.assertPhase(replayFormMark, [])
         expect(world.observeState()).toEqual(beforeReplay)
@@ -1532,9 +1842,11 @@ describe("programmatic conformance fixture and oracle", () => {
         restarted.permissions.expect(permissionAction, "approve", { required: true })
         const beforeRestartReplay = restarted.observeState()
         const replayed = await restarted.commit(entry.commitMethod, freshPlanId)
-        verifyReplay(entry, replayed, beforeRestartReplay, restarted.observeState(), callsSince(restarted, restartMark).calls)
-        assert.deepStrictEqual(callsSince(restarted, restartMark).calls, [], `${entry.id} restart replay dispatches no provider subprocess`)
-        assert.deepStrictEqual(callsSince(restarted, restartMark).network, [], `${entry.id} restart replay makes no network call`)
+        const restartSlice = callsSince(restarted, restartMark)
+        verifyReplay(entry, replayed, beforeRestartReplay, restarted.observeState(), restartSlice.calls)
+        assert.deepStrictEqual(restartSlice.calls, [], `${entry.id} restart replay dispatches no provider subprocess`)
+        assert.deepStrictEqual(restartSlice.network, [], `${entry.id} restart replay makes no network call`)
+        assert.deepStrictEqual(restartSlice.answers, [], `${entry.id} restart replay asks no gwscli approval`)
         restarted.permissions.assertPhase(restartPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
         restarted.forms.assertPhase(restartFormMark, [])
         expect(restarted.integration.statusCalls).toEqual([])
@@ -1544,6 +1856,142 @@ describe("programmatic conformance fixture and oracle", () => {
       }
     }
   }, 180_000)
+
+  it("keeps an applied write with a lost response uncertain and single across restart and reconciliation", async () => {
+    const entry = ACTION_CASES.find((candidate) => candidate.id === "gws.mail.archive")!
+    expect(entry.operation).toBe("gmail.unlabel_thread")
+    seedFakeState()
+    const journalPath = join(journalDir, "lost-response-archive.sqlite")
+    rmSync(journalPath, { force: true })
+    const store = makeStorage()
+    const hostConnections = defaultHostConnections()
+    let planId = ""
+    let appliedState: unknown
+    const world = await openActionWorld({
+      journalPath,
+      store,
+      hostConnections,
+      env: { loseResponseOperation: entry.operation! },
+    })
+    try {
+      expect(world.observeState()).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      const planMark = world.permissions.mark()
+      world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
+      const preview = await world.preview(entry.planMethod, entry.planInput)
+      verifyPreviewAnswer(entry, preview)
+      planId = preview.planId!
+      expect(typeof planId).toBe("string")
+      world.permissions.assertPhase(planMark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
+
+      const commitMark = markCalls(world)
+      const commitPermissionMark = world.permissions.mark()
+      const commitFormMark = world.forms.mark()
+      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true })
+      const beforeCommit = world.observeState()
+      const lost = (await world.commit(entry.commitMethod, planId).catch((error: unknown) => error)) as {
+        code?: string
+        message?: string
+        data?: { next?: string }
+      }
+      expect(lost).toMatchObject({ code: "UNAVAILABLE" })
+      expect(lost.message).toContain("may have succeeded")
+      expect(lost.message).toMatch(/reconcile/i)
+      expect(lost.message).toContain(planId)
+      expect(lost.data?.next).toMatch(/reconcile/i)
+      const commitSlice = callsSince(world, commitMark)
+      verifySubprocessAttempts("lost response applied write", commitSlice.calls, [{ argv: entry.expectedArgv!, account: "work" }])
+      assert.deepStrictEqual(commitSlice.network, [], "lost response makes no network call")
+      assert.deepStrictEqual(commitSlice.answers, [], "lost response asks no gwscli approval")
+      world.permissions.assertPhase(commitPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
+      world.forms.assertPhase(commitFormMark, [])
+      const expectedApplied = applyExpectedTransition(beforeCommit, entry.expectedState)
+      expect(world.observeState()).toEqual(expectedApplied)
+      const appliedThread = (expectedApplied["accounts"] as { work: { gmail: { threads: Record<string, { labels: string[] }> } } }).work.gmail.threads["thread-example"]
+      expect(appliedThread?.labels).toEqual(["UNREAD"])
+
+      const beforeReplay = world.observeState()
+      const replayMark = markCalls(world)
+      const replayPermissionMark = world.permissions.mark()
+      const replayFormMark = world.forms.mark()
+      const retry = (await world.commit(entry.commitMethod, planId).catch((error: unknown) => error)) as {
+        code?: string
+        message?: string
+      }
+      expect(retry).toMatchObject({ code: "PLAN_USED" })
+      expect(retry.message).toMatch(/uncertain outcome/i)
+      expect(retry.message).toContain(planId)
+      const replaySlice = callsSince(world, replayMark)
+      assert.deepStrictEqual(replaySlice.calls, [], "uncertain replay dispatches no provider subprocess")
+      assert.deepStrictEqual(replaySlice.network, [], "uncertain replay makes no network call")
+      assert.deepStrictEqual(replaySlice.answers, [], "uncertain replay asks no gwscli approval")
+      expect(world.observeState()).toEqual(beforeReplay)
+      world.permissions.assertPhase(replayPermissionMark, [])
+      world.forms.assertPhase(replayFormMark, [])
+      appliedState = world.observeState()
+    } finally {
+      await world.close()
+    }
+
+    const restarted = await openActionWorld({
+      journalPath,
+      store,
+      hostConnections,
+      env: { statefulReads: true },
+    })
+    try {
+      expect(restarted.observeState()).toEqual(appliedState)
+      const restartMark = markCalls(restarted)
+      const restartPermissionMark = restarted.permissions.mark()
+      const restartFormMark = restarted.forms.mark()
+      const retry = (await restarted.commit(entry.commitMethod, planId).catch((error: unknown) => error)) as {
+        code?: string
+        message?: string
+      }
+      expect(retry).toMatchObject({ code: "PLAN_USED" })
+      expect(retry.message).toMatch(/uncertain outcome/i)
+      expect(retry.message).toContain(planId)
+      const restartSlice = callsSince(restarted, restartMark)
+      assert.deepStrictEqual(restartSlice.calls, [], "restart uncertain replay dispatches no provider subprocess")
+      assert.deepStrictEqual(restartSlice.network, [], "restart uncertain replay makes no network call")
+      assert.deepStrictEqual(restartSlice.answers, [], "restart uncertain replay asks no gwscli approval")
+      expect(restarted.observeState()).toEqual(appliedState)
+      restarted.permissions.assertPhase(restartPermissionMark, [])
+      restarted.forms.assertPhase(restartFormMark, [])
+
+      const readMark = markCalls(restarted)
+      const readPermissionMark = restarted.permissions.mark()
+      restarted.permissions.expect("gws.read", "approve", { required: false, alias: "work" })
+      const readBack = (await restarted.host.call("read", {
+        input: { account: "work", operation: "gmail.get_thread", input: { threadId: "thread-example", messageFormat: "metadata" } },
+        consumer: "consumer:test",
+      })) as {
+        ok?: boolean
+        account?: string
+        operation?: string
+        service?: string
+        trust?: string
+        data?: { messages?: { labelIds?: string[] }[] }
+      }
+      restarted.permissions.assertPhase(readPermissionMark, [{ action: "gws.read", decision: "approve", required: false, alias: "work" }])
+      expect(readBack).toMatchObject({
+        ok: true,
+        account: "work",
+        operation: "gmail.get_thread",
+        service: "gmail",
+        trust: "untrusted",
+      })
+      expect(readBack.data?.messages?.[0]?.labelIds).toEqual(["UNREAD"])
+      const readSlice = callsSince(restarted, readMark)
+      verifySubprocessAttempts("reconciliation read", readSlice.calls, [
+        { argv: ["gmail", "get_thread", "--threadId=thread-example", "--messageFormat=metadata"], account: "work" },
+      ])
+      assert.deepStrictEqual(readSlice.network, [], "reconciliation read makes no network call")
+      assert.deepStrictEqual(readSlice.answers, [], "reconciliation read asks no gwscli approval")
+      expect(restarted.observeState()).toEqual(appliedState)
+    } finally {
+      await restarted.close()
+    }
+  })
 
   it("fails closed on a missing host approval or a missing gwscli form decision", async () => {
     const entry = ACTION_CASES.find((candidate) => candidate.id === "gws.mail.reply")!
@@ -1586,8 +2034,10 @@ describe("programmatic conformance fixture and oracle", () => {
         code: "PERMISSION_DENIED",
       })
       expect(world.observeState()).toEqual(initial)
-      verifySubprocessAttempts("missing gwscli form decision", callsSince(world, missingFormMark).calls, [{ argv: entry.expectedArgv!, account: "work" }])
-      assert.deepStrictEqual(callsSince(world, missingFormMark).network, [], "missing gwscli approval makes no network call")
+      const missingFormSlice = callsSince(world, missingFormMark)
+      verifySubprocessAttempts("missing gwscli form decision", missingFormSlice.calls, [{ argv: entry.expectedArgv!, account: "work" }])
+      assert.deepStrictEqual(missingFormSlice.network, [], "missing gwscli approval makes no network call")
+      assert.deepStrictEqual(missingFormSlice.answers, ["DENY_ONCE"], "missing form answer sends exact DENY_ONCE to gwscli stdin")
       world.permissions.assertPhase(missingFormPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
       world.forms.assertMissing(missingFormDecisionMark, { operation: entry.operation!, account: "work" })
 
@@ -1599,13 +2049,15 @@ describe("programmatic conformance fixture and oracle", () => {
       world.forms.expect("ALLOW_ONCE", { operation: entry.operation!, account: "work" })
       const before = world.observeState()
       const committed = await world.commit(entry.commitMethod, thirdPlanId)
+      const freshSlice = callsSince(world, freshMark)
       verifyActionRun(entry, {
         account: "work",
         beforeState: before,
         afterState: world.observeState(),
-        calls: callsSince(world, freshMark).calls,
+        calls: freshSlice.calls,
         answer: committed,
       })
+      assert.deepStrictEqual(freshSlice.answers, ["ALLOW_ONCE"], "approved gwscli form sends exact ALLOW_ONCE to stdin")
       world.permissions.assertPhase(freshPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
       world.forms.assertPhase(freshFormMark, [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }])
     } finally {
@@ -1891,6 +2343,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eT2],
       more: true,
       scope,
@@ -1899,6 +2352,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eT1],
       more: true,
       scope,
@@ -1907,6 +2361,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eT3],
       more: false,
       scope,
@@ -1925,6 +2380,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eT1, eT4],
       more: false,
       scope,
@@ -1960,6 +2416,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "drive",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eF2],
       more: true,
       scope,
@@ -1968,6 +2425,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "drive",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eF1],
       more: true,
       scope,
@@ -1976,6 +2434,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "drive",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eF3],
       more: false,
       scope,
@@ -1994,6 +2453,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "drive",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eF1, eF4],
       more: false,
       scope,
@@ -2021,6 +2481,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "calendar",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eE1],
       more: true,
       scope,
@@ -2034,6 +2495,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "calendar",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eE2],
       more: false,
       scope,
@@ -2053,6 +2515,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "calendar",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eE1, eE3],
       more: false,
       scope,
@@ -2087,6 +2550,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eM2],
       more: true,
     }, chatCalls("work", "spaces/AAAA", sinceMs))
@@ -2094,6 +2558,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eM1],
       more: true,
     }, chatCalls("work", "spaces/AAAA", sinceMs))
@@ -2101,6 +2566,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eM3],
       more: true,
     }, chatCalls("work", "spaces/AAAA", sinceMs, { messagesToken: "m1" }))
@@ -2113,6 +2579,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eB1],
       more: false,
     }, chatCalls("work", "spaces/BBBB", sinceMs))
@@ -2138,6 +2605,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eM1, eNew],
       more: false,
     }, chatCalls("work", "spaces/AAAA", baseNow - DRAIN_OVERLAP_MS))
@@ -2173,6 +2641,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "personal",
       owner: PERSONAL_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eP2],
       more: true,
       scope,
@@ -2181,6 +2650,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "personal",
       owner: PERSONAL_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eP1],
       more: true,
       scope,
@@ -2189,6 +2659,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "personal",
       owner: PERSONAL_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eP3],
       more: false,
       scope,
@@ -2208,6 +2679,7 @@ describe("four cursor sources across restart and real overlap", () => {
       source: "gmail",
       account: "personal",
       owner: PERSONAL_OWNER,
+      asOf: CURSOR_AS_OF,
       events: [eP1, eP4],
       more: false,
       scope,
@@ -2381,6 +2853,43 @@ describe("deliberate wrong-answer controls", () => {
 
     expect(() => verifyExportFile(exportPath, GWS_EXPORT_CONTENT.replace("synthetic", "wrong"), GWS_EXPORT_BYTES, GWS_EXPORT_SHA256)).toThrow()
 
+    const workTag = credentialTag(GWS_WORK_VALUE)
+    const validRevocation: NetworkAttempt = {
+      url: "https://oauth2.googleapis.com/revoke",
+      method: "POST",
+      headers: [["content-type", "application/x-www-form-urlencoded"]],
+      parameters: [["token", workTag]],
+      tokenTag: workTag,
+    }
+    verifyRevocationAttempt(validRevocation, GWS_WORK_VALUE)
+    expect(() => verifyRevocationAttempt(undefined, GWS_WORK_VALUE)).toThrow(/one network attempt/)
+    expect(() => verifyRevocationAttempt({ ...validRevocation, url: "https://oauth2.googleapis.com/token" }, GWS_WORK_VALUE)).toThrow(/exact URL/)
+    expect(() => verifyRevocationAttempt({ ...validRevocation, method: "GET" }, GWS_WORK_VALUE)).toThrow(/exact method/)
+    expect(() => verifyRevocationAttempt({ ...validRevocation, headers: [] }, GWS_WORK_VALUE)).toThrow(/content type header/)
+    expect(() =>
+      verifyRevocationAttempt(
+        { ...validRevocation, headers: [["content-type", "application/x-www-form-urlencoded"], ["content-type", "application/x-www-form-urlencoded"]] },
+        GWS_WORK_VALUE,
+      ),
+    ).toThrow(/content type header/)
+    expect(() =>
+      verifyRevocationAttempt(
+        { ...validRevocation, headers: [["content-type", "application/x-www-form-urlencoded"], ["x-extra", "1"]] },
+        GWS_WORK_VALUE,
+      ),
+    ).toThrow(/content type header/)
+    expect(() => verifyRevocationAttempt({ ...validRevocation, headers: [["content-type", "application/json"]] }, GWS_WORK_VALUE)).toThrow(/content type header/)
+    expect(() =>
+      verifyRevocationAttempt({ ...validRevocation, parameters: [["token", workTag], ["token", workTag]] }, GWS_WORK_VALUE),
+    ).toThrow(/exactly one token parameter/)
+    expect(() => verifyRevocationAttempt({ ...validRevocation, parameters: [["token", workTag], ["extra", credentialTag("x")]] }, GWS_WORK_VALUE)).toThrow(
+      /exactly one token parameter/,
+    )
+    expect(() => verifyRevocationAttempt({ ...validRevocation, parameters: [] }, GWS_WORK_VALUE)).toThrow(/exactly one token parameter/)
+    expect(() =>
+      verifyRevocationAttempt({ ...validRevocation, parameters: [["token", credentialTag(GWS_PERSONAL_VALUE)]], tokenTag: credentialTag(GWS_PERSONAL_VALUE) }, GWS_WORK_VALUE),
+    ).toThrow(/exactly one token parameter/)
+
     const addCase = ACCOUNT_WRITE_CASES.find((entry) => entry.method === "accounts_add")!
     const addAfter = applyExpectedTransition(before, addCase.expectedState) as {
       accountStore: { records: { alias: string }[] }
@@ -2426,9 +2935,14 @@ describe("deliberate wrong-answer controls", () => {
       owner: WORK_OWNER,
       events,
       more: false,
+      asOf: new Date(baseNow).toISOString(),
       scope,
     }
     verifyCursorPage(page, expected)
+    expect(() => verifyCursorPage({ ...page, asOf: ["2027-99-99T99:99:99.999Z"] }, expected)).toThrow(/asOf is a string/)
+    expect(() => verifyCursorPage({ ...page, asOf: "2027-99-99T99:99:99.999Z" }, expected)).toThrow(/asOf is a valid timestamp/)
+    expect(() => verifyCursorPage({ ...page, asOf: new Date(baseNow + 1).toISOString() }, expected)).toThrow(/independent expected timestamp/)
+    expect(() => verifyCursorPage({ ...page, asOf: baseNow }, expected)).toThrow(/asOf is a string/)
     const walked = new Map<string, Record<string, unknown>>(events.map((event) => [String(event["external_id"]), event]))
     verifyCursorWalk(walked, [page])
     expect(() => verifyCursorPage({ ...page, owner: PERSONAL_OWNER }, expected)).toThrow(/cursor page owner/)
@@ -2459,25 +2973,97 @@ describe("deliberate wrong-answer controls", () => {
     ).toThrow(/exact argv/)
   })
 
-  it("records malformed attempts flanking a success before validation", () => {
-    const tracePath = join(scratch, "malformed-trace.jsonl")
-    rmSync(tracePath, { force: true })
-    const env: NodeJS.ProcessEnv = { ...process.env, FAKE_GWSCLI_LOG: tracePath }
-    delete env["FAKE_GWSCLI_STATE"]
+  it("accepts only an exact approval decision and logs the raw stdin answer", () => {
+    const tracePath = join(scratch, "approval-exact-calls.jsonl")
+    const statePath = join(scratch, "approval-exact-state.json")
+    const answerPath = join(scratch, "approval-exact-answers.jsonl")
+    for (const path of [tracePath, statePath, answerPath]) rmSync(path, { force: true })
+    const accountKey = credentialTag(GWS_WORK_VALUE)
+    writeFileSync(statePath, `${JSON.stringify({ version: 1, accounts: { [accountKey]: initialGwsAccount("work") } }, null, 2)}\n`)
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      FAKE_GWSCLI_LOG: tracePath,
+      FAKE_GWSCLI_STATE: statePath,
+      FAKE_GWSCLI_ANSWER_LOG: answerPath,
+      GWSCLI_OAUTH_TOKEN: GWS_WORK_VALUE,
+      GWSCLI_TELEMETRY_ENABLED: "0",
+    }
     delete env["FAKE_GWSCLI_RESPONSES"]
+    delete env["FAKE_GWSCLI_STATEFUL_READS"]
+    delete env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
+    const argv = ["gmail", "send_message", "--to=recipient@example.test", "--subject=Synthetic", "--body=Body"]
+    const prefix = spawnSync(fake.binary, argv, { env, input: "ALLOW\n", encoding: "utf8" })
+    expect(prefix.status).toBe(1)
+    expect(prefix.stderr).toContain("UserDeniedAction")
+    const afterPrefix = JSON.parse(readFileSync(statePath, "utf8")) as { accounts: Record<string, { gmail: { sent: unknown[] } }> }
+    expect(afterPrefix.accounts[accountKey]!.gmail.sent).toEqual([])
+    const exact = spawnSync(fake.binary, argv, { env, input: "ALLOW_ONCE\n", encoding: "utf8" })
+    expect(exact.status).toBe(0)
+    const afterExact = JSON.parse(readFileSync(statePath, "utf8")) as { accounts: Record<string, { gmail: { sent: unknown[] } }> }
+    expect(afterExact.accounts[accountKey]!.gmail.sent).toHaveLength(1)
+    const answers = readFileSync(answerPath, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { raw: string }).raw)
+    expect(answers).toEqual(["ALLOW", "ALLOW_ONCE"])
+    const trace = readFileSync(tracePath, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as GwsCallRecord).argv)
+    expect(trace).toEqual([argv, argv])
+  })
+
+  it("records refused attempts before and after an applied write with enabled state", () => {
+    const tracePath = join(scratch, "malformed-trace.jsonl")
+    const traceStatePath = join(scratch, "malformed-trace-state.json")
+    rmSync(tracePath, { force: true })
+    rmSync(traceStatePath, { force: true })
+    const accountKey = credentialTag(GWS_WORK_VALUE)
+    writeFileSync(traceStatePath, `${JSON.stringify({ version: 1, accounts: { [accountKey]: initialGwsAccount("work") } }, null, 2)}\n`)
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      FAKE_GWSCLI_LOG: tracePath,
+      FAKE_GWSCLI_STATE: traceStatePath,
+      GWSCLI_OAUTH_TOKEN: GWS_WORK_VALUE,
+      GWSCLI_TELEMETRY_ENABLED: "0",
+    }
+    delete env["FAKE_GWSCLI_RESPONSES"]
+    delete env["FAKE_GWSCLI_ANSWER_LOG"]
+    delete env["FAKE_GWSCLI_STATEFUL_READS"]
+    delete env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
+    const traceState = () => JSON.parse(readFileSync(traceStatePath, "utf8")) as Record<string, unknown>
+    const before = traceState()
     const malformedEmpty = spawnSync(fake.binary, [], { env, encoding: "utf8" })
     const malformedShort = spawnSync(fake.binary, ["calendar"], { env, encoding: "utf8" })
-    const success = spawnSync(fake.binary, ["drive", "trash_file", "--fileId=file-other"], { env, encoding: "utf8" })
     expect(malformedEmpty.status).toBe(2)
     expect(malformedShort.status).toBe(2)
+    expect(traceState()).toEqual(before)
+    const beforeSuccess = traceState()
+    const success = spawnSync(fake.binary, ["drive", "trash_file", "--fileId=file-other"], { env, encoding: "utf8" })
     expect(success.status).toBe(0)
+    const applied = traceState()
+    const expectedApplied = applyExpectedTransition(beforeSuccess, {
+      path: ["accounts", accountKey, "drive", "files", "file-other", "trashed"],
+      before: false,
+      after: true,
+    })
+    expect(applied).toEqual(expectedApplied)
+    const refusedMalformedAfter = spawnSync(fake.binary, ["drive"], { env, encoding: "utf8" })
+    const refusedUnknownAfter = spawnSync(fake.binary, ["calendar", "unknown_tool"], { env, encoding: "utf8" })
+    expect(refusedMalformedAfter.status).toBe(2)
+    expect(refusedUnknownAfter.status).toBe(1)
+    expect(traceState()).toEqual(applied)
     const trace = readFileSync(tracePath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as GwsCallRecord)
     expect(trace.map((entry) => entry.argv)).toEqual([
       [],
       ["calendar"],
       ["drive", "trash_file", "--fileId=file-other"],
+      ["drive"],
+      ["calendar", "unknown_tool"],
     ])
-    expect(trace.slice(0, 2).every((entry) => entry.tokenPresent === false && entry.tokenTag === null)).toBe(true)
+    expect(
+      trace.every(
+        (entry) =>
+          entry.tokenPresent === true &&
+          entry.tokenTag === accountKey &&
+          entry.tokenInArgv === false &&
+          entry.telemetry === "0",
+      ),
+    ).toBe(true)
     expect(() =>
       verifySubprocessAttempts("only success", trace, [{ argv: ["drive", "trash_file", "--fileId=file-other"], account: "work" }]),
     ).toThrow(/subprocess attempts/)

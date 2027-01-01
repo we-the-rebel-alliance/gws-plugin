@@ -29,6 +29,12 @@ function log(entry) {
   if (process.env.FAKE_GWSCLI_LOG) appendFileSync(process.env.FAKE_GWSCLI_LOG, `${JSON.stringify(entry)}\n`)
 }
 
+function logAnswer(raw) {
+  if (process.env.FAKE_GWSCLI_ANSWER_LOG) {
+    appendFileSync(process.env.FAKE_GWSCLI_ANSWER_LOG, `${JSON.stringify({ raw, at: Date.now(), pid: process.pid })}\n`)
+  }
+}
+
 // Record every invocation before any version or argument validation, so malformed attempts stay visible to tests.
 log({
   argv: args,
@@ -553,9 +559,11 @@ async function approvalThen(answer) {
       const end = buffer.indexOf("\n")
       if (end !== -1) resolve(buffer.slice(0, end))
     })
-    process.stdin.on("end", () => resolve(buffer.trim()))
+    process.stdin.on("end", () => resolve(buffer))
   })
-  if (String(line).startsWith("ALLOW")) {
+  const decision = String(line)
+  logAnswer(decision)
+  if (decision === "ALLOW_ONCE" || decision === "ALLOW_TOOL_ALWAYS") {
     out(answer())
     process.exit(0)
   }
@@ -608,7 +616,17 @@ const HANDLERS = {
   "gmail.get_thread": () => {
     const fixture = process.env.FAKE_GWSCLI_MAILBOX
     if (fixture && existsSync(fixture)) return JSON.parse(readFileSync(fixture, "utf8"))
-    return gmailThread(option("threadId") ?? "thread-example")
+    const id = option("threadId") ?? "thread-example"
+    const thread = gmailThread(id)
+    if (process.env.FAKE_GWSCLI_STATEFUL_READS === "1") {
+      const state = loadState()
+      const account = state === undefined ? undefined : accountState(state)
+      const persisted = account?.gmail.threads[id]
+      if (persisted !== undefined && persisted !== null && typeof persisted === "object" && Array.isArray(persisted.labels)) {
+        thread.messages[0].labelIds = [...persisted.labels]
+      }
+    }
+    return thread
   },
   "gmail.get_message": () => {
     const fixture = process.env.FAKE_GWSCLI_MAILBOX
@@ -816,6 +834,10 @@ if (handler === undefined && override === undefined) {
 const invoke = () => {
   const value = override === undefined ? handler() : override
   if (MUTATION_KEYS.has(key) && override === undefined) recordEffect(key, flagsOf())
+  if (process.env.FAKE_GWSCLI_LOSE_RESPONSE_OPERATION === key) {
+    process.stderr.write("Error: synthetic response lost after applied write\n")
+    process.exit(1)
+  }
   return value
 }
 

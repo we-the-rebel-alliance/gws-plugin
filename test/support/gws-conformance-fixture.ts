@@ -2104,6 +2104,7 @@ export interface GwsCursorPageExpectation {
   readonly owner: { readonly id: string; readonly label: string }
   readonly events: readonly Record<string, unknown>[]
   readonly more: boolean
+  readonly asOf: string
   readonly scope?: Readonly<Record<string, string | readonly string[]>>
 }
 
@@ -2123,7 +2124,11 @@ export function verifyCursorPage(actual: unknown, expected: GwsCursorPageExpecta
   assert.equal(page["plugin"], GWS_PAGE_PLUGIN, "cursor page plugin")
   assert.equal(page["more"], expected.more, "cursor page more flag")
   assert.equal(isNonEmptyString(page["cursor"]), true, "cursor page cursor is typed nonempty")
-  assert.match(String(page["asOf"]), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "cursor page asOf is UTC ISO")
+  assert.equal(typeof page["asOf"], "string", "cursor page asOf is a string")
+  const asOf = page["asOf"] as string
+  assert.match(asOf, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "cursor page asOf is UTC ISO")
+  assert.equal(Number.isFinite(Date.parse(asOf)) && new Date(asOf).toISOString() === asOf, true, "cursor page asOf is a valid timestamp")
+  assert.equal(asOf, expected.asOf, "cursor page asOf equals the independent expected timestamp")
   if (expected.scope !== undefined) assert.deepStrictEqual(page["scope"], expected.scope, "cursor page canonical scope")
   assert.equal(isRecord(page["owner"]), true, "cursor page owner shape")
   const owner = page["owner"] as Record<string, unknown>
