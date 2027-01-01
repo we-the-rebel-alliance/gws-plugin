@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { isTrustedSyntheticFixture, syntheticProviderFixture } from "@we-the-rebel-alliance/plugin-contract/conformance"
-import type { SyntheticProviderFixtureSpec } from "@we-the-rebel-alliance/plugin-contract/conformance"
+import type { SyntheticProviderFixture, SyntheticProviderFixtureSpec } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { makeEvent } from "@we-the-rebel-alliance/plugin-contract/events"
 import { register } from "@we-the-rebel-alliance/plugin-contract/register"
 import { createFixture } from "../conformance/synthetic-fixture.js"
@@ -29,6 +29,7 @@ import {
   gwsAccountWriteCases,
   gwsActionCases,
   gwsAddedDynamicRecord,
+  gwsConformanceAccounts,
   gwsInitialDynamicRecord,
   gwsSyntheticProviderFixtureSpec,
   initialGwsAccount,
@@ -39,6 +40,7 @@ import {
   verifyCursorWalk,
   verifyExportFile,
   verifyNoEffect,
+  verifyPreviewAnswer,
   verifyReplay,
   verifySubprocessAttempts,
   type GwsCallRecord,
@@ -97,7 +99,16 @@ interface MethodRegistration {
 interface PermissionExpectation {
   readonly action: string
   readonly decision: "approve" | "deny"
+  readonly required: boolean
+  readonly alias: string
+  readonly resources: readonly string[]
+}
+
+interface PermissionPhaseExpectation {
+  readonly action: string
+  readonly decision: "approve" | "deny"
   readonly required?: boolean
+  readonly alias?: string
 }
 
 interface PermissionEvaluation {
@@ -124,35 +135,105 @@ interface FormRecord {
 
 interface PermissionsHarness {
   mark(): number
-  expect(action: string, decision: "approve" | "deny", options?: { required?: boolean }): void
-  assertPhase(mark: number, expected: readonly PermissionExpectation[]): void
+  expect(action: string, decision: "approve" | "deny", options?: { required?: boolean; alias?: string }): void
+  assertPhase(mark: number, expected: readonly PermissionPhaseExpectation[]): void
   assertMissing(mark: number, action: string): void
   pending(): number
 }
 
+interface FormExpectation {
+  readonly decision: string
+  readonly operation: string
+  readonly account: string
+}
+
 interface FormHarness {
   mark(): number
-  expect(decision: string): void
-  assertPhase(mark: number, expected: readonly string[]): void
-  assertMissing(mark: number): void
+  expect(decision: string, options: { operation: string; account: string }): void
+  assertPhase(mark: number, expected: readonly FormExpectation[]): void
+  assertMissing(mark: number, expected: { operation: string; account: string }): void
   pending(): number
+}
+
+interface NetworkAttempt {
+  readonly url: string
+  readonly method: string
+  readonly tokenTag: string | null
 }
 
 interface CallsSlice {
   readonly calls: readonly GwsCallRecord[]
-  readonly network: readonly { readonly url: string; readonly method: string }[]
+  readonly network: readonly NetworkAttempt[]
 }
 
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-function networkOf(): readonly { readonly url: string; readonly method: string }[] {
+function snapshotValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(snapshotValue)
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, snapshotValue(item)]))
+  }
+  return value
+}
+
+function deepFreezeValue<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const item of Object.values(value as Record<string, unknown>)) deepFreezeValue(item)
+    Object.freeze(value)
+  }
+  return value
+}
+
+function assertSpecValue(actual: unknown, expected: unknown, path = "spec"): void {
+  if (typeof expected === "function") {
+    assert.equal(actual, expected, `${path} callback identity`)
+    return
+  }
+  if (Array.isArray(expected)) {
+    assert.equal(Array.isArray(actual), true, `${path} array shape`)
+    assert.equal((actual as unknown[]).length, expected.length, `${path} length`)
+    for (const [index, item] of expected.entries()) assertSpecValue((actual as unknown[])[index], item, `${path}[${index}]`)
+    return
+  }
+  if (expected !== null && typeof expected === "object") {
+    assert.equal(typeof actual === "object" && actual !== null && !Array.isArray(actual), true, `${path} object shape`)
+    const actualRecord = actual as Record<string, unknown>
+    const expectedRecord = expected as Record<string, unknown>
+    assert.deepStrictEqual(Object.keys(actualRecord).sort(), Object.keys(expectedRecord).sort(), `${path} exact keys`)
+    for (const [key, item] of Object.entries(expectedRecord)) assertSpecValue(actualRecord[key], item, `${path}.${key}`)
+    return
+  }
+  assert.equal(actual, expected, `${path} value`)
+}
+
+function assertCompleteFixture(fixture: unknown, expectedSpec: SyntheticProviderFixtureSpec, independent: unknown): void {
+  assert.equal(isTrustedSyntheticFixture(fixture), true, "fixture is trusted by the public factory")
+  assert.equal(typeof fixture === "object" && fixture !== null && !Array.isArray(fixture), true, "fixture object shape")
+  const value = fixture as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(value).sort(), ["accounts", "expectedEffects", "inputs", "kind", "plugin", "state"], "fixture exact fields")
+  assert.equal(Object.hasOwn(value, "uncertain"), false, "fixture has no uncertain callback")
+  assert.equal(value["kind"], "synthetic-provider-fixture", "fixture kind")
+  assert.equal(value["plugin"], expectedSpec.plugin, "fixture plugin")
+  assert.deepStrictEqual(value["accounts"], expectedSpec.accounts, "fixture accounts")
+  assert.deepStrictEqual(value["state"], expectedSpec.state, "fixture state")
+  assert.deepStrictEqual(value["inputs"], expectedSpec.inputs, "fixture inputs")
+  assert.deepStrictEqual(value["expectedEffects"], expectedSpec.expectedEffects, "fixture expectedEffects")
+  const reference = independent as Record<string, unknown>
+  for (const key of Object.keys(reference)) {
+    if (key === "kind") continue
+    assert.deepStrictEqual(value[key], reference[key], `fixture matches independent ${key}`)
+  }
+}
+
+function networkOf(): readonly NetworkAttempt[] {
   return networkAttempts
 }
 
-const networkAttempts: { readonly url: string; readonly method: string }[] = []
+const networkAttempts: NetworkAttempt[] = []
 const originalFetch = globalThis.fetch
+const CURSOR_NOW = 1_800_000_000_000
 
 function calls(): GwsCallRecord[] {
   if (!existsSync(logPath)) return []
@@ -237,9 +318,6 @@ function createIntegrationHarness(connections: Map<string, HostConnection>) {
   const statusCalls: { alias: string; status: string | null }[] = []
   const reloadCalls: number[] = []
   const aliasOfId = (integrationID: string): string => (integrationID.startsWith("gws-") ? integrationID.slice("gws-".length) : integrationID)
-  const ensureConnection = (alias: string): void => {
-    if (!connections.has(alias)) connections.set(alias, { status: "ready", email: `${alias}@example.test` })
-  }
   const context = {
     async transform(callback: (editor: unknown) => void) {
       callback({
@@ -247,7 +325,6 @@ function createIntegrationHarness(connections: Map<string, HostConnection>) {
           const item = integrations.get(id) ?? { id, name: id }
           mutate(item)
           integrations.set(id, item)
-          ensureConnection(aliasOfId(id))
         },
         remove(id: string) {
           integrations.delete(id)
@@ -334,6 +411,42 @@ function createIntegrationHarness(connections: Map<string, HostConnection>) {
   return { context, integrations, methods, statusCalls, reloadCalls }
 }
 
+function permissionExpectation(action: string, decision: "approve" | "deny", options: { required?: boolean; alias?: string } = {}): PermissionExpectation {
+  const method = action.startsWith("gws.") ? action.slice("gws.".length) : action
+  const item = manifestMethods()[method]
+  const usesAccount = item?.commits !== undefined || item?.accounts === "optional"
+  const alias = options.alias ?? (usesAccount ? "work" : "default")
+  const resources = item?.operations !== undefined && item.operations.length > 0 ? item.operations.map((operation) => `${alias}:${operation}`) : [`${alias}:*`]
+  return { action, decision, required: options.required ?? false, alias, resources }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function verifyPermissionEvaluation(actual: unknown, expected: PermissionExpectation): void {
+  assert.equal(isRecord(actual), true, "permission evaluation is an object")
+  const input = actual as {
+    readonly action: string
+    readonly resources: readonly string[]
+    readonly metadata?: unknown
+    readonly save?: readonly string[]
+  }
+  assert.equal(input.action, expected.action, `permission action ${expected.action}`)
+  assert.deepStrictEqual(input.resources, expected.resources, `permission ${expected.action} exact resources for ${expected.alias}`)
+  assert.equal(input.save, undefined, `permission ${expected.action} has no saved allowance`)
+  assert.equal(isRecord(input.metadata), true, `permission ${expected.action} metadata shape`)
+  const metadata = input.metadata as Record<string, unknown>
+  assert.deepStrictEqual(
+    Object.keys(metadata).sort(),
+    expected.required ? ["input", "required"] : ["input"],
+    `permission ${expected.action} metadata has no unexpected keys`,
+  )
+  assert.equal(metadata["required"] === true, expected.required, `permission ${expected.action} required metadata`)
+  assert.equal(isRecord(metadata["input"]), true, `permission ${expected.action} metadata input shape`)
+  assert.equal((metadata["input"] as Record<string, unknown>)["account"], expected.alias, `permission ${expected.action} metadata alias`)
+}
+
 function createPermissionHarness(): { harness: PermissionsHarness; assertPermission: (input: unknown) => void } {
   const queue: PermissionExpectation[] = []
   const evaluations: PermissionEvaluation[] = []
@@ -370,43 +483,34 @@ function createPermissionHarness(): { harness: PermissionsHarness; assertPermiss
       expected,
       decision: expected.decision,
     })
-    assert.equal(input.action, expected.action, `permission action ${input.action} matches the recorded approval`)
-    if (expected.required !== undefined) {
-      assert.equal(required, expected.required, `permission action ${input.action} required metadata`)
-    }
-    assert.ok(input.resources.length > 0 && input.resources.every((resource) => typeof resource === "string" && resource !== ""), "permission resources are nonempty")
+    verifyPermissionEvaluation(input, expected)
     if (expected.decision === "deny") throw new Error("the person declined this change")
   }
   const harness: PermissionsHarness = {
     mark: () => evaluations.length,
     expect(action, decision, options = {}) {
-      queue.push({ action, decision, ...(options.required === undefined ? {} : { required: options.required }) })
+      queue.push(permissionExpectation(action, decision, options))
     },
     assertPhase(mark, expected) {
-      const actual = evaluations.slice(mark).map((entry) => ({
-        action: entry.action,
-        decision: entry.decision,
-        required: entry.required,
-        save: entry.save,
-      }))
-      const wanted = expected.map((entry) => ({
-        action: entry.action,
-        decision: entry.decision,
-        required: entry.required ?? false,
-        save: undefined,
-      }))
-      assert.deepStrictEqual(actual, wanted, "evaluated permission asks and decisions match this phase")
+      const actual = evaluations.slice(mark)
+      assert.equal(actual.length, expected.length, "evaluated permission ask count matches this phase")
+      for (const [index, wanted] of expected.entries()) {
+        const entry = actual[index]!
+        const expectedEvaluation = permissionExpectation(wanted.action, wanted.decision, wanted)
+        assert.equal(entry.action, wanted.action, `permission phase action ${index + 1}`)
+        assert.equal(entry.decision, wanted.decision, `permission phase decision ${index + 1}`)
+        verifyPermissionEvaluation(entry, expectedEvaluation)
+      }
       assert.equal(queue.length, 0, "no unused approval decision remains after the phase")
     },
     assertMissing(mark, action) {
-      const actual = evaluations.slice(mark).map((entry) => ({
-        action: entry.action,
-        decision: entry.decision,
-        required: entry.required,
-        save: entry.save,
-        hasExpected: entry.expected !== null,
-      }))
-      assert.deepStrictEqual(actual, [{ action, decision: "missing", required: true, save: undefined, hasExpected: false }], "missing approval was evaluated and failed closed")
+      const actual = evaluations.slice(mark)
+      assert.equal(actual.length, 1, "missing approval was evaluated once")
+      const entry = actual[0]!
+      assert.equal(entry.action, action, "missing approval action")
+      assert.equal(entry.decision, "missing", "missing approval failed closed")
+      assert.equal(entry.expected, null, "missing approval had no recorded decision")
+      verifyPermissionEvaluation(entry, permissionExpectation(action, "deny", { required: true }))
       assert.equal(queue.length, 0, "no unused approval decision remains after the phase")
     },
     pending: () => queue.length,
@@ -414,25 +518,49 @@ function createPermissionHarness(): { harness: PermissionsHarness; assertPermiss
   return { harness, assertPermission }
 }
 
+function expectedFormFields(): readonly Record<string, unknown>[] {
+  return [
+    {
+      key: "approval_choice",
+      type: "string",
+      title: "Decision",
+      description: `Google's gwscli asks for confirmation before continuing.\n\nAllow this app to use send_message?`,
+      required: true,
+      options: [
+        { value: "ALLOW_ONCE", label: "Allow once" },
+        { value: "ALLOW_TOOL_ALWAYS", label: "Always allow this tool" },
+        { value: "DENY_ONCE", label: "Do not allow" },
+      ],
+    },
+  ]
+}
+
+function verifyFormRecord(record: FormRecord, expected: { readonly operation: string; readonly account: string }): void {
+  assert.equal(record.sessionID, "ses_unit", "approval form session")
+  assert.equal(record.title, "Google Workspace approval required", "approval form title")
+  assert.deepStrictEqual(record.metadata, { operation: expected.operation, account: expected.account }, "approval form metadata binding")
+  assert.deepStrictEqual(record.fields, expectedFormFields(), "approval form complete fields and description")
+}
+
 function createFormHarness(): { harness: FormHarness; form: Record<string, unknown> } {
-  const decisions: string[] = []
+  const decisions: (FormExpectation | undefined)[] = []
   const records: FormRecord[] = []
   const form = {
     async create(input: { sessionID: string; title: string; metadata?: unknown; fields?: readonly unknown[] }) {
       const id = `form-${records.length + 1}`
-      const decision = decisions.shift()
+      const expected = decisions.shift()
       const record: FormRecord = {
         id,
         sessionID: input.sessionID,
         title: input.title,
         ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
         fields: input.fields ?? [],
-        decision: decision ?? null,
+        decision: expected?.decision ?? null,
         gets: 0,
         cancelCalls: 0,
       }
       records.push(record)
-      if (decision === undefined) throw new Error("no gwscli approval decision was recorded for this invocation")
+      if (expected === undefined) throw new Error("no gwscli approval decision was recorded for this invocation")
       return { id, ...input }
     },
     async get(input: { formID: string }) {
@@ -450,25 +578,29 @@ function createFormHarness(): { harness: FormHarness; form: Record<string, unkno
   }
   const harness: FormHarness = {
     mark: () => records.length,
-    expect(decision) {
-      decisions.push(decision)
+    expect(decision, options) {
+      decisions.push({ decision, ...options })
     },
     assertPhase(mark, expected) {
-      const actual = records.slice(mark).map((record) => ({ title: record.title, decision: record.decision, gets: record.gets > 0, cancelCalls: record.cancelCalls }))
-      const wanted = expected.map((decision) => ({ title: "Google Workspace approval required", decision, gets: true, cancelCalls: 0 }))
-      assert.deepStrictEqual(actual, wanted, "evaluated gwscli approval forms and once decisions match this phase")
-      for (const record of records.slice(mark)) {
-        assert.deepStrictEqual(Object.keys(record.fields[0] as Record<string, unknown>).sort(), ["description", "key", "options", "required", "title", "type"])
-        const field = record.fields[0] as { key?: unknown; required?: unknown; options?: { value?: unknown }[] }
-        assert.equal(field.key, "approval_choice")
-        assert.equal(field.required, true)
-        assert.deepStrictEqual(field.options?.map((option) => option.value), ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"])
+      const actual = records.slice(mark)
+      assert.equal(actual.length, expected.length, "evaluated gwscli approval form count matches this phase")
+      for (const [index, wanted] of expected.entries()) {
+        const record = actual[index]!
+        verifyFormRecord(record, wanted)
+        assert.equal(record.decision, wanted.decision, `approval form decision ${index + 1}`)
+        assert.equal(record.gets, 1, `approval form answered get ${index + 1}`)
+        assert.equal(record.cancelCalls, 0, `approval form cancellation ${index + 1}`)
       }
       assert.equal(decisions.length, 0, "no unused gwscli approval decision remains after the phase")
     },
-    assertMissing(mark) {
-      const actual = records.slice(mark).map((record) => ({ title: record.title, decision: record.decision, gets: record.gets, cancelCalls: record.cancelCalls }))
-      assert.deepStrictEqual(actual, [{ title: "Google Workspace approval required", decision: null, gets: 0, cancelCalls: 0 }], "missing gwscli approval failed closed without an answer")
+    assertMissing(mark, expected) {
+      const actual = records.slice(mark)
+      assert.equal(actual.length, 1, "missing gwscli approval created one form request")
+      const record = actual[0]!
+      verifyFormRecord(record, expected)
+      assert.equal(record.decision, null, "missing gwscli approval recorded no answer")
+      assert.equal(record.gets, 0, "missing gwscli approval was never answered")
+      assert.equal(record.cancelCalls, 0, "missing gwscli approval did not cancel")
       assert.equal(decisions.length, 0, "no unused gwscli approval decision remains after the phase")
     },
     pending: () => decisions.length,
@@ -521,6 +653,51 @@ async function accountsListExact(world: Awaited<ReturnType<typeof openGwsWorld>>
     trust: "untrusted",
   }
   assert.deepStrictEqual(output, expected, "registered accounts_list exact response")
+}
+
+function assertHostConnectionsExact(connections: ReadonlyMap<string, HostConnection>): void {
+  assert.deepStrictEqual(
+    [...connections.entries()].sort(([left], [right]) => left.localeCompare(right)),
+    [
+      ["personal", { status: "ready", email: "personal@example.test" }],
+      ["work", { status: "ready", email: "work@example.test" }],
+    ],
+    "host connections stay explicit without automatic ready connections",
+  )
+}
+
+function expectedStatusAccounts(aliases: readonly string[]): readonly Record<string, unknown>[] {
+  const emails: Record<string, string> = { work: "work@example.test", personal: "personal@example.test" }
+  return aliases.map((alias) => {
+    const email = emails[alias]
+    if (email !== undefined) {
+      return {
+        alias,
+        state: "ready",
+        integrationID: `gws-${alias}`,
+        owner: { id: `mailto:${email}`, label: email },
+      }
+    }
+    const full = `Run /connect and choose Google Workspace (${alias}), then enter your Desktop OAuth client ID and secret, or ask your administrator. Use a Desktop app client marked "Use this client for an AI-powered agent" in Google Auth Platform.`
+    return {
+      alias,
+      state: "needs_sign_in",
+      integrationID: `gws-${alias}`,
+      reason: `${full.slice(0, 159)}…`,
+    }
+  })
+}
+
+async function statusAccountsExact(world: Awaited<ReturnType<typeof openGwsWorld>>, aliases: readonly string[]) {
+  const mark = world.permissions.mark()
+  world.permissions.expect("gws.status", "approve", { required: false })
+  const output = (await world.host.call("status", { input: {}, consumer: "consumer:test" })) as {
+    readonly state: string
+    readonly accounts: readonly Record<string, unknown>[]
+  }
+  world.permissions.assertPhase(mark, [{ action: "gws.status", decision: "approve", required: false }])
+  assert.deepStrictEqual(output.accounts, expectedStatusAccounts(aliases), "registered status full alias state")
+  assert.equal(output.state, aliases.some((alias) => alias !== "work" && alias !== "personal") ? "needs_sign_in" : "ready", "status state")
 }
 
 async function openGwsWorld(input: {
@@ -602,8 +779,10 @@ async function openGwsWorld(input: {
   }
   let disposed = false
   let dispose: (() => Promise<void>) | undefined
+  const logStart = calls().length
   try {
     dispose = await packed.plugin.setup(host.context, hostRegister)
+    verifySubprocessAttempts("world setup", calls().slice(logStart), [{ argv: ["version"] }])
   } catch (error) {
     for (const key of ENV_KEYS) {
       const value = previousEnv[key]
@@ -682,11 +861,111 @@ function expectedPreviewAttempts(entry: (typeof ACTION_CASES)[number]) {
   return (entry.expectedPreviewReads ?? []).map((argv) => ({ argv, account: "work" as const }))
 }
 
+interface ExpectedSubprocessAttempt {
+  readonly argv: readonly string[]
+  readonly account: "work" | "personal"
+}
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+const DRAIN_OVERLAP_MS = 60_000
+
+function isoSeconds(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/u, "Z")
+}
+
+function isoMillis(ms: number): string {
+  return new Date(ms).toISOString()
+}
+
+function gmailSearchCalls(account: "work" | "personal", query: string, sinceMs: number, pageToken?: string): ExpectedSubprocessAttempt[] {
+  const argv = [
+    "gmail",
+    "search_threads",
+    `--query=${query} after:${Math.floor(sinceMs / 1000) - 1}`,
+    "--pageSize=50",
+    ...(pageToken === undefined ? [] : [`--pageToken=${pageToken}`]),
+  ]
+  return [{ argv, account }]
+}
+
+function driveSearchCalls(account: "work" | "personal", query: string, sinceMs: number, pageToken?: string): ExpectedSubprocessAttempt[] {
+  const argv = [
+    "drive",
+    "search_files",
+    "--pageSize=100",
+    "--orderBy=modifiedTime desc",
+    "--excludeContentSnippets",
+    `--query=(${query}) and trashed = false and modifiedTime >= '${new Date(sinceMs).toISOString()}'`,
+    ...(pageToken === undefined ? [] : [`--pageToken=${pageToken}`]),
+  ]
+  return [{ argv, account }]
+}
+
+function calendarCalls(account: "work" | "personal", timeMin: string, timeMax: string, pageToken?: string): ExpectedSubprocessAttempt[] {
+  return [
+    { argv: ["calendar", "list_calendars", "--pageSize=50"], account },
+    {
+      argv: [
+        "calendar",
+        "list_events",
+        "--calendarId=primary",
+        `--startTime=${timeMin}`,
+        `--endTime=${timeMax}`,
+        "--pageSize=100",
+        "--orderBy=startTime",
+        "--eventType=default",
+        "--eventType=outOfOffice",
+        "--eventType=focusTime",
+        ...(pageToken === undefined ? [] : [`--pageToken=${pageToken}`]),
+      ],
+      account,
+    },
+  ]
+}
+
+function chatCalls(
+  account: "work" | "personal",
+  conversationId: string,
+  sinceMs: number,
+  options: { readonly conversationsToken?: string; readonly messagesToken?: string } = {},
+): ExpectedSubprocessAttempt[] {
+  return [
+    {
+      argv: [
+        "chat",
+        "search_conversations",
+        "--pageSize=50",
+        ...(options.conversationsToken === undefined ? [] : [`--pageToken=${options.conversationsToken}`]),
+      ],
+      account,
+    },
+    {
+      argv: [
+        "chat",
+        "list_messages",
+        `--conversationId=${conversationId}`,
+        "--pageSize=50",
+        `--startTime=${isoMillis(sinceMs)}`,
+        ...(options.messagesToken === undefined ? [] : [`--pageToken=${options.messagesToken}`]),
+      ],
+      account,
+    },
+  ]
+}
+
+function hostConnectionsWithWorkOwner(email: string): Map<string, HostConnection> {
+  const connections = defaultHostConnections()
+  connections.set("work", { status: "ready", email })
+  return connections
+}
+
 async function expectFreshEventsPage(
   journalPath: string,
   account: "work" | "personal",
   input: Readonly<Record<string, unknown>>,
   expected: GwsCursorPageExpectation,
+  expectedCalls: readonly ExpectedSubprocessAttempt[],
 ): Promise<Record<string, unknown>> {
   const world = await openGwsWorld({
     journalPath,
@@ -695,16 +974,21 @@ async function expectFreshEventsPage(
     env: { responses: true },
   })
   try {
+    const stateBefore = world.observeState()
+    expect(stateBefore).toEqual(initialGwsState({ attachmentPath, exportPath }))
+    const callMark = markCalls(world)
     const mark = world.permissions.mark()
-    world.permissions.expect("gws.events_list", "approve", { required: false })
+    world.permissions.expect("gws.events_list", "approve", { required: false, alias: account })
     const page = (await world.host.call("events_list", {
       input: { account, ...input },
       consumer: "consumer:test",
     })) as Record<string, unknown>
-    world.permissions.assertPhase(mark, [{ action: "gws.events_list", decision: "approve", required: false }])
+    world.permissions.assertPhase(mark, [{ action: "gws.events_list", decision: "approve", required: false, alias: account }])
     verifyCursorPage(page, expected)
-    const token = credentialTag(account === "work" ? GWS_WORK_VALUE : GWS_PERSONAL_VALUE)
-    assert.ok(world.calls().every((call) => call.tokenTag === token), "every cursor page subprocess uses the requested account token")
+    const slice = callsSince(world, callMark)
+    verifySubprocessAttempts(`${expected.source} ${account} page`, slice.calls, expectedCalls)
+    assert.deepStrictEqual(slice.network, [], `${expected.source} ${account} page makes no network call`)
+    expect(world.observeState()).toEqual(stateBefore)
     return page
   } finally {
     await world.close()
@@ -727,16 +1011,20 @@ async function expectCursorRefusal(
     env: { responses: true },
   })
   try {
-    const mark = world.permissions.mark()
+    const stateBefore = world.observeState()
+    expect(stateBefore).toEqual(initialGwsState({ attachmentPath, exportPath }))
     const callMark = markCalls(world)
-    world.permissions.expect("gws.events_list", "approve", { required: false })
+    const mark = world.permissions.mark()
+    world.permissions.expect("gws.events_list", "approve", { required: false, alias: account })
     await expect(
       world.host.call("events_list", { input: { account, ...request }, consumer: "consumer:test" }),
       reason,
     ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
-    world.permissions.assertPhase(mark, [{ action: "gws.events_list", decision: "approve", required: false }])
+    world.permissions.assertPhase(mark, [{ action: "gws.events_list", decision: "approve", required: false, alias: account }])
     const slice = callsSince(world, callMark)
     assert.deepStrictEqual(slice.calls, [], `${reason} dispatches no provider subprocess`)
+    assert.deepStrictEqual(slice.network, [], `${reason} makes no network call`)
+    expect(world.observeState(), `${reason} changes no state`).toEqual(stateBefore)
   } finally {
     await world.close()
   }
@@ -882,7 +1170,16 @@ const PERSONAL_OWNER = { id: "mailto:personal@example.test", label: "personal@ex
 beforeAll(async () => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    networkAttempts.push({ url, method: init?.method ?? "GET" })
+    let tokenTag: string | null = null
+    const body = init?.body
+    const token =
+      body instanceof URLSearchParams
+        ? body.get("token")
+        : typeof body === "string" && body !== ""
+          ? new URLSearchParams(body).get("token")
+          : null
+    if (token !== null && token !== "") tokenTag = credentialTag(token)
+    networkAttempts.push({ url, method: init?.method ?? "GET", tokenTag })
     throw new Error(`network disabled in conformance test: ${url}`)
   }) as typeof fetch
   const packDir = mkdtempSync(join(scratch, "pack-"))
@@ -917,7 +1214,12 @@ beforeEach(() => {
   rmSync(responsesPath, { force: true })
   rmSync(exportPath, { force: true })
   writeFileSync(attachmentPath, "synthetic attachment bytes")
+  seedFakeState()
   networkAttempts.length = 0
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 afterAll(() => {
@@ -928,25 +1230,9 @@ afterAll(() => {
 
 describe("programmatic conformance fixture and oracle", () => {
   it("exports a typed factory accepting the caller's public syntheticProviderFixture", () => {
-    const captured: SyntheticProviderFixtureSpec[] = []
-    const builder: GwsPublicSyntheticProviderFixture = (spec) => {
-      captured.push(spec)
-      return syntheticProviderFixture(spec)
-    }
-    const fixture = createFixture(builder, { attachmentPath, exportPath })
-    expect(captured).toHaveLength(1)
-    expect(isTrustedSyntheticFixture(fixture)).toBe(true)
-    expect(fixture.kind).toBe("synthetic-provider-fixture")
-    expect(fixture.plugin).toBe("gws")
-    expect(fixture.accounts.map((account) => account.alias)).toEqual(["work", "personal"])
-    expect(fixture.accounts.every((account) => account.credential?.startsWith("synthetic-"))).toBe(true)
-    expect(captured[0]?.fetch).toBeUndefined()
-    expect(captured[0]?.mcp).toBeUndefined()
-    const defaultFixture = createFixture(undefined, { attachmentPath, exportPath })
-    expect(isTrustedSyntheticFixture(defaultFixture)).toBe(true)
-    expect(defaultFixture.state).toEqual(fixture.state)
-    expect(defaultFixture.expectedEffects).toEqual(fixture.expectedEffects)
-
+    const options = { attachmentPath, exportPath }
+    const expectedInputs: Record<string, Readonly<Record<string, unknown>>> = { probe: {}, events_list: { limit: 10 } }
+    const expectedEffects: Record<string, NonNullable<SyntheticProviderFixtureSpec["expectedEffects"]>[string]> = {}
     const commitMethods = Object.entries(manifestMethods())
       .filter(([name, item]) => item.commits !== undefined && !name.startsWith("mcp:"))
       .map(([name]) => name)
@@ -956,27 +1242,89 @@ describe("programmatic conformance fixture and oracle", () => {
     expect(ACTION_CASES.map((entry) => entry.commitMethod).sort()).toEqual(commitMethods)
     expect(ACCOUNT_WRITE_CASES.map((entry) => entry.method).sort()).toEqual(["accounts_add", "accounts_remove"])
     for (const entry of ACTION_CASES) {
-      expect(captured[0]?.inputs?.[entry.planMethod], `${entry.planMethod} input`).toEqual(entry.planInput)
-      expect(fixture.expectedEffects[entry.commitMethod]).toEqual({
+      expectedInputs[entry.planMethod] = entry.planInput
+      expectedEffects[entry.commitMethod] = {
         operation: entry.operation ?? "account.revoke",
         account: "work",
         target: entry.target,
         state: entry.expectedState,
-      })
+      }
     }
     for (const entry of ACCOUNT_WRITE_CASES) {
-      expect(captured[0]?.inputs?.[entry.method]).toEqual(entry.input)
-      expect(fixture.expectedEffects[entry.method]).toEqual({
+      expectedInputs[entry.method] = entry.input
+      expectedEffects[entry.method] = {
         operation: entry.operation,
         account: entry.account,
         target: entry.target,
         state: entry.expectedState,
-      })
+      }
     }
-    expect(captured[0]?.inputs?.["probe"]).toEqual({})
-    expect(captured[0]?.inputs?.["events_list"]).toEqual({ limit: 10 })
+    const expectedSpec = deepFreezeValue(
+      snapshotValue({
+        plugin: "gws",
+        accounts: gwsConformanceAccounts(),
+        state: initialGwsState(options),
+        inputs: expectedInputs,
+        expectedEffects,
+      }) as SyntheticProviderFixtureSpec,
+    )
+    const independentFixture = syntheticProviderFixture(deepFreezeValue(snapshotValue(expectedSpec) as SyntheticProviderFixtureSpec))
 
-    const baseSpec = gwsSyntheticProviderFixtureSpec({ attachmentPath, exportPath })
+    let suppliedSpec: SyntheticProviderFixtureSpec | undefined
+    let capturedSpec: unknown
+    let capturedAfterFactory: unknown
+    let factoryResult: SyntheticProviderFixture | undefined
+    const injectedFactory: GwsPublicSyntheticProviderFixture = (spec) => {
+      suppliedSpec = spec
+      capturedSpec = deepFreezeValue(snapshotValue(spec))
+      factoryResult = syntheticProviderFixture(spec)
+      capturedAfterFactory = deepFreezeValue(snapshotValue(spec))
+      return factoryResult
+    }
+    expect(injectedFactory).not.toBe(syntheticProviderFixture)
+    const fixture = createFixture(injectedFactory, options)
+    expect(suppliedSpec).toBeDefined()
+    expect(fixture).toBe(factoryResult)
+    expect(Object.keys(capturedSpec as Record<string, unknown>).sort()).toEqual(["accounts", "expectedEffects", "inputs", "plugin", "state"])
+    for (const callback of ["fetch", "mcp", "answerAsk", "uncertain"]) {
+      expect(Object.hasOwn(capturedSpec as Record<string, unknown>, callback), `${callback} callback absent`).toBe(false)
+      expect(Object.hasOwn(capturedAfterFactory as Record<string, unknown>, callback), `${callback} callback stays absent`).toBe(false)
+    }
+    assertSpecValue(capturedSpec, expectedSpec, "captured fixture spec")
+    assertSpecValue(capturedAfterFactory, expectedSpec, "fixture spec after factory")
+    assertCompleteFixture(fixture, expectedSpec, independentFixture)
+
+    const defaultFixture = createFixture(undefined, options)
+    expect(defaultFixture).not.toBe(fixture)
+    assertCompleteFixture(defaultFixture, expectedSpec, syntheticProviderFixture(snapshotValue(expectedSpec) as SyntheticProviderFixtureSpec))
+    expect(capturedSpec).toBeDefined()
+    expect(Object.isFrozen(expectedSpec)).toBe(true)
+
+    const cloneSpec = (): Record<string, unknown> => snapshotValue(expectedSpec) as Record<string, unknown>
+    const substitutedPlugin = { ...cloneSpec(), plugin: "other" }
+    const substitutedMailBody = cloneSpec()
+    const mailInputs = substitutedMailBody["inputs"] as Record<string, Record<string, unknown>>
+    mailInputs["plan_send_mail"] = { ...mailInputs["plan_send_mail"], body: "Tampered body." }
+    const substitutedAccess = cloneSpec()
+    const accounts = substitutedAccess["accounts"] as { profile: Record<string, unknown> }[]
+    accounts[0]!.profile["access"] = "read"
+    const substitutedCallback = { ...cloneSpec(), fetch: async () => ({ status: 200, body: {} }) }
+    for (const [label, spec] of [
+      ["plugin", substitutedPlugin],
+      ["mail body", substitutedMailBody],
+      ["account access", substitutedAccess],
+      ["callback", substitutedCallback],
+    ] as const) {
+      expect(() => assertSpecValue(spec, expectedSpec, label), `rejects substituted ${label} spec`).toThrow()
+      const badFixture = syntheticProviderFixture(spec as SyntheticProviderFixtureSpec)
+      if (label === "callback") {
+        expect(() => assertSpecValue(substitutedCallback, expectedSpec, label)).toThrow(/exact keys|callback/)
+      } else {
+        expect(() => assertCompleteFixture(badFixture, expectedSpec, independentFixture), `rejects substituted ${label} fixture`).toThrow()
+      }
+    }
+
+    const baseSpec = gwsSyntheticProviderFixtureSpec(options)
     const sameBeforeAfter = {
       ...baseSpec,
       expectedEffects: {
@@ -1033,7 +1381,7 @@ describe("programmatic conformance fixture and oracle", () => {
       const world = await openActionWorld({ journalPath, store, hostConnections })
       try {
         expect(world.observeState(), `${entry.id} initial state`).toEqual(initialGwsState({ attachmentPath, exportPath }))
-        await accountsListExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+        await accountsListExact(world, ["work", "personal"])
         assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
         expect(world.skills.map((skill) => (skill as { id?: unknown }).id)).toEqual(["gws", "gws-recipes"])
         expect(world.commands.map((command) => (command as { name?: unknown }).name)).toEqual(["gws-install"])
@@ -1042,8 +1390,8 @@ describe("programmatic conformance fixture and oracle", () => {
         const previewPermissionMark = world.permissions.mark()
         world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
         const preview = await world.preview(entry.planMethod, entry.planInput)
+        verifyPreviewAnswer(entry, preview)
         const previewPlanId = preview.planId!
-        expect(preview.method, `${entry.planMethod} method`).toBe(entry.commitMethod)
         expect(typeof previewPlanId, `${entry.planMethod} planId`).toBe("string")
         expect(world.observeState(), `${entry.planMethod} plans write nothing`).toEqual(beforePreview)
         assert.deepStrictEqual(callsSince(world, previewMark).calls.length, expectedPreviewAttempts(entry).length, `${entry.planMethod} preview counts every attempt`)
@@ -1072,6 +1420,7 @@ describe("programmatic conformance fixture and oracle", () => {
         const freshPreviewPermissionMark = world.permissions.mark()
         world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
         const fresh = await world.preview(entry.planMethod, entry.planInput)
+        verifyPreviewAnswer(entry, fresh)
         const freshPlanIdValue = fresh.planId!
         expect(typeof freshPlanIdValue).toBe("string")
         expect(freshPlanIdValue).not.toBe(previewPlanId)
@@ -1086,7 +1435,7 @@ describe("programmatic conformance fixture and oracle", () => {
         const commitFormMark = world.forms.mark()
         world.permissions.expect(permissionAction, "approve", { required: true })
         const prompts = entry.operation !== null && PROMPTING_OPERATIONS.has(entry.operation)
-        if (prompts) world.forms.expect("ALLOW_ONCE")
+        if (prompts) world.forms.expect("ALLOW_ONCE", { operation: entry.operation!, account: "work" })
         const beforeCommit = world.observeState()
         const committed = await world.commit(entry.commitMethod, freshPlanIdValue)
         freshPlanId = freshPlanIdValue
@@ -1099,10 +1448,20 @@ describe("programmatic conformance fixture and oracle", () => {
           answer: committed,
         })
         world.permissions.assertPhase(commitPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
-        world.forms.assertPhase(commitFormMark, prompts ? ["ALLOW_ONCE"] : [])
+        world.forms.assertPhase(
+          commitFormMark,
+          prompts ? [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }] : [],
+        )
         const commitNetwork = callsSince(world, commitMark).network
         if (entry.commitMethod === "commit_revoke") {
-          assert.deepStrictEqual(commitNetwork, [{ url: "https://oauth2.googleapis.com/revoke", method: "POST" }], "revoke attempts only the Google revoke endpoint")
+          assert.deepStrictEqual(
+            commitNetwork,
+            [{ url: "https://oauth2.googleapis.com/revoke", method: "POST", tokenTag: credentialTag(GWS_WORK_VALUE) }],
+            "revoke binds the work synthetic credential to the Google revoke endpoint",
+          )
+          const traceText = `${readFileSync(logPath, "utf8")}\n${JSON.stringify(networkAttempts)}`
+          expect(traceText).not.toContain(GWS_WORK_VALUE)
+          expect(traceText).not.toContain(GWS_PERSONAL_VALUE)
         } else {
           assert.deepStrictEqual(commitNetwork, [], `${entry.id} commit makes no network call`)
         }
@@ -1111,7 +1470,9 @@ describe("programmatic conformance fixture and oracle", () => {
         }
         expect(stateAfter.accounts.personal, `${entry.id} leaves the personal alias unchanged`).toEqual(initialGwsAccount("personal"))
         expect(
-          world.calls().every((call) => call.tokenTag === credentialTag(GWS_WORK_VALUE)),
+          world.calls()
+            .filter((call) => call.argv[0] !== "version")
+            .every((call) => call.tokenTag === credentialTag(GWS_WORK_VALUE)),
           `${entry.id} never uses the personal alias token`,
         ).toBe(true)
         if (entry.commitMethod === "commit_revoke") {
@@ -1135,12 +1496,7 @@ describe("programmatic conformance fixture and oracle", () => {
           expect(permissions[0]).not.toHaveProperty("permissionId")
           expect(permissions[0]).not.toHaveProperty("chatSpaceId")
         }
-        await accountsListExact(
-          world,
-          entry.commitMethod === "commit_revoke"
-            ? ["personal", GWS_EXISTING_DYNAMIC_ALIAS]
-            : ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS],
-        )
+        await accountsListExact(world, entry.commitMethod === "commit_revoke" ? ["personal"] : ["work", "personal"])
         assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
         committedState = world.observeState()
 
@@ -1168,12 +1524,7 @@ describe("programmatic conformance fixture and oracle", () => {
       const restarted = await openActionWorld({ journalPath, store, hostConnections })
       try {
         expect(restarted.observeState(), `${entry.id} state survives restart`).toEqual(committedState)
-        await accountsListExact(
-          restarted,
-          entry.commitMethod === "commit_revoke"
-            ? ["personal", GWS_EXISTING_DYNAMIC_ALIAS]
-            : ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS],
-        )
+        await accountsListExact(restarted, entry.commitMethod === "commit_revoke" ? ["personal"] : ["work", "personal"])
         assertRegistrations(restarted.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
         const restartMark = markCalls(restarted)
         const restartPermissionMark = restarted.permissions.mark()
@@ -1208,6 +1559,7 @@ describe("programmatic conformance fixture and oracle", () => {
         const mark = world.permissions.mark()
         world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
         const preview = await world.preview(entry.planMethod, entry.planInput)
+        verifyPreviewAnswer(entry, preview)
         world.permissions.assertPhase(mark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
         return preview.planId!
       }
@@ -1237,14 +1589,14 @@ describe("programmatic conformance fixture and oracle", () => {
       verifySubprocessAttempts("missing gwscli form decision", callsSince(world, missingFormMark).calls, [{ argv: entry.expectedArgv!, account: "work" }])
       assert.deepStrictEqual(callsSince(world, missingFormMark).network, [], "missing gwscli approval makes no network call")
       world.permissions.assertPhase(missingFormPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
-      world.forms.assertMissing(missingFormDecisionMark)
+      world.forms.assertMissing(missingFormDecisionMark, { operation: entry.operation!, account: "work" })
 
       const thirdPlanId = await plan()
       const freshMark = markCalls(world)
       const freshPermissionMark = world.permissions.mark()
       const freshFormMark = world.forms.mark()
       world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true })
-      world.forms.expect("ALLOW_ONCE")
+      world.forms.expect("ALLOW_ONCE", { operation: entry.operation!, account: "work" })
       const before = world.observeState()
       const committed = await world.commit(entry.commitMethod, thirdPlanId)
       verifyActionRun(entry, {
@@ -1255,7 +1607,7 @@ describe("programmatic conformance fixture and oracle", () => {
         answer: committed,
       })
       world.permissions.assertPhase(freshPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
-      world.forms.assertPhase(freshFormMark, ["ALLOW_ONCE"])
+      world.forms.assertPhase(freshFormMark, [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }])
     } finally {
       await world.close()
     }
@@ -1263,141 +1615,189 @@ describe("programmatic conformance fixture and oracle", () => {
 })
 
 describe("account-only writes through the registered admin paths", () => {
-  it("accounts_add refuses a declined ask, adds one dynamic alias and survives restart", async () => {
+  it("accounts_add replays a declined mutation across restart, adds one dynamic alias and keeps explicit connections", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date(GWS_ADDED_AT))
-    try {
-      seedFakeState()
-      const store = makeStorage()
-      const hostConnections = defaultHostConnections()
-      const entry = ACCOUNT_WRITE_CASES.find((candidate) => candidate.method === "accounts_add")!
-      let addedState = ""
-      const journalPath = join(journalDir, "accounts-add.sqlite")
-      rmSync(journalPath, { force: true })
-      const world = await openActionWorld({ journalPath, store, hostConnections })
-      try {
-        const before = world.observeState()
-        expect(before).toEqual(initialGwsState({ attachmentPath, exportPath }))
-        await accountsListExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
-        assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
-
-        const declineMark = markCalls(world)
-        const declinePermissionMark = world.permissions.mark()
-        const declineFormMark = world.forms.mark()
-        world.permissions.expect("gws.accounts_add", "deny", { required: true })
-        await expect(
-          world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
-        ).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-        expect(world.observeState()).toEqual(before)
-        verifyNoEffect(before, world.observeState(), callsSince(world, declineMark).calls)
-        assert.deepStrictEqual(callsSince(world, declineMark).calls, [], "declined accounts_add dispatches no subprocess")
-        assert.deepStrictEqual(callsSince(world, declineMark).network, [], "declined accounts_add makes no network call")
-        world.permissions.assertPhase(declinePermissionMark, [{ action: "gws.accounts_add", decision: "deny", required: true }])
-        world.forms.assertPhase(declineFormMark, [])
-        assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
-
-        const addMark = markCalls(world)
-        const addPermissionMark = world.permissions.mark()
-        const addFormMark = world.forms.mark()
-        world.permissions.expect("gws.accounts_add", "approve", { required: true })
-        const output = await world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" })
-        verifyAccountWriteRun(entry, before, world.observeState(), output)
-        assert.deepStrictEqual(callsSince(world, addMark).calls, [], "approved accounts_add dispatches no subprocess")
-        assert.deepStrictEqual(callsSince(world, addMark).network, [], "approved accounts_add makes no network call")
-        world.permissions.assertPhase(addPermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
-        world.forms.assertPhase(addFormMark, [])
-        const records = readStorageRecordsExact(store)
-        expect(records).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
-        expect(records[0]).toEqual(gwsInitialDynamicRecord())
-        expect(records[1]).toEqual({
-          alias: GWS_ADDED_DYNAMIC_ALIAS,
-          profile: { mode: "interactive", access: "read" },
-          label: "Conformance alias",
-          ownerId: "mailto:conformance@example.test",
-          addedAt: GWS_ADDED_AT,
-        })
-        expect(world.hostConnections.get(GWS_ADDED_DYNAMIC_ALIAS)).toEqual({
-          status: "ready",
-          email: `${GWS_ADDED_DYNAMIC_ALIAS}@example.test`,
-        })
-        await accountsListExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-        assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-        addedState = JSON.stringify(world.observeState())
-
-        const duplicateMark = markCalls(world)
-        const duplicatePermissionMark = world.permissions.mark()
-        const duplicateFormMark = world.forms.mark()
-        world.permissions.expect("gws.accounts_add", "approve", { required: true })
-        await expect(
-          world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
-        ).rejects.toMatchObject({ code: "INPUT_INVALID" })
-        expect(JSON.stringify(world.observeState())).toBe(addedState)
-        assert.deepStrictEqual(callsSince(world, duplicateMark).calls, [], "duplicate accounts_add dispatches no subprocess")
-        assert.deepStrictEqual(callsSince(world, duplicateMark).network, [], "duplicate accounts_add makes no network call")
-        world.permissions.assertPhase(duplicatePermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
-        world.forms.assertPhase(duplicateFormMark, [])
-        expect(readStorageRecordsExact(store)).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
-        await accountsListExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-        assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-      } finally {
-        await world.close()
-      }
-
-      const restarted = await openActionWorld({ journalPath, store, hostConnections })
-      try {
-        expect(JSON.stringify(restarted.observeState())).toBe(addedState)
-        await accountsListExact(restarted, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-        assertRegistrations(restarted.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
-        const restartMark = markCalls(restarted)
-        const restartPermissionMark = restarted.permissions.mark()
-        const restartFormMark = restarted.forms.mark()
-        restarted.permissions.expect("gws.accounts_add", "approve", { required: true })
-        await expect(
-          restarted.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
-        ).rejects.toMatchObject({ code: "INPUT_INVALID" })
-        expect(JSON.stringify(restarted.observeState())).toBe(addedState)
-        assert.deepStrictEqual(callsSince(restarted, restartMark).calls, [], "restart duplicate accounts_add dispatches no subprocess")
-        assert.deepStrictEqual(callsSince(restarted, restartMark).network, [], "restart duplicate accounts_add makes no network call")
-        restarted.permissions.assertPhase(restartPermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
-        restarted.forms.assertPhase(restartFormMark, [])
-        expect(readStorageRecordsExact(store)).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
-      } finally {
-        await restarted.close()
-      }
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it("accounts_remove refuses a declined ask, removes only the named alias and keeps static aliases", async () => {
     seedFakeState()
     const store = makeStorage()
     const hostConnections = defaultHostConnections()
-    const entry = ACCOUNT_WRITE_CASES.find((candidate) => candidate.method === "accounts_remove")!
-    let removedState = ""
-    const journalPath = join(journalDir, "accounts-remove.sqlite")
+    const entry = ACCOUNT_WRITE_CASES.find((candidate) => candidate.method === "accounts_add")!
+    const journalPath = join(journalDir, "accounts-add.sqlite")
     rmSync(journalPath, { force: true })
+    let addedState = ""
+
+    const assertDeclinedAdd = async (world: Awaited<ReturnType<typeof openActionWorld>>, label: string) => {
+      const before = world.observeState()
+      const callMark = markCalls(world)
+      const permissionMark = world.permissions.mark()
+      const formMark = world.forms.mark()
+      world.permissions.expect("gws.accounts_add", "deny", { required: true })
+      await expect(
+        world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
+        label,
+      ).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
+      expect(world.observeState(), `${label} state`).toEqual(before)
+      assert.deepStrictEqual(callsSince(world, callMark).calls, [], `${label} dispatches no subprocess`)
+      assert.deepStrictEqual(callsSince(world, callMark).network, [], `${label} makes no network call`)
+      world.permissions.assertPhase(permissionMark, [{ action: "gws.accounts_add", decision: "deny", required: true }])
+      world.forms.assertPhase(formMark, [])
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+    }
+
+    const first = await openActionWorld({ journalPath, store, hostConnections })
+    try {
+      expect(first.observeState()).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      await accountsListExact(first, ["work", "personal"])
+      await statusAccountsExact(first, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertRegistrations(first.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+      await assertDeclinedAdd(first, "declined accounts_add")
+    } finally {
+      await first.close()
+    }
+
     const world = await openActionWorld({ journalPath, store, hostConnections })
     try {
       const before = world.observeState()
       expect(before).toEqual(initialGwsState({ attachmentPath, exportPath }))
-      await accountsListExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
       assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+      await assertDeclinedAdd(world, "restarted declined accounts_add replay")
 
-      const declineMark = markCalls(world)
-      const declinePermissionMark = world.permissions.mark()
-      const declineFormMark = world.forms.mark()
+      const addMark = markCalls(world)
+      const addPermissionMark = world.permissions.mark()
+      const addFormMark = world.forms.mark()
+      world.permissions.expect("gws.accounts_add", "approve", { required: true })
+      const output = await world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" })
+      verifyAccountWriteRun(entry, before, world.observeState(), output)
+      assert.deepStrictEqual(callsSince(world, addMark).calls, [], "approved accounts_add dispatches no subprocess")
+      assert.deepStrictEqual(callsSince(world, addMark).network, [], "approved accounts_add makes no network call")
+      world.permissions.assertPhase(addPermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
+      world.forms.assertPhase(addFormMark, [])
+      const records = readStorageRecordsExact(store)
+      expect(records).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
+      expect(records[0]).toEqual(gwsInitialDynamicRecord())
+      expect(records[1]).toEqual({
+        alias: GWS_ADDED_DYNAMIC_ALIAS,
+        profile: { mode: "interactive", access: "read" },
+        label: "Conformance alias",
+        ownerId: "mailto:conformance@example.test",
+        addedAt: GWS_ADDED_AT,
+      })
+      expect(world.hostConnections.has(GWS_ADDED_DYNAMIC_ALIAS)).toBe(false)
+      assertHostConnectionsExact(hostConnections)
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      addedState = JSON.stringify(world.observeState())
+
+      const duplicateMark = markCalls(world)
+      const duplicatePermissionMark = world.permissions.mark()
+      const duplicateFormMark = world.forms.mark()
+      world.permissions.expect("gws.accounts_add", "approve", { required: true })
+      await expect(
+        world.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
+      ).rejects.toMatchObject({ code: "INPUT_INVALID" })
+      expect(JSON.stringify(world.observeState())).toBe(addedState)
+      assert.deepStrictEqual(callsSince(world, duplicateMark).calls, [], "duplicate accounts_add dispatches no subprocess")
+      assert.deepStrictEqual(callsSince(world, duplicateMark).network, [], "duplicate accounts_add makes no network call")
+      world.permissions.assertPhase(duplicatePermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
+      world.forms.assertPhase(duplicateFormMark, [])
+      expect(readStorageRecordsExact(store)).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+    } finally {
+      await world.close()
+    }
+
+    const restarted = await openActionWorld({ journalPath, store, hostConnections })
+    try {
+      expect(JSON.stringify(restarted.observeState())).toBe(addedState)
+      await accountsListExact(restarted, ["work", "personal"])
+      await statusAccountsExact(restarted, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertRegistrations(restarted.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+      expect(restarted.hostConnections.has(GWS_ADDED_DYNAMIC_ALIAS)).toBe(false)
+      const restartMark = markCalls(restarted)
+      const restartPermissionMark = restarted.permissions.mark()
+      const restartFormMark = restarted.forms.mark()
+      restarted.permissions.expect("gws.accounts_add", "approve", { required: true })
+      await expect(
+        restarted.host.call("accounts_add", { input: entry.input, consumer: "consumer:test" }),
+      ).rejects.toMatchObject({ code: "INPUT_INVALID" })
+      expect(JSON.stringify(restarted.observeState())).toBe(addedState)
+      assert.deepStrictEqual(callsSince(restarted, restartMark).calls, [], "restart duplicate accounts_add dispatches no subprocess")
+      assert.deepStrictEqual(callsSince(restarted, restartMark).network, [], "restart duplicate accounts_add makes no network call")
+      restarted.permissions.assertPhase(restartPermissionMark, [{ action: "gws.accounts_add", decision: "approve", required: true }])
+      restarted.forms.assertPhase(restartFormMark, [])
+      expect(readStorageRecordsExact(store)).toEqual([gwsInitialDynamicRecord(), gwsAddedDynamicRecord()])
+      await accountsListExact(restarted, ["work", "personal"])
+      await statusAccountsExact(restarted, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertRegistrations(restarted.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+    } finally {
+      await restarted.close()
+    }
+  })
+
+  it("accounts_remove replays a declined mutation across restart, removes only the named alias and keeps explicit connections", async () => {
+    seedFakeState()
+    const store = makeStorage()
+    const hostConnections = defaultHostConnections()
+    const entry = ACCOUNT_WRITE_CASES.find((candidate) => candidate.method === "accounts_remove")!
+    const journalPath = join(journalDir, "accounts-remove.sqlite")
+    rmSync(journalPath, { force: true })
+    let removedState = ""
+
+    const assertDeclinedRemove = async (world: Awaited<ReturnType<typeof openActionWorld>>, label: string) => {
+      const before = world.observeState()
+      const callMark = markCalls(world)
+      const permissionMark = world.permissions.mark()
+      const formMark = world.forms.mark()
       world.permissions.expect("gws.accounts_remove", "deny", { required: true })
       await expect(
         world.host.call("accounts_remove", { input: entry.input, consumer: "consumer:test" }),
+        label,
       ).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
-      expect(world.observeState()).toEqual(before)
-      verifyNoEffect(before, world.observeState(), callsSince(world, declineMark).calls)
-      assert.deepStrictEqual(callsSince(world, declineMark).calls, [], "declined accounts_remove dispatches no subprocess")
-      assert.deepStrictEqual(callsSince(world, declineMark).network, [], "declined accounts_remove makes no network call")
-      world.permissions.assertPhase(declinePermissionMark, [{ action: "gws.accounts_remove", decision: "deny", required: true }])
-      world.forms.assertPhase(declineFormMark, [])
+      expect(world.observeState(), `${label} state`).toEqual(before)
+      assert.deepStrictEqual(callsSince(world, callMark).calls, [], `${label} dispatches no subprocess`)
+      assert.deepStrictEqual(callsSince(world, callMark).network, [], `${label} makes no network call`)
+      world.permissions.assertPhase(permissionMark, [{ action: "gws.accounts_remove", decision: "deny", required: true }])
+      world.forms.assertPhase(formMark, [])
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
       assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+    }
+
+    const first = await openActionWorld({ journalPath, store, hostConnections })
+    try {
+      expect(first.observeState()).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      await accountsListExact(first, ["work", "personal"])
+      await statusAccountsExact(first, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertRegistrations(first.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+      await assertDeclinedRemove(first, "declined accounts_remove")
+    } finally {
+      await first.close()
+    }
+
+    const world = await openActionWorld({ journalPath, store, hostConnections })
+    try {
+      const before = world.observeState()
+      expect(before).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertRegistrations(world.integration, ["work", "personal", GWS_EXISTING_DYNAMIC_ALIAS])
+      assertHostConnectionsExact(hostConnections)
+      await assertDeclinedRemove(world, "restarted declined accounts_remove replay")
 
       const removeMark = markCalls(world)
       const removePermissionMark = world.permissions.mark()
@@ -1413,9 +1813,9 @@ describe("account-only writes through the registered admin paths", () => {
       expect((world.observeState()["accounts"] as Record<string, unknown>)["work"]).toEqual(initialGwsAccount("work"))
       expect((world.observeState()["accounts"] as Record<string, unknown>)["personal"]).toEqual(initialGwsAccount("personal"))
       await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal"])
       assertRegistrations(world.integration, ["work", "personal"])
-      expect(world.hostConnections.has("work")).toBe(true)
-      expect(world.hostConnections.has("personal")).toBe(true)
+      assertHostConnectionsExact(hostConnections)
       removedState = JSON.stringify(world.observeState())
 
       const unknownMark = markCalls(world)
@@ -1432,6 +1832,7 @@ describe("account-only writes through the registered admin paths", () => {
       world.forms.assertPhase(unknownFormMark, [])
       expect(readStorageRecordsExact(store)).toEqual([])
       await accountsListExact(world, ["work", "personal"])
+      await statusAccountsExact(world, ["work", "personal"])
       assertRegistrations(world.integration, ["work", "personal"])
     } finally {
       await world.close()
@@ -1441,8 +1842,26 @@ describe("account-only writes through the registered admin paths", () => {
     try {
       expect(JSON.stringify(restarted.observeState())).toBe(removedState)
       await accountsListExact(restarted, ["work", "personal"])
+      await statusAccountsExact(restarted, ["work", "personal"])
       assertRegistrations(restarted.integration, ["work", "personal"])
+      assertHostConnectionsExact(hostConnections)
       expect(readStorageRecordsExact(store)).toEqual([])
+      const restartMark = markCalls(restarted)
+      const restartPermissionMark = restarted.permissions.mark()
+      const restartFormMark = restarted.forms.mark()
+      restarted.permissions.expect("gws.accounts_remove", "approve", { required: true })
+      await expect(
+        restarted.host.call("accounts_remove", { input: entry.input, consumer: "consumer:test" }),
+      ).rejects.toMatchObject({ code: "ACCOUNT_UNKNOWN" })
+      assert.deepStrictEqual(callsSince(restarted, restartMark).calls, [], "restart unknown accounts_remove dispatches no subprocess")
+      assert.deepStrictEqual(callsSince(restarted, restartMark).network, [], "restart unknown accounts_remove makes no network call")
+      restarted.permissions.assertPhase(restartPermissionMark, [{ action: "gws.accounts_remove", decision: "approve", required: true }])
+      restarted.forms.assertPhase(restartFormMark, [])
+      expect(JSON.stringify(restarted.observeState())).toBe(removedState)
+      expect(readStorageRecordsExact(store)).toEqual([])
+      await accountsListExact(restarted, ["work", "personal"])
+      await statusAccountsExact(restarted, ["work", "personal"])
+      assertRegistrations(restarted.integration, ["work", "personal"])
     } finally {
       await restarted.close()
     }
@@ -1450,21 +1869,24 @@ describe("account-only writes through the registered admin paths", () => {
 })
 
 describe("four cursor sources across restart and real overlap", () => {
-  it("gmail resumes after restart and preserves the overlapping thread identity with the new thread", async () => {
+  it("gmail resumes after restart, preserves exact query/time filters and overlapping thread identity", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(CURSOR_NOW))
     const baseNow = Date.now()
     const journalPath = join(journalDir, "cursor-gmail.sqlite")
     rmSync(journalPath, { force: true })
     const oldT1 = mailThread("t1", 0, baseNow)
-    const t2 = mailThread("t2", 3_600_000, baseNow)
-    const t3 = mailThread("t3", 7_200_000, baseNow)
+    const t2 = mailThread("t2", HOUR_MS, baseNow)
+    const t3 = mailThread("t3", 2 * HOUR_MS, baseNow)
     writeResponses({
       "gmail.search_threads": { threads: [oldT1, t2], nextPageToken: "g1" },
       "gmail.search_threads#g1": { threads: [t3] },
     })
     const scope = { query: "in:inbox", order: "newest" }
-    const eT2 = expectedGmailEvent("t2", 3_600_000, baseNow, "work")
+    const since = baseNow - 24 * HOUR_MS
+    const eT2 = expectedGmailEvent("t2", HOUR_MS, baseNow, "work")
     const eT1 = expectedGmailEvent("t1", 0, baseNow, "work")
-    const eT3 = expectedGmailEvent("t3", 7_200_000, baseNow, "work")
+    const eT3 = expectedGmailEvent("t3", 2 * HOUR_MS, baseNow, "work")
     const first = await expectFreshEventsPage(journalPath, "work", { source: "gmail", scope, limit: 1 }, {
       source: "gmail",
       account: "work",
@@ -1472,7 +1894,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eT2],
       more: true,
       scope,
-    })
+    }, gmailSearchCalls("work", "in:inbox", since))
     const second = await expectFreshEventsPage(journalPath, "work", { source: "gmail", scope, cursor: first["cursor"] as string, limit: 1 }, {
       source: "gmail",
       account: "work",
@@ -1480,7 +1902,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eT1],
       more: true,
       scope,
-    })
+    }, gmailSearchCalls("work", "in:inbox", since))
     const third = await expectFreshEventsPage(journalPath, "work", { source: "gmail", scope, cursor: second["cursor"] as string, limit: 10 }, {
       source: "gmail",
       account: "work",
@@ -1488,7 +1910,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eT3],
       more: false,
       scope,
-    })
+    }, gmailSearchCalls("work", "in:inbox", since, "g1"))
     const walked = new Map<string, Record<string, unknown>>([
       ...(first["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
       ...(second["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
@@ -1506,29 +1928,34 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eT1, eT4],
       more: false,
       scope,
-    })
+    }, gmailSearchCalls("work", "in:inbox", baseNow - DRAIN_OVERLAP_MS))
     expect((polled["events"] as Record<string, unknown>[]).find((event) => event["external_id"] === "t1")).toEqual(walked.get("t1"))
-    await expectCursorRefusal({ journalPath, hostConnections: new Map([["work", { status: "ready", email: "changed@example.test" }]]) }, "work", { source: "gmail", scope, cursor: third["cursor"] as string, limit: 10 }, "changed owner")
+    await expectCursorRefusal({ journalPath, hostConnections: hostConnectionsWithWorkOwner("changed@example.test") }, "work", { source: "gmail", scope, cursor: third["cursor"] as string, limit: 10 }, "changed owner")
     await expectCursorRefusal({ journalPath }, "personal", { source: "gmail", scope, cursor: third["cursor"] as string, limit: 10 }, "wrong alias")
     await expectCursorRefusal({ journalPath }, "work", { source: "gmail", scope, cursor: tamperCursor(third["cursor"] as string), limit: 10 }, "tampered cursor")
+    expect(networkAttempts).toEqual([])
   })
 
-  it("drive resumes after restart and preserves the overlapping file identity with the new file", async () => {
+  it("drive resumes after restart, preserves exact query/time filters and overlapping file identity", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(CURSOR_NOW))
     const baseNow = Date.now()
     const journalPath = join(journalDir, "cursor-drive.sqlite")
     rmSync(journalPath, { force: true })
-    const since = new Date(baseNow - 6 * 3_600_000).toISOString()
-    const scope = { query: "mimeType = 'application/pdf'" }
+    const sinceMs = baseNow - 6 * HOUR_MS
+    const since = new Date(sinceMs).toISOString()
+    const query = "mimeType = 'application/pdf'"
+    const scope = { query }
     const oldF1 = driveFile("f1", 0, baseNow)
-    const f2 = driveFile("f2", 3_600_000, baseNow)
-    const f3 = driveFile("f3", 7_200_000, baseNow)
+    const f2 = driveFile("f2", HOUR_MS, baseNow)
+    const f3 = driveFile("f3", 2 * HOUR_MS, baseNow)
     writeResponses({
       "drive.search_files": { files: [oldF1, f2], nextPageToken: "d1" },
       "drive.search_files#d1": { files: [f3] },
     })
-    const eF2 = expectedDriveEvent("f2", 3_600_000, baseNow, "work")
+    const eF2 = expectedDriveEvent("f2", HOUR_MS, baseNow, "work")
     const eF1 = expectedDriveEvent("f1", 0, baseNow, "work")
-    const eF3 = expectedDriveEvent("f3", 7_200_000, baseNow, "work")
+    const eF3 = expectedDriveEvent("f3", 2 * HOUR_MS, baseNow, "work")
     const first = await expectFreshEventsPage(journalPath, "work", { source: "drive", scope, since, limit: 1 }, {
       source: "drive",
       account: "work",
@@ -1536,7 +1963,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eF2],
       more: true,
       scope,
-    })
+    }, driveSearchCalls("work", query, sinceMs))
     const second = await expectFreshEventsPage(journalPath, "work", { source: "drive", scope, cursor: first["cursor"] as string, limit: 1 }, {
       source: "drive",
       account: "work",
@@ -1544,7 +1971,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eF1],
       more: true,
       scope,
-    })
+    }, driveSearchCalls("work", query, sinceMs))
     const third = await expectFreshEventsPage(journalPath, "work", { source: "drive", scope, cursor: second["cursor"] as string, limit: 10 }, {
       source: "drive",
       account: "work",
@@ -1552,7 +1979,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eF3],
       more: false,
       scope,
-    })
+    }, driveSearchCalls("work", query, sinceMs, "d1"))
     const walked = new Map<string, Record<string, unknown>>([
       ...(first["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
       ...(second["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
@@ -1570,23 +1997,26 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eF1, eF4],
       more: false,
       scope,
-    })
+    }, driveSearchCalls("work", query, baseNow - DRAIN_OVERLAP_MS))
     expect((polled["events"] as Record<string, unknown>[]).find((event) => event["external_id"] === "f1")).toEqual(walked.get("f1"))
-    await expectCursorRefusal({ journalPath, hostConnections: new Map([["work", { status: "ready", email: "changed@example.test" }]]) }, "work", { source: "drive", scope, cursor: third["cursor"] as string, limit: 10 }, "changed owner")
+    await expectCursorRefusal({ journalPath, hostConnections: hostConnectionsWithWorkOwner("changed@example.test") }, "work", { source: "drive", scope, cursor: third["cursor"] as string, limit: 10 }, "changed owner")
     await expectCursorRefusal({ journalPath }, "personal", { source: "drive", scope, cursor: third["cursor"] as string, limit: 10 }, "wrong alias")
     await expectCursorRefusal({ journalPath }, "work", { source: "drive", scope, cursor: tamperCursor(third["cursor"] as string), limit: 10 }, "tampered cursor")
+    expect(networkAttempts).toEqual([])
   })
 
-  it("calendar resumes historical chunks after restart and preserves the overlapping event identity", async () => {
+  it("calendar resumes historical chunks after restart with exact time windows and overlapping event identity", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(CURSOR_NOW))
+    const baseNow = Date.now()
     const journalPath = join(journalDir, "cursor-calendar.sqlite")
     rmSync(journalPath, { force: true })
-    const baseNow = Date.now()
-    const since = new Date(baseNow - 2 * 24 * 3_600_000).toISOString()
+    const since = new Date(baseNow - 2 * DAY_MS).toISOString()
     const scope = { calendars: ["primary"] }
-    const oldE1 = calendarItem("e1", baseNow + 3_600_000)
+    const oldE1 = calendarItem("e1", baseNow + HOUR_MS)
     const calendars = { calendars: [{ id: "primary", primary: true, timeZone: "UTC", accessRole: "owner" }] }
     writeResponses({ "calendar.list_calendars": calendars, "calendar.list_events": { items: [oldE1] } })
-    const eE1 = expectedCalendarEvent("e1", baseNow + 3_600_000, "work")
+    const eE1 = expectedCalendarEvent("e1", baseNow + HOUR_MS, "work")
     const first = await expectFreshEventsPage(journalPath, "work", { source: "calendar", scope, since, limit: 10 }, {
       source: "calendar",
       account: "work",
@@ -1594,12 +2024,12 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eE1],
       more: true,
       scope,
-    })
+    }, calendarCalls("work", isoSeconds(baseNow - DAY_MS), isoSeconds(baseNow + 7 * DAY_MS)))
     writeResponses({
       "calendar.list_calendars": calendars,
-      "calendar.list_events": { items: [calendarItem("e2", baseNow - 36 * 3_600_000)] },
+      "calendar.list_events": { items: [calendarItem("e2", baseNow - 36 * HOUR_MS)] },
     })
-    const eE2 = expectedCalendarEvent("e2", baseNow - 36 * 3_600_000, "work")
+    const eE2 = expectedCalendarEvent("e2", baseNow - 36 * HOUR_MS, "work")
     const second = await expectFreshEventsPage(journalPath, "work", { source: "calendar", scope, cursor: first["cursor"] as string, limit: 10 }, {
       source: "calendar",
       account: "work",
@@ -1607,7 +2037,7 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eE2],
       more: false,
       scope,
-    })
+    }, calendarCalls("work", isoSeconds(baseNow - 2 * DAY_MS), isoSeconds(baseNow - DAY_MS)))
     const walked = new Map<string, Record<string, unknown>>([
       ...(first["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
       ...(second["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
@@ -1616,9 +2046,9 @@ describe("four cursor sources across restart and real overlap", () => {
     expect([...walked.keys()]).toEqual(["primary:e1", "primary:e2"])
     writeResponses({
       "calendar.list_calendars": calendars,
-      "calendar.list_events": { items: [oldE1, calendarItem("e3", baseNow + 2 * 3_600_000)] },
+      "calendar.list_events": { items: [oldE1, calendarItem("e3", baseNow + 2 * HOUR_MS)] },
     })
-    const eE3 = expectedCalendarEvent("e3", baseNow + 2 * 3_600_000, "work")
+    const eE3 = expectedCalendarEvent("e3", baseNow + 2 * HOUR_MS, "work")
     const polled = await expectFreshEventsPage(journalPath, "work", { source: "calendar", scope, cursor: second["cursor"] as string, limit: 10 }, {
       source: "calendar",
       account: "work",
@@ -1626,18 +2056,22 @@ describe("four cursor sources across restart and real overlap", () => {
       events: [eE1, eE3],
       more: false,
       scope,
-    })
+    }, calendarCalls("work", isoSeconds(baseNow - DAY_MS), isoSeconds(baseNow + 7 * DAY_MS)))
     expect((polled["events"] as Record<string, unknown>[]).find((event) => event["external_id"] === "primary:e1")).toEqual(walked.get("primary:e1"))
-    await expectCursorRefusal({ journalPath, hostConnections: new Map([["work", { status: "ready", email: "changed@example.test" }]]) }, "work", { source: "calendar", scope, cursor: second["cursor"] as string, limit: 10 }, "changed owner")
+    await expectCursorRefusal({ journalPath, hostConnections: hostConnectionsWithWorkOwner("changed@example.test") }, "work", { source: "calendar", scope, cursor: second["cursor"] as string, limit: 10 }, "changed owner")
     await expectCursorRefusal({ journalPath }, "personal", { source: "calendar", scope, cursor: second["cursor"] as string, limit: 10 }, "wrong alias")
     await expectCursorRefusal({ journalPath }, "work", { source: "calendar", scope, cursor: tamperCursor(second["cursor"] as string), limit: 10 }, "tampered cursor")
+    expect(networkAttempts).toEqual([])
   })
 
-  it("chat resumes conversations after restart and preserves the overlapping message identity", async () => {
+  it("chat resumes conversations after restart with exact time filters and overlapping message identity", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(CURSOR_NOW))
     const baseNow = Date.now()
     const journalPath = join(journalDir, "cursor-chat.sqlite")
     rmSync(journalPath, { force: true })
-    const since = new Date(baseNow - 24 * 3_600_000).toISOString()
+    const sinceMs = baseNow - 24 * HOUR_MS
+    const since = new Date(sinceMs).toISOString()
     const oldM1 = chatMessage("spaces/AAAA/messages/m1", 10_000, baseNow)
     const m2 = chatMessage("spaces/AAAA/messages/m2", 20_000, baseNow)
     const m3 = chatMessage("spaces/AAAA/messages/m3", 30_000, baseNow)
@@ -1655,21 +2089,21 @@ describe("four cursor sources across restart and real overlap", () => {
       owner: WORK_OWNER,
       events: [eM2],
       more: true,
-    })
+    }, chatCalls("work", "spaces/AAAA", sinceMs))
     const second = await expectFreshEventsPage(journalPath, "work", { source: "chat", since, cursor: first["cursor"] as string, limit: 1 }, {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
       events: [eM1],
       more: true,
-    })
+    }, chatCalls("work", "spaces/AAAA", sinceMs))
     const third = await expectFreshEventsPage(journalPath, "work", { source: "chat", since, cursor: second["cursor"] as string, limit: 10 }, {
       source: "chat",
       account: "work",
       owner: WORK_OWNER,
       events: [eM3],
       more: true,
-    })
+    }, chatCalls("work", "spaces/AAAA", sinceMs, { messagesToken: "m1" }))
     writeResponses({
       "chat.search_conversations": { spaces: [{ name: "spaces/AAAA" }, { name: "spaces/BBBB" }] },
       "chat.list_messages": { messages: [chatMessage("spaces/BBBB/messages/b1", 5_000, baseNow)] },
@@ -1681,7 +2115,7 @@ describe("four cursor sources across restart and real overlap", () => {
       owner: WORK_OWNER,
       events: [eB1],
       more: false,
-    })
+    }, chatCalls("work", "spaces/BBBB", sinceMs))
     const walked = new Map<string, Record<string, unknown>>([
       ...(first["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
       ...(second["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
@@ -1706,26 +2140,80 @@ describe("four cursor sources across restart and real overlap", () => {
       owner: WORK_OWNER,
       events: [eM1, eNew],
       more: false,
-    })
+    }, chatCalls("work", "spaces/AAAA", baseNow - DRAIN_OVERLAP_MS))
     expect((polled["events"] as Record<string, unknown>[]).find((event) => event["external_id"] === "spaces/AAAA/messages/m1")).toEqual(walked.get("spaces/AAAA/messages/m1"))
-    await expectCursorRefusal({ journalPath, hostConnections: new Map([["work", { status: "ready", email: "changed@example.test" }]]) }, "work", { source: "chat", since, cursor: fourth["cursor"] as string, limit: 10 }, "changed owner")
+    await expectCursorRefusal({ journalPath, hostConnections: hostConnectionsWithWorkOwner("changed@example.test") }, "work", { source: "chat", since, cursor: fourth["cursor"] as string, limit: 10 }, "changed owner")
     await expectCursorRefusal({ journalPath }, "personal", { source: "chat", since, cursor: fourth["cursor"] as string, limit: 10 }, "wrong alias")
     await expectCursorRefusal({ journalPath }, "work", { source: "chat", since, cursor: tamperCursor(fourth["cursor"] as string), limit: 10 }, "tampered cursor")
+    expect(networkAttempts).toEqual([])
   })
 
-  it("keeps the second alias out of work cursor replies", async () => {
+  it("completes a personal alias cursor walk and terminal continuation with token-bound responses", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(CURSOR_NOW))
     const baseNow = Date.now()
-    const journalPath = join(journalDir, "cursor-isolation.sqlite")
+    const journalPath = join(journalDir, "cursor-personal.sqlite")
     rmSync(journalPath, { force: true })
-    writeResponses({ "gmail.search_threads": { threads: [mailThread("t1", 0, baseNow)] } })
-    const page = await expectFreshEventsPage(journalPath, "work", { source: "gmail", limit: 10 }, {
-      source: "gmail",
-      account: "work",
-      owner: WORK_OWNER,
-      events: [expectedGmailEvent("t1", 0, baseNow, "work")],
-      more: false,
+    const personalTag = credentialTag(GWS_PERSONAL_VALUE)
+    const workTag = credentialTag(GWS_WORK_VALUE)
+    const p1 = mailThread("p1", 0, baseNow)
+    const p2 = mailThread("p2", HOUR_MS, baseNow)
+    const p3 = mailThread("p3", 2 * HOUR_MS, baseNow)
+    writeResponses({
+      [`gmail.search_threads@${workTag}`]: { threads: [mailThread("work-decoy", 0, baseNow)] },
+      [`gmail.search_threads@${personalTag}`]: { threads: [p1, p2], nextPageToken: "pg1" },
+      [`gmail.search_threads@${personalTag}#pg1`]: { threads: [p3] },
     })
-    expect(page["account"]).toBe("work")
+    const scope = { query: "label:work", order: "newest" }
+    const since = baseNow - 24 * HOUR_MS
+    const eP2 = expectedGmailEvent("p2", HOUR_MS, baseNow, "personal")
+    const eP1 = expectedGmailEvent("p1", 0, baseNow, "personal")
+    const eP3 = expectedGmailEvent("p3", 2 * HOUR_MS, baseNow, "personal")
+    const first = await expectFreshEventsPage(journalPath, "personal", { source: "gmail", scope, limit: 1 }, {
+      source: "gmail",
+      account: "personal",
+      owner: PERSONAL_OWNER,
+      events: [eP2],
+      more: true,
+      scope,
+    }, gmailSearchCalls("personal", "label:work", since))
+    const second = await expectFreshEventsPage(journalPath, "personal", { source: "gmail", scope, cursor: first["cursor"] as string, limit: 1 }, {
+      source: "gmail",
+      account: "personal",
+      owner: PERSONAL_OWNER,
+      events: [eP1],
+      more: true,
+      scope,
+    }, gmailSearchCalls("personal", "label:work", since))
+    const third = await expectFreshEventsPage(journalPath, "personal", { source: "gmail", scope, cursor: second["cursor"] as string, limit: 10 }, {
+      source: "gmail",
+      account: "personal",
+      owner: PERSONAL_OWNER,
+      events: [eP3],
+      more: false,
+      scope,
+    }, gmailSearchCalls("personal", "label:work", since, "pg1"))
+    const walked = new Map<string, Record<string, unknown>>([
+      ...(first["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
+      ...(second["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
+      ...(third["events"] as Record<string, unknown>[]).map((event) => [String(event["external_id"]), event] as const),
+    ])
+    verifyCursorWalk(walked, [first, second, third])
+    expect([...walked.keys()]).toEqual(["p2", "p1", "p3"])
+    writeResponses({
+      [`gmail.search_threads@${personalTag}`]: { threads: [p1, mailThread("p4", 0, baseNow)] },
+    })
+    const eP4 = expectedGmailEvent("p4", 0, baseNow, "personal")
+    const polled = await expectFreshEventsPage(journalPath, "personal", { source: "gmail", scope, cursor: third["cursor"] as string, limit: 10 }, {
+      source: "gmail",
+      account: "personal",
+      owner: PERSONAL_OWNER,
+      events: [eP1, eP4],
+      more: false,
+      scope,
+    }, gmailSearchCalls("personal", "label:work", baseNow - DRAIN_OVERLAP_MS))
+    expect((polled["events"] as Record<string, unknown>[]).find((event) => event["external_id"] === "p1")).toEqual(walked.get("p1"))
+    expect(networkAttempts).toEqual([])
   })
 })
 
@@ -1766,7 +2254,74 @@ describe("deliberate wrong-answer controls", () => {
         calls: [call],
         answer: { ...answer, output: { ...send.expectedCommitOutput, result: { id: "wrong-result" } } },
       }),
-    ).toThrow(/returned output/)
+    ).toThrow(/complete commit answer/)
+
+    expect(() =>
+      verifyActionRun(send, {
+        account: "work",
+        beforeState: before,
+        afterState: after,
+        calls: [call],
+        answer: { ...answer, extra: null },
+      }),
+    ).toThrow(/complete commit answer/)
+    const previewAnswer = { planId: "plan-example", method: send.commitMethod, ...send.expectedPreview, trust: "untrusted" }
+    verifyPreviewAnswer(send, previewAnswer)
+    expect(() => verifyPreviewAnswer(send, { ...previewAnswer, extra: null })).toThrow(/exact keys/)
+    expect(() => verifyPreviewAnswer(send, { ...previewAnswer, output: { ...previewAnswer.output, extra: null } })).toThrow(/exact output/)
+    expect(() => verifyPreviewAnswer(send, { ...previewAnswer, changes: [...previewAnswer.changes, "extra"] })).toThrow(/exact changes/)
+
+    const expectedPermission = permissionExpectation("gws.commit_send", "approve", { required: true })
+    const validPermission = {
+      action: "gws.commit_send",
+      resources: expectedPermission.resources,
+      metadata: { required: true, input: { account: "work", planId: "plan-example" } },
+      save: undefined,
+    }
+    verifyPermissionEvaluation(validPermission, expectedPermission)
+    expect(() =>
+      verifyPermissionEvaluation(
+        { ...validPermission, resources: [...expectedPermission.resources, "personal:gmail.send_message"] },
+        expectedPermission,
+      ),
+    ).toThrow(/exact resources/)
+    expect(() =>
+      verifyPermissionEvaluation(
+        { ...validPermission, metadata: { required: true, input: { account: "personal", planId: "plan-example" } } },
+        expectedPermission,
+      ),
+    ).toThrow(/metadata alias/)
+    expect(() =>
+      verifyPermissionEvaluation(
+        { ...validPermission, metadata: { required: true, input: { account: "work", planId: "plan-example" }, extra: null } },
+        expectedPermission,
+      ),
+    ).toThrow(/unexpected keys/)
+
+    const expectedForm = { operation: "gmail.send_message", account: "work" }
+    const validForm: FormRecord = {
+      id: "form-example",
+      sessionID: "ses_unit",
+      title: "Google Workspace approval required",
+      metadata: { operation: "gmail.send_message", account: "work" },
+      fields: expectedFormFields(),
+      decision: "ALLOW_ONCE",
+      gets: 1,
+      cancelCalls: 0,
+    }
+    verifyFormRecord(validForm, expectedForm)
+    expect(() =>
+      verifyFormRecord(
+        {
+          ...validForm,
+          fields: expectedFormFields().map((field) => ({ ...field, description: "Foreign prompt description." })),
+        },
+        expectedForm,
+      ),
+    ).toThrow(/complete fields and description/)
+    expect(() =>
+      verifyFormRecord({ ...validForm, metadata: { operation: "gmail.send_message", account: "personal" } }, expectedForm),
+    ).toThrow(/metadata binding/)
 
     const undeclared = JSON.parse(JSON.stringify(after)) as { accounts: { personal: { revoked: boolean } } }
     undeclared.accounts.personal.revoked = true
@@ -1887,12 +2442,51 @@ describe("deliberate wrong-answer controls", () => {
     expect(() => verifyCursorPage({ ...page, events: [...events, extraEvent] }, expected)).toThrow(/event count/)
     expect(() => verifyCursorWalk(walked, [{ ...page, events: [events[0], events[0]] }])).toThrow(/duplicate|ordered complete/)
     expect(() => verifyCursorWalk(new Map([[String(events[0]!["external_id"]), events[0]!]]), [page])).toThrow(/ordered complete/)
+    const exactCall: GwsCallRecord = {
+      argv: ["gmail", "search_threads", "--query=in:inbox after:99", "--pageSize=50"],
+      tokenPresent: true,
+      tokenTag: credentialTag(GWS_WORK_VALUE),
+      tokenInArgv: false,
+      telemetry: "0",
+    }
+    verifySubprocessAttempts("exact cursor query", [exactCall], [{ argv: exactCall.argv, account: "work" }])
+    expect(() =>
+      verifySubprocessAttempts(
+        "wrong cursor query/time",
+        [{ ...exactCall, argv: ["gmail", "search_threads", "--query=in:inbox after:98", "--pageSize=50"] }],
+        [{ argv: exactCall.argv, account: "work" }],
+      ),
+    ).toThrow(/exact argv/)
+  })
+
+  it("records malformed attempts flanking a success before validation", () => {
+    const tracePath = join(scratch, "malformed-trace.jsonl")
+    rmSync(tracePath, { force: true })
+    const env: NodeJS.ProcessEnv = { ...process.env, FAKE_GWSCLI_LOG: tracePath }
+    delete env["FAKE_GWSCLI_STATE"]
+    delete env["FAKE_GWSCLI_RESPONSES"]
+    const malformedEmpty = spawnSync(fake.binary, [], { env, encoding: "utf8" })
+    const malformedShort = spawnSync(fake.binary, ["calendar"], { env, encoding: "utf8" })
+    const success = spawnSync(fake.binary, ["drive", "trash_file", "--fileId=file-other"], { env, encoding: "utf8" })
+    expect(malformedEmpty.status).toBe(2)
+    expect(malformedShort.status).toBe(2)
+    expect(success.status).toBe(0)
+    const trace = readFileSync(tracePath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as GwsCallRecord)
+    expect(trace.map((entry) => entry.argv)).toEqual([
+      [],
+      ["calendar"],
+      ["drive", "trash_file", "--fileId=file-other"],
+    ])
+    expect(trace.slice(0, 2).every((entry) => entry.tokenPresent === false && entry.tokenTag === null)).toBe(true)
+    expect(() =>
+      verifySubprocessAttempts("only success", trace, [{ argv: ["drive", "trash_file", "--fileId=file-other"], account: "work" }]),
+    ).toThrow(/subprocess attempts/)
   })
 })
 
-function manifestMethods(): Record<string, { commits?: string; class?: string }> {
+function manifestMethods(): Record<string, { commits?: string; class?: string; accounts?: string; operations?: readonly string[] }> {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-    capabilities: { methods: Record<string, { commits?: string; class?: string }> }
+    capabilities: { methods: Record<string, { commits?: string; class?: string; accounts?: string; operations?: readonly string[] }> }
   }
   return pkg.capabilities.methods
 }

@@ -42,24 +42,33 @@ operation, page token and account tag for cursor restart tests.
 
 `test/unit/conformance-fixture.test.ts` drives the actual registered plugin paths from the byte-checked packed entry
 (`dist/index.js` and `package.json` extracted from the packed tarball and compared byte for byte to the repository
-files) with the controlled fake gwscli. It covers all 30 action plan/commit pairs, the two account-only write methods
-and all four cursor sources. Every action checks its evaluated permission asks and one-time confirmation form
-decisions, the declined ask, fresh approved commit, exact subprocess argv and complete attempt counts, expected reads,
-returned output, complete synthetic provider state and storage readback (including export files, attachment removal,
-sheet rows and full dynamic account records), replay and restart replay. The account tests check exact registered
-`accounts_list` responses, integration and method registrations and unchanged sibling identity. The cursor tests check
-typed nonempty complete pages, ordered event identities and hashes, restart continuation, wrong-alias continuation,
-changed owner, cursor tampering and exact overlap. Deliberate wrong-answer controls must fail the oracle, including a
-missing host approval and a missing gwscli form decision.
+files) with the controlled fake gwscli. The controlled fixture records every invocation before argument or version
+validation, including malformed attempts, so complete attempt counts stay visible. It covers all 30 action plan/commit
+pairs, the two account-only write methods and all four cursor sources. Every action checks its exact evaluated
+permission actions, resources, metadata alias and one-time confirmation form decisions including the complete form
+description, the declined ask, fresh approved commit, entire independent preview and commit answers, exact subprocess
+argv and complete attempt counts, expected reads, returned output, complete synthetic provider state and storage
+readback (including export files, attachment removal, sheet rows and full dynamic account records), provider response
+and stored identity alignment, replay and restart replay. The account tests replay declined mutations across restart,
+check exact registered `accounts_list`, status alias state and integration and method registrations, and keep host
+connections explicit without automatic ready connections. The cursor tests check typed nonempty complete pages,
+ordered event identities and hashes, exact query and time filters, restart continuation, wrong-alias continuation,
+changed owner, cursor tampering, exact overlap and a successful personal alias walk with terminal continuation.
+Deliberate wrong-answer controls must fail the oracle, including a missing host approval, a missing gwscli form
+decision, foreign resources, personal metadata on work, extra null fields on previews and commit answers, malformed
+attempt traces and cursor query mismatches.
 
 `test/conformance/synthetic-fixture.ts` exports `createFixture(factory = syntheticProviderFixture, options)`. Passing
 the same public `syntheticProviderFixture` factory or compatible wrapper keeps the caller and `runConformance` on one
-trusted fixture identity. The fixture model and oracle live in `test/support/gws-conformance-fixture.ts`. The contract
-v0.8.3 generic synthetic worker observes fetch, MCP and synthetic integration credentials only. It cannot yet observe a
-spawned gwscli process, local export files, dynamic account storage or revocation callbacks, and its fixture options
-cannot supply the plugin's binary path or execution roots. This suite never manufactures provider effect records for
-Workspace calls; it records the real plugin callbacks and fake gwscli observations and keeps the public fixture ready
-for a future subprocess and account-state worker adapter.
+trusted fixture identity. The fixture test captures immutable independent expectations before invoking the injected
+factory, compares the complete captured spec and returned fixture fields including callback absence and fixture
+identity, and checks substitutions of plugin, mail body and account access fail. The fixture model and oracle live in
+`test/support/gws-conformance-fixture.ts`. The contract v0.8.3 generic synthetic worker observes fetch, MCP and
+synthetic integration credentials only. It cannot yet observe a spawned gwscli process, local export files, dynamic
+account storage or revocation callbacks, and its fixture options cannot supply the plugin's binary path or execution
+roots. This suite never manufactures provider effect records for Workspace calls; it records the real plugin callbacks
+and fake gwscli observations and keeps the public fixture ready for a future subprocess and account-state worker
+adapter.
 
 ## Fixtures
 

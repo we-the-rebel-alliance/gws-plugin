@@ -42,6 +42,7 @@ export interface GwsActionCase {
   readonly planInput: Readonly<Record<string, unknown>>
   readonly expectedArgv: readonly string[] | null
   readonly expectedPreviewReads?: readonly (readonly string[])[]
+  readonly expectedPreview: GwsExpectedPreview
   readonly expectedCommitOutput: Readonly<Record<string, unknown>>
   readonly expectedState: SyntheticStateTransition
 }
@@ -74,7 +75,7 @@ export interface GwsActionObservation {
   readonly beforeState: unknown
   readonly afterState: unknown
   readonly calls: readonly GwsCallRecord[]
-  readonly answer: { readonly output: unknown; readonly trust: string }
+  readonly answer: unknown
 }
 
 function clone<T>(value: T): T {
@@ -241,6 +242,623 @@ export function gwsConformanceAccounts(): NonNullable<SyntheticProviderFixtureSp
   ]
 }
 
+export interface GwsExpectedPreview {
+  readonly output: Readonly<Record<string, unknown>>
+  readonly changes: readonly string[]
+  readonly reaches?: readonly { readonly id: string; readonly label?: string }[]
+  readonly cost: string
+}
+
+const GWS_PREVIEW_TEMPLATE: Readonly<Record<string, GwsExpectedPreview>> = {
+  "gws.write": {
+  "output": {
+    "operation": "drive.create_file",
+    "service": "drive",
+    "category": "write",
+    "preview": {
+      "command": "gwscli drive create_file",
+      "args": [
+        "gwscli",
+        "drive",
+        "create_file",
+        "--title=[redacted]"
+      ]
+    }
+  },
+  "changes": [
+    "write drive.create_file on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.send": {
+  "output": {
+    "operation": "calendar.update_event",
+    "service": "calendar",
+    "category": "send",
+    "preview": {
+      "command": "gwscli calendar update_event",
+      "args": [
+        "gwscli",
+        "calendar",
+        "update_event",
+        "--eventId=evt-7f3c9a",
+        "--summary=[redacted]",
+        "--addedAttachments=__ATTACHMENT__",
+        "--removedAttachmentFileUrls=https://drive.google.com/file/d/example-old/view",
+        "--addedAttendeeEmails=new.guest@example.test"
+      ],
+      "reaches": [
+        "new.guest@example.test"
+      ]
+    }
+  },
+  "changes": [
+    "send calendar.update_event on work",
+    "Change the event evt-7f3c9a.",
+    "Set the event title to \"Conformance review\".",
+    "Invite attendee(s) new.guest@example.test to the event.",
+    "Add attachment(s) __ATTACHMENT__ to the event.",
+    "Remove attachment(s) https://drive.google.com/file/d/example-old/view from the event.",
+    "Google's default mails all event guests (notificationLevel ALL).",
+    "Read 1 local file"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "new.guest@example.test"
+    }
+  ]
+},
+  "gws.share": {
+  "output": {
+    "operation": "drive.share_file",
+    "service": "drive",
+    "category": "share",
+    "preview": {
+      "command": "gwscli drive share_file",
+      "args": [
+        "gwscli",
+        "drive",
+        "share_file",
+        "--fileId=file-example",
+        "--role=reader",
+        "--emailAddress=recipient@example.test"
+      ],
+      "reaches": [
+        "recipient@example.test"
+      ]
+    }
+  },
+  "changes": [
+    "Share the Drive file file-example with recipient@example.test as reader."
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "recipient@example.test"
+    }
+  ]
+},
+  "gws.delete": {
+  "output": {
+    "operation": "drive.trash_file",
+    "service": "drive",
+    "category": "delete",
+    "preview": {
+      "command": "gwscli drive trash_file",
+      "args": [
+        "gwscli",
+        "drive",
+        "trash_file",
+        "--fileId=file-other"
+      ]
+    }
+  },
+  "changes": [
+    "delete drive.trash_file on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.export": {
+  "output": {
+    "operation": "drive.download_file_content",
+    "service": "drive",
+    "category": "export",
+    "preview": {
+      "command": "gwscli drive download_file_content",
+      "args": [
+        "gwscli",
+        "drive",
+        "download_file_content",
+        "--fileId=file-example",
+        "--destinationPath=__EXPORT__"
+      ],
+      "destinationPath": "__EXPORT__"
+    }
+  },
+  "changes": [
+    "export drive.download_file_content on work",
+    "Write __EXPORT__"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.revoke": {
+  "output": {
+    "account": "work",
+    "revoked": true
+  },
+  "changes": [
+    "Revoke the Google Workspace sign-in state and delete local audit metadata for account \"work\" only."
+  ],
+  "cost": "Revoking local sign-in state is free."
+},
+  "gws.mail.reply": {
+  "output": {
+    "threadId": "thread-example",
+    "subject": "Re: Quarterly plan",
+    "to": [
+      "ana.silva@example.test"
+    ],
+    "body": "Thank you."
+  },
+  "changes": [
+    "Send a reply to 1 person in the thread \"Re: Quarterly plan\".",
+    "send gmail.reply on work",
+    "To: ana.silva@example.test",
+    "Body (10 chars): Thank you."
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "ana.silva@example.test"
+    }
+  ]
+},
+  "gws.mail.archive": {
+  "output": {
+    "threadId": "thread-example",
+    "subject": "Quarterly plan",
+    "from": "Ana Silva",
+    "url": "https://mail.google.com/mail/u/0/#all/thread-example"
+  },
+  "changes": [
+    "Remove the thread \"Quarterly plan\" from the inbox.",
+    "write gmail.unlabel_thread on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.mail.send": {
+  "output": {
+    "account": "work",
+    "action": "gws.mail.send",
+    "operation": "gmail.send_message",
+    "category": "send",
+    "subject": "Conformance send",
+    "to": [
+      "recipient@example.test"
+    ],
+    "cc": [
+      "copy@example.test"
+    ],
+    "bcc": [
+      "blind@example.test"
+    ],
+    "body": "Body text."
+  },
+  "changes": [
+    "Send \"Conformance send\" to 1 recipient(s).",
+    "To: recipient@example.test",
+    "Cc: copy@example.test",
+    "Bcc: blind@example.test",
+    "Body (10 chars): Body text.",
+    "send gmail.send_message on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "recipient@example.test"
+    },
+    {
+      "id": "copy@example.test",
+      "label": "cc"
+    },
+    {
+      "id": "blind@example.test",
+      "label": "bcc"
+    }
+  ]
+},
+  "gws.mail.forward": {
+  "output": {
+    "account": "work",
+    "action": "gws.mail.forward",
+    "operation": "gmail.forward",
+    "category": "send",
+    "messageId": "message-example",
+    "to": [
+      "recipient@example.test"
+    ],
+    "forwardText": "FYI"
+  },
+  "changes": [
+    "Forward the message message-example to 1 recipient(s).",
+    "To: recipient@example.test",
+    "Forward note (3 chars): FYI",
+    "send gmail.forward on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "recipient@example.test"
+    }
+  ]
+},
+  "gws.mail.draft": {
+  "output": {
+    "account": "work",
+    "action": "gws.mail.draft",
+    "operation": "gmail.create_draft",
+    "category": "write"
+  },
+  "changes": [
+    "Save a draft titled \"Conformance draft\".",
+    "write gmail.create_draft on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "recipient@example.test"
+    }
+  ]
+},
+  "gws.mail.label": {
+  "output": {
+    "account": "work",
+    "action": "gws.mail.label",
+    "operation": "gmail.label_thread",
+    "category": "write"
+  },
+  "changes": [
+    "Label the thread thread-example with 1 label(s).",
+    "write gmail.label_thread on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.mail.trash": {
+  "output": {
+    "account": "work",
+    "action": "gws.mail.trash",
+    "operation": "gmail.trash_thread",
+    "category": "delete"
+  },
+  "changes": [
+    "Move the thread thread-example to the trash.",
+    "delete gmail.trash_thread on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.calendar.rsvp": {
+  "output": {
+    "account": "work",
+    "action": "gws.calendar.rsvp",
+    "operation": "calendar.respond_to_event",
+    "category": "send",
+    "responseComment": "I will attend."
+  },
+  "changes": [
+    "Answer the invitation evt-7f3c9a with \"accepted\".",
+    "Comment (14 chars): I will attend.",
+    "Google will notify the organiser (ana.silva@example.test).",
+    "send calendar.respond_to_event on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "ana.silva@example.test",
+      "label": "organiser"
+    }
+  ]
+},
+  "gws.calendar.propose-time": {
+  "output": {
+    "account": "work",
+    "action": "gws.calendar.propose-time",
+    "operation": "calendar.respond_to_event",
+    "category": "send",
+    "responseStatus": "tentative",
+    "responseComment": "Proposed new time: 2027-01-05T10:00:00Z to 2027-01-05T10:30:00Z (UTC). Conformance proposal"
+  },
+  "changes": [
+    "Propose another time for invitation evt-7f3c9a by answering \"tentative\" with a comment (this does not move the event).",
+    "Comment (91 chars): Proposed new time: 2027-01-05T10:00:00Z to 2027-01-05T10:30:00Z (UTC). Conformance proposal",
+    "Google will notify the organiser (ana.silva@example.test).",
+    "send calendar.respond_to_event on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "ana.silva@example.test",
+      "label": "organiser"
+    }
+  ]
+},
+  "gws.calendar.event-create": {
+  "output": {
+    "account": "work",
+    "action": "gws.calendar.event-create",
+    "operation": "calendar.create_event",
+    "category": "send"
+  },
+  "changes": [
+    "Create the event \"Conformance review\" from 2027-01-06T10:00:00Z to 2027-01-06T11:00:00Z.",
+    "send calendar.create_event on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "guest@example.test"
+    },
+    {
+      "id": "second@example.test"
+    }
+  ]
+},
+  "gws.calendar.event-update": {
+  "output": {
+    "account": "work",
+    "action": "gws.calendar.event-update",
+    "operation": "calendar.update_event",
+    "category": "send"
+  },
+  "changes": [
+    "Change the event evt-7f3c9a. Set the event title to \"Quarterly review, moved\". Set the event location to \"Room 5\". Invite attendee(s) new.guest@example.test to the event. Remove attendee(s) sam.okafor@example.test from the event; they will be removed from its guest list.",
+    "Google will mail 1 existing guest(s) (notificationLevel ALL).",
+    "send calendar.update_event on work",
+    "Change the event evt-7f3c9a.",
+    "Set the event title to \"Quarterly review, moved\".",
+    "Set the event location to \"Room 5\".",
+    "Invite attendee(s) new.guest@example.test to the event.",
+    "Remove attendee(s) sam.okafor@example.test from the event; they will be removed from its guest list."
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "new.guest@example.test"
+    },
+    {
+      "id": "sam.okafor@example.test",
+      "label": "guest"
+    }
+  ]
+},
+  "gws.calendar.event-delete": {
+  "output": {
+    "account": "work",
+    "action": "gws.calendar.event-delete",
+    "operation": "calendar.delete_event",
+    "category": "delete"
+  },
+  "changes": [
+    "Delete the event evt-7f3c9a.",
+    "Google will mail 1 guest(s) (notificationLevel ALL).",
+    "delete calendar.delete_event on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "sam.okafor@example.test",
+      "label": "guest"
+    }
+  ]
+},
+  "gws.chat.send": {
+  "output": {
+    "account": "work",
+    "action": "gws.chat.send",
+    "operation": "chat.send_message",
+    "category": "send"
+  },
+  "changes": [
+    "Send the Chat message \"Conformance message.\" to the Chat conversation spaces/AAAA in thread spaces/AAAA/threads/t1.",
+    "send chat.send_message on work",
+    "Recipients unknown: Chat recipients are a conversation or message id, not an email address"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "spaces/AAAA"
+    }
+  ]
+},
+  "gws.chat.react": {
+  "output": {
+    "account": "work",
+    "action": "gws.chat.react",
+    "operation": "chat.add_reaction",
+    "category": "send"
+  },
+  "changes": [
+    "React to the Chat message spaces/AAAA/messages/msg-1 with 👍.",
+    "send chat.add_reaction on work",
+    "Recipients unknown: Chat recipients are a conversation or message id, not an email address"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "spaces/AAAA/messages/msg-1"
+    }
+  ]
+},
+  "gws.chat.mark-read": {
+  "output": {
+    "account": "work",
+    "action": "gws.chat.mark-read",
+    "operation": "chat.mark_as_read",
+    "category": "write"
+  },
+  "changes": [
+    "Mark 1 Chat conversation(s) read.",
+    "write chat.mark_as_read on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.tasks.create": {
+  "output": {
+    "account": "work",
+    "action": "gws.tasks.create",
+    "operation": "tasks.create_task",
+    "category": "write"
+  },
+  "changes": [
+    "Add the task \"Conformance task\".",
+    "write tasks.create_task on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.tasks.complete": {
+  "output": {
+    "account": "work",
+    "action": "gws.tasks.complete",
+    "operation": "tasks.complete_task",
+    "category": "write"
+  },
+  "changes": [
+    "Complete the task task-1.",
+    "write tasks.complete_task on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.tasks.delete": {
+  "output": {
+    "account": "work",
+    "action": "gws.tasks.delete",
+    "operation": "tasks.delete_task",
+    "category": "delete"
+  },
+  "changes": [
+    "Delete the task task-1 and the whole recurring series (Google cannot restore a deleted series).",
+    "delete tasks.delete_task on work",
+    "Google cannot restore a deleted recurring series."
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.drive.share": {
+  "output": {
+    "account": "work",
+    "action": "gws.drive.share",
+    "operation": "drive.share_file",
+    "category": "share"
+  },
+  "changes": [
+    "Share the Drive file file-example with recipient@example.test as reader."
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "recipient@example.test"
+    }
+  ]
+},
+  "gws.drive.comment": {
+  "output": {
+    "account": "work",
+    "action": "gws.drive.comment",
+    "operation": "drive.add_comment_reply",
+    "category": "send",
+    "commentId": "comment-1",
+    "fileId": "file-example",
+    "replyContent": "Thank you."
+  },
+  "changes": [
+    "Reply to the comment comment-1 on the Drive file file-example.",
+    "Comment (10 chars): Thank you.",
+    "send drive.add_comment_reply on work",
+    "Recipients unknown: the comment's audience is not named in the input"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge.",
+  "reaches": [
+    {
+      "id": "the comment's audience"
+    }
+  ]
+},
+  "gws.drive.trash": {
+  "output": {
+    "account": "work",
+    "action": "gws.drive.trash",
+    "operation": "drive.trash_file",
+    "category": "delete"
+  },
+  "changes": [
+    "Move the Drive file file-other to the trash.",
+    "delete drive.trash_file on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.docs.update": {
+  "output": {
+    "account": "work",
+    "action": "gws.docs.update",
+    "operation": "docs.update_doc",
+    "category": "write"
+  },
+  "changes": [
+    "Apply 1 change(s) to the Google Doc document-example.",
+    "Change 1: insertText \"Conformance update.\" (19 chars) at index 1",
+    "write docs.update_doc on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.sheets.append": {
+  "output": {
+    "account": "work",
+    "action": "gws.sheets.append",
+    "operation": "sheets.append_values",
+    "category": "write"
+  },
+  "changes": [
+    "Append 2 row(s) to sheet-example at Sheet1!A1: [\"one,two\",\"three,four\"].",
+    "write sheets.append_values on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+  "gws.slides.update": {
+  "output": {
+    "account": "work",
+    "action": "gws.slides.update",
+    "operation": "slides.update_presentation",
+    "category": "write"
+  },
+  "changes": [
+    "Apply 1 change(s) to the Google Slides presentation presentation-example.",
+    "Change 1: createSlide: {\"createSlide\":{}}",
+    "write slides.update_presentation on work"
+  ],
+  "cost": "Counts against your Google Cloud project's Google Workspace quotas; gwscli itself has no separate tool charge."
+},
+}
+
+function replacePreviewTokens(value: unknown, tokens: Readonly<Record<string, string>>): unknown {
+  if (typeof value === "string") {
+    let next = value
+    for (const [token, replacement] of Object.entries(tokens)) next = next.replaceAll(token, replacement)
+    return next
+  }
+  if (Array.isArray(value)) return value.map((item) => replacePreviewTokens(item, tokens))
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, replacePreviewTokens(item, tokens)]))
+  }
+  return value
+}
+
+export function gwsPreviewExpectations(options: GwsFixtureOptions = {}): Readonly<Record<string, GwsExpectedPreview>> {
+  const tokens = {
+    __ATTACHMENT__: options.attachmentPath ?? GWS_DEFAULT_ATTACHMENT_PATH,
+    __EXPORT__: options.exportPath ?? GWS_DEFAULT_EXPORT_PATH,
+  }
+  return replacePreviewTokens(GWS_PREVIEW_TEMPLATE, tokens) as Readonly<Record<string, GwsExpectedPreview>>
+}
+
 export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsActionCase[] {
   const attachmentPath = options.attachmentPath ?? GWS_DEFAULT_ATTACHMENT_PATH
   const exportPath = options.exportPath ?? GWS_DEFAULT_EXPORT_PATH
@@ -249,7 +867,8 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
   const responseComment = "I will attend."
   const proposedTimeComment = "Proposed new time: 2027-01-05T10:00:00Z to 2027-01-05T10:30:00Z (UTC). Conformance proposal"
   const accountPath = ["accounts", "work"] as const
-  return [
+  const previews = gwsPreviewExpectations({ attachmentPath, exportPath })
+  const cases: Omit<GwsActionCase, "expectedPreview">[] = [
     {
       id: "gws.write",
       planMethod: "plan_write",
@@ -263,7 +882,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         operation: "drive.create_file",
         category: "write",
         service: "drive",
-        result: { id: "file-created-example", title: "Conformance report" },
+        result: { id: "file-created-3", title: "Conformance report" },
       },
       expectedState: {
         path: [...accountPath, "drive", "files", "file-created-3"],
@@ -507,7 +1126,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         before: [],
         after: [
           {
-            id: "sent-1",
+            id: "msg-example",
             kind: "message",
             to: ["recipient@example.test"],
             cc: ["copy@example.test"],
@@ -545,7 +1164,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         before: [],
         after: [
           {
-            id: "forward-1",
+            id: "msg-forward-example",
             kind: "forward",
             messageId: "message-example",
             to: ["recipient@example.test"],
@@ -576,7 +1195,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.mail.draft",
         operation: "gmail.create_draft",
         category: "write",
-        result: { id: "draft-example", message: { id: "message-draft" } },
+        result: { id: "draft-1", message: { id: "message-draft-1" } },
       },
       expectedState: {
         path: [...accountPath, "gmail", "drafts"],
@@ -662,7 +1281,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.calendar.rsvp",
         operation: "calendar.respond_to_event",
         category: "send",
-        result: { id: "evt-7f3c9a", responseStatus: "accepted" },
+        result: { id: "response-1", responseStatus: "accepted" },
       },
       expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
@@ -704,7 +1323,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.calendar.propose-time",
         operation: "calendar.respond_to_event",
         category: "send",
-        result: { id: "evt-7f3c9a", responseStatus: "tentative" },
+        result: { id: "response-1", responseStatus: "tentative" },
       },
       expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
@@ -760,7 +1379,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.calendar.event-create",
         operation: "calendar.create_event",
         category: "send",
-        result: { id: "evt-created", summary: "Conformance review" },
+        result: { id: "evt-created-2", summary: "Conformance review" },
       },
       expectedState: {
         path: [...accountPath, "calendar", "events", "evt-created-2"],
@@ -876,7 +1495,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.chat.send",
         operation: "chat.send_message",
         category: "send",
-        result: { name: "spaces/AAAA/messages/msg-new" },
+        result: { name: "spaces/AAAA/messages/chat-message-1" },
       },
       expectedState: {
         path: [...accountPath, "chat", "messages"],
@@ -910,7 +1529,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.chat.react",
         operation: "chat.add_reaction",
         category: "send",
-        result: { name: "spaces/AAAA/messages/msg-1/reactions/r-1" },
+        result: { name: "spaces/AAAA/messages/msg-1/reactions/chat-reaction-1" },
       },
       expectedState: {
         path: [...accountPath, "chat", "reactions"],
@@ -982,7 +1601,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.tasks.create",
         operation: "tasks.create_task",
         category: "write",
-        result: { id: "task-new", title: "Conformance task" },
+        result: { id: "task-new-2", title: "Conformance task" },
       },
       expectedState: {
         path: [...accountPath, "tasks", "tasks", "task-new-2"],
@@ -1094,7 +1713,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         action: "gws.drive.comment",
         operation: "drive.add_comment_reply",
         category: "send",
-        result: { id: "reply-example" },
+        result: { id: "comment-1" },
       },
       expectedState: {
         path: [...accountPath, "drive", "comments"],
@@ -1238,6 +1857,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       },
     },
   ]
+  return cases.map((entry) => ({ ...entry, expectedPreview: previews[entry.id]! }))
 }
 
 export function gwsAccountWriteCases(): readonly GwsAccountWriteCase[] {
@@ -1382,6 +2002,22 @@ export function withoutStatePath(state: unknown, path: readonly string[]): unkno
   return { ...next, [head]: withoutStatePath(next[head], rest) }
 }
 
+export function verifyPreviewAnswer(entry: GwsActionCase, answer: unknown): void {
+  assert.equal(isRecord(answer), true, `preview ${entry.id} is an object`)
+  const preview = answer as Record<string, unknown>
+  const expected = entry.expectedPreview
+  const keys = ["changes", "cost", "method", "output", "planId", "trust", ...(expected.reaches === undefined ? [] : ["reaches"])].sort()
+  assert.deepStrictEqual(Object.keys(preview).sort(), keys, `preview ${entry.id} has exact keys`)
+  assert.equal(isNonEmptyString(preview["planId"]), true, `preview ${entry.id} planId is nonempty`)
+  assert.equal(preview["method"], entry.commitMethod, `preview ${entry.id} method`)
+  assert.equal(preview["trust"], "untrusted", `preview ${entry.id} trust`)
+  assert.deepStrictEqual(preview["output"], expected.output, `preview ${entry.id} exact output`)
+  assert.deepStrictEqual(preview["changes"], expected.changes, `preview ${entry.id} exact changes`)
+  assert.equal(preview["cost"], expected.cost, `preview ${entry.id} exact cost`)
+  if (expected.reaches === undefined) assert.equal(Object.hasOwn(preview, "reaches"), false, `preview ${entry.id} has no reaches`)
+  else assert.deepStrictEqual(preview["reaches"], expected.reaches, `preview ${entry.id} exact reaches`)
+}
+
 export function verifyActionRun(entry: GwsActionCase, observation: GwsActionObservation): void {
   assert.equal(observation.account, entry.account, `action ${entry.id} account`)
   const expectedAfter = applyExpectedTransition(observation.beforeState, entry.expectedState)
@@ -1389,8 +2025,11 @@ export function verifyActionRun(entry: GwsActionCase, observation: GwsActionObse
   const outsideBefore = withoutStatePath(observation.beforeState, entry.expectedState.path)
   const outsideAfter = withoutStatePath(observation.afterState, entry.expectedState.path)
   assert.deepStrictEqual(outsideAfter, outsideBefore, `action ${entry.id} changed state outside its declared path`)
-  assert.equal(observation.answer.trust, "untrusted", `action ${entry.id} trust`)
-  assert.deepStrictEqual(observation.answer.output, entry.expectedCommitOutput, `action ${entry.id} returned output`)
+  assert.deepStrictEqual(
+    observation.answer,
+    { output: entry.expectedCommitOutput, trust: "untrusted" },
+    `action ${entry.id} complete commit answer`,
+  )
 
   if (entry.expectedArgv === null) {
     assert.equal(observation.calls.length, 0, `action ${entry.id} made unexpected subprocess calls`)
@@ -1414,7 +2053,7 @@ export function verifyAccountWriteRun(entry: GwsAccountWriteCase, beforeState: u
 
 export interface GwsExpectedAttempt {
   readonly argv: readonly string[]
-  readonly account: "work" | "personal"
+  readonly account?: "work" | "personal"
 }
 
 export function verifySubprocessAttempts(label: string, calls: readonly GwsCallRecord[], expected: readonly GwsExpectedAttempt[]): void {
@@ -1422,14 +2061,19 @@ export function verifySubprocessAttempts(label: string, calls: readonly GwsCallR
   for (const [index, call] of calls.entries()) {
     const wanted = expected[index]!
     assert.deepStrictEqual(call.argv, wanted.argv, `${label} attempt ${index + 1} exact argv`)
-    assert.equal(call.tokenPresent, true, `${label} attempt ${index + 1} token presence`)
-    assert.equal(call.tokenInArgv, false, `${label} attempt ${index + 1} token in argv`)
     assert.equal(call.telemetry, "0", `${label} attempt ${index + 1} telemetry disabled`)
-    assert.equal(
-      call.tokenTag,
-      credentialTag(wanted.account === "work" ? GWS_WORK_VALUE : GWS_PERSONAL_VALUE),
-      `${label} attempt ${index + 1} account token separation`,
-    )
+    assert.equal(call.tokenInArgv, false, `${label} attempt ${index + 1} token in argv`)
+    if (wanted.account === undefined) {
+      assert.equal(call.tokenPresent, false, `${label} attempt ${index + 1} probe token absence`)
+      assert.equal(call.tokenTag, null, `${label} attempt ${index + 1} probe token tag`)
+    } else {
+      assert.equal(call.tokenPresent, true, `${label} attempt ${index + 1} token presence`)
+      assert.equal(
+        call.tokenTag,
+        credentialTag(wanted.account === "work" ? GWS_WORK_VALUE : GWS_PERSONAL_VALUE),
+        `${label} attempt ${index + 1} account token separation`,
+      )
+    }
   }
 }
 
