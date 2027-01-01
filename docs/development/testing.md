@@ -40,19 +40,26 @@ operation, page token and account tag for cursor restart tests.
 
 ## Programmatic conformance coverage
 
-`test/unit/conformance-fixture.test.ts` drives the actual registered plugin paths with the controlled fake gwscli. It
-covers all 30 action plan/commit pairs, the two account-only write methods and all four cursor sources. For every action
-it observes the declined ask, fresh approved commit, exact subprocess flags, returned output, complete synthetic state
-with readback (including export files, attachment removal and sheet rows), replay and restart replay. It also checks
-two-alias separation and deliberate wrong-answer controls that must fail the oracle.
+`test/unit/conformance-fixture.test.ts` drives the actual registered plugin paths from the byte-checked packed entry
+(`dist/index.js` and `package.json` extracted from the packed tarball and compared byte for byte to the repository
+files) with the controlled fake gwscli. It covers all 30 action plan/commit pairs, the two account-only write methods
+and all four cursor sources. Every action checks its evaluated permission asks and one-time confirmation form
+decisions, the declined ask, fresh approved commit, exact subprocess argv and complete attempt counts, expected reads,
+returned output, complete synthetic provider state and storage readback (including export files, attachment removal,
+sheet rows and full dynamic account records), replay and restart replay. The account tests check exact registered
+`accounts_list` responses, integration and method registrations and unchanged sibling identity. The cursor tests check
+typed nonempty complete pages, ordered event identities and hashes, restart continuation, wrong-alias continuation,
+changed owner, cursor tampering and exact overlap. Deliberate wrong-answer controls must fail the oracle, including a
+missing host approval and a missing gwscli form decision.
 
-`test/support/gws-conformance-fixture.ts` exports the typed factory `createGwsSyntheticProviderFixture`. It accepts the
-caller's public `syntheticProviderFixture` factory and builds the trusted fixture with the same accounts, state, inputs
-and expected effects. The contract v0.8.3 generic synthetic worker observes fetch, MCP and synthetic integration
-credentials only. It cannot yet observe a spawned gwscli process, local export files, dynamic account storage or
-revocation callbacks, so this suite never supplies fake fetch or MCP effects for Workspace provider calls; it records
-the real plugin and fake gwscli observations and keeps the public fixture ready for a future subprocess and account-state
-worker adapter.
+`test/conformance/synthetic-fixture.ts` exports `createFixture(factory = syntheticProviderFixture, options)`. Passing
+the same public `syntheticProviderFixture` factory or compatible wrapper keeps the caller and `runConformance` on one
+trusted fixture identity. The fixture model and oracle live in `test/support/gws-conformance-fixture.ts`. The contract
+v0.8.3 generic synthetic worker observes fetch, MCP and synthetic integration credentials only. It cannot yet observe a
+spawned gwscli process, local export files, dynamic account storage or revocation callbacks, and its fixture options
+cannot supply the plugin's binary path or execution roots. This suite never manufactures provider effect records for
+Workspace calls; it records the real plugin callbacks and fake gwscli observations and keeps the public fixture ready
+for a future subprocess and account-state worker adapter.
 
 ## Fixtures
 

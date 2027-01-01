@@ -12,8 +12,8 @@ import type {
  * The contract in v0.8.3 exposes fetch, MCP and synthetic account credentials to its generic worker, but it does not
  * yet intercept a plugin's spawned gwscli process, local files, dynamic account storage or revocation callbacks. This
  * module therefore defines the complete independent fixture model and an oracle for the actual registered plugin paths
- * with the controlled fake gwscli, and exports a typed factory that builds the public syntheticProviderFixture object
- * whenever a caller supplies its own trusted factory.
+ * with the controlled fake gwscli. `test/conformance/synthetic-fixture.ts` exports the public `createFixture` factory
+ * that builds the trusted fixture through the caller's own `syntheticProviderFixture` factory.
  */
 
 export const GWS_SERVICES = ["gmail", "calendar", "chat", "drive", "docs", "sheets", "slides", "tasks", "people"] as const
@@ -27,6 +27,8 @@ export const GWS_EXPORT_BYTES = Buffer.byteLength(GWS_EXPORT_CONTENT)
 export const GWS_EXPORT_SHA256 = createHash("sha256").update(GWS_EXPORT_CONTENT).digest("hex")
 export const GWS_EXISTING_DYNAMIC_ALIAS = "a236existing"
 export const GWS_ADDED_DYNAMIC_ALIAS = "a236added"
+export const GWS_ADDED_AT = "2027-01-02T12:34:56.789Z"
+export const GWS_PAGE_PLUGIN = "@we-the-rebel-alliance/gws-plugin"
 
 export type GwsPublicSyntheticProviderFixture = (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixture
 
@@ -39,6 +41,7 @@ export interface GwsActionCase {
   readonly target: string
   readonly planInput: Readonly<Record<string, unknown>>
   readonly expectedArgv: readonly string[] | null
+  readonly expectedPreviewReads?: readonly (readonly string[])[]
   readonly expectedCommitOutput: Readonly<Record<string, unknown>>
   readonly expectedState: SyntheticStateTransition
 }
@@ -201,7 +204,7 @@ export function initialGwsState(options: GwsFixtureOptions = {}): Record<string,
       work: initialGwsAccount("work"),
       personal: initialGwsAccount("personal"),
     },
-    accountStore: { dynamicAliases: [GWS_EXISTING_DYNAMIC_ALIAS] },
+    accountStore: { records: [gwsInitialDynamicRecord()] },
   }
 }
 
@@ -211,6 +214,16 @@ export function gwsInitialDynamicRecord(): Record<string, unknown> {
     addedAt: "2027-01-01T00:00:00.000Z",
     label: "Existing alias",
     ownerId: "mailto:existing@example.test",
+    profile: { mode: "interactive", access: "read" },
+  }
+}
+
+export function gwsAddedDynamicRecord(): Record<string, unknown> {
+  return {
+    alias: GWS_ADDED_DYNAMIC_ALIAS,
+    addedAt: GWS_ADDED_AT,
+    label: "Conformance alias",
+    ownerId: "mailto:conformance@example.test",
     profile: { mode: "interactive", access: "read" },
   }
 }
@@ -277,11 +290,11 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "calendar",
         "update_event",
-        "--eventId=evt-7f3c9a",
-        "--summary=Conformance review",
         `--addedAttachments=${attachmentPath}`,
-        `--removedAttachmentFileUrls=${GWS_OLD_ATTACHMENT}`,
         "--addedAttendeeEmails=new.guest@example.test",
+        "--eventId=evt-7f3c9a",
+        `--removedAttachmentFileUrls=${GWS_OLD_ATTACHMENT}`,
+        "--summary=Conformance review",
       ],
       expectedCommitOutput: {
         operation: "calendar.update_event",
@@ -314,9 +327,9 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "drive",
         "share_file",
+        "--emailAddress=recipient@example.test",
         "--fileId=file-example",
         "--role=reader",
-        "--emailAddress=recipient@example.test",
       ],
       expectedCommitOutput: {
         operation: "drive.share_file",
@@ -362,7 +375,12 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         operation: "drive.download_file_content",
         input: { fileId: "file-example", destinationPath: exportPath },
       },
-      expectedArgv: ["drive", "download_file_content", "--fileId=file-example", `--destinationPath=${exportPath}`],
+      expectedArgv: [
+        "drive",
+        "download_file_content",
+        `--destinationPath=${exportPath}`,
+        "--fileId=file-example",
+      ],
       expectedCommitOutput: {
         operation: "drive.download_file_content",
         category: "export",
@@ -413,6 +431,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         to: ["ana.silva@example.test"],
         body: "Thank you.",
       },
+      expectedPreviewReads: [["gmail", "get_thread", "--threadId=thread-example", "--messageFormat=metadata"]],
       expectedState: {
         path: [...accountPath, "gmail", "replies"],
         before: [],
@@ -434,13 +453,19 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       account: "work",
       target: "thread-example",
       planInput: { threadId: "thread-example" },
-      expectedArgv: ["gmail", "unlabel_thread", "--threadId=thread-example", "--labelIds=INBOX"],
+      expectedArgv: [
+        "gmail",
+        "unlabel_thread",
+        "--threadId=thread-example",
+        "--labelIds=INBOX",
+      ],
       expectedCommitOutput: {
         threadId: "thread-example",
         subject: "Quarterly plan",
         from: "Ana Silva",
         url: "https://mail.google.com/mail/u/0/#all/thread-example",
       },
+      expectedPreviewReads: [["gmail", "get_thread", "--threadId=thread-example", "--messageFormat=metadata"]],
       expectedState: {
         path: [...accountPath, "gmail", "threads", "thread-example", "labels"],
         before: ["INBOX", "UNREAD"],
@@ -464,11 +489,11 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "gmail",
         "send_message",
-        "--to=recipient@example.test",
-        "--subject=Conformance send",
+        "--bcc=blind@example.test",
         "--body=Body text.",
         "--cc=copy@example.test",
-        "--bcc=blind@example.test",
+        "--subject=Conformance send",
+        "--to=recipient@example.test",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -504,9 +529,9 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "gmail",
         "forward",
+        "--forwardText=FYI",
         "--messageId=message-example",
         "--to=recipient@example.test",
-        "--forwardText=FYI",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -542,9 +567,9 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "gmail",
         "create_draft",
-        "--to=recipient@example.test",
-        "--subject=Conformance draft",
         "--body=Draft body.",
+        "--subject=Conformance draft",
+        "--to=recipient@example.test",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -576,7 +601,12 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       account: "work",
       target: "thread-example",
       planInput: { threadId: "thread-example", labelIds: ["Label_1"] },
-      expectedArgv: ["gmail", "label_thread", "--threadId=thread-example", "--labelIds=Label_1"],
+      expectedArgv: [
+        "gmail",
+        "label_thread",
+        "--labelIds=Label_1",
+        "--threadId=thread-example",
+      ],
       expectedCommitOutput: {
         account: "work",
         action: "gws.mail.label",
@@ -624,8 +654,8 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         "calendar",
         "respond_to_event",
         "--eventId=evt-7f3c9a",
-        "--responseStatus=accepted",
         `--responseComment=${responseComment}`,
+        "--responseStatus=accepted",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -634,6 +664,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         category: "send",
         result: { id: "evt-7f3c9a", responseStatus: "accepted" },
       },
+      expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
         path: [...accountPath, "calendar", "responses"],
         before: [],
@@ -665,8 +696,8 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         "calendar",
         "respond_to_event",
         "--eventId=evt-7f3c9a",
-        "--responseStatus=tentative",
         `--responseComment=${proposedTimeComment}`,
+        "--responseStatus=tentative",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -675,6 +706,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         category: "send",
         result: { id: "evt-7f3c9a", responseStatus: "tentative" },
       },
+      expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
         path: [...accountPath, "calendar", "responses"],
         before: [],
@@ -711,17 +743,17 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "calendar",
         "create_event",
-        "--summary=Conformance review",
-        "--startTime=2027-01-06T10:00:00Z",
-        "--endTime=2027-01-06T11:00:00Z",
-        "--calendarId=primary",
-        "--location=Room 5",
-        "--description=Conformance event",
-        "--attendeeEmails=guest@example.test",
-        "--attendees=second@example.test",
-        "--timeZone=UTC",
         "--addGoogleMeetUrl",
         "--allDay=false",
+        "--attendeeEmails=guest@example.test",
+        "--attendees=second@example.test",
+        "--calendarId=primary",
+        "--description=Conformance event",
+        "--endTime=2027-01-06T11:00:00Z",
+        "--location=Room 5",
+        "--startTime=2027-01-06T10:00:00Z",
+        "--summary=Conformance review",
+        "--timeZone=UTC",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -763,11 +795,11 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "calendar",
         "update_event",
-        "--eventId=evt-7f3c9a",
-        "--summary=Quarterly review, moved",
-        "--location=Room 5",
         "--addedAttendeeEmails=new.guest@example.test",
+        "--eventId=evt-7f3c9a",
+        "--location=Room 5",
         "--removedAttendeeEmails=sam.okafor@example.test",
+        "--summary=Quarterly review, moved",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -776,6 +808,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         category: "send",
         result: { id: "evt-7f3c9a" },
       },
+      expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
         path: [...accountPath, "calendar", "events", "evt-7f3c9a"],
         before: clone(WORK_EVENT),
@@ -804,6 +837,7 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
         category: "delete",
         result: { deleted: "evt-7f3c9a" },
       },
+      expectedPreviewReads: [["calendar", "get_event", "--eventId=evt-7f3c9a"]],
       expectedState: {
         path: [...accountPath, "calendar"],
         before: {
@@ -865,7 +899,12 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       account: "work",
       target: "spaces/AAAA/messages/msg-1",
       planInput: { messageId: "spaces/AAAA/messages/msg-1", emoji: "👍" },
-      expectedArgv: ["chat", "add_reaction", "--messageId=spaces/AAAA/messages/msg-1", "--emoji=👍"],
+      expectedArgv: [
+        "chat",
+        "add_reaction",
+        "--emoji=👍",
+        "--messageId=spaces/AAAA/messages/msg-1",
+      ],
       expectedCommitOutput: {
         account: "work",
         action: "gws.chat.react",
@@ -932,11 +971,11 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "tasks",
         "create_task",
-        "--title=Conformance task",
-        "--description=Finish the check",
-        "--taskListId=@default",
         "--deadlineDate=2027-01-10",
+        "--description=Finish the check",
         "--scheduledDate=2027-01-09",
+        "--taskListId=@default",
+        "--title=Conformance task",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -988,7 +1027,12 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       account: "work",
       target: "task-1",
       planInput: { taskId: "task-1", deleteSeries: true },
-      expectedArgv: ["tasks", "delete_task", "--taskId=task-1", "--deleteSeries"],
+      expectedArgv: [
+        "tasks",
+        "delete_task",
+        "--deleteSeries",
+        "--taskId=task-1",
+      ],
       expectedCommitOutput: {
         account: "work",
         action: "gws.tasks.delete",
@@ -1013,9 +1057,9 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "drive",
         "share_file",
+        "--emailAddress=recipient@example.test",
         "--fileId=file-example",
         "--role=reader",
-        "--emailAddress=recipient@example.test",
       ],
       expectedCommitOutput: {
         account: "work",
@@ -1095,7 +1139,12 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       account: "work",
       target: "document-example",
       planInput: { documentId: "document-example", requests: [docsRequest] },
-      expectedArgv: ["docs", "update_doc", "--documentId=document-example", `--requests=${docsRequest}`],
+      expectedArgv: [
+        "docs",
+        "update_doc",
+        "--documentId=document-example",
+        `--requests=${docsRequest}`,
+      ],
       expectedCommitOutput: {
         account: "work",
         action: "gws.docs.update",
@@ -1120,8 +1169,8 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: [
         "sheets",
         "append_values",
-        "--spreadsheetId=sheet-example",
         "--range=Sheet1!A1",
+        "--spreadsheetId=sheet-example",
         "--values=one,two",
         "--values=three,four",
       ],
@@ -1207,14 +1256,15 @@ export function gwsAccountWriteCases(): readonly GwsAccountWriteCase[] {
       expectedOutput: {
         alias: GWS_ADDED_DYNAMIC_ALIAS,
         name: `gws-${GWS_ADDED_DYNAMIC_ALIAS}`,
+        addedAt: GWS_ADDED_AT,
         label: "Conformance alias",
         ownerId: "mailto:conformance@example.test",
         problems: [],
       },
       expectedState: {
-        path: ["accountStore", "dynamicAliases"],
-        before: [GWS_EXISTING_DYNAMIC_ALIAS],
-        after: [GWS_EXISTING_DYNAMIC_ALIAS, GWS_ADDED_DYNAMIC_ALIAS],
+        path: ["accountStore", "records"],
+        before: [gwsInitialDynamicRecord()],
+        after: [gwsInitialDynamicRecord(), gwsAddedDynamicRecord()],
       },
     },
     {
@@ -1230,8 +1280,8 @@ export function gwsAccountWriteCases(): readonly GwsAccountWriteCase[] {
         problems: [],
       },
       expectedState: {
-        path: ["accountStore", "dynamicAliases"],
-        before: [GWS_EXISTING_DYNAMIC_ALIAS],
+        path: ["accountStore", "records"],
+        before: [gwsInitialDynamicRecord()],
         after: [],
       },
     },
@@ -1271,14 +1321,6 @@ export function gwsSyntheticProviderFixtureSpec(options: GwsFixtureOptions = {})
     inputs,
     expectedEffects,
   }
-}
-
-/** Build the public trusted fixture using the caller's own syntheticProviderFixture factory. */
-export function createGwsSyntheticProviderFixture(
-  syntheticProviderFixture: GwsPublicSyntheticProviderFixture,
-  options: GwsFixtureOptions = {},
-): SyntheticProviderFixture {
-  return syntheticProviderFixture(gwsSyntheticProviderFixtureSpec(options))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1340,18 +1382,6 @@ export function withoutStatePath(state: unknown, path: readonly string[]): unkno
   return { ...next, [head]: withoutStatePath(next[head], rest) }
 }
 
-function flagMap(argv: readonly string[]): Record<string, string[]> {
-  const map: Record<string, string[]> = {}
-  for (const arg of argv.slice(2)) {
-    if (!arg.startsWith("--")) throw new Error(`unexpected positional subprocess argument ${JSON.stringify(arg)}`)
-    const at = arg.indexOf("=")
-    const name = at === -1 ? arg.slice(2) : arg.slice(2, at)
-    const value = at === -1 ? "true" : arg.slice(at + 1)
-    map[name] = [...(map[name] ?? []), value]
-  }
-  return map
-}
-
 export function verifyActionRun(entry: GwsActionCase, observation: GwsActionObservation): void {
   assert.equal(observation.account, entry.account, `action ${entry.id} account`)
   const expectedAfter = applyExpectedTransition(observation.beforeState, entry.expectedState)
@@ -1368,8 +1398,7 @@ export function verifyActionRun(entry: GwsActionCase, observation: GwsActionObse
   }
   assert.equal(observation.calls.length, 1, `action ${entry.id} subprocess dispatch count`)
   const call = observation.calls[0]!
-  assert.deepStrictEqual(call.argv.slice(0, 2), entry.expectedArgv.slice(0, 2), `action ${entry.id} subprocess program`)
-  assert.deepStrictEqual(flagMap(call.argv), flagMap(entry.expectedArgv), `action ${entry.id} exact subprocess flags`)
+  assert.deepStrictEqual(call.argv, entry.expectedArgv, `action ${entry.id} exact subprocess argv`)
   assert.equal(call.tokenPresent, true, `action ${entry.id} token presence`)
   assert.equal(call.tokenInArgv, false, `action ${entry.id} token in argv`)
   assert.equal(call.telemetry, "0", `action ${entry.id} telemetry disabled`)
@@ -1380,14 +1409,27 @@ export function verifyActionRun(entry: GwsActionCase, observation: GwsActionObse
 export function verifyAccountWriteRun(entry: GwsAccountWriteCase, beforeState: unknown, afterState: unknown, output: unknown): void {
   const expectedAfter = applyExpectedTransition(beforeState, entry.expectedState)
   assert.deepStrictEqual(afterState, expectedAfter, `account write ${entry.method} complete state readback`)
-  assert.equal(isRecord(output), true, `account write ${entry.method} output shape`)
-  const record = output as Record<string, unknown>
-  for (const [key, value] of Object.entries(entry.expectedOutput)) {
-    assert.deepStrictEqual(record[key], value, `account write ${entry.method} output ${key}`)
-  }
-  if (entry.method === "accounts_add") {
-    assert.equal(typeof record["addedAt"], "string", "accounts_add output addedAt")
-    assert.match(String(record["addedAt"]), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "accounts_add output addedAt ISO")
+  assert.deepStrictEqual(output, entry.expectedOutput, `account write ${entry.method} exact output`)
+}
+
+export interface GwsExpectedAttempt {
+  readonly argv: readonly string[]
+  readonly account: "work" | "personal"
+}
+
+export function verifySubprocessAttempts(label: string, calls: readonly GwsCallRecord[], expected: readonly GwsExpectedAttempt[]): void {
+  assert.equal(calls.length, expected.length, `${label} left ${calls.length} subprocess attempts, expected ${expected.length}`)
+  for (const [index, call] of calls.entries()) {
+    const wanted = expected[index]!
+    assert.deepStrictEqual(call.argv, wanted.argv, `${label} attempt ${index + 1} exact argv`)
+    assert.equal(call.tokenPresent, true, `${label} attempt ${index + 1} token presence`)
+    assert.equal(call.tokenInArgv, false, `${label} attempt ${index + 1} token in argv`)
+    assert.equal(call.telemetry, "0", `${label} attempt ${index + 1} telemetry disabled`)
+    assert.equal(
+      call.tokenTag,
+      credentialTag(wanted.account === "work" ? GWS_WORK_VALUE : GWS_PERSONAL_VALUE),
+      `${label} attempt ${index + 1} account token separation`,
+    )
   }
 }
 
@@ -1412,15 +1454,79 @@ export function verifyExportFile(path: string, content: string, bytes: number, s
   assert.equal(actualSha, sha256, `export sha256 at ${path}`)
 }
 
-export function verifyCursorOverlap(
+export interface GwsCursorPageExpectation {
+  readonly source: "gmail" | "drive" | "calendar" | "chat"
+  readonly account: "work" | "personal"
+  readonly owner: { readonly id: string; readonly label: string }
+  readonly events: readonly Record<string, unknown>[]
+  readonly more: boolean
+  readonly scope?: Readonly<Record<string, string | readonly string[]>>
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== ""
+}
+
+/** Check one complete events page, with typed nonempty fields, exact events, owner, account, source and no extras. */
+export function verifyCursorPage(actual: unknown, expected: GwsCursorPageExpectation): void {
+  assert.equal(isRecord(actual), true, "cursor page is an object")
+  const page = actual as Record<string, unknown>
+  const expectedKeys = ["account", "asOf", "cursor", "events", "more", "owner", "plugin", "source", "trust", ...(expected.scope === undefined ? [] : ["scope"])].sort()
+  assert.deepStrictEqual(Object.keys(page).sort(), expectedKeys, "cursor page has no unexpected keys")
+  assert.equal(page["source"], expected.source, "cursor page source")
+  assert.equal(page["account"], expected.account, "cursor page account")
+  assert.equal(page["trust"], "untrusted", "cursor page trust")
+  assert.equal(page["plugin"], GWS_PAGE_PLUGIN, "cursor page plugin")
+  assert.equal(page["more"], expected.more, "cursor page more flag")
+  assert.equal(isNonEmptyString(page["cursor"]), true, "cursor page cursor is typed nonempty")
+  assert.match(String(page["asOf"]), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u, "cursor page asOf is UTC ISO")
+  if (expected.scope !== undefined) assert.deepStrictEqual(page["scope"], expected.scope, "cursor page canonical scope")
+  assert.equal(isRecord(page["owner"]), true, "cursor page owner shape")
+  const owner = page["owner"] as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(owner).sort(), ["id", "label"], "cursor page owner keys")
+  assert.equal(isNonEmptyString(owner["id"]), true, "cursor page owner id")
+  assert.equal(isNonEmptyString(owner["label"]), true, "cursor page owner label")
+  assert.deepStrictEqual(owner, expected.owner, "cursor page owner")
+  assert.equal(Array.isArray(page["events"]), true, "cursor page events array")
+  const events = page["events"] as unknown[]
+  assert.ok(events.length > 0, "cursor page events are nonempty")
+  assert.equal(expected.events.length, events.length, "cursor page event count")
+  const ids: string[] = []
+  let previousTime = Number.NEGATIVE_INFINITY
+  for (const [index, rawEvent] of events.entries()) {
+    assert.equal(isRecord(rawEvent), true, `cursor event ${index} shape`)
+    const event = rawEvent as Record<string, unknown>
+    assert.equal(event["source"], expected.source, `cursor event ${index} source`)
+    assert.equal(event["account"], expected.account, `cursor event ${index} account`)
+    assert.equal(isNonEmptyString(event["external_id"]), true, `cursor event ${index} external_id`)
+    assert.equal(isNonEmptyString(event["kind"]), true, `cursor event ${index} kind`)
+    assert.equal(isNonEmptyString(event["hash"]), true, `cursor event ${index} hash`)
+    assert.match(String(event["hash"]), /^sha256:[0-9a-f]{64}$/u, `cursor event ${index} hash shape`)
+    assert.equal(typeof event["title"], "string", `cursor event ${index} title type`)
+    assert.equal(typeof event["text"], "string", `cursor event ${index} text type`)
+    assert.equal(Array.isArray(event["actors"]), true, `cursor event ${index} actors`)
+    assert.equal(Array.isArray(event["labels"]), true, `cursor event ${index} labels`)
+    const time = Date.parse(String(event["occurred_at"]))
+    assert.equal(Number.isFinite(time), true, `cursor event ${index} occurred_at`)
+    assert.ok(time >= previousTime, `cursor event ${index} order`)
+    previousTime = time
+    ids.push(String(event["external_id"]))
+    assert.deepStrictEqual(event, expected.events[index], `cursor event ${index} complete identity`)
+  }
+  assert.equal(new Set(ids).size, ids.length, "cursor page has no duplicate event id")
+}
+
+/** Check the complete ordered walk, with every expected id present once and no dropped or extra event. */
+export function verifyCursorWalk(
   walked: ReadonlyMap<string, Record<string, unknown>>,
-  polled: readonly (Record<string, unknown> & { external_id: string })[],
-  expected: { readonly oldId: string; readonly newId: string },
+  pages: readonly Record<string, unknown>[],
 ): void {
-  const ids = polled.map((event) => event.external_id)
-  assert.equal(new Set(ids).size, ids.length, "cursor poll repeated an event")
-  const old = polled.find((event) => event.external_id === expected.oldId)
-  assert.ok(old !== undefined, `cursor poll lost overlapping event ${expected.oldId}`)
-  assert.deepStrictEqual(old, walked.get(expected.oldId), `cursor poll changed identity of overlapping event ${expected.oldId}`)
-  assert.ok(polled.some((event) => event.external_id === expected.newId), `cursor poll lost new event ${expected.newId}`)
+  const ordered = pages.flatMap((page) => (page["events"] as Record<string, unknown>[]).map((event) => String(event["external_id"])))
+  assert.deepStrictEqual([...walked.keys()], ordered, "cursor walk preserves ordered complete event ids")
+  assert.equal(new Set(ordered).size, ordered.length, "cursor walk drops no duplicate or repeated id")
+  for (const page of pages) {
+    for (const event of page["events"] as Record<string, unknown>[]) {
+      assert.deepStrictEqual(event, walked.get(String(event["external_id"])), "cursor walk event identity")
+    }
+  }
 }
