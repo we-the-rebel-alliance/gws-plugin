@@ -38,6 +38,53 @@ state in a JSON state file, logs only a token hash for account isolation, and ac
 operation, page token and account tag for cursor restart tests.
 
 
+## Programmatic conformance coverage
+
+`test/unit/conformance-fixture.test.ts` drives the actual registered plugin paths from the byte-checked packed entry
+(`dist/index.js` and `package.json` extracted from the packed tarball and compared byte for byte to the repository
+files) with the controlled fake gwscli. The controlled fixture records every invocation at process entry before argument
+or version validation, including malformed and unknown attempts before and after an applied write, so complete attempt
+counts and state changes stay visible. It accepts only an exact gwscli approval decision on stdin and records the raw
+answer the host sent. It covers all 30 action plan/commit pairs, the two account-only write methods and all four cursor
+sources. Every action checks its exact evaluated permission actions, resources, metadata alias and one-time confirmation
+form decisions including the complete form description, the exact raw approval answer, the declined ask, fresh approved
+commit, entire independent preview and commit answers, exact subprocess argv and complete attempt counts, expected reads,
+returned output, complete synthetic provider state and storage readback (including export files, attachment removal,
+sheet rows and full dynamic account records), provider response and stored identity alignment, replay and restart
+replay. Each host permission decision is traced before its subprocess dispatch and bound to the exact action, resources,
+alias and commit planId; an early dispatch followed by a later or unrelated approval fails. Persisted synthetic account
+state and host connection status are observed independently in complete state, so a host status can neither overwrite nor
+hide a persisted revocation change. The revoke probe checks the complete revocation request: exact URL, method, headers,
+and the single token parameter with duplicate or extra parameters rejected. The packed-path uncertain probe checks its
+exact preview attempts, loses the response after the fake gwscli applied the state, then checks one application, restart,
+replay refusal and an exact full reconciliation readback including the thread with no second write. The account tests replay declined mutations across restart, check exact registered
+`accounts_list`, status alias state and integration and method registrations, and keep host connections explicit without
+automatic ready connections. The cursor tests check typed nonempty complete pages with an independently expected actual
+`asOf` timestamp, ordered event identities and hashes, exact query and time filters, restart continuation, wrong-alias
+continuation, changed owner, cursor tampering, exact overlap and a successful personal alias walk with terminal
+continuation. Deliberate wrong-answer controls must fail the oracle, including a missing host approval, a missing gwscli
+form decision, an ALLOW prefix instead of the exact decision, foreign resources, personal metadata on work, extra null
+fields on previews and commit answers, malformed attempt traces, duplicate or extra revocation headers/parameters,
+invalid array timestamps and cursor query mismatches.
+
+`test/conformance/synthetic-fixture.ts` exports `createFixture(factory = syntheticProviderFixture, options)`. The
+caller may pass a separately loaded public `syntheticProviderFixture` factory as the sole factory argument so it and
+`runConformance` share that module's trusted fixture identity. `createFixture` freezes the complete generated spec before
+calling the factory once with one argument, then validates the returned public fixture without invoking accessors:
+exact own data descriptors, recursive freezing, exact required fields and values, no hidden/symbol/extra fields, no
+`uncertain`, and only empty default `options`/`mcpStatus` when a newer kit supplies them. It does not copy a trust marker
+or require a second factory argument. The fixture test loads two disposable copies of the installed distribution, one
+clean and one instrumented only in its test-only serializer export, and proves the foreign factory identity, frozen
+reference equality, empty adapter/MCP serialization (the gws fixture declares no fetch, answerAsk or MCP callbacks) and
+combined rejection of hidden callbacks, tools, uncertainty or ownership. Public data substitutions and malformed returned copies fail `createFixture`; hidden WeakMap substitutions
+are detected by the owning module's instrumented serializer, and clones or another module's fixture fail the matching
+public verifier. The fixture model and oracle live in `test/support/gws-conformance-fixture.ts`. The contract v0.8.3
+generic synthetic worker observes fetch, MCP and synthetic integration credentials only. It cannot yet observe a spawned
+gwscli process, local export files, dynamic account storage or revocation callbacks, and its fixture options cannot
+supply the plugin's binary path or execution roots. This suite never manufactures provider effect records for Workspace
+calls; it records the real plugin callbacks and fake gwscli observations and keeps the public fixture ready for a future
+subprocess and account-state worker adapter.
+
 ## Fixtures
 
 `fixtures/conformance.json` is synthetic evidence for the conformance kit; it contains no real Workspace data or
@@ -98,3 +145,4 @@ gwscli and local fixture state only. Versions used: `@we-the-rebel-alliance/gws-
 | Cursor persistence | Drive trimmed page, provider page and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
 | Cursor persistence | Calendar historical chunk and drained poll across restarts | `test/unit/cursor-persistence.test.ts` |
 | Cursor persistence | Chat message page, next conversation and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
+| Programmatic conformance | 30 action plan/commit pairs, account-only writes, 4 cursor sources, fixture factory, complete revocation and approval-answer traces, lost-response reconciliation, wrong-answer controls | `test/unit/conformance-fixture.test.ts` |

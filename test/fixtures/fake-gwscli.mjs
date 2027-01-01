@@ -29,6 +29,28 @@ function log(entry) {
   if (process.env.FAKE_GWSCLI_LOG) appendFileSync(process.env.FAKE_GWSCLI_LOG, `${JSON.stringify(entry)}\n`)
 }
 
+function trace(entry) {
+  if (process.env.FAKE_GWSCLI_EVENT_LOG) appendFileSync(process.env.FAKE_GWSCLI_EVENT_LOG, `${JSON.stringify(entry)}\n`)
+}
+
+function logAnswer(raw) {
+  if (process.env.FAKE_GWSCLI_ANSWER_LOG) {
+    appendFileSync(process.env.FAKE_GWSCLI_ANSWER_LOG, `${JSON.stringify({ raw, at: Date.now(), pid: process.pid })}\n`)
+  }
+}
+
+// Record every invocation before any version or argument validation, so malformed attempts stay visible to tests.
+const callRecord = {
+  argv: args,
+  tokenPresent: TOKEN !== "",
+  tokenTag: TOKEN_TAG,
+  tokenInArgv: typeof process.env.GWSCLI_OAUTH_TOKEN === "string" && process.env.GWSCLI_OAUTH_TOKEN !== "" && args.some((arg) => arg.includes(process.env.GWSCLI_OAUTH_TOKEN)),
+  telemetry: process.env.GWSCLI_TELEMETRY_ENABLED,
+  home: process.env.HOME,
+}
+log(callRecord)
+trace({ kind: "dispatch", ...callRecord })
+
 /** Parse the argv flags of one synthetic call for synthetic destination-state mutations. */
 function flagsOf() {
   const flags = {}
@@ -116,6 +138,19 @@ function accountState(state) {
   return merged
 }
 
+function mutationAccount() {
+  const state = loadState()
+  return state === undefined ? undefined : accountState(state)
+}
+
+function numberedId(prefix, count) {
+  return `${prefix}-${count + 1}`
+}
+
+function exampleSuffixedId(base, count) {
+  return count === 0 ? base : `${base}-${count + 1}`
+}
+
 function applyDocsText(text, requests) {
   let result = text
   for (const raw of requests) {
@@ -169,7 +204,7 @@ function recordEffect(key, flags) {
     account.gmail.drafts.push(draft)
   } else if (key === "gmail.send_message") {
     account.gmail.sent.push({
-      id: `sent-${account.gmail.sent.length + 1}`,
+      id: exampleSuffixedId("msg-example", account.gmail.sent.length),
       kind: "message",
       to: listFlag(flags, "to"),
       cc: listFlag(flags, "cc"),
@@ -180,7 +215,7 @@ function recordEffect(key, flags) {
     })
   } else if (key === "gmail.forward") {
     account.gmail.sent.push({
-      id: `forward-${account.gmail.sent.length + 1}`,
+      id: exampleSuffixedId("msg-forward-example", account.gmail.sent.length),
       kind: "forward",
       messageId: textFlag(flags, "messageId"),
       to: listFlag(flags, "to"),
@@ -485,15 +520,6 @@ if (!service || !tool) {
   process.exit(2)
 }
 
-log({
-  argv: args,
-  tokenPresent: TOKEN !== "",
-  tokenTag: TOKEN_TAG,
-  tokenInArgv: typeof process.env.GWSCLI_OAUTH_TOKEN === "string" && process.env.GWSCLI_OAUTH_TOKEN !== "" && args.some((arg) => arg.includes(process.env.GWSCLI_OAUTH_TOKEN)),
-  telemetry: process.env.GWSCLI_TELEMETRY_ENABLED,
-  home: process.env.HOME,
-})
-
 // A synthetic uncertain outcome: the provider operation was dispatched and its response was lost or failed.
 if (process.env.FAKE_GWSCLI_FAIL_OPERATION === `${service}.${tool}`) {
   process.stderr.write("Error: synthetic failure after dispatch\n")
@@ -539,9 +565,11 @@ async function approvalThen(answer) {
       const end = buffer.indexOf("\n")
       if (end !== -1) resolve(buffer.slice(0, end))
     })
-    process.stdin.on("end", () => resolve(buffer.trim()))
+    process.stdin.on("end", () => resolve(buffer))
   })
-  if (String(line).startsWith("ALLOW")) {
+  const decision = String(line)
+  logAnswer(decision)
+  if (decision === "ALLOW_ONCE" || decision === "ALLOW_TOOL_ALWAYS") {
     out(answer())
     process.exit(0)
   }
@@ -558,7 +586,7 @@ function gmailThread(id = "thread-example", overrides = {}) {
       {
         id: `message-${id}`,
         threadId: id,
-        internalDate: String(Date.now() - 3_600_000),
+        internalDate: process.env.FAKE_GWSCLI_FIXED_TIME ?? String(Date.now() - 3_600_000),
         headers: { from: "Ana Silva <ana.silva@example.test>", to: "Sam Okafor <sam.okafor@example.test>", subject: "Quarterly plan" },
         snippet: "The quarterly plan is ready for review.",
         labelIds: ["INBOX", "UNREAD"],
@@ -594,7 +622,17 @@ const HANDLERS = {
   "gmail.get_thread": () => {
     const fixture = process.env.FAKE_GWSCLI_MAILBOX
     if (fixture && existsSync(fixture)) return JSON.parse(readFileSync(fixture, "utf8"))
-    return gmailThread(option("threadId") ?? "thread-example")
+    const id = option("threadId") ?? "thread-example"
+    const thread = gmailThread(id)
+    if (process.env.FAKE_GWSCLI_STATEFUL_READS === "1") {
+      const state = loadState()
+      const account = state === undefined ? undefined : accountState(state)
+      const persisted = account?.gmail.threads[id]
+      if (persisted !== undefined && persisted !== null && typeof persisted === "object" && Array.isArray(persisted.labels)) {
+        thread.messages[0].labelIds = [...persisted.labels]
+      }
+    }
+    return thread
   },
   "gmail.get_message": () => {
     const fixture = process.env.FAKE_GWSCLI_MAILBOX
@@ -603,13 +641,26 @@ const HANDLERS = {
   },
   "gmail.search_threads": () => gmailSearch(option("query") ?? "", option("pageToken")),
   "gmail.list_labels": () => ({ labels: [{ id: "INBOX", name: "Inbox" }, { id: "Label_1", name: "Work" }] }),
-  "gmail.create_draft": () => ({ id: "draft-example", message: { id: "message-draft" } }),
+  "gmail.create_draft": () => {
+    const account = mutationAccount()
+    const id = numberedId("draft", account?.gmail.drafts.length ?? 0)
+    return { id, message: { id: `message-${id}` } }
+  },
   "gmail.label_thread": () => ({ id: option("threadId") ?? "thread-example", labelIds: options("labelIds") }),
   "gmail.unlabel_thread": () => ({ id: option("threadId") ?? "thread-example", labelIds: [] }),
   "gmail.trash_thread": () => ({ id: option("threadId") ?? "thread-example", labelIds: ["TRASH"] }),
-  "gmail.send_message": () => ({ id: "msg-example", threadId: "thread-example" }),
-  "gmail.reply": () => ({ id: "msg-reply-example", threadId: "thread-example" }),
-  "gmail.forward": () => ({ id: "msg-forward-example", threadId: "thread-forward" }),
+  "gmail.send_message": () => {
+    const account = mutationAccount()
+    return { id: exampleSuffixedId("msg-example", account?.gmail.sent.length ?? 0), threadId: "thread-example" }
+  },
+  "gmail.reply": () => {
+    const account = mutationAccount()
+    return { id: numberedId("reply", account?.gmail.replies.length ?? 0), threadId: "thread-example" }
+  },
+  "gmail.forward": () => {
+    const account = mutationAccount()
+    return { id: exampleSuffixedId("msg-forward-example", account?.gmail.sent.length ?? 0), threadId: "thread-forward" }
+  },
 
   "people.get_user_profile": () => ({ emailAddresses: [{ value: "person@example.test" }], names: [{ displayName: "Ana Silva" }] }),
   "people.search_contacts": () => ({
@@ -677,9 +728,16 @@ const HANDLERS = {
     }
   },
   "calendar.search_events": () => ({ items: [] }),
-  "calendar.create_event": () => ({ id: "evt-created", summary: option("summary") ?? "New event" }),
+  "calendar.create_event": () => {
+    const account = mutationAccount()
+    const id = numberedId("evt-created", Object.keys(account?.calendar.events ?? {}).length)
+    return { id, summary: option("summary") ?? "New event" }
+  },
   "calendar.update_event": () => ({ id: option("eventId") ?? "evt-7f3c9a" }),
-  "calendar.respond_to_event": () => ({ id: option("eventId") ?? "evt-7f3c9a", responseStatus: option("responseStatus") }),
+  "calendar.respond_to_event": () => {
+    const account = mutationAccount()
+    return { id: numberedId("response", account?.calendar.responses.length ?? 0), responseStatus: option("responseStatus") }
+  },
   "calendar.delete_event": () => ({ deleted: option("eventId") ?? "evt-7f3c9a" }),
 
   "chat.search_conversations": () => ({ spaces: [{ name: "spaces/AAAA", displayName: "Team" }] }),
@@ -688,8 +746,16 @@ const HANDLERS = {
       { id: "spaces/AAAA/messages/msg-1", text: "The budget is on the shared drive.", createTime: recent(600_000), sender: { email: "sam.okafor@example.test", displayName: "Sam Okafor" } },
     ],
   }),
-  "chat.send_message": () => ({ name: "spaces/AAAA/messages/msg-new" }),
-  "chat.add_reaction": () => ({ name: "spaces/AAAA/messages/msg-1/reactions/r-1" }),
+  "chat.send_message": () => {
+    const account = mutationAccount()
+    const conversationId = option("conversationId") ?? "spaces/AAAA"
+    return { name: `${conversationId}/messages/${numberedId("chat-message", account?.chat.messages.length ?? 0)}` }
+  },
+  "chat.add_reaction": () => {
+    const account = mutationAccount()
+    const messageId = option("messageId") ?? "spaces/AAAA/messages/msg-1"
+    return { name: `${messageId}/reactions/${numberedId("chat-reaction", account?.chat.reactions.length ?? 0)}` }
+  },
   "chat.mark_as_read": () => ({ ok: true }),
 
   "drive.list_recent_files": () => ({
@@ -726,10 +792,17 @@ const HANDLERS = {
     writeFileSync(destination, `synthetic export for ${fileId}\n`)
     return { fileId, downloaded: true }
   },
-  "drive.create_file": () => ({ id: "file-created-example", title: option("title") ?? "Untitled" }),
+  "drive.create_file": () => {
+    const account = mutationAccount()
+    const id = numberedId("file-created", Object.keys(account?.drive.files ?? {}).length)
+    return { id, title: option("title") ?? "Untitled" }
+  },
   "drive.update_file": () => ({ id: option("fileId") ?? "file-example", updated: true }),
   "drive.share_file": () => ({ id: "permission-example", role: option("role") }),
-  "drive.add_comment_reply": () => ({ id: "reply-example" }),
+  "drive.add_comment_reply": () => {
+    const account = mutationAccount()
+    return { id: numberedId("comment", account?.drive.comments.length ?? 0) }
+  },
   "drive.trash_file": () => ({ id: option("fileId") ?? "file-example", trashed: true }),
 
   "docs.read_doc": () => DOCUMENT,
@@ -748,7 +821,10 @@ const HANDLERS = {
   "tasks.list_task_lists": () => TASK_LISTS,
   "tasks.list_tasks": () => TASKS,
   "tasks.get_task": () => TASKS.items[0],
-  "tasks.create_task": () => ({ id: "task-new", title: option("title") ?? "New task" }),
+  "tasks.create_task": () => {
+    const account = mutationAccount()
+    return { id: numberedId("task-new", Object.keys(account?.tasks.tasks ?? {}).length), title: option("title") ?? "New task" }
+  },
   "tasks.complete_task": () => ({ id: option("taskId") ?? "task-1", status: "completed" }),
   "tasks.delete_task": () => ({ deleted: option("taskId") ?? "task-1" }),
   "tasks.update_task": () => ({ id: option("taskId") ?? "task-1" }),
@@ -764,6 +840,10 @@ if (handler === undefined && override === undefined) {
 const invoke = () => {
   const value = override === undefined ? handler() : override
   if (MUTATION_KEYS.has(key) && override === undefined) recordEffect(key, flagsOf())
+  if (process.env.FAKE_GWSCLI_LOSE_RESPONSE_OPERATION === key) {
+    process.stderr.write("Error: synthetic response lost after applied write\n")
+    process.exit(1)
+  }
   return value
 }
 
