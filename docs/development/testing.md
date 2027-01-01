@@ -38,6 +38,22 @@ state in a JSON state file, logs only a token hash for account isolation, and ac
 operation, page token and account tag for cursor restart tests.
 
 
+## Programmatic conformance coverage
+
+`test/unit/conformance-fixture.test.ts` drives the actual registered plugin paths with the controlled fake gwscli. It
+covers all 30 action plan/commit pairs, the two account-only write methods and all four cursor sources. For every action
+it observes the declined ask, fresh approved commit, exact subprocess flags, returned output, complete synthetic state
+with readback (including export files, attachment removal and sheet rows), replay and restart replay. It also checks
+two-alias separation and deliberate wrong-answer controls that must fail the oracle.
+
+`test/support/gws-conformance-fixture.ts` exports the typed factory `createGwsSyntheticProviderFixture`. It accepts the
+caller's public `syntheticProviderFixture` factory and builds the trusted fixture with the same accounts, state, inputs
+and expected effects. The contract v0.8.3 generic synthetic worker observes fetch, MCP and synthetic integration
+credentials only. It cannot yet observe a spawned gwscli process, local export files, dynamic account storage or
+revocation callbacks, so this suite never supplies fake fetch or MCP effects for Workspace provider calls; it records
+the real plugin and fake gwscli observations and keeps the public fixture ready for a future subprocess and account-state
+worker adapter.
+
 ## Fixtures
 
 `fixtures/conformance.json` is synthetic evidence for the conformance kit; it contains no real Workspace data or
@@ -98,3 +114,4 @@ gwscli and local fixture state only. Versions used: `@we-the-rebel-alliance/gws-
 | Cursor persistence | Drive trimmed page, provider page and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
 | Cursor persistence | Calendar historical chunk and drained poll across restarts | `test/unit/cursor-persistence.test.ts` |
 | Cursor persistence | Chat message page, next conversation and drain overlap across restarts | `test/unit/cursor-persistence.test.ts` |
+| Programmatic conformance | 30 action plan/commit pairs, account-only writes, 4 cursor sources, fixture factory, wrong-answer controls | `test/unit/conformance-fixture.test.ts` |
