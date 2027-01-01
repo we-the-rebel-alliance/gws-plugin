@@ -29,6 +29,10 @@ function log(entry) {
   if (process.env.FAKE_GWSCLI_LOG) appendFileSync(process.env.FAKE_GWSCLI_LOG, `${JSON.stringify(entry)}\n`)
 }
 
+function trace(entry) {
+  if (process.env.FAKE_GWSCLI_EVENT_LOG) appendFileSync(process.env.FAKE_GWSCLI_EVENT_LOG, `${JSON.stringify(entry)}\n`)
+}
+
 function logAnswer(raw) {
   if (process.env.FAKE_GWSCLI_ANSWER_LOG) {
     appendFileSync(process.env.FAKE_GWSCLI_ANSWER_LOG, `${JSON.stringify({ raw, at: Date.now(), pid: process.pid })}\n`)
@@ -36,14 +40,16 @@ function logAnswer(raw) {
 }
 
 // Record every invocation before any version or argument validation, so malformed attempts stay visible to tests.
-log({
+const callRecord = {
   argv: args,
   tokenPresent: TOKEN !== "",
   tokenTag: TOKEN_TAG,
   tokenInArgv: typeof process.env.GWSCLI_OAUTH_TOKEN === "string" && process.env.GWSCLI_OAUTH_TOKEN !== "" && args.some((arg) => arg.includes(process.env.GWSCLI_OAUTH_TOKEN)),
   telemetry: process.env.GWSCLI_TELEMETRY_ENABLED,
   home: process.env.HOME,
-})
+}
+log(callRecord)
+trace({ kind: "dispatch", ...callRecord })
 
 /** Parse the argv flags of one synthetic call for synthetic destination-state mutations. */
 function flagsOf() {
@@ -580,7 +586,7 @@ function gmailThread(id = "thread-example", overrides = {}) {
       {
         id: `message-${id}`,
         threadId: id,
-        internalDate: String(Date.now() - 3_600_000),
+        internalDate: process.env.FAKE_GWSCLI_FIXED_TIME ?? String(Date.now() - 3_600_000),
         headers: { from: "Ana Silva <ana.silva@example.test>", to: "Sam Okafor <sam.okafor@example.test>", subject: "Quarterly plan" },
         snippet: "The quarterly plan is ready for review.",
         labelIds: ["INBOX", "UNREAD"],

@@ -198,7 +198,17 @@ export function initialGwsAccount(alias: "work" | "personal"): Record<string, un
   }
 }
 
-export function initialGwsState(options: GwsFixtureOptions = {}): Record<string, unknown> {
+export function initialGwsConnections(): Record<string, { readonly status: "ready"; readonly email: string }> {
+  return {
+    personal: { status: "ready", email: "personal@example.test" },
+    work: { status: "ready", email: "work@example.test" },
+  }
+}
+
+export function initialGwsState(
+  options: GwsFixtureOptions = {},
+  connections: Readonly<Record<string, { readonly status: "ready" | "needs_auth"; readonly email: string }>> = initialGwsConnections(),
+): Record<string, unknown> {
   void options
   return {
     accounts: {
@@ -206,6 +216,7 @@ export function initialGwsState(options: GwsFixtureOptions = {}): Record<string,
       personal: initialGwsAccount("personal"),
     },
     accountStore: { records: [gwsInitialDynamicRecord()] },
+    connections: clone(connections),
   }
 }
 
@@ -1024,9 +1035,9 @@ export function gwsActionCases(options: GwsFixtureOptions = {}): readonly GwsAct
       expectedArgv: null,
       expectedCommitOutput: { account: "work", revoked: true },
       expectedState: {
-        path: [...accountPath, "revoked"],
-        before: false,
-        after: true,
+        path: ["connections", "work", "status"],
+        before: "ready",
+        after: "needs_auth",
       },
     },
     {

@@ -65,6 +65,7 @@ const logPath = join(scratch, "calls.jsonl")
 const statePath = join(scratch, "state.json")
 const responsesPath = join(scratch, "responses.json")
 const answerLogPath = join(scratch, "answers.jsonl")
+const dispatchTracePath = join(scratch, "dispatch-trace.jsonl")
 const journalDir = join(scratch, "journals")
 const attachmentPath = join(scratch, "attachment.pdf")
 const exportPath = join(scratch, "export.txt")
@@ -79,6 +80,8 @@ const ENV_KEYS = [
   "FAKE_GWSCLI_ANSWER_LOG",
   "FAKE_GWSCLI_STATEFUL_READS",
   "FAKE_GWSCLI_LOSE_RESPONSE_OPERATION",
+  "FAKE_GWSCLI_EVENT_LOG",
+  "FAKE_GWSCLI_FIXED_TIME",
 ] as const
 
 mkdirSync(journalDir, { recursive: true })
@@ -107,17 +110,19 @@ interface MethodRegistration {
 
 interface PermissionExpectation {
   readonly action: string
-  readonly decision: "approve" | "deny"
+  readonly decision: "approve" | "deny" | "missing"
   readonly required: boolean
   readonly alias: string
   readonly resources: readonly string[]
+  readonly planId?: string
 }
 
 interface PermissionPhaseExpectation {
   readonly action: string
-  readonly decision: "approve" | "deny"
+  readonly decision: "approve" | "deny" | "missing"
   readonly required?: boolean
   readonly alias?: string
+  readonly planId?: string
 }
 
 interface PermissionEvaluation {
@@ -144,9 +149,9 @@ interface FormRecord {
 
 interface PermissionsHarness {
   mark(): number
-  expect(action: string, decision: "approve" | "deny", options?: { required?: boolean; alias?: string }): void
+  expect(action: string, decision: "approve" | "deny", options?: { required?: boolean; alias?: string; planId?: string }): void
   assertPhase(mark: number, expected: readonly PermissionPhaseExpectation[]): void
-  assertMissing(mark: number, action: string): void
+  assertMissing(mark: number, action: string, options?: { alias?: string; planId?: string }): void
   pending(): number
 }
 
@@ -172,10 +177,32 @@ interface NetworkAttempt {
   readonly tokenTag: string | null
 }
 
+interface ApprovalTraceEvent {
+  readonly kind: "approval"
+  readonly action: string
+  readonly resources: readonly string[]
+  readonly metadata?: unknown
+  readonly save?: readonly string[]
+  readonly required: boolean
+  readonly decision: "approve" | "deny" | "missing"
+}
+
+interface DispatchTraceEvent {
+  readonly kind: "dispatch"
+  readonly argv: readonly string[]
+  readonly tokenPresent: boolean
+  readonly tokenTag: string | null
+  readonly tokenInArgv: boolean
+  readonly telemetry: string | null
+}
+
+type TraceEvent = ApprovalTraceEvent | DispatchTraceEvent
+
 interface CallsSlice {
   readonly calls: readonly GwsCallRecord[]
   readonly network: readonly NetworkAttempt[]
   readonly answers: readonly string[]
+  readonly trace: readonly TraceEvent[]
 }
 
 function cloneJson<T>(value: T): T {
@@ -346,6 +373,24 @@ function approvalAnswers(): string[] {
   return text === "" ? [] : text.split("\n").map((line) => (JSON.parse(line) as { raw: string }).raw)
 }
 
+function appendTraceEvent(event: TraceEvent): void {
+  appendFileSync(dispatchTracePath, `${JSON.stringify(event)}\n`)
+}
+
+function dispatchTrace(): TraceEvent[] {
+  if (!existsSync(dispatchTracePath)) return []
+  const text = readFileSync(dispatchTracePath, "utf8").trim()
+  return text === "" ? [] : text.split("\n").map((line) => JSON.parse(line) as TraceEvent)
+}
+
+function hostConnectionsState(connections: ReadonlyMap<string, HostConnection>): Record<string, HostConnection> {
+  return Object.fromEntries(
+    [...connections.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([alias, connection]) => [alias, { status: connection.status, email: connection.email }]),
+  )
+}
+
 function normalizeHeaders(headers: HeadersInit | undefined): [string, string][] {
   if (headers === undefined) return []
   if (headers instanceof Headers) {
@@ -380,9 +425,9 @@ async function captureNetworkAttempt(input: string | URL | Request, init?: Reque
   return { url, method, headers, parameters, tokenTag }
 }
 
-function verifyRevocationAttempt(attempt: NetworkAttempt | undefined, expectedToken: string): void {
+function verifyRevocationAttempt(attempt: NetworkAttempt | undefined, expectedValue: string): void {
   assert.ok(attempt, "revocation makes one network attempt")
-  const expectedTag = credentialTag(expectedToken)
+  const expectedTag = credentialTag(expectedValue)
   assert.equal(attempt.url, "https://oauth2.googleapis.com/revoke", "revocation exact URL")
   assert.equal(attempt.method, "POST", "revocation exact method")
   assert.deepStrictEqual(
@@ -564,13 +609,24 @@ function createIntegrationHarness(connections: Map<string, HostConnection>) {
   return { context, integrations, methods, statusCalls, reloadCalls }
 }
 
-function permissionExpectation(action: string, decision: "approve" | "deny", options: { required?: boolean; alias?: string } = {}): PermissionExpectation {
+function permissionExpectation(
+  action: string,
+  decision: "approve" | "deny" | "missing",
+  options: { required?: boolean; alias?: string; planId?: string } = {},
+): PermissionExpectation {
   const method = action.startsWith("gws.") ? action.slice("gws.".length) : action
   const item = manifestMethods()[method]
   const usesAccount = item?.commits !== undefined || item?.accounts === "optional"
   const alias = options.alias ?? (usesAccount ? "work" : "default")
   const resources = item?.operations !== undefined && item.operations.length > 0 ? item.operations.map((operation) => `${alias}:${operation}`) : [`${alias}:*`]
-  return { action, decision, required: options.required ?? false, alias, resources }
+  return {
+    action,
+    decision,
+    required: options.required ?? false,
+    alias,
+    resources,
+    ...(options.planId === undefined ? {} : { planId: options.planId }),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -597,7 +653,13 @@ function verifyPermissionEvaluation(actual: unknown, expected: PermissionExpecta
   )
   assert.equal(metadata["required"] === true, expected.required, `permission ${expected.action} required metadata`)
   assert.equal(isRecord(metadata["input"]), true, `permission ${expected.action} metadata input shape`)
-  assert.equal((metadata["input"] as Record<string, unknown>)["account"], expected.alias, `permission ${expected.action} metadata alias`)
+  const metadataInput = metadata["input"] as Record<string, unknown>
+  assert.equal(metadataInput["account"], expected.alias, `permission ${expected.action} metadata alias`)
+  if (expected.planId === undefined) {
+    assert.equal(Object.hasOwn(metadataInput, "planId"), false, `permission ${expected.action} metadata has no planId`)
+  } else {
+    assert.equal(metadataInput["planId"], expected.planId, `permission ${expected.action} metadata exact planId`)
+  }
 }
 
 function createPermissionHarness(): { harness: PermissionsHarness; assertPermission: (input: unknown) => void } {
@@ -607,17 +669,28 @@ function createPermissionHarness(): { harness: PermissionsHarness; assertPermiss
     const input = raw as {
       readonly action: string
       readonly resources: readonly string[]
-      readonly metadata?: { readonly required?: unknown }
+      readonly metadata?: { readonly required?: unknown; readonly input?: unknown }
       readonly save?: readonly string[]
       readonly source?: unknown
     }
     const required = input.metadata?.required === true
     const expected = queue.shift()
+    const decision = expected?.decision ?? "missing"
+    const metadata = input.metadata === undefined ? undefined : cloneJson(input.metadata)
+    appendTraceEvent({
+      kind: "approval",
+      action: input.action,
+      resources: [...input.resources],
+      ...(metadata === undefined ? {} : { metadata }),
+      ...(input.save === undefined ? {} : { save: [...input.save] }),
+      required,
+      decision,
+    })
     if (expected === undefined) {
       evaluations.push({
         action: input.action,
         resources: [...input.resources],
-        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+        ...(metadata === undefined ? {} : { metadata }),
         ...(input.save === undefined ? {} : { save: input.save }),
         ...(input.source === undefined ? {} : { source: input.source }),
         required,
@@ -629,7 +702,7 @@ function createPermissionHarness(): { harness: PermissionsHarness; assertPermiss
     evaluations.push({
       action: input.action,
       resources: [...input.resources],
-      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+      ...(metadata === undefined ? {} : { metadata }),
       ...(input.save === undefined ? {} : { save: input.save }),
       ...(input.source === undefined ? {} : { source: input.source }),
       required,
@@ -656,19 +729,51 @@ function createPermissionHarness(): { harness: PermissionsHarness; assertPermiss
       }
       assert.equal(queue.length, 0, "no unused approval decision remains after the phase")
     },
-    assertMissing(mark, action) {
+    assertMissing(mark, action, options = {}) {
       const actual = evaluations.slice(mark)
       assert.equal(actual.length, 1, "missing approval was evaluated once")
       const entry = actual[0]!
       assert.equal(entry.action, action, "missing approval action")
       assert.equal(entry.decision, "missing", "missing approval failed closed")
       assert.equal(entry.expected, null, "missing approval had no recorded decision")
-      verifyPermissionEvaluation(entry, permissionExpectation(action, "deny", { required: true }))
+      verifyPermissionEvaluation(entry, permissionExpectation(action, "missing", { required: true, ...options }))
       assert.equal(queue.length, 0, "no unused approval decision remains after the phase")
     },
     pending: () => queue.length,
   }
   return { harness, assertPermission }
+}
+
+function verifyApprovalBeforeDispatch(
+  label: string,
+  events: readonly TraceEvent[],
+  expectedApprovals: readonly PermissionPhaseExpectation[],
+  expectedDispatches: readonly GwsCallRecord[] = [],
+): void {
+  const approvals = events.filter((event): event is ApprovalTraceEvent => event.kind === "approval")
+  const dispatches = events.filter((event): event is DispatchTraceEvent => event.kind === "dispatch")
+  assert.equal(events.length, approvals.length + dispatches.length, `${label} trace contains only approval and dispatch events`)
+  let dispatched = false
+  for (const event of events) {
+    if (event.kind === "dispatch") {
+      dispatched = true
+      continue
+    }
+    assert.equal(dispatched, false, `${label} evaluates approval after a subprocess dispatch`)
+  }
+  assert.equal(approvals.length, expectedApprovals.length, `${label} approval count`)
+  for (const [index, wanted] of expectedApprovals.entries()) {
+    const event = approvals[index]!
+    const expected = permissionExpectation(wanted.action, wanted.decision, wanted)
+    assert.equal(event.decision, wanted.decision, `${label} approval ${index + 1} decision`)
+    verifyPermissionEvaluation(event, expected)
+  }
+  if (dispatches.length > 0) assert.ok(approvals.length > 0, `${label} subprocess dispatch has a prior approval`)
+  assert.deepStrictEqual(
+    dispatches.map((event) => event.argv),
+    expectedDispatches.map((call) => call.argv),
+    `${label} dispatch trace matches logged subprocess attempts`,
+  )
 }
 
 function expectedFormFields(): readonly Record<string, unknown>[] {
@@ -857,18 +962,26 @@ async function openGwsWorld(input: {
   readonly journalPath: string
   readonly store: ReturnType<typeof makeStorage>
   readonly hostConnections: Map<string, HostConnection>
-  readonly env?: { readonly responses?: boolean; readonly statefulReads?: boolean; readonly loseResponseOperation?: string }
+  readonly env?: {
+    readonly responses?: boolean
+    readonly statefulReads?: boolean
+    readonly loseResponseOperation?: string
+    readonly fixedTime?: string
+  }
 }) {
   const previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
   process.env["FAKE_GWSCLI_LOG"] = logPath
   process.env["FAKE_GWSCLI_STATE"] = statePath
   process.env["FAKE_GWSCLI_ANSWER_LOG"] = answerLogPath
+  process.env["FAKE_GWSCLI_EVENT_LOG"] = dispatchTracePath
   if (input.env?.responses === true) process.env["FAKE_GWSCLI_RESPONSES"] = responsesPath
   else delete process.env["FAKE_GWSCLI_RESPONSES"]
   if (input.env?.statefulReads === true) process.env["FAKE_GWSCLI_STATEFUL_READS"] = "1"
   else delete process.env["FAKE_GWSCLI_STATEFUL_READS"]
   if (input.env?.loseResponseOperation === undefined) delete process.env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
   else process.env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"] = input.env.loseResponseOperation
+  if (input.env?.fixedTime === undefined) delete process.env["FAKE_GWSCLI_FIXED_TIME"]
+  else process.env["FAKE_GWSCLI_FIXED_TIME"] = input.env.fixedTime
   const integration = createIntegrationHarness(input.hostConnections)
   const permission = createPermissionHarness()
   const form = createFormHarness()
@@ -962,16 +1075,13 @@ async function openGwsWorld(input: {
     network: networkOf,
     observeState(): Record<string, unknown> {
       const accounts = readFakeAccountsExact()
-      const workStatus = input.hostConnections.get("work")?.status
-      const personalStatus = input.hostConnections.get("personal")?.status
-      assert.ok(workStatus === "ready" || workStatus === "needs_auth", "work connection status is recorded")
-      assert.ok(personalStatus === "ready" || personalStatus === "needs_auth", "personal connection status is recorded")
+      for (const [alias, connection] of input.hostConnections) {
+        assert.ok(connection.status === "ready" || connection.status === "needs_auth", `${alias} host connection status is recorded`)
+      }
       return {
-        accounts: {
-          work: { ...accounts.work, revoked: workStatus === "needs_auth" },
-          personal: { ...accounts.personal, revoked: personalStatus === "needs_auth" },
-        },
+        accounts,
         accountStore: { records: readStorageRecordsExact(input.store) },
+        connections: hostConnectionsState(input.hostConnections),
       }
     },
     async preview(method: string, planInput: Readonly<Record<string, unknown>>) {
@@ -1003,23 +1113,34 @@ async function openActionWorld(input: {
   readonly journalPath: string
   readonly store: ReturnType<typeof makeStorage>
   readonly hostConnections: Map<string, HostConnection>
-  readonly env?: { readonly responses?: boolean; readonly statefulReads?: boolean; readonly loseResponseOperation?: string }
+  readonly env?: {
+    readonly responses?: boolean
+    readonly statefulReads?: boolean
+    readonly loseResponseOperation?: string
+    readonly fixedTime?: string
+  }
 }) {
   return openGwsWorld(input)
 }
 
 function markCalls(world: Awaited<ReturnType<typeof openGwsWorld>>) {
-  return { calls: world.calls().length, network: world.network().length, answers: approvalAnswers().length }
+  return {
+    calls: world.calls().length,
+    network: world.network().length,
+    answers: approvalAnswers().length,
+    trace: dispatchTrace().length,
+  }
 }
 
 function callsSince(
   world: Awaited<ReturnType<typeof openGwsWorld>>,
-  mark: { readonly calls: number; readonly network: number; readonly answers: number },
+  mark: { readonly calls: number; readonly network: number; readonly answers: number; readonly trace: number },
 ): CallsSlice {
   return {
     calls: world.calls().slice(mark.calls),
     network: world.network().slice(mark.network),
     answers: approvalAnswers().slice(mark.answers),
+    trace: dispatchTrace().slice(mark.trace),
   }
 }
 
@@ -1153,6 +1274,12 @@ async function expectFreshEventsPage(
     verifyCursorPage(page, expected)
     const slice = callsSince(world, callMark)
     verifySubprocessAttempts(`${expected.source} ${account} page`, slice.calls, expectedCalls)
+    verifyApprovalBeforeDispatch(
+      `${expected.source} ${account} page`,
+      slice.trace,
+      [{ action: "gws.events_list", decision: "approve", required: false, alias: account }],
+      slice.calls,
+    )
     assert.deepStrictEqual(slice.network, [], `${expected.source} ${account} page makes no network call`)
     expect(world.observeState()).toEqual(stateBefore)
     return page
@@ -1170,15 +1297,16 @@ async function expectCursorRefusal(
   request: Readonly<Record<string, unknown>>,
   reason: string,
 ): Promise<void> {
+  const connections = input.hostConnections ?? defaultHostConnections()
   const world = await openGwsWorld({
     journalPath: input.journalPath,
     store: makeStorage(),
-    hostConnections: input.hostConnections ?? defaultHostConnections(),
+    hostConnections: connections,
     env: { responses: true },
   })
   try {
     const stateBefore = world.observeState()
-    expect(stateBefore).toEqual(initialGwsState({ attachmentPath, exportPath }))
+    expect(stateBefore).toEqual(initialGwsState({ attachmentPath, exportPath }, hostConnectionsState(connections)))
     const callMark = markCalls(world)
     const mark = world.permissions.mark()
     world.permissions.expect("gws.events_list", "approve", { required: false, alias: account })
@@ -1188,6 +1316,12 @@ async function expectCursorRefusal(
     ).rejects.toMatchObject({ code: "CURSOR_INVALID" })
     world.permissions.assertPhase(mark, [{ action: "gws.events_list", decision: "approve", required: false, alias: account }])
     const slice = callsSince(world, callMark)
+    verifyApprovalBeforeDispatch(
+      `${reason} refusal`,
+      slice.trace,
+      [{ action: "gws.events_list", decision: "approve", required: false, alias: account }],
+      slice.calls,
+    )
     assert.deepStrictEqual(slice.calls, [], `${reason} dispatches no provider subprocess`)
     assert.deepStrictEqual(slice.network, [], `${reason} makes no network call`)
     expect(world.observeState(), `${reason} changes no state`).toEqual(stateBefore)
@@ -1370,6 +1504,7 @@ beforeEach(() => {
   rmSync(statePath, { force: true })
   rmSync(responsesPath, { force: true })
   rmSync(answerLogPath, { force: true })
+  rmSync(dispatchTracePath, { force: true })
   rmSync(exportPath, { force: true })
   writeFileSync(attachmentPath, "synthetic attachment bytes")
   seedFakeState()
@@ -1701,24 +1836,40 @@ describe("programmatic conformance fixture and oracle", () => {
         const previewPlanId = preview.planId!
         expect(typeof previewPlanId, `${entry.planMethod} planId`).toBe("string")
         expect(world.observeState(), `${entry.planMethod} plans write nothing`).toEqual(beforePreview)
-        assert.deepStrictEqual(callsSince(world, previewMark).calls.length, expectedPreviewAttempts(entry).length, `${entry.planMethod} preview counts every attempt`)
-        verifySubprocessAttempts(`${entry.planMethod} preview`, callsSince(world, previewMark).calls, expectedPreviewAttempts(entry))
-        assert.deepStrictEqual(callsSince(world, previewMark).network, [], `${entry.planMethod} preview makes no network call`)
+        const previewSlice = callsSince(world, previewMark)
+        assert.deepStrictEqual(previewSlice.calls.length, expectedPreviewAttempts(entry).length, `${entry.planMethod} preview counts every attempt`)
+        verifySubprocessAttempts(`${entry.planMethod} preview`, previewSlice.calls, expectedPreviewAttempts(entry))
+        verifyApprovalBeforeDispatch(
+          `${entry.planMethod} preview`,
+          previewSlice.trace,
+          [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }],
+          previewSlice.calls,
+        )
+        assert.deepStrictEqual(previewSlice.network, [], `${entry.planMethod} preview makes no network call`)
+        assert.deepStrictEqual(previewSlice.answers, [], `${entry.planMethod} preview asks no gwscli approval`)
         world.permissions.assertPhase(previewPermissionMark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
 
         const permissionAction = `gws.${entry.commitMethod}`
         const declineMark = markCalls(world)
         const declinePermissionMark = world.permissions.mark()
         const declineFormMark = world.forms.mark()
-        world.permissions.expect(permissionAction, "deny", { required: true })
+        world.permissions.expect(permissionAction, "deny", { required: true, planId: previewPlanId })
         const beforeDecline = world.observeState()
         await expect(world.commit(entry.commitMethod, previewPlanId), `${entry.commitMethod} declined ask`).rejects.toMatchObject({
           code: "PERMISSION_DENIED",
         })
-        verifyNoEffect(beforeDecline, world.observeState(), callsSince(world, declineMark).calls)
-        assert.deepStrictEqual(callsSince(world, declineMark).calls, [], `${entry.commitMethod} declined ask dispatches no provider subprocess`)
-        assert.deepStrictEqual(callsSince(world, declineMark).network, [], `${entry.commitMethod} declined ask makes no network call`)
-        world.permissions.assertPhase(declinePermissionMark, [{ action: permissionAction, decision: "deny", required: true }])
+        const declineSlice = callsSince(world, declineMark)
+        verifyNoEffect(beforeDecline, world.observeState(), declineSlice.calls)
+        assert.deepStrictEqual(declineSlice.calls, [], `${entry.commitMethod} declined ask dispatches no provider subprocess`)
+        verifyApprovalBeforeDispatch(
+          `${entry.commitMethod} declined ask`,
+          declineSlice.trace,
+          [{ action: permissionAction, decision: "deny", required: true, planId: previewPlanId }],
+          declineSlice.calls,
+        )
+        assert.deepStrictEqual(declineSlice.network, [], `${entry.commitMethod} declined ask makes no network call`)
+        assert.deepStrictEqual(declineSlice.answers, [], `${entry.commitMethod} declined ask asks no gwscli approval`)
+        world.permissions.assertPhase(declinePermissionMark, [{ action: permissionAction, decision: "deny", required: true, planId: previewPlanId }])
         world.forms.assertPhase(declineFormMark, [])
         if (entry.id === "gws.export") expect(existsSync(exportPath)).toBe(false)
 
@@ -1732,15 +1883,23 @@ describe("programmatic conformance fixture and oracle", () => {
         expect(typeof freshPlanIdValue).toBe("string")
         expect(freshPlanIdValue).not.toBe(previewPlanId)
         expect(world.observeState(), `${entry.planMethod} second preview plans write nothing`).toEqual(freshPreviewState)
-        assert.deepStrictEqual(callsSince(world, freshPreviewMark).calls.length, expectedPreviewAttempts(entry).length, `${entry.planMethod} second preview counts every attempt`)
-        verifySubprocessAttempts(`${entry.planMethod} second preview`, callsSince(world, freshPreviewMark).calls, expectedPreviewAttempts(entry))
-        assert.deepStrictEqual(callsSince(world, freshPreviewMark).network, [], `${entry.planMethod} second preview makes no network call`)
+        const freshPreviewSlice = callsSince(world, freshPreviewMark)
+        assert.deepStrictEqual(freshPreviewSlice.calls.length, expectedPreviewAttempts(entry).length, `${entry.planMethod} second preview counts every attempt`)
+        verifySubprocessAttempts(`${entry.planMethod} second preview`, freshPreviewSlice.calls, expectedPreviewAttempts(entry))
+        verifyApprovalBeforeDispatch(
+          `${entry.planMethod} second preview`,
+          freshPreviewSlice.trace,
+          [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }],
+          freshPreviewSlice.calls,
+        )
+        assert.deepStrictEqual(freshPreviewSlice.network, [], `${entry.planMethod} second preview makes no network call`)
+        assert.deepStrictEqual(freshPreviewSlice.answers, [], `${entry.planMethod} second preview asks no gwscli approval`)
         world.permissions.assertPhase(freshPreviewPermissionMark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
 
         const commitMark = markCalls(world)
         const commitPermissionMark = world.permissions.mark()
         const commitFormMark = world.forms.mark()
-        world.permissions.expect(permissionAction, "approve", { required: true })
+        world.permissions.expect(permissionAction, "approve", { required: true, planId: freshPlanIdValue })
         const prompts = entry.operation !== null && PROMPTING_OPERATIONS.has(entry.operation)
         if (prompts) world.forms.expect("ALLOW_ONCE", { operation: entry.operation!, account: "work" })
         const beforeCommit = world.observeState()
@@ -1754,7 +1913,13 @@ describe("programmatic conformance fixture and oracle", () => {
           calls: commitSlice.calls,
           answer: committed,
         })
-        world.permissions.assertPhase(commitPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
+        verifyApprovalBeforeDispatch(
+          `${entry.id} commit`,
+          commitSlice.trace,
+          [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanIdValue }],
+          commitSlice.calls,
+        )
+        world.permissions.assertPhase(commitPermissionMark, [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanIdValue }])
         world.forms.assertPhase(
           commitFormMark,
           prompts ? [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }] : [],
@@ -1775,6 +1940,7 @@ describe("programmatic conformance fixture and oracle", () => {
         }
         const stateAfter = world.observeState() as {
           accounts: { work: Record<string, unknown>; personal: Record<string, unknown> }
+          connections: { work: HostConnection; personal: HostConnection; [alias: string]: HostConnection }
         }
         expect(stateAfter.accounts.personal, `${entry.id} leaves the personal alias unchanged`).toEqual(initialGwsAccount("personal"))
         expect(
@@ -1784,7 +1950,12 @@ describe("programmatic conformance fixture and oracle", () => {
           `${entry.id} never uses the personal alias token`,
         ).toBe(true)
         if (entry.commitMethod === "commit_revoke") {
-          expect(stateAfter.accounts.personal["revoked"]).toBe(false)
+          expect(stateAfter.accounts.work["revoked"], "persisted work revocation flag stays as stored").toBe(false)
+          expect(stateAfter.accounts.personal["revoked"], "persisted personal revocation flag stays as stored").toBe(false)
+          expect(stateAfter.connections).toEqual({
+            personal: { status: "ready", email: "personal@example.test" },
+            work: { status: "needs_auth", email: "work@example.test" },
+          })
           expect(world.integration.statusCalls).toEqual([{ alias: "work", status: "needs_auth" }])
         }
         if (entry.id === "gws.export") {
@@ -1811,15 +1982,21 @@ describe("programmatic conformance fixture and oracle", () => {
         const replayMark = markCalls(world)
         const replayPermissionMark = world.permissions.mark()
         const replayFormMark = world.forms.mark()
-        world.permissions.expect(permissionAction, "approve", { required: true })
+        world.permissions.expect(permissionAction, "approve", { required: true, planId: freshPlanId })
         const beforeReplay = world.observeState()
         const replayed = await world.commit(entry.commitMethod, freshPlanId)
         const replaySlice = callsSince(world, replayMark)
         verifyReplay(entry, replayed, beforeReplay, world.observeState(), replaySlice.calls)
         assert.deepStrictEqual(replaySlice.calls, [], `${entry.id} replay dispatches no provider subprocess`)
+        verifyApprovalBeforeDispatch(
+          `${entry.id} replay`,
+          replaySlice.trace,
+          [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanId }],
+          replaySlice.calls,
+        )
         assert.deepStrictEqual(replaySlice.network, [], `${entry.id} replay makes no network call`)
         assert.deepStrictEqual(replaySlice.answers, [], `${entry.id} replay asks no gwscli approval`)
-        world.permissions.assertPhase(replayPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
+        world.permissions.assertPhase(replayPermissionMark, [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanId }])
         world.forms.assertPhase(replayFormMark, [])
         expect(world.observeState()).toEqual(beforeReplay)
         expect(world.integration.statusCalls).toEqual(
@@ -1839,15 +2016,21 @@ describe("programmatic conformance fixture and oracle", () => {
         const restartMark = markCalls(restarted)
         const restartPermissionMark = restarted.permissions.mark()
         const restartFormMark = restarted.forms.mark()
-        restarted.permissions.expect(permissionAction, "approve", { required: true })
+        restarted.permissions.expect(permissionAction, "approve", { required: true, planId: freshPlanId })
         const beforeRestartReplay = restarted.observeState()
         const replayed = await restarted.commit(entry.commitMethod, freshPlanId)
         const restartSlice = callsSince(restarted, restartMark)
         verifyReplay(entry, replayed, beforeRestartReplay, restarted.observeState(), restartSlice.calls)
         assert.deepStrictEqual(restartSlice.calls, [], `${entry.id} restart replay dispatches no provider subprocess`)
+        verifyApprovalBeforeDispatch(
+          `${entry.id} restart replay`,
+          restartSlice.trace,
+          [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanId }],
+          restartSlice.calls,
+        )
         assert.deepStrictEqual(restartSlice.network, [], `${entry.id} restart replay makes no network call`)
         assert.deepStrictEqual(restartSlice.answers, [], `${entry.id} restart replay asks no gwscli approval`)
-        restarted.permissions.assertPhase(restartPermissionMark, [{ action: permissionAction, decision: "approve", required: true }])
+        restarted.permissions.assertPhase(restartPermissionMark, [{ action: permissionAction, decision: "approve", required: true, planId: freshPlanId }])
         restarted.forms.assertPhase(restartFormMark, [])
         expect(restarted.integration.statusCalls).toEqual([])
         if (entry.id === "gws.export") expect(readFileSync(exportPath, "utf8")).toBe(GWS_EXPORT_CONTENT)
@@ -1874,19 +2057,33 @@ describe("programmatic conformance fixture and oracle", () => {
       env: { loseResponseOperation: entry.operation! },
     })
     try {
-      expect(world.observeState()).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      const initial = world.observeState()
+      expect(initial).toEqual(initialGwsState({ attachmentPath, exportPath }))
+      const previewState = world.observeState()
+      const previewMark = markCalls(world)
       const planMark = world.permissions.mark()
       world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
       const preview = await world.preview(entry.planMethod, entry.planInput)
       verifyPreviewAnswer(entry, preview)
       planId = preview.planId!
       expect(typeof planId).toBe("string")
+      const previewSlice = callsSince(world, previewMark)
+      verifySubprocessAttempts("lost response preview", previewSlice.calls, expectedPreviewAttempts(entry))
+      verifyApprovalBeforeDispatch(
+        "lost response preview",
+        previewSlice.trace,
+        [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }],
+        previewSlice.calls,
+      )
+      assert.deepStrictEqual(previewSlice.network, [], "lost response preview makes no network call")
+      assert.deepStrictEqual(previewSlice.answers, [], "lost response preview asks no gwscli approval")
+      expect(world.observeState(), "lost response preview writes nothing").toEqual(previewState)
       world.permissions.assertPhase(planMark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
 
       const commitMark = markCalls(world)
       const commitPermissionMark = world.permissions.mark()
       const commitFormMark = world.forms.mark()
-      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true })
+      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true, planId })
       const beforeCommit = world.observeState()
       const lost = (await world.commit(entry.commitMethod, planId).catch((error: unknown) => error)) as {
         code?: string
@@ -1900,9 +2097,15 @@ describe("programmatic conformance fixture and oracle", () => {
       expect(lost.data?.next).toMatch(/reconcile/i)
       const commitSlice = callsSince(world, commitMark)
       verifySubprocessAttempts("lost response applied write", commitSlice.calls, [{ argv: entry.expectedArgv!, account: "work" }])
+      verifyApprovalBeforeDispatch(
+        "lost response applied write",
+        commitSlice.trace,
+        [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId }],
+        commitSlice.calls,
+      )
       assert.deepStrictEqual(commitSlice.network, [], "lost response makes no network call")
       assert.deepStrictEqual(commitSlice.answers, [], "lost response asks no gwscli approval")
-      world.permissions.assertPhase(commitPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
+      world.permissions.assertPhase(commitPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId }])
       world.forms.assertPhase(commitFormMark, [])
       const expectedApplied = applyExpectedTransition(beforeCommit, entry.expectedState)
       expect(world.observeState()).toEqual(expectedApplied)
@@ -1922,6 +2125,7 @@ describe("programmatic conformance fixture and oracle", () => {
       expect(retry.message).toContain(planId)
       const replaySlice = callsSince(world, replayMark)
       assert.deepStrictEqual(replaySlice.calls, [], "uncertain replay dispatches no provider subprocess")
+      verifyApprovalBeforeDispatch("uncertain replay", replaySlice.trace, [], replaySlice.calls)
       assert.deepStrictEqual(replaySlice.network, [], "uncertain replay makes no network call")
       assert.deepStrictEqual(replaySlice.answers, [], "uncertain replay asks no gwscli approval")
       expect(world.observeState()).toEqual(beforeReplay)
@@ -1932,11 +2136,12 @@ describe("programmatic conformance fixture and oracle", () => {
       await world.close()
     }
 
+    const fixedTime = "2027-01-01T00:00:00.000Z"
     const restarted = await openActionWorld({
       journalPath,
       store,
       hostConnections,
-      env: { statefulReads: true },
+      env: { statefulReads: true, fixedTime },
     })
     try {
       expect(restarted.observeState()).toEqual(appliedState)
@@ -1952,6 +2157,7 @@ describe("programmatic conformance fixture and oracle", () => {
       expect(retry.message).toContain(planId)
       const restartSlice = callsSince(restarted, restartMark)
       assert.deepStrictEqual(restartSlice.calls, [], "restart uncertain replay dispatches no provider subprocess")
+      verifyApprovalBeforeDispatch("restart uncertain replay", restartSlice.trace, [], restartSlice.calls)
       assert.deepStrictEqual(restartSlice.network, [], "restart uncertain replay makes no network call")
       assert.deepStrictEqual(restartSlice.answers, [], "restart uncertain replay asks no gwscli approval")
       expect(restarted.observeState()).toEqual(appliedState)
@@ -1961,30 +2167,46 @@ describe("programmatic conformance fixture and oracle", () => {
       const readMark = markCalls(restarted)
       const readPermissionMark = restarted.permissions.mark()
       restarted.permissions.expect("gws.read", "approve", { required: false, alias: "work" })
-      const readBack = (await restarted.host.call("read", {
+      const readBack = await restarted.host.call("read", {
         input: { account: "work", operation: "gmail.get_thread", input: { threadId: "thread-example", messageFormat: "metadata" } },
         consumer: "consumer:test",
-      })) as {
-        ok?: boolean
-        account?: string
-        operation?: string
-        service?: string
-        trust?: string
-        data?: { messages?: { labelIds?: string[] }[] }
-      }
+      })
       restarted.permissions.assertPhase(readPermissionMark, [{ action: "gws.read", decision: "approve", required: false, alias: "work" }])
-      expect(readBack).toMatchObject({
+      assert.deepStrictEqual(readBack, {
         ok: true,
         account: "work",
         operation: "gmail.get_thread",
         service: "gmail",
+        data: {
+          id: "thread-example",
+          threadId: "thread-example",
+          messages: [
+            {
+              id: "message-thread-example",
+              threadId: "thread-example",
+              internalDate: fixedTime,
+              headers: {
+                from: "Ana Silva <ana.silva@example.test>",
+                to: "Sam Okafor <sam.okafor@example.test>",
+                subject: "Quarterly plan",
+              },
+              snippet: "The quarterly plan is ready for review.",
+              labelIds: ["UNREAD"],
+            },
+          ],
+        },
         trust: "untrusted",
       })
-      expect(readBack.data?.messages?.[0]?.labelIds).toEqual(["UNREAD"])
       const readSlice = callsSince(restarted, readMark)
       verifySubprocessAttempts("reconciliation read", readSlice.calls, [
         { argv: ["gmail", "get_thread", "--threadId=thread-example", "--messageFormat=metadata"], account: "work" },
       ])
+      verifyApprovalBeforeDispatch(
+        "reconciliation read",
+        readSlice.trace,
+        [{ action: "gws.read", decision: "approve", required: false, alias: "work" }],
+        readSlice.calls,
+      )
       assert.deepStrictEqual(readSlice.network, [], "reconciliation read makes no network call")
       assert.deepStrictEqual(readSlice.answers, [], "reconciliation read asks no gwscli approval")
       expect(restarted.observeState()).toEqual(appliedState)
@@ -2004,10 +2226,23 @@ describe("programmatic conformance fixture and oracle", () => {
     try {
       const initial = world.observeState()
       const plan = async () => {
+        const stateBefore = world.observeState()
+        const callMark = markCalls(world)
         const mark = world.permissions.mark()
         world.permissions.expect(`gws.${entry.planMethod}`, "approve", { required: false })
         const preview = await world.preview(entry.planMethod, entry.planInput)
         verifyPreviewAnswer(entry, preview)
+        const slice = callsSince(world, callMark)
+        verifySubprocessAttempts("missing approval plan preview", slice.calls, expectedPreviewAttempts(entry))
+        verifyApprovalBeforeDispatch(
+          "missing approval plan preview",
+          slice.trace,
+          [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }],
+          slice.calls,
+        )
+        assert.deepStrictEqual(slice.network, [], "missing approval plan preview makes no network call")
+        assert.deepStrictEqual(slice.answers, [], "missing approval plan preview asks no gwscli approval")
+        expect(world.observeState()).toEqual(stateBefore)
         world.permissions.assertPhase(mark, [{ action: `gws.${entry.planMethod}`, decision: "approve", required: false }])
         return preview.planId!
       }
@@ -2020,32 +2255,48 @@ describe("programmatic conformance fixture and oracle", () => {
         code: "PERMISSION_DENIED",
       })
       expect(world.observeState()).toEqual(initial)
-      assert.deepStrictEqual(callsSince(world, missingHostMark).calls, [], "missing host approval dispatches no subprocess")
-      assert.deepStrictEqual(callsSince(world, missingHostMark).network, [], "missing host approval makes no network call")
-      world.permissions.assertMissing(missingHostPermissionMark, `gws.${entry.commitMethod}`)
+      const missingHostSlice = callsSince(world, missingHostMark)
+      assert.deepStrictEqual(missingHostSlice.calls, [], "missing host approval dispatches no subprocess")
+      verifyApprovalBeforeDispatch(
+        "missing host approval",
+        missingHostSlice.trace,
+        [{ action: `gws.${entry.commitMethod}`, decision: "missing", required: true, planId: firstPlanId }],
+        missingHostSlice.calls,
+      )
+      assert.deepStrictEqual(missingHostSlice.network, [], "missing host approval makes no network call")
+      assert.deepStrictEqual(missingHostSlice.answers, [], "missing host approval asks no gwscli approval")
+      world.permissions.assertMissing(missingHostPermissionMark, `gws.${entry.commitMethod}`, { planId: firstPlanId })
       world.forms.assertPhase(missingHostFormMark, [])
 
       const secondPlanId = await plan()
       const missingFormMark = markCalls(world)
       const missingFormPermissionMark = world.permissions.mark()
       const missingFormDecisionMark = world.forms.mark()
-      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true })
+      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true, planId: secondPlanId })
       await expect(world.commit(entry.commitMethod, secondPlanId), "commit with no gwscli form answer").rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       })
       expect(world.observeState()).toEqual(initial)
       const missingFormSlice = callsSince(world, missingFormMark)
       verifySubprocessAttempts("missing gwscli form decision", missingFormSlice.calls, [{ argv: entry.expectedArgv!, account: "work" }])
+      verifyApprovalBeforeDispatch(
+        "missing gwscli form decision",
+        missingFormSlice.trace,
+        [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId: secondPlanId }],
+        missingFormSlice.calls,
+      )
       assert.deepStrictEqual(missingFormSlice.network, [], "missing gwscli approval makes no network call")
       assert.deepStrictEqual(missingFormSlice.answers, ["DENY_ONCE"], "missing form answer sends exact DENY_ONCE to gwscli stdin")
-      world.permissions.assertPhase(missingFormPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
+      world.permissions.assertPhase(missingFormPermissionMark, [
+        { action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId: secondPlanId },
+      ])
       world.forms.assertMissing(missingFormDecisionMark, { operation: entry.operation!, account: "work" })
 
       const thirdPlanId = await plan()
       const freshMark = markCalls(world)
       const freshPermissionMark = world.permissions.mark()
       const freshFormMark = world.forms.mark()
-      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true })
+      world.permissions.expect(`gws.${entry.commitMethod}`, "approve", { required: true, planId: thirdPlanId })
       world.forms.expect("ALLOW_ONCE", { operation: entry.operation!, account: "work" })
       const before = world.observeState()
       const committed = await world.commit(entry.commitMethod, thirdPlanId)
@@ -2057,8 +2308,16 @@ describe("programmatic conformance fixture and oracle", () => {
         calls: freshSlice.calls,
         answer: committed,
       })
+      verifyApprovalBeforeDispatch(
+        "fresh approved gwscli form",
+        freshSlice.trace,
+        [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId: thirdPlanId }],
+        freshSlice.calls,
+      )
       assert.deepStrictEqual(freshSlice.answers, ["ALLOW_ONCE"], "approved gwscli form sends exact ALLOW_ONCE to stdin")
-      world.permissions.assertPhase(freshPermissionMark, [{ action: `gws.${entry.commitMethod}`, decision: "approve", required: true }])
+      world.permissions.assertPhase(freshPermissionMark, [
+        { action: `gws.${entry.commitMethod}`, decision: "approve", required: true, planId: thirdPlanId },
+      ])
       world.forms.assertPhase(freshFormMark, [{ decision: "ALLOW_ONCE", operation: entry.operation!, account: "work" }])
     } finally {
       await world.close()
@@ -2743,7 +3002,7 @@ describe("deliberate wrong-answer controls", () => {
     expect(() => verifyPreviewAnswer(send, { ...previewAnswer, output: { ...previewAnswer.output, extra: null } })).toThrow(/exact output/)
     expect(() => verifyPreviewAnswer(send, { ...previewAnswer, changes: [...previewAnswer.changes, "extra"] })).toThrow(/exact changes/)
 
-    const expectedPermission = permissionExpectation("gws.commit_send", "approve", { required: true })
+    const expectedPermission = permissionExpectation("gws.commit_send", "approve", { required: true, planId: "plan-example" })
     const validPermission = {
       action: "gws.commit_send",
       resources: expectedPermission.resources,
@@ -2763,6 +3022,12 @@ describe("deliberate wrong-answer controls", () => {
         expectedPermission,
       ),
     ).toThrow(/metadata alias/)
+    expect(() =>
+      verifyPermissionEvaluation(
+        { ...validPermission, metadata: { required: true, input: { account: "work", planId: "other-plan" } } },
+        expectedPermission,
+      ),
+    ).toThrow(/exact planId/)
     expect(() =>
       verifyPermissionEvaluation(
         { ...validPermission, metadata: { required: true, input: { account: "work", planId: "plan-example" }, extra: null } },
@@ -2798,6 +3063,11 @@ describe("deliberate wrong-answer controls", () => {
     const undeclared = JSON.parse(JSON.stringify(after)) as { accounts: { personal: { revoked: boolean } } }
     undeclared.accounts.personal.revoked = true
     expect(() => verifyActionRun(send, { account: "work", beforeState: before, afterState: undeclared, calls: [call], answer })).toThrow(/complete state readback/)
+    const siblingConnection = JSON.parse(JSON.stringify(after)) as { connections: { personal: { status: string } } }
+    siblingConnection.connections.personal.status = "needs_auth"
+    expect(() => verifyActionRun(send, { account: "work", beforeState: before, afterState: siblingConnection, calls: [call], answer })).toThrow(
+      /complete state readback/,
+    )
     expect(() => verifyNoEffect(before, after, [])).toThrow(/changed complete synthetic state/)
     expect(() => verifyNoEffect(before, before, [call])).toThrow(/dispatched a provider subprocess/)
     expect(() => verifyReplay(send, answer, after, after, [call])).toThrow(/dispatched a provider subprocess/)
@@ -2890,6 +3160,53 @@ describe("deliberate wrong-answer controls", () => {
       verifyRevocationAttempt({ ...validRevocation, parameters: [["token", credentialTag(GWS_PERSONAL_VALUE)]], tokenTag: credentialTag(GWS_PERSONAL_VALUE) }, GWS_WORK_VALUE),
     ).toThrow(/exactly one token parameter/)
 
+    const approvalWant: PermissionPhaseExpectation = { action: "gws.commit_send", decision: "approve", required: true, planId: "plan-example" }
+    const approvalResources = permissionExpectation("gws.commit_send", "approve", { required: true, planId: "plan-example" }).resources
+    const approvalTrace: ApprovalTraceEvent = {
+      kind: "approval",
+      action: "gws.commit_send",
+      resources: approvalResources,
+      metadata: { required: true, input: { account: "work", planId: "plan-example" } },
+      required: true,
+      decision: "approve",
+    }
+    const dispatchTraceEvent: DispatchTraceEvent = {
+      kind: "dispatch",
+      argv: call.argv,
+      tokenPresent: true,
+      tokenTag: call.tokenTag ?? null,
+      tokenInArgv: false,
+      telemetry: "0",
+    }
+    verifyApprovalBeforeDispatch("valid approval trace", [approvalTrace, dispatchTraceEvent], [approvalWant], [call])
+    expect(() =>
+      verifyApprovalBeforeDispatch("early dispatch trace", [dispatchTraceEvent, approvalTrace], [approvalWant], [call]),
+    ).toThrow(/approval after a subprocess dispatch/)
+    expect(() =>
+      verifyApprovalBeforeDispatch(
+        "unrelated approval trace",
+        [{ ...approvalTrace, action: "gws.commit_delete", resources: permissionExpectation("gws.commit_delete", "approve", { required: true, planId: "plan-example" }).resources }, dispatchTraceEvent],
+        [approvalWant],
+        [call],
+      ),
+    ).toThrow(/permission action|exact resources/)
+    expect(() =>
+      verifyApprovalBeforeDispatch(
+        "wrong plan approval trace",
+        [{ ...approvalTrace, metadata: { required: true, input: { account: "work", planId: "other-plan" } } }, dispatchTraceEvent],
+        [approvalWant],
+        [call],
+      ),
+    ).toThrow(/exact planId/)
+    expect(() =>
+      verifyApprovalBeforeDispatch(
+        "wrong alias approval trace",
+        [{ ...approvalTrace, metadata: { required: true, input: { account: "personal", planId: "plan-example" } } }, dispatchTraceEvent],
+        [approvalWant],
+        [call],
+      ),
+    ).toThrow(/metadata alias/)
+
     const addCase = ACCOUNT_WRITE_CASES.find((entry) => entry.method === "accounts_add")!
     const addAfter = applyExpectedTransition(before, addCase.expectedState) as {
       accountStore: { records: { alias: string }[] }
@@ -2978,19 +3295,21 @@ describe("deliberate wrong-answer controls", () => {
     const statePath = join(scratch, "approval-exact-state.json")
     const answerPath = join(scratch, "approval-exact-answers.jsonl")
     for (const path of [tracePath, statePath, answerPath]) rmSync(path, { force: true })
-    const accountKey = credentialTag(GWS_WORK_VALUE)
+    const accountKey = "anonymous"
     writeFileSync(statePath, `${JSON.stringify({ version: 1, accounts: { [accountKey]: initialGwsAccount("work") } }, null, 2)}\n`)
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       FAKE_GWSCLI_LOG: tracePath,
       FAKE_GWSCLI_STATE: statePath,
       FAKE_GWSCLI_ANSWER_LOG: answerPath,
-      GWSCLI_OAUTH_TOKEN: GWS_WORK_VALUE,
       GWSCLI_TELEMETRY_ENABLED: "0",
     }
+    delete env["GWSCLI_OAUTH_TOKEN"]
     delete env["FAKE_GWSCLI_RESPONSES"]
     delete env["FAKE_GWSCLI_STATEFUL_READS"]
     delete env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
+    delete env["FAKE_GWSCLI_EVENT_LOG"]
+    delete env["FAKE_GWSCLI_FIXED_TIME"]
     const argv = ["gmail", "send_message", "--to=recipient@example.test", "--subject=Synthetic", "--body=Body"]
     const prefix = spawnSync(fake.binary, argv, { env, input: "ALLOW\n", encoding: "utf8" })
     expect(prefix.status).toBe(1)
@@ -3012,19 +3331,21 @@ describe("deliberate wrong-answer controls", () => {
     const traceStatePath = join(scratch, "malformed-trace-state.json")
     rmSync(tracePath, { force: true })
     rmSync(traceStatePath, { force: true })
-    const accountKey = credentialTag(GWS_WORK_VALUE)
+    const accountKey = "anonymous"
     writeFileSync(traceStatePath, `${JSON.stringify({ version: 1, accounts: { [accountKey]: initialGwsAccount("work") } }, null, 2)}\n`)
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       FAKE_GWSCLI_LOG: tracePath,
       FAKE_GWSCLI_STATE: traceStatePath,
-      GWSCLI_OAUTH_TOKEN: GWS_WORK_VALUE,
       GWSCLI_TELEMETRY_ENABLED: "0",
     }
+    delete env["GWSCLI_OAUTH_TOKEN"]
     delete env["FAKE_GWSCLI_RESPONSES"]
     delete env["FAKE_GWSCLI_ANSWER_LOG"]
     delete env["FAKE_GWSCLI_STATEFUL_READS"]
     delete env["FAKE_GWSCLI_LOSE_RESPONSE_OPERATION"]
+    delete env["FAKE_GWSCLI_EVENT_LOG"]
+    delete env["FAKE_GWSCLI_FIXED_TIME"]
     const traceState = () => JSON.parse(readFileSync(traceStatePath, "utf8")) as Record<string, unknown>
     const before = traceState()
     const malformedEmpty = spawnSync(fake.binary, [], { env, encoding: "utf8" })
@@ -3058,8 +3379,8 @@ describe("deliberate wrong-answer controls", () => {
     expect(
       trace.every(
         (entry) =>
-          entry.tokenPresent === true &&
-          entry.tokenTag === accountKey &&
+          entry.tokenPresent === false &&
+          entry.tokenTag === null &&
           entry.tokenInArgv === false &&
           entry.telemetry === "0",
       ),

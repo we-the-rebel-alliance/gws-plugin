@@ -51,10 +51,13 @@ form decisions including the complete form description, the exact raw approval a
 commit, entire independent preview and commit answers, exact subprocess argv and complete attempt counts, expected reads,
 returned output, complete synthetic provider state and storage readback (including export files, attachment removal,
 sheet rows and full dynamic account records), provider response and stored identity alignment, replay and restart
-replay. The revoke probe checks the complete revocation request: exact URL, method, headers, and the single token
-parameter with duplicate or extra parameters rejected. The packed-path uncertain probe loses the response after the
-fake gwscli applied the state, then checks one application, restart, replay refusal and independent readback
-reconciliation with no second write. The account tests replay declined mutations across restart, check exact registered
+replay. Each host permission decision is traced before its subprocess dispatch and bound to the exact action, resources,
+alias and commit planId; an early dispatch followed by a later or unrelated approval fails. Persisted synthetic account
+state and host connection status are observed independently in complete state, so a host status can neither overwrite nor
+hide a persisted revocation change. The revoke probe checks the complete revocation request: exact URL, method, headers,
+and the single token parameter with duplicate or extra parameters rejected. The packed-path uncertain probe checks its
+exact preview attempts, loses the response after the fake gwscli applied the state, then checks one application, restart,
+replay refusal and an exact full reconciliation readback including the thread with no second write. The account tests replay declined mutations across restart, check exact registered
 `accounts_list`, status alias state and integration and method registrations, and keep host connections explicit without
 automatic ready connections. The cursor tests check typed nonempty complete pages with an independently expected actual
 `asOf` timestamp, ordered event identities and hashes, exact query and time filters, restart continuation, wrong-alias
