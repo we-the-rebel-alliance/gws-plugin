@@ -273,10 +273,12 @@ function classAction(action, operation, category, extra = {}) {
 
 /** A typed action's preview and commit, with the output the action declares. */
 function typedAction(id, output) {
+  const { result, ...fields } = output
+  const preview = fields.action === undefined ? fields : { account: "work", ...fields }
   return {
     id,
-    preview: { answer: { output, changes: [`Preview ${id}.`], trust: "untrusted" } },
-    commit: { answer: { output, trust: "untrusted" } },
+    preview: { answer: { output: preview, changes: [`Preview ${id}.`], trust: "untrusted" } },
+    commit: { answer: { output: result === undefined ? preview : { ...preview, result }, trust: "untrusted" } },
   }
 }
 
@@ -289,7 +291,7 @@ const actionFixture = [
   classAction("share", "drive.share_file", "share", { changes: ["share drive.share_file on work"], reaches: [{ id: "ana.silva@example.test" }] }),
   classAction("delete", "drive.trash_file", "delete", { changes: ["delete drive.trash_file on work"] }),
   classAction("export", "drive.download_file_content", "export", { changes: ["export drive.download_file_content on work"] }),
-  classAction("revoke", "revoke.local", "write", { changes: ["Revoke the Google Workspace sign-in state for account work only."] }),
+  typedAction("gws.revoke", { account: "work", revoked: true }),
   typedAction("gws.mail.reply", mailReplyOutput),
   typedAction("gws.mail.archive", mailArchiveOutput),
   typedAction("gws.mail.send", { action: "gws.mail.send", operation: "gmail.send_message", category: "send", result: { ok: true } }),
