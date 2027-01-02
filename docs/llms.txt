@@ -1,0 +1,44 @@
+# gws-plugin
+
+> Google Workspace in OpenCode through Google's official Workspace CLI (`gwscli`), with verified binaries, account aliases and plan and commit writes.
+
+## Start here
+
+- [Overview](./): What the plugin covers, why it runs official `gwscli` and what it provides.
+- [Installation](getting-started/installation/): Requirements, adding the plugin, sign-in and the native binary.
+- [Quickstart](getting-started/quickstart/): Signing in and making the first read and the first change.
+- [Configuration](configuration/): Every option, profile field and default.
+
+## Guides
+
+- [Accounts](accounts/): One OpenCode integration per alias, tokens, host broker tokens and service accounts.
+- [Writing changes](guides/changes/): Plan and commit pairs for writes, sends, shares, deletes and exports, with policy checks.
+- [Automations](automations/): Four events sources read through `events_list` with a cursor bound to account and scope, plus six snapshot sources read on demand.
+- [Troubleshooting](guides/troubleshooting/): Recovering from `GWS_UNAVAILABLE`, missing binaries and policy refusals.
+- [Security](security/): What leaves the machine, the scopes requested, audit metadata and approval prompts.
+
+## Reference
+
+- [Contract](reference/contract/): Repository boundaries, published surfaces and consumed dependencies.
+- [Capabilities](capabilities/): Every method and bus event the manifest declares.
+- [Errors](reference/errors/): The error code groups, what happened and the next step.
+
+## Development
+
+- [Architecture](development/architecture/): The plugin layers, native bridge, broker and request flow.
+- [Testing](development/testing/): Commands, suites and what each check proves.
+- [CI](development/ci/): The workflow jobs, native binary workflow and required check.
+- [Release](development/release/): Beta and stable tag lines, native assets and release checks.
+
+## Core repository files
+
+- [README.md](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/README.md): Contract summary, highlights, 30-second start and documentation index.
+- [AGENTS.md](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/AGENTS.md): Repository rules, layout and local verification commands.
+- [CONTRIBUTING.md](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/CONTRIBUTING.md): Change rules, test commands and pull request checks.
+- [CHANGELOG.md](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/CHANGELOG.md): Release history.
+- [LICENSE](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/LICENSE): MIT licence.
+
+## Skills
+
+- [Google Workspace skill](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/skills/gws/SKILL.md): Gmail, Calendar, Drive, Docs, Sheets and the other Workspace services.
+- [Google Workspace recipes skill](https://github.com/we-the-rebel-alliance/gws-plugin/blob/master/skills/gws-recipes/SKILL.md): Ready requests for common Workspace tasks.
