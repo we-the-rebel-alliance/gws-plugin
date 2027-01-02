@@ -6,7 +6,7 @@ The GitHub Actions workflow `.github/workflows/ci.yml` has five jobs plus an agg
 - `brand` runs the brand guard.
 - `check` runs the full `npm run check` gate after `npm ci --ignore-scripts` and verifies `dist/` is current.
 - `actionlint` lints workflows.
-- `repo-check` runs the organisation's repository standards check.
+- `repo-check` runs the organisation's repository standards check v2, pinned to one reviewed commit with `scripts_ref` and the site asset and llms checks enabled.
 
 Pull requests use the public runner. The aggregate check `ci` requires every job to pass and is the required status check.
 The native binary workflow `.github/workflows/native.yml` is manual and fetches official gwscli binaries from
