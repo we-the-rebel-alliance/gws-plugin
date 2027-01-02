@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const REPOSITORY_PIN = "1d5cdcc4ce63e6419b3a53ed2f0ce13aa1f173d1"
+const REPOSITORY_PIN = "9574e8f84a89706c8837fd6efa4919635d5bcb3a"
 
 interface Job {
   readonly uses?: string
