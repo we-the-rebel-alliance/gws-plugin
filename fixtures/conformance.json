@@ -1000,11 +1000,11 @@
       "preview": {
         "answer": {
           "output": {
-            "operation": "revoke.local",
-            "category": "write"
+            "account": "work",
+            "revoked": true
           },
           "changes": [
-            "Revoke the Google Workspace sign-in state for account work only."
+            "Preview gws.revoke."
           ],
           "trust": "untrusted"
         }
@@ -1012,11 +1012,8 @@
       "commit": {
         "answer": {
           "output": {
-            "operation": "revoke.local",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "account": "work",
+            "revoked": true
           },
           "trust": "untrusted"
         }
@@ -1087,12 +1084,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.send",
             "operation": "gmail.send_message",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.mail.send."
@@ -1103,6 +1098,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.send",
             "operation": "gmail.send_message",
             "category": "send",
@@ -1119,12 +1115,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.forward",
             "operation": "gmail.forward",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.mail.forward."
@@ -1135,6 +1129,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.forward",
             "operation": "gmail.forward",
             "category": "send",
@@ -1151,12 +1146,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.draft",
             "operation": "gmail.create_draft",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.mail.draft."
@@ -1167,6 +1160,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.draft",
             "operation": "gmail.create_draft",
             "category": "write",
@@ -1183,12 +1177,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.label",
             "operation": "gmail.label_thread",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.mail.label."
@@ -1199,6 +1191,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.label",
             "operation": "gmail.label_thread",
             "category": "write",
@@ -1215,12 +1208,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.trash",
             "operation": "gmail.trash_thread",
-            "category": "delete",
-            "result": {
-              "ok": true
-            }
+            "category": "delete"
           },
           "changes": [
             "Preview gws.mail.trash."
@@ -1231,6 +1222,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.mail.trash",
             "operation": "gmail.trash_thread",
             "category": "delete",
@@ -1247,12 +1239,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.rsvp",
             "operation": "calendar.respond_to_event",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.calendar.rsvp."
@@ -1263,6 +1253,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.rsvp",
             "operation": "calendar.respond_to_event",
             "category": "send",
@@ -1279,12 +1270,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.propose-time",
             "operation": "calendar.respond_to_event",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.calendar.propose-time."
@@ -1295,6 +1284,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.propose-time",
             "operation": "calendar.respond_to_event",
             "category": "send",
@@ -1311,12 +1301,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-create",
             "operation": "calendar.create_event",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.calendar.event-create."
@@ -1327,6 +1315,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-create",
             "operation": "calendar.create_event",
             "category": "send",
@@ -1343,12 +1332,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-update",
             "operation": "calendar.update_event",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.calendar.event-update."
@@ -1359,6 +1346,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-update",
             "operation": "calendar.update_event",
             "category": "send",
@@ -1375,12 +1363,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-delete",
             "operation": "calendar.delete_event",
-            "category": "delete",
-            "result": {
-              "ok": true
-            }
+            "category": "delete"
           },
           "changes": [
             "Preview gws.calendar.event-delete."
@@ -1391,6 +1377,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.calendar.event-delete",
             "operation": "calendar.delete_event",
             "category": "delete",
@@ -1407,12 +1394,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.send",
             "operation": "chat.send_message",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.chat.send."
@@ -1423,6 +1408,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.send",
             "operation": "chat.send_message",
             "category": "send",
@@ -1439,12 +1425,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.react",
             "operation": "chat.add_reaction",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.chat.react."
@@ -1455,6 +1439,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.react",
             "operation": "chat.add_reaction",
             "category": "send",
@@ -1471,12 +1456,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.mark-read",
             "operation": "chat.mark_as_read",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.chat.mark-read."
@@ -1487,6 +1470,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.chat.mark-read",
             "operation": "chat.mark_as_read",
             "category": "write",
@@ -1503,12 +1487,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.create",
             "operation": "tasks.create_task",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.tasks.create."
@@ -1519,6 +1501,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.create",
             "operation": "tasks.create_task",
             "category": "write",
@@ -1535,12 +1518,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.complete",
             "operation": "tasks.complete_task",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.tasks.complete."
@@ -1551,6 +1532,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.complete",
             "operation": "tasks.complete_task",
             "category": "write",
@@ -1567,12 +1549,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.delete",
             "operation": "tasks.delete_task",
-            "category": "delete",
-            "result": {
-              "ok": true
-            }
+            "category": "delete"
           },
           "changes": [
             "Preview gws.tasks.delete."
@@ -1583,6 +1563,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.tasks.delete",
             "operation": "tasks.delete_task",
             "category": "delete",
@@ -1599,12 +1580,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.share",
             "operation": "drive.share_file",
-            "category": "share",
-            "result": {
-              "ok": true
-            }
+            "category": "share"
           },
           "changes": [
             "Preview gws.drive.share."
@@ -1615,6 +1594,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.share",
             "operation": "drive.share_file",
             "category": "share",
@@ -1631,12 +1611,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.comment",
             "operation": "drive.add_comment_reply",
-            "category": "send",
-            "result": {
-              "ok": true
-            }
+            "category": "send"
           },
           "changes": [
             "Preview gws.drive.comment."
@@ -1647,6 +1625,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.comment",
             "operation": "drive.add_comment_reply",
             "category": "send",
@@ -1663,12 +1642,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.trash",
             "operation": "drive.trash_file",
-            "category": "delete",
-            "result": {
-              "ok": true
-            }
+            "category": "delete"
           },
           "changes": [
             "Preview gws.drive.trash."
@@ -1679,6 +1656,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.drive.trash",
             "operation": "drive.trash_file",
             "category": "delete",
@@ -1695,12 +1673,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.docs.update",
             "operation": "docs.update_doc",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.docs.update."
@@ -1711,6 +1687,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.docs.update",
             "operation": "docs.update_doc",
             "category": "write",
@@ -1727,12 +1704,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.sheets.append",
             "operation": "sheets.append_values",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.sheets.append."
@@ -1743,6 +1718,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.sheets.append",
             "operation": "sheets.append_values",
             "category": "write",
@@ -1759,12 +1735,10 @@
       "preview": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.slides.update",
             "operation": "slides.update_presentation",
-            "category": "write",
-            "result": {
-              "ok": true
-            }
+            "category": "write"
           },
           "changes": [
             "Preview gws.slides.update."
@@ -1775,6 +1749,7 @@
       "commit": {
         "answer": {
           "output": {
+            "account": "work",
             "action": "gws.slides.update",
             "operation": "slides.update_presentation",
             "category": "write",

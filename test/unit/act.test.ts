@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
@@ -40,6 +40,7 @@ const NOW = 1_800_000_000
 const KID = "host_2026_12"
 const keys = fixtureKey()
 const installed = { package: PACKAGE, version: packageVersion, directory: process.cwd(), manifest: manifest as Manifest, hash: manifestHash(manifest) }
+const granted = (action: { readonly id: string }) => ({ consumer: "consumer:test", action: action.id, account: "work", manifestHash: installed.hash })
 
 /** A runtime over the fake gwscli, with the send approval answered. */
 async function makeRuntime() {
@@ -122,7 +123,6 @@ async function harness() {
     })
 
   /** A granted act, as every `act` request carries it. */
-  const granted = (action: { readonly id: string }) => ({ consumer: "consumer:test", action: action.id, account: "work", manifestHash: installed.hash })
 
   return {
     host,
@@ -206,6 +206,33 @@ const CASES: readonly Case[] = [
 describe("every action through the real register, act and a host-signed grant", () => {
   it("covers exactly the manifest's actions", () => {
     expect(CASES.map((entry) => entry.id).sort()).toEqual(manifest.actions.map((action) => action.id).sort())
+  })
+
+  it("replays the recorded preview and commit of every action through the consumer", async () => {
+    const recorded = JSON.parse(readFileSync(join(process.cwd(), "fixtures", "conformance.json"), "utf8")) as {
+      actions: { id: string; preview: { answer: { output: Record<string, unknown> } }; commit: { answer: unknown } }[]
+    }
+    expect(recorded.actions.map(({ id }) => id).sort()).toEqual(CASES.map(({ id }) => id).sort())
+    for (const { id, input } of CASES) {
+      const action = manifest.actions.find((item) => item.id === id)!
+      const entry = recorded.actions.find((item) => item.id === id)!
+      const host: ActHost = {
+        status: async () => ({ accounts: [{ alias: "work" }] }),
+        openSession: async () => ({ sessionID: "fixture", close: async () => {} }),
+        call: async ({ method }) => {
+          if (method === action.preview) return { ...entry.preview.answer, planId: "fixture", method: action.commit }
+          expect(method).toBe(action.commit)
+          return entry.commit.answer
+        },
+      }
+      const request = { installed, action: id, consumer: "consumer:test", grant: granted(action) }
+      const preview = await act(host, { ...request, phase: "preview", input })
+      expect(preview.ok, `${id} preview: ${preview.ok ? "" : preview.failure.message}`).toBe(true)
+      expect(entry.preview.answer.output).not.toHaveProperty("result")
+      if (!preview.ok || preview.phase !== "preview") continue
+      const commit = await act(host, { ...request, phase: "commit", planId: preview.preview.planId })
+      expect(commit.ok, `${id} commit: ${commit.ok ? "" : commit.failure.message}`).toBe(true)
+    }
   })
 
   it("previews and commits each action over a signed grant, and both answers pass the declared schema", async () => {
